@@ -139,6 +139,8 @@ pub struct Workspace {
     /// Профіль принтера, з яким збережено відкритий 3MF: у списку видно завжди.
     /// Банер «Проєкт має власні налаштування» активного документа (`project_values`).
     pub(crate) project_banner: crate::project_values::ProjectBanner,
+    /// Запобіжники налаштувань у доці «Друк» (`guard_rails`).
+    pub(crate) guard: crate::guard_rails::GuardState,
     pub(crate) project_machine: Option<String>,
     /// Філаменти поточного сховища (ключ — адреса `presets`), для «Моїх філаментів».
     pub(crate) filament_catalog: Option<(usize, Arc<slicer::FilamentCatalog>)>,
@@ -432,6 +434,7 @@ impl Workspace {
             printer_catalog: None,
             printer_catalog_for: 0,
             project_banner: Default::default(),
+            guard: Default::default(),
             project_machine: None,
             filament_catalog: None,
             filament_catalog_for: 0,

@@ -266,7 +266,7 @@ impl Workspace {
 }
 
 /// Значення для показу: варіант переліку — людською назвою, решта як у вікні змін рушія.
-fn shown_value(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
+pub(crate) fn shown_value(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
     let def = ws.settings_schema.options.get(key);
     let first = match value {
         Some(Value::Array(items)) => items.first(),

@@ -12,6 +12,7 @@ mod engine_manager;
 mod engines;
 mod file_menu;
 mod geometry_import;
+mod guard_rails;
 mod history;
 mod home;
 mod jobs;

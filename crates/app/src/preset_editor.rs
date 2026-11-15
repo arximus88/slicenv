@@ -347,7 +347,7 @@ impl Workspace {
     }
 
     /// Записує значення; помилку перевірки показує й повертає поле до чинного значення.
-    fn commit_json(
+    pub(crate) fn commit_json(
         &mut self,
         kind: PresetType,
         key: &str,
@@ -375,7 +375,7 @@ impl Workspace {
     }
 
     /// Поля вводу й випадні списки ключа — до чинного значення пресета.
-    fn sync_controls(
+    pub(crate) fn sync_controls(
         &mut self,
         kind: PresetType,
         key: &str,
@@ -929,14 +929,21 @@ impl Workspace {
                                 )),
                             )
                         });
+                // «Показати» із зауважень доку: рядок підсвічений, поки зауваження лишається.
+                let revealed = self.revealed(kind, key);
                 let row_element = div()
                     .id(SharedString::from(format!("row-{kind:?}-{key}")))
+                    .relative()
                     .flex()
                     .gap(px(8.))
                     .min_h(px(28.))
                     .pl(px(26.))
                     .pr(px(4.))
-                    .hover(|s| s.bg(z.element_hover.opacity(0.5)));
+                    .hover(|s| s.bg(z.element_hover.opacity(0.5)))
+                    .when(revealed, |d| {
+                        d.bg(z.warning.opacity(0.14))
+                            .children(self.reveal_scroller(kind, cx))
+                    });
                 let row_element = if wide {
                     // Багаторядкове поле — на всю ширину під підписом.
                     row_element
@@ -1298,6 +1305,7 @@ impl Workspace {
                         .min_h_0()
                         .max_h(px(640.))
                         .overflow_y_scroll()
+                        .track_scroll(&ws.guard.dialog_scroll)
                         .pb(px(8.))
                         .child(body),
                     None,

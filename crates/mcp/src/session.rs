@@ -190,6 +190,41 @@ fn schemas() -> &'static [(&'static str, Schema)] {
     })
 }
 
+/// Запобіжники налаштувань (`settings::guard`) на конфігу проєкту 3MF: той самий перелік, що
+/// й блок «Зауваження» в доці «Друк», лише читання. Конфіг 3MF плаский (принтер, філаменти й
+/// процес разом), філамент — перший. Схема OrcaSlicer: ширини ліній там і числа, і відсотки.
+/// Без конфігу (STL) — порожньо.
+fn settings_check(config: &serde_json::Map<String, Value>) -> Value {
+    let Some((_, schema)) = schemas().iter().find(|(name, _)| *name == "orca") else {
+        return json!([]);
+    };
+    let bed = config.get("curr_bed_type").and_then(Value::as_str);
+    let checks_bed = config
+        .get("printer_model")
+        .and_then(Value::as_str)
+        .is_some_and(|m| m.starts_with("Bambu Lab"));
+    let issues = settings::guard::check(&settings::guard::Inputs {
+        schema,
+        machine: config,
+        filament: config,
+        process: config,
+        bed_type: bed,
+        checks_bed,
+    });
+    Value::Array(
+        issues
+            .iter()
+            .map(|issue| {
+                let mut v = serde_json::to_value(issue).unwrap_or_default();
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("message".into(), json!(issue.message()));
+                }
+                v
+            })
+            .collect(),
+    )
+}
+
 /// Схожі ключі для підказки, коли ключ не знайдено.
 fn similar_keys(key: &str) -> Vec<&'static str> {
     let mut out: Vec<&str> = schemas()
@@ -309,6 +344,7 @@ impl Session {
         Ok(json!({
             "path": l.path, "unsaved_changes": l.dirty, "plates": plates, "unplaced": unplaced,
             "profiles": profiles, "can_undo": self.history.undo_label(), "can_redo": self.history.redo_label(),
+            "settings_check": settings_check(&p.config),
         }))
     }
 
@@ -730,4 +766,26 @@ fn gcode_stats_value(path: &Path) -> Result<Value> {
         "filament_cm3": s.total_filament_volume_cm3, "max_z_mm": s.max_z_height,
         "extrusion_bounds_mm": bounds, "extrusion_mm_by_role": roles,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_lists_settings_check_from_project_config() {
+        let config = json!({
+            "printer_model": "Bambu Lab A1", "nozzle_diameter": ["0.4"], "max_layer_height": ["0.28"],
+            "layer_height": "0.6", "wall_loops": "2", "curr_bed_type": "Textured PEI Plate",
+            "textured_plate_temp": ["65"],
+        });
+        let issues = settings_check(config.as_object().unwrap());
+        let issues = issues.as_array().unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["rule"], "layer_above_nozzle");
+        assert_eq!(issues[0]["severity"], "error");
+        assert_eq!(issues[0]["fix"][0]["value"], "0.28");
+        assert!(issues[0]["message"].as_str().unwrap().contains("0.6 mm"));
+        assert_eq!(settings_check(&Map::new()), json!([]));
+    }
 }
