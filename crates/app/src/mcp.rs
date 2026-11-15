@@ -20,7 +20,7 @@ enum Job {
     Call(&'static str, Operation, mpsc::Sender<Result<Value>>),
     /// Редагування над знімком у фоні.
     Background(&'static str, Operation, mpsc::Sender<Result<Value>>),
-    Slice(SliceArgs, mpsc::Sender<Result<Value>>),
+    Slice(SliceArgs, slicer::SliceCancellation, mpsc::Sender<Result<Value>>),
     Snapshot(mpsc::Sender<Result<Session>>),
     UiState(mpsc::Sender<Value>),
 }
@@ -82,9 +82,9 @@ impl Host for Bridge {
         })?;
         wait(rx)
     }
-    fn slice(&self, args: SliceArgs) -> Result<Value> {
+    fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
         let (tx, rx) = mpsc::channel();
-        self.send(Job::Slice(args, tx))?;
+        self.send(Job::Slice(args, cancellation, tx))?;
         wait(rx)
     }
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob> {
@@ -143,7 +143,9 @@ impl Workspace {
                             let _ = reply.send(ws.mcp_call(name, op, window, cx));
                         }
                         Job::Background(name, op, reply) => ws.mcp_background(name, op, reply, cx),
-                        Job::Slice(args, reply) => ws.mcp_slice(args, reply, cx),
+                        Job::Slice(args, cancellation, reply) => {
+                            ws.mcp_slice(args, cancellation, reply, cx)
+                        }
                         Job::Snapshot(reply) => {
                             let _ = reply.send(ws.mcp_snapshot());
                         }
@@ -283,9 +285,12 @@ impl Workspace {
     }
 
     /// MCP slice_plate: та сама черга, що й GUI-нарізка (скасування правкою, kill рушія).
+    /// `cancellation` — від MCP-сервера: `notifications/cancelled` клієнта зупиняє рушій, а сервер
+    /// читає з нього прогрес для `notifications/progress`.
     fn mcp_slice(
         &mut self,
         args: SliceArgs,
+        cancellation: slicer::SliceCancellation,
         reply: mpsc::Sender<Result<Value>>,
         cx: &mut Context<Self>,
     ) {
@@ -296,7 +301,6 @@ impl Workspace {
                 return;
             }
         };
-        let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
         let job = self.spawn_job(
             JobKind::McpSlice,

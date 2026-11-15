@@ -6,7 +6,12 @@ use anyhow::Result;
 use rmcp::{
     ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig},
+    RoleServer,
+    model::{
+        CallToolResult, Implementation, ProgressNotificationParam, ServerCapabilities,
+        ServerConfig,
+    },
+    service::RequestContext,
     tool, tool_handler, tool_router,
 };
 use serde_json::Value;
@@ -17,6 +22,49 @@ use crate::session::*;
 pub struct Server {
     host: Arc<dyn crate::host::Host>,
     tool_router: ToolRouter<Self>,
+}
+
+/// Як часто `slice_plate` перевіряє лог рушія для `notifications/progress`.
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Прогрес нарізки для `notifications/progress`: відсоток і етап з логу рушія (`--debug 4`).
+/// Значення за протоколом мусить зростати, тож новий етап без нового відсотка додає 0.01,
+/// а сумісний режим, що починає рушій спочатку, не повертає відсоток назад.
+#[derive(Default)]
+struct SliceProgress {
+    sent: Option<(f64, String)>,
+}
+
+impl SliceProgress {
+    fn next(&mut self, cancellation: &slicer::SliceCancellation) -> Option<(f64, String)> {
+        let message = match (cancellation.stage(), cancellation.layer()) {
+            (Some(stage), Some(layer)) => format!("{stage}: layer {layer}"),
+            (Some(stage), None) => stage,
+            (None, _) => "запуск рушія".into(),
+        };
+        let percent = f64::from(cancellation.progress().unwrap_or(0));
+        let value = match &self.sent {
+            None => percent,
+            Some((last, _)) if percent > *last => percent,
+            Some((last, text)) if *text != message && *last < 99.9 => r2(last + 0.01),
+            Some(_) => return None,
+        };
+        self.sent = Some((value, message.clone()));
+        Some((value, message))
+    }
+}
+
+struct CancelOnDrop(slicer::SliceCancellation);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        // Нарізка вже завершилась — скасування нічого не зупиняє.
+        self.0.cancel();
+    }
+}
+
+fn r2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
 }
 
 /// Помилка інструмента — це результат із `isError`, а не збій протоколу: агент її бачить і виправляє.
@@ -107,14 +155,53 @@ impl Server {
 
     /// Slice one plate of the current (even unsaved) project with the installed slicer engine.
     /// Writes only to the app cache; takes seconds to minutes. Returns time, filament, layers, warnings.
+    /// Pass a progressToken to get notifications/progress (percent + engine stage); a
+    /// notifications/cancelled stops the engine process.
     #[tool(annotations(read_only_hint = true))]
-    async fn slice_plate(&self, Parameters(a): Parameters<SliceArgs>) -> CallToolResult {
+    async fn slice_plate(
+        &self,
+        Parameters(a): Parameters<SliceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         let host = self.host.clone();
-        reply(
-            tokio::task::spawn_blocking(move || host.slice(a))
-                .await
-                .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
-        )
+        let cancellation = slicer::SliceCancellation::default();
+        let token = cancellation.clone();
+        let mut job = tokio::task::spawn_blocking(move || host.slice(a, token));
+        // Обробник можуть кинути й без notifications/cancelled (обрив HTTP-сесії, зупинка
+        // сервера): тоді рушій теж зупиняється, а не доробляє нарізку, яку ніхто не чекає.
+        let _guard = CancelOnDrop(cancellation.clone());
+        let progress_token = context.meta.get_progress_token();
+        let mut progress = SliceProgress::default();
+        let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+        let mut cancelled = false;
+        let result = loop {
+            tokio::select! {
+                result = &mut job => break result,
+                // Рушій зупиняється одразу (kill за PID дочірнього процесу); відповідь — коли
+                // робочий потік побачить скасування.
+                _ = context.ct.cancelled(), if !cancelled => {
+                    cancelled = true;
+                    cancellation.cancel();
+                }
+                _ = tick.tick(), if progress_token.is_some() && !cancelled => {
+                    if let Some((value, message)) = progress.next(&cancellation) {
+                        let param = ProgressNotificationParam::new(
+                            progress_token.clone().expect("перевірено вище"),
+                            value,
+                        )
+                        .with_total(100.0)
+                        .with_message(message);
+                        let _ = context.peer.notify_progress(param).await;
+                    }
+                }
+            }
+        };
+        if cancelled {
+            return reply(Err(anyhow::anyhow!(
+                "нарізку скасовано клієнтом (notifications/cancelled): процес рушія зупинено, результату немає"
+            )));
+        }
+        reply(result.unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))))
     }
 
     /// Read-only snapshot of a Bambu printer via the cloud (needs a Bambu Studio login on this machine).

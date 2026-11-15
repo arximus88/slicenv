@@ -50,7 +50,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | розгорнутий (`inherits` розкритий) профіль; фільтр за ключами |
 | `explain_setting` | `key` | назва, опис (en/uk), тип, межі, типове, enum, `documentation_url`; для опечатки — схожі ключі |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | шари, час, філамент (г/м/см³), межі, довжина екструзії за ролями |
-| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf`; нарізає з перевизначеннями `set_overrides` |
+| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf`; нарізає з перевизначеннями `set_overrides`; з `progressToken` — `notifications/progress`, `notifications/cancelled` зупиняє рушій ([нижче](#прогрес-і-скасування-slice_plate)) |
 | `get_overrides` | `scope?`, `object?`, `plate?` | без `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (лише непорожні); з `scope` — одна область |
 | `printer_status` | `printer?` | стан, прогрес, температури, шари (потрібна сесія Bambu Studio) |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
@@ -83,6 +83,22 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 * Наживо (OrcaSlicer 2.4.2, Phone Stand, A1 / `0.20mm Standard @BBL A1`): без правок 50.59 г; `process`
   `sparse_infill_density: 60` → 71.08 г; `object` `wall_loops: 6` → 88.99 г; `plate` `print_sequence: by object`,
   `curr_bed_type: High Temp Plate` → у конфігу G-code `print_sequence = by object`, `curr_bed_type = High Temp Plate`.
+
+### Прогрес і скасування `slice_plate`
+
+* Якщо клієнт передав `_meta.progressToken`, сервер кожні 250 мс читає лог рушія (`--debug 4`, `crates/slicer/src/cli.rs`)
+  і надсилає `notifications/progress`: `progress` — відсоток рушія, `total: 100`, `message` — етап рушія англійською
+  (`Generating perimeters`, `Generating G-code: layer 305`; до першого рядка логу — «запуск рушія»). Протокол вимагає,
+  щоб `progress` зростав: новий етап без нового відсотка додає 0.01 (80 → 80.01 → 80.02), сумісний режим, що
+  перезапускає рушій, відсоток назад не повертає. Без `progressToken` сповіщень немає.
+* `notifications/cancelled` зупиняє процес рушія (`Child::kill` за PID через `slicer::SliceCancellation`, без `pkill`),
+  робоча тека нарізки видаляється. Відповіді на скасований запит за специфікацією MCP немає — rmcp її відкидає; клієнт
+  може одразу робити наступні виклики. Рушій зупиняється й тоді, коли обробник кидається без `cancelled` (обрив
+  HTTP-сесії, зупинка сервера). У застосунку той самий токен скасування в черзі фонових задач: нарізка людиною чи
+  правка проєкту, як і раніше, зупиняють MCP-нарізку.
+* Наживо (OrcaSlicer 2.4.2, Phone Stand): `0 «запуск рушія»` → `80 «Generating G-code: layer 74»` → `80.01 «… layer 305»`
+  → `80.02 «… layer 382»` → результат за 2 с; скасування на 1.2 с (layer 74) — відповіді немає, процесу рушія немає,
+  тека нарізки видалена, сервер далі відповідає.
 
 ## Підключення до відкритого вікна
 
@@ -139,7 +155,8 @@ Claude: Об'єкт «Iphone Stand v3.stl» мав розмір 95.23 × 106.64 
 `tests/slice_mock.rs` — `slice_plate` із фіктивним рушієм: правки `set_overrides` доходять до `process.json`,
 `filament.json` і 3MF, який нарізає рушій; `tests/stdio.rs` — справжній процес:
 initialize → tools/list → tools/call (у т.ч. відсутність інструментів зміни без `--allow-edit`, чистота stdout, реальний
-`~/Downloads/Phone+Stand+v3.3mf`, якщо є).
+`~/Downloads/Phone+Stand+v3.3mf`, якщо є; на Linux — `notifications/progress` від фіктивного керованого OrcaSlicer, що пише
+лог як `--debug 4`, і `notifications/cancelled`, після якого процесу рушія немає).
 
 `tests/http.rs` перевіряє host-інтерфейс і справжній HTTP на випадковому порту: initialize → tools/list → project_summary, 401 без токена і 403 для зовнішнього Origin. Unit-тест HTTP перевіряє регенерацію токена й права 0600.
 
@@ -148,7 +165,6 @@ initialize → tools/list → tools/call (у т.ч. відсутність ін�
 2. **`lay_on_face`** як інструмент (автоорієнтація вже є: `orient_plate`).
 4. **Ресурси MCP:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — клієнт може прикріпити їх без виклику інструмента.
 5. **Обмеження шляхів** (`--root DIR`) і підтвердження запису поза коренем; журнал викликів.
-6. **Прогрес і скасування `slice_plate`** (`notifications/progress`, `notifications/cancelled`) — нарізка може тривати хвилини.
 7. **Принтер:** кеш клієнта `cloud` між викликами (зараз кожен `printer_status` вантажить плагін), потім — керування, але лише за
    окремим прапорцем і з підтвердженням (elicitation) на кожну дію.
 8. Знімок в’юпорта як `image`-контент (`render_plate`) — агент «бачить» розкладку.

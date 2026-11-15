@@ -18,10 +18,12 @@ pub trait Host: Send + Sync + 'static {
     }
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value>;
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob>;
-    /// Нарізка цілком (блокує викликача до завершення). GUI-хост запускає її у
-    /// власному реєстрі фонових задач, щоб скасування й застарілість були спільні.
-    fn slice(&self, args: SliceArgs) -> Result<Value> {
-        self.prepare_slice(args)?.run()
+    /// Нарізка цілком (блокує викликача до завершення). `cancellation` — від сервера:
+    /// `notifications/cancelled` зупиняє рушій, з нього ж читається прогрес. GUI-хост
+    /// запускає нарізку у власному реєстрі фонових задач, щоб скасування й застарілість
+    /// були спільні.
+    fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
+        self.prepare_slice(args)?.run_cancellable(&cancellation)
     }
 }
 impl Host for Mutex<Session> {

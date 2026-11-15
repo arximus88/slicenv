@@ -100,6 +100,32 @@ impl Client {
     fn call(&mut self, tool: &str, arguments: Value) -> Value {
         self.request("tools/call", json!({"name": tool, "arguments": arguments}))
     }
+
+    /// `tools/call` з `progressToken`; повертає id запиту, відповідь читає [`Self::collect`].
+    fn call_with_progress(&mut self, tool: &str, arguments: Value) -> u64 {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+            "name": tool, "arguments": arguments, "_meta": {"progressToken": format!("p{id}")}
+        }}));
+        id
+    }
+
+    /// Повідомлення до відповіді на `id`; `on_progress` бачить кожен `notifications/progress`.
+    fn collect(&mut self, id: u64, mut on_progress: impl FnMut(&mut Self, &Value)) -> (Value, Vec<Value>) {
+        let mut progress = Vec::new();
+        loop {
+            let line = self.lines.recv_timeout(Duration::from_secs(60)).expect("сервер мовчить");
+            let message: Value = serde_json::from_str(&line).unwrap();
+            if message["method"] == "notifications/progress" {
+                assert_eq!(message["params"]["progressToken"], format!("p{id}"));
+                on_progress(self, &message["params"]);
+                progress.push(message["params"].clone());
+            } else if message["id"] == id {
+                return (message, progress);
+            }
+        }
+    }
 }
 
 impl Drop for Client {
@@ -239,11 +265,20 @@ fn summarizes_a_real_project_when_present() {
 /// Фіктивний рушій, встановлений менеджером Slicenv: без власних JSON-профілів (як Orca 2.5
 /// з `.opc`), профілі — у бібліотеці `<data>/slicenv/profiles/orca/<версія>`.
 fn fake_managed_orca(data: &std::path::Path, version: &str) -> std::path::PathBuf {
+    fake_managed_orca_with(data, version, "#!/bin/sh\nexit 1\n")
+}
+
+fn fake_managed_orca_with(data: &std::path::Path, version: &str, script: &str) -> std::path::PathBuf {
     use std::fs;
     let root = data.join("slicenv/engines/orca").join(version);
     fs::create_dir_all(root.join("bin")).unwrap();
     let exe = root.join("bin/orca-slicer");
-    fs::write(&exe, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::write(&exe, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     fs::write(
         root.join("manifest.json"),
         json!({"managed": true, "family": "orca", "version": version,
@@ -344,4 +379,128 @@ fn sees_profiles_of_engine_installed_by_manager() {
         json!(["0x0", "180x0", "180x180", "0x180"]),
         "{profile}"
     );
+}
+
+
+/// Оточення з керованим фіктивним OrcaSlicer (`script`) як активним рушієм; без PATH.
+#[cfg(target_os = "linux")]
+fn managed_engine_env(h: &std::path::Path, script: &str) -> Vec<(String, String)> {
+    let exe = fake_managed_orca_with(&h.join("d"), "2.5.0", script);
+    std::fs::create_dir_all(h.join("c/slicenv")).unwrap();
+    std::fs::write(
+        h.join("c/slicenv/engines.json"),
+        json!({"active": {"kind": "orca", "path": exe}}).to_string(),
+    )
+    .unwrap();
+    let empty_path = h.join("empty-bin");
+    std::fs::create_dir_all(&empty_path).unwrap();
+    [
+        ("HOME", h.to_path_buf()),
+        ("XDG_CONFIG_HOME", h.join("c")),
+        ("XDG_DATA_HOME", h.join("d")),
+        ("XDG_CACHE_HOME", h.join("k")),
+        ("XDG_STATE_HOME", h.join("s")),
+        ("PATH", empty_path),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_str().unwrap().to_owned()))
+    .chain([("SLICENV_CLOUD_OFF".into(), "1".into()), ("SLICENV_LAN_OFF".into(), "1".into())])
+    .collect()
+}
+
+#[cfg(target_os = "linux")]
+const FAKE_PROFILES: &str = r#"{"plate": 1, "machine": "Fake Printer 0.4 nozzle", "process": "0.20mm Fake", "filament": "Fake PLA"}"#;
+
+/// Як OrcaSlicer з `--debug 4`: рядки `default_status_callback` у `00000.log` робочої теки.
+#[cfg(target_os = "linux")]
+#[test]
+fn slice_reports_engine_progress() {
+    let home = tempfile::tempdir().unwrap();
+    let script = r#"#!/bin/sh
+PATH=/usr/bin:/bin
+if [ "$1" = "--help" ]; then printf 'OrcaSlicer-01.10.01.50\n --debug --slice --outputdir --load-settings --load-filaments\n'; exit 0; fi
+log() { echo "[2026-11-16 10:00:00] [info] default_status_callback: percent=$1, message=$2, message_type=0" >> 00000.log; sleep 0.4; }
+log 10 "Generating perimeters"
+log 35 "Generating infill regions"
+log 80 "Generating G-code: layer 1"
+log 80 "Generating G-code: layer 2"
+cat > plate_1.gcode <<'G'
+; HEADER_BLOCK_START
+; model printing time: 50s; total estimated time: 1m 0s
+; total layer number: 2
+; HEADER_BLOCK_END
+G1 X1 Y1
+G1 X2 Y1 E1
+; filament used [g] = 1.25
+G
+exit 0
+"#;
+    let env = managed_engine_env(home.path(), script);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let fixture = common::write_fixture(home.path());
+    let mut c = Client::start_clean(&[], &env);
+    c.call("open_project", json!({"path": fixture}));
+    let id = c.call_with_progress("slice_plate", serde_json::from_str(FAKE_PROFILES).unwrap());
+    let (reply, progress) = c.collect(id, |_, _| {});
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(reply["result"]["structuredContent"]["filament_g"], 1.25, "{reply}");
+    let values: Vec<f64> = progress.iter().map(|p| p["progress"].as_f64().unwrap()).collect();
+    assert!(values.windows(2).all(|w| w[1] > w[0]), "прогрес має зростати: {values:?}");
+    assert!(progress.iter().all(|p| p["total"] == 100.0));
+    let messages: Vec<&str> = progress.iter().filter_map(|p| p["message"].as_str()).collect();
+    for expected in ["Generating perimeters", "Generating G-code: layer 1", "Generating G-code: layer 2"] {
+        assert!(messages.contains(&expected), "немає «{expected}»: {messages:?}");
+    }
+    assert!(values.contains(&35.0) && values.iter().any(|v| *v > 80.0 && *v < 81.0), "{values:?}");
+
+    // Без progressToken сповіщень немає — лише відповідь.
+    let reply = c.call("slice_plate", serde_json::from_str(FAKE_PROFILES).unwrap());
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+}
+
+/// `notifications/cancelled` зупиняє процес рушія (kill за PID). Відповіді на скасований запит
+/// за специфікацією MCP немає: rmcp її відкидає, тож клієнт чекає лише на зупинку рушія.
+#[cfg(target_os = "linux")]
+#[test]
+fn cancelled_slice_stops_the_engine() {
+    let home = tempfile::tempdir().unwrap();
+    let pid_file = home.path().join("engine.pid");
+    let script = format!(
+        r#"#!/bin/sh
+PATH=/usr/bin:/bin
+if [ "$1" = "--help" ]; then printf 'OrcaSlicer-01.10.01.50\n --debug --slice --outputdir --load-settings --load-filaments\n'; exit 0; fi
+echo $$ > '{}'
+echo "[info] default_status_callback: percent=5, message=Slicing mesh, message_type=0" >> 00000.log
+exec sleep 60
+"#,
+        pid_file.display()
+    );
+    let env = managed_engine_env(home.path(), &script);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let fixture = common::write_fixture(home.path());
+    let mut c = Client::start_clean(&[], &env);
+    c.call("open_project", json!({"path": fixture}));
+    let id = c.call_with_progress("slice_plate", serde_json::from_str(FAKE_PROFILES).unwrap());
+    // Чекаємо на перший етап рушія — тоді процес точно запущено.
+    loop {
+        let line = c.lines.recv_timeout(Duration::from_secs(30)).expect("рушій так і не повідомив прогрес");
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_ne!(message["id"], id, "нарізка завершилась до скасування: {message}");
+        if message["params"]["message"] == "Slicing mesh" {
+            break;
+        }
+    }
+    let pid = std::fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    let alive = || std::path::Path::new(&format!("/proc/{pid}")).exists();
+    assert!(alive());
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                  "params": {"requestId": id, "reason": "test"}}));
+    let started = std::time::Instant::now();
+    while alive() {
+        assert!(started.elapsed() < Duration::from_secs(10), "процес рушія {pid} живий після скасування");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Сервер живий і далі відповідає.
+    let reply = c.call("project_summary", json!({}));
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
 }
