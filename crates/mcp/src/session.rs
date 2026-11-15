@@ -28,6 +28,7 @@ pub const EDIT_TOOLS: &[&str] = &[
     "transform_object",
     "arrange_plate",
     "orient_plate",
+    "lay_on_face",
     "set_overrides",
     "undo",
     "redo",
@@ -115,6 +116,29 @@ pub struct TransformArgs {
     pub center_on_plate: Option<bool>,
     /// Опустити нижню точку на стіл (Z = 0).
     pub drop_to_bed: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FacesArgs {
+    /// `id` об’єкта з `project_summary`.
+    pub object: u32,
+    /// Номер інстанса (за замовчуванням 0).
+    pub instance: Option<usize>,
+    /// Скільки найбільших граней повернути (за замовчуванням 8, не більше 50).
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct LayOnFaceArgs {
+    /// `id` об’єкта з `project_summary`.
+    pub object: u32,
+    /// Номер інстанса (за замовчуванням 0).
+    pub instance: Option<usize>,
+    /// Номер грані з `list_faces` (для поточної орієнтації об’єкта).
+    pub face: Option<usize>,
+    /// Або зовнішня нормаль грані в координатах пластини, яка має лягти на стіл:
+    /// `[0, 0, 1]` — перевернути догори дном, `[1, 0, 0]` — покласти на бік +X.
+    pub normal: Option<[f64; 3]>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -701,6 +725,21 @@ impl Session {
         })
     }
 
+    /// Плоскі грані опуклого корпуса інстанса, на які він може лягти, від найбільшої.
+    pub fn list_faces(&self, args: FacesArgs) -> Result<Value> {
+        let key = InstanceRef {
+            object: args.object,
+            instance: args.instance.unwrap_or(0),
+        };
+        let p = &self.loaded()?.project;
+        let faces = hull_faces(p, key)?;
+        let limit = args.limit.unwrap_or(8).clamp(1, 50);
+        Ok(json!({
+            "object": key.object, "instance": key.instance, "total": faces.len(),
+            "faces": faces.iter().take(limit).enumerate().map(|(i, f)| face_json(i, f)).collect::<Vec<_>>(),
+        }))
+    }
+
     // ---------- зміни (undo-чекпоінт на кожну) ----------
 
     /// Застосовує зміну до копії: невдала операція не лишає частково зміненого проєкту.
@@ -804,6 +843,48 @@ impl Session {
             .map(|pl| pl.objects.iter().map(|k| instance_info(p, *k)).collect())
             .unwrap_or_else(|| Ok(Vec::new()))?;
         Ok(json!({"plate": args.plate, "objects": objects}))
+    }
+
+    /// Кладе інстанс гранню на стіл: номер з `list_faces` або зовнішня нормаль грані.
+    pub fn lay_on_face(&mut self, args: LayOnFaceArgs) -> Result<Value> {
+        let key = InstanceRef {
+            object: args.object,
+            instance: args.instance.unwrap_or(0),
+        };
+        let (index, normal) = match (args.face, args.normal) {
+            (Some(_), Some(_)) => bail!("передай або face, або normal"),
+            (None, None) => bail!("передай face (номер з list_faces) або normal"),
+            (Some(index), None) => (Some(index), None),
+            (None, Some(n)) => {
+                let n = DVec3::from(n);
+                ensure!(
+                    n.is_finite() && n.length() > 1e-9,
+                    "normal має бути ненульовим вектором"
+                );
+                (None, Some(n.normalize()))
+            }
+        };
+        let face = self.edit("Покласти на грань (MCP)", |p| {
+            if let Some(plate) = p.instance(key)?.plate {
+                ensure!(!p.plate_locked(plate), "пластина {plate} заблокована");
+            }
+            let (normal, face) = match (index, normal) {
+                (Some(i), _) => {
+                    let faces = hull_faces(p, key)?;
+                    let f = faces.get(i).with_context(|| {
+                        format!("немає грані {i}: у list_faces їх {}", faces.len())
+                    })?;
+                    (f.normal, Some(face_json(i, f)))
+                }
+                (None, Some(n)) => (n, None),
+                (None, None) => unreachable!("перевірено вище"),
+            };
+            p.lay_on_normal(key, normal)?;
+            Ok(face.unwrap_or_else(|| json!({"normal": vec3_precise(normal)})))
+        })?;
+        let mut out = instance_info(&self.loaded()?.project, key)?;
+        out["laid_on"] = face;
+        Ok(out)
     }
 
     /// Стіл принтера проєкту, якщо каталог профілів уже доступний; інакше — типовий.
@@ -1206,6 +1287,51 @@ fn plate_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<String
         Value::String(s) => Ok(Some(s)),
         other => Ok(Some(other.to_string())),
     }
+}
+
+/// Грань опуклого корпуса для агента: стабільний порядок — за площею, потім за нормаллю.
+struct HullFace {
+    normal: DVec3,
+    area: f64,
+    center: DVec3,
+}
+
+fn hull_faces(p: &Project, key: InstanceRef) -> Result<Vec<HullFace>> {
+    let mut faces: Vec<HullFace> = p
+        .convex_hull_planes(key)?
+        .into_iter()
+        .map(|plane| {
+            let (mut sum, mut weight) = (DVec3::ZERO, 0.0);
+            for [a, b, c] in &plane.triangles {
+                let w = (*b - *a).cross(*c - *a).length() * 0.5;
+                sum += (*a + *b + *c) / 3.0 * w;
+                weight += w;
+            }
+            HullFace {
+                normal: plane.normal,
+                area: plane.area,
+                center: if weight > 0.0 { sum / weight } else { DVec3::ZERO },
+            }
+        })
+        .collect();
+    faces.sort_by(|a, b| {
+        b.area
+            .total_cmp(&a.area)
+            .then(a.normal.to_array().partial_cmp(&b.normal.to_array()).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    Ok(faces)
+}
+
+fn vec3_precise(v: DVec3) -> Value {
+    let r = |x: f64| (x * 1e4).round() / 1e4;
+    json!([r(v.x), r(v.y), r(v.z)])
+}
+
+fn face_json(index: usize, f: &HullFace) -> Value {
+    json!({
+        "face": index, "normal": vec3_precise(f.normal), "area_mm2": r2(f.area),
+        "center": vec3(f.center), "on_bed": f.normal.z < -0.9999,
+    })
 }
 
 fn instance_info(p: &Project, key: InstanceRef) -> Result<Value> {

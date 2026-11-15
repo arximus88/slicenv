@@ -153,6 +153,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         "printer_status",
         "get_overrides",
         "render_plate",
+        "list_faces",
     ] {
         assert!(names.contains(&read.to_owned()), "немає {read}: {names:?}");
     }
@@ -160,6 +161,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         "transform_object",
         "arrange_plate",
         "set_overrides",
+        "lay_on_face",
         "undo",
         "redo",
         "save_project",
@@ -240,6 +242,10 @@ fn allow_edit_server_edits_with_undo() {
     c.call("undo", json!({}));
     let got = c.call("get_overrides", json!({}));
     assert_eq!(got["result"]["structuredContent"]["objects"], json!([]), "{got}");
+    let faces = c.call("list_faces", json!({"object": 2, "limit": 3}));
+    assert_eq!(faces["result"]["structuredContent"]["total"], 6, "{faces}");
+    let laid = c.call("lay_on_face", json!({"object": 2, "normal": [0, 0, 1]}));
+    assert_eq!(laid["result"]["structuredContent"]["bounds_min"][2], 0.0, "{laid}");
 }
 
 #[test]

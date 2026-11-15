@@ -1,6 +1,6 @@
 //! GPUI owns the project. HTTP workers only send jobs and await replies.
 //!
-//! Легкі інструменти виконуються на UI-потоці. Важкі (`orient_plate`, `arrange_plate`,
+//! Легкі інструменти виконуються на UI-потоці. Важкі (`orient_plate`, `arrange_plate`, `lay_on_face`,
 //! `slice_plate`) — фоновими задачами реєстру [`crate::jobs`]: на UI-потоці лише знімок
 //! і застосування з тією ж перевіркою застарілості, що й у GUI; відповідь чекає завершення.
 use crate::{
@@ -32,7 +32,7 @@ struct RenderInput {
     color: [f32; 3],
 }
 /// Редагувальні інструменти, що рахують усю пластину: не блокують UI.
-const BACKGROUND_TOOLS: &[&str] = &["orient_plate", "arrange_plate"];
+const BACKGROUND_TOOLS: &[&str] = &["orient_plate", "arrange_plate", "lay_on_face"];
 
 /// Відповідь UI-потоку. Закритий канал — задачу скасовано, замінено або її результат
 /// застарів (проєкт змінився під час роботи) і не застосовувався.
@@ -71,6 +71,7 @@ impl Host for Bridge {
             "gcode_stats",
             "printer_status",
             "get_overrides",
+            "list_faces",
         ]
         .contains(&name)
         {

@@ -230,6 +230,21 @@ impl Server {
         self.run("orient_plate", move |s| s.orient_plate(a)).await
     }
 
+    /// Flat faces of an object's convex hull it can rest on, largest first: index, outward
+    /// normal (plate coordinates), area, center, on_bed. Indices are for the current orientation.
+    #[tool(annotations(read_only_hint = true))]
+    async fn list_faces(&self, Parameters(a): Parameters<FacesArgs>) -> CallToolResult {
+        self.run("list_faces", move |s| s.list_faces(a)).await
+    }
+
+    /// Lay an object instance on the bed by a face: `face` index from list_faces, or `normal`
+    /// (outward normal of the face to put down, plate coordinates; [0,0,1] flips it upside down).
+    /// Rotates around the bounding box center, then drops to the bed. Undoable.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
+    async fn lay_on_face(&self, Parameters(a): Parameters<LayOnFaceArgs>) -> CallToolResult {
+        self.run("lay_on_face", move |s| s.lay_on_face(a)).await
+    }
+
     /// Current setting overrides: on top of the selected profiles (process/filament/machine),
     /// per object and per plate. Filter with `scope` (+ `object` / `plate`).
     #[tool(annotations(read_only_hint = true))]

@@ -436,3 +436,63 @@ fn read_only_session_refuses_set_overrides_but_reads_them() {
     let v = s.get_overrides(args(json!({"scope": "object", "object": 1}))).unwrap();
     assert_eq!(v, json!({"object": 1, "name": "cube1", "values": {}}));
 }
+
+#[test]
+fn list_faces_and_lay_on_face_with_undo() {
+    let (mut s, _dir) = open(true);
+    s.transform_object(args(json!({"object": 1, "scale": [1, 1, 3], "drop_to_bed": true})))
+        .unwrap();
+    let faces = s.list_faces(args(json!({"object": 1}))).unwrap();
+    assert_eq!(faces["total"], 6, "{faces}");
+    let list = faces["faces"].as_array().unwrap();
+    for face in &list[..4] {
+        assert_eq!(face["area_mm2"], 1200.0, "{faces}");
+        assert_eq!(face["on_bed"], false);
+        assert_eq!(face["normal"][2], 0.0, "бічні грані");
+    }
+    let bottom = list.iter().find(|f| f["on_bed"] == true).expect("нижня грань на столі");
+    assert_eq!(bottom["normal"], json!([0.0, 0.0, -1.0]));
+    assert_eq!(bottom["area_mm2"], 400.0);
+    assert_eq!(s.list_faces(args(json!({"object": 1, "limit": 2}))).unwrap()["faces"].as_array().unwrap().len(), 2);
+
+    let laid = s.lay_on_face(args(json!({"object": 1, "face": 0}))).unwrap();
+    assert_eq!(laid["laid_on"]["area_mm2"], 1200.0, "{laid}");
+    assert_eq!(laid["size_mm"][2], 20.0, "брусок лежить на довгій грані: {laid}");
+    assert_eq!(laid["bounds_min"][2], 0.0);
+    let after = s.list_faces(args(json!({"object": 1}))).unwrap();
+    assert!(after["faces"].as_array().unwrap()[..4].iter().any(|f| f["on_bed"] == true), "{after}");
+
+    s.undo().unwrap();
+    let summary = s.project_summary().unwrap();
+    assert_eq!(object(&summary, 1)["size_mm"], json!([20.0, 20.0, 60.0]));
+
+    // Нормаль: [0, 0, 1] — перевернути; висота та сама, низ на столі, верхня грань тепер унизу.
+    let flipped = s.lay_on_face(args(json!({"object": 1, "normal": [0, 0, 1]}))).unwrap();
+    assert_eq!(flipped["size_mm"], json!([20.0, 20.0, 60.0]));
+    assert_eq!(flipped["bounds_min"][2], 0.0);
+    assert_eq!(flipped["laid_on"]["normal"], json!([0.0, 0.0, 1.0]));
+    let rot = &flipped["rotation_deg"];
+    assert!(
+        [&rot[0], &rot[1]].iter().any(|a| a.as_f64().unwrap().abs() == 180.0),
+        "{flipped}"
+    );
+    // Нормаль не мусить бути одиничною.
+    let side = s.lay_on_face(args(json!({"object": 1, "normal": [5, 0, 0]}))).unwrap();
+    assert_eq!(side["size_mm"][2], 20.0, "{side}");
+
+    for (bad, needle) in [
+        (json!({"object": 1, "face": 0, "normal": [0, 0, 1]}), "або face, або normal"),
+        (json!({"object": 1}), "list_faces"),
+        (json!({"object": 1, "face": 99}), "немає грані 99"),
+        (json!({"object": 1, "normal": [0, 0, 0]}), "ненульовим"),
+        (json!({"object": 42, "face": 0}), "42"),
+    ] {
+        let e = err_text(s.lay_on_face(args(bad.clone())));
+        assert!(e.contains(needle), "{bad}: {e}");
+    }
+
+    let (mut ro, _dir2) = open(false);
+    assert!(ro.list_faces(args(json!({"object": 1}))).is_ok());
+    let e = err_text(ro.lay_on_face(args(json!({"object": 1, "face": 0}))));
+    assert!(e.contains("--allow-edit"), "{e}");
+}

@@ -56,6 +56,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `explain_setting` | `key` | назва, опис (en/uk), тип, межі, типове, enum, `documentation_url`; для опечатки — схожі ключі |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | шари, час, філамент (г/м/см³), межі, довжина екструзії за ролями |
 | `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf`; нарізає з перевизначеннями `set_overrides`; з `progressToken` — `notifications/progress`, `notifications/cancelled` зупиняє рушій ([нижче](#прогрес-і-скасування-slice_plate)) |
+| `list_faces` | `object`, `instance?`, `limit?` (8, ≤ 50) | `{total, faces: [{face, normal, area_mm2, center, on_bed}]}` — плоскі грані опуклого корпуса (`Project::convex_hull_planes`, режим «Опуклий корпус»), від найбільшої; номери — для поточної орієнтації |
 | `get_overrides` | `scope?`, `object?`, `plate?` | без `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (лише непорожні); з `scope` — одна область |
 | `printer_status` | `printer?` | стан, прогрес, температури, шари (потрібна сесія Bambu Studio) |
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | лише застосунок: PNG пластини зі столом (`image`-контент) + JSON `{plate, size_px, view, bed_mm, objects}` (об’єкти — як у `project_summary`); `slicenv-mcp` відповідає помилкою «лише в застосунку» |
@@ -63,12 +64,23 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?` (5) | об’єкти пластини після розкладання (стіл — з профілю принтера) |
 | `orient_plate` ✎ | `plate` | об’єкти пластини після автоорієнтації (`project::orient`, алгоритм Orca); заблоковану пластину відхиляє |
+| `lay_on_face` ✎ | `object`, `instance?`, `face?` (номер з `list_faces`) \| `normal?[3]` | оновлений об’єкт + `laid_on`; поворот навколо центру рамки й опускання на стіл (`Project::lay_on_normal`, як «покласти на грань» у застосунку); заблоковану пластину відхиляє |
 | `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {ключ: значення\|null}`; `clear?` | чинні значення області й `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
 | `save_project` ✎ | `path` (`.3mf`) | `{saved}` |
 
 ✎ — лише з `--allow-edit`. JSON-схеми аргументів віддає `tools/list` (генеруються з Rust-структур у `session.rs`).
 `orient_plate` використовує той самий `Project::orient_instance`, що й кнопка Q в апці; на Phone Stand дає 95.23 × 80.75 × 98 мм — як `orca-slicer --orient 1`.
+
+### Покласти на грань (`list_faces` → `lay_on_face`)
+
+Агент не бачить сітку, тож грань вибирається зі списку кандидатів: `list_faces` повертає плоскі грані опуклого корпуса
+(дрібні грані заокруглень відкинуто, як у застосунку) з площею, зовнішньою нормаллю й центром у координатах пластини;
+`on_bed: true` — грань, що вже лежить на столі. `lay_on_face {face: N}` кладе на N-ту з цього списку (порядок — за площею,
+тож номер стабільний, доки орієнтація не змінилась), `lay_on_face {normal: [x, y, z]}` — на грань із такою зовнішньою
+нормаллю (`[0, 0, 1]` — догори дном; не мусить бути одиничною). У застосунку обчислення корпусу йде фоновою задачею, як
+`orient_plate`. Наживо (Phone Stand, застосунок): `list_faces` → 6 граней, найбільша 5954.7 мм² з нормаллю
+`[0, −0.99, 0.16]`; `lay_on_face {face: 0}` → 95.23 × 80.75 × 98 мм — той самий результат, що `orient_plate`.
 
 ### Перевизначення налаштувань (`set_overrides`)
 
@@ -157,7 +169,7 @@ Claude: Об'єкт «Iphone Stand v3.stl» мав розмір 95.23 × 106.64 
 ## Тести
 
 `cargo test -p mcp`: `tests/tools.rs` — шар інструментів на 3MF із двох кубів (зміни, undo/redo, атомарність,
-розкладання, збереження, профілі з фейкового каталогу, G-code, перевірка й скидання `set_overrides`);
+розкладання, збереження, профілі з фейкового каталогу, G-code, перевірка й скидання `set_overrides`, `list_faces` / `lay_on_face` з undo);
 `tests/slice_mock.rs` — `slice_plate` із фіктивним рушієм: правки `set_overrides` доходять до `process.json`,
 `filament.json` і 3MF, який нарізає рушій; `tests/stdio.rs` — справжній процес:
 initialize → tools/list → tools/call (у т.ч. відсутність інструментів зміни без `--allow-edit`, чистота stdout, реальний
@@ -169,10 +181,9 @@ initialize → tools/list → tools/call (у т.ч. відсутність ін�
 
 ## Далі (за пріоритетом)
 
-2. **`lay_on_face`** як інструмент (автоорієнтація вже є: `orient_plate`).
-4. **Ресурси MCP:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — клієнт може прикріпити їх без виклику інструмента.
-5. **Обмеження шляхів** (`--root DIR`) і підтвердження запису поза коренем; журнал викликів.
-7. **Принтер:** кеш клієнта `cloud` між викликами (зараз кожен `printer_status` вантажить плагін), потім — керування, але лише за
+1. **Ресурси MCP:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — клієнт може прикріпити їх без виклику інструмента.
+2. **Обмеження шляхів** (`--root DIR`) і підтвердження запису поза коренем; журнал викликів.
+3. **Принтер:** кеш клієнта `cloud` між викликами (зараз кожен `printer_status` вантажить плагін), потім — керування, але лише за
    окремим прапорцем і з підтвердженням (elicitation) на кожну дію.
 
 ## Перевірка GUI на Xvfb
