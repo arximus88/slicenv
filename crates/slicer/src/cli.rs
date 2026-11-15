@@ -399,7 +399,7 @@ pub struct SliceRequest {
     pub overrides: Overrides,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overrides {
     pub machine: Map<String, Value>,
     pub process: Map<String, Value>,

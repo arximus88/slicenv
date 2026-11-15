@@ -143,6 +143,23 @@ impl Server {
         self.run("orient_plate", move |s| s.orient_plate(a)).await
     }
 
+    /// Current setting overrides: on top of the selected profiles (process/filament/machine),
+    /// per object and per plate. Filter with `scope` (+ `object` / `plate`).
+    #[tool(annotations(read_only_hint = true))]
+    async fn get_overrides(&self, Parameters(a): Parameters<GetOverridesArgs>) -> CallToolResult {
+        self.run("get_overrides", move |s| s.get_overrides(a)).await
+    }
+
+    /// Change or reset setting overrides used by slice_plate. scope: process/filament/machine
+    /// (on top of the selected profiles, like edits in the app Settings; not undoable), object
+    /// (one object's settings in the 3MF) or plate (curr_bed_type, print_sequence);
+    /// object/plate are undoable. Keys and values are validated against the slicer schema;
+    /// `null` resets a key, `clear: true` resets the whole scope first.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = true))]
+    async fn set_overrides(&self, Parameters(a): Parameters<SetOverridesArgs>) -> CallToolResult {
+        self.run("set_overrides", move |s| s.set_overrides(a)).await
+    }
+
     /// Undo the last project change in the host history.
     #[tool(annotations(destructive_hint = false))]
     async fn undo(&self) -> CallToolResult {

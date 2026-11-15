@@ -63,6 +63,7 @@ impl Host for Bridge {
             "explain_setting",
             "gcode_stats",
             "printer_status",
+            "get_overrides",
         ]
         .contains(&name)
         {
@@ -159,15 +160,57 @@ impl Workspace {
         cx.notify();
     }
     fn mcp_snapshot(&self) -> Result<Session> {
-        let Some(project) = self.project.clone() else {
-            return Ok(Session::new(self.preferences.mcp_allow_edit));
+        let session = match self.project.clone() {
+            Some(project) => Session::from_project(
+                project,
+                self.path.clone().unwrap_or_default(),
+                self.edited,
+                self.preferences.mcp_allow_edit,
+            ),
+            None => Session::new(self.preferences.mcp_allow_edit),
         };
-        Ok(Session::from_project(
-            project,
-            self.path.clone().unwrap_or_default(),
-            self.edited,
-            self.preferences.mcp_allow_edit,
-        ))
+        Ok(self.mcp_settings(session))
+    }
+
+    /// Схема, профілі й правки вікна: агент бачить і нарізає те саме, що людина.
+    fn mcp_settings(&self, mut session: Session) -> Session {
+        if let (Some(store), Some(engine)) = (
+            self.presets.clone(),
+            self.engine.clone().filter(|_| !self.engine_loading),
+        ) {
+            session = session.with_presets(Some(engine), store);
+        }
+        let selection = self.presets.is_some().then(|| self.selection.clone());
+        session.with_settings(self.settings_schema, selection, self.preset_overrides())
+    }
+
+    /// Правки агента поверх профілів — у редактори «Налаштувань», як ручні.
+    fn apply_mcp_overrides(&mut self, overrides: slicer::Overrides, cx: &mut Context<Self>) -> Result<()> {
+        if overrides == self.preset_overrides() {
+            return Ok(());
+        }
+        for (editor, values) in [
+            (&mut self.machine_editor, overrides.machine),
+            (&mut self.process_editor, overrides.process),
+            (&mut self.filament_editor, overrides.filament),
+        ] {
+            let Some(editor) = editor.as_mut() else {
+                ensure!(values.is_empty(), "профілі ще не завантажено");
+                continue;
+            };
+            if editor.overrides() == values {
+                continue;
+            }
+            editor.preset.reset_all();
+            for (key, value) in values {
+                editor.preset.set(&key, value).map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            editor.clear_controls();
+        }
+        self.edited = true;
+        self.cancel_slice();
+        cx.notify();
+        Ok(())
     }
     /// Чи можна зараз виконати інструмент `name` (для редагувальних — без жестів у сцені).
     fn mcp_check(&self, name: &str) -> Result<bool> {
@@ -315,7 +358,14 @@ impl Workspace {
                 self.preferences.mcp_allow_edit,
             );
         }
+        if name == "set_overrides" {
+            ensure!(
+                self.presets.is_some() && !self.engine_loading,
+                "профілі ще завантажуються: повтори за кілька секунд"
+            );
+        }
         let mut result = op(&mut session)?;
+        let overrides = (name == "set_overrides").then(|| session.preset_overrides().clone());
         if edit && let Some((project, path, dirty)) = session.into_project() {
             if name == "open_project" {
                 let plates = crate::objects::plates_of(&project)?;
@@ -344,6 +394,9 @@ impl Workspace {
             }
             self.edited = dirty;
             cx.notify();
+        }
+        if let Some(overrides) = overrides {
+            self.apply_mcp_overrides(overrides, cx)?;
         }
         if name == "project_summary" {
             result["can_undo"] = serde_json::json!(self.history.undo_label());

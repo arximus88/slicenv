@@ -4,9 +4,10 @@
 //! розкладає виклики `tools/call` на методи цього типу, тож той самий шар можна підключити
 //! до іншого транспорту або до запущеного GUI.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
@@ -19,14 +20,15 @@ use project::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use settings::{Locale, Schema};
-use slicer::{Engine, Kind, PresetStore, SliceRequest};
+use settings::{Locale, OptionDef, OptionType, PresetType, Schema};
+use slicer::{Engine, Kind, Overrides, PresetStore, SliceRequest};
 
 /// Інструменти, що змінюють проєкт або пишуть файл; без `--allow-edit` їх немає в `tools/list`.
 pub const EDIT_TOOLS: &[&str] = &[
     "transform_object",
     "arrange_plate",
     "orient_plate",
+    "set_overrides",
     "undo",
     "redo",
     "save_project",
@@ -135,6 +137,75 @@ pub struct PrinterArgs {
     pub printer: Option<String>,
 }
 
+/// Де живе перевизначення: поверх вибраних профілів або в самому 3MF (об’єкт, пластина).
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OverrideScope {
+    Process,
+    Filament,
+    Machine,
+    Object,
+    Plate,
+}
+
+impl OverrideScope {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Process => "process",
+            Self::Filament => "filament",
+            Self::Machine => "machine",
+            Self::Object => "object",
+            Self::Plate => "plate",
+        }
+    }
+
+    fn preset(self) -> Option<PresetType> {
+        match self {
+            Self::Process => Some(PresetType::Process),
+            Self::Filament => Some(PresetType::Filament),
+            Self::Machine => Some(PresetType::Machine),
+            Self::Object | Self::Plate => None,
+        }
+    }
+}
+
+/// Налаштування пластини в `model_settings.config`, які CLI рушія справді застосовує
+/// (перевірено на OrcaSlicer 2.4.2). `spiral_mode` пластини CLI ігнорує — лише `process`.
+pub const PLATE_KEYS: &[&str] = &["curr_bed_type", "print_sequence"];
+
+/// Ключі об’єкта, які `clear` лишає: призначення філаменту — не перевизначення налаштувань.
+fn keeps_on_clear(key: &str) -> bool {
+    settings::is_metadata_key(key) || key == "extruder"
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetOverridesArgs {
+    /// `process` / `filament` / `machine` — поверх вибраних профілів, як правки в «Налаштуваннях»
+    /// (без undo); `object` — налаштування одного об’єкта в 3MF; `plate` — пластини
+    /// (`curr_bed_type`, `print_sequence`). `object` і `plate` скасовуються undo.
+    pub scope: OverrideScope,
+    /// `id` об’єкта з `project_summary` (для `scope: object`).
+    pub object: Option<u32>,
+    /// Номер пластини з 1 (для `scope: plate`).
+    pub plate: Option<u32>,
+    /// `{ключ: значення}`. Рядки Bambu (`"0.2"`, `"15%"`), числа й `true`/`false`;
+    /// для векторних ключів — масив або одне значення. `null` скидає ключ.
+    #[serde(default)]
+    pub values: BTreeMap<String, Value>,
+    /// Спершу скинути всі перевизначення цієї області (у об’єкта `extruder` лишається).
+    pub clear: Option<bool>,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct GetOverridesArgs {
+    /// Лише одна область; без неї — усі.
+    pub scope: Option<OverrideScope>,
+    /// Для `scope: object`: лише цей об’єкт.
+    pub object: Option<u32>,
+    /// Для `scope: plate`: лише ця пластина.
+    pub plate: Option<u32>,
+}
+
 struct Loaded {
     project: Project,
     path: PathBuf,
@@ -143,7 +214,7 @@ struct Loaded {
 
 struct Presets {
     engine: Option<Engine>,
-    store: PresetStore,
+    store: Arc<PresetStore>,
 }
 
 pub struct Session {
@@ -151,6 +222,12 @@ pub struct Session {
     loaded: Option<Loaded>,
     history: History,
     presets: Option<Presets>,
+    /// Схема параметрів хоста (застосунок знає свою); інакше — за рушієм каталогу профілів.
+    schema: Option<&'static Schema>,
+    /// Вибір профілів хоста; без нього — з проєкту, далі з Bambu Studio.
+    selection: Option<slicer::Selection>,
+    /// Правки поверх профілів (`set_overrides` з `process`/`filament`/`machine`); ідуть у нарізку.
+    overrides: Overrides,
 }
 
 fn r2(v: f64) -> f64 {
@@ -211,6 +288,9 @@ impl Session {
             loaded: None,
             history: History::default(),
             presets: None,
+            schema: None,
+            selection: None,
+            overrides: Overrides::default(),
         }
     }
 
@@ -233,9 +313,33 @@ impl Session {
     pub fn with_store(mut self, store: PresetStore) -> Self {
         self.presets = Some(Presets {
             engine: None,
-            store,
+            store: Arc::new(store),
         });
         self
+    }
+
+    /// Рушій і каталог хоста: застосунок не шукає їх заново на кожен виклик.
+    pub fn with_presets(mut self, engine: Option<Engine>, store: Arc<PresetStore>) -> Self {
+        self.presets = Some(Presets { engine, store });
+        self
+    }
+
+    /// Стан налаштувань хоста: схема, вибрані профілі та правки поверх них.
+    pub fn with_settings(
+        mut self,
+        schema: &'static Schema,
+        selection: Option<slicer::Selection>,
+        overrides: Overrides,
+    ) -> Self {
+        self.schema = Some(schema);
+        self.selection = selection;
+        self.overrides = overrides;
+        self
+    }
+
+    /// Правки поверх профілів, які піде в `slice_plate`.
+    pub fn preset_overrides(&self) -> &Overrides {
+        &self.overrides
     }
 
     fn loaded(&self) -> Result<&Loaded> {
@@ -254,7 +358,10 @@ impl Session {
                 None => PresetStore::open_default(),
             }
             .context("не вдалося відкрити каталог профілів")?;
-            self.presets = Some(Presets { engine, store });
+            self.presets = Some(Presets {
+                engine,
+                store: Arc::new(store),
+            });
         }
         Ok(self.presets.as_ref().unwrap())
     }
@@ -394,7 +501,11 @@ impl Session {
 
     /// Готує нарізку під блокуванням сесії; сам запуск (`SliceJob::run`) можна робити поза нею.
     pub fn prepare_slice(&mut self, args: SliceArgs) -> Result<SliceJob> {
-        let selection = slicer::project_selection(&self.loaded()?.path);
+        let selection = match &self.selection {
+            Some(s) => Some(s.clone()),
+            None => slicer::project_selection(&self.loaded()?.path),
+        };
+        let overrides = self.overrides.clone();
         let presets = self.presets()?;
         let engine = presets
             .engine
@@ -448,12 +559,96 @@ impl Session {
             plate: args.plate,
             input,
             selection: sel,
+            overrides,
             allow_newer_file,
         })
     }
 
     pub fn printer_status(&self, args: PrinterArgs) -> Result<Value> {
         crate::status::printer_status(args.printer.as_deref())
+    }
+
+    /// Схема параметрів: хоста, інакше — рушія каталогу профілів (OrcaSlicer має свої ключі).
+    fn settings_schema(&mut self) -> Result<&'static Schema> {
+        if let Some(schema) = self.schema {
+            return Ok(schema);
+        }
+        let orca = self.presets().ok().is_some_and(|p| {
+            p.engine.as_ref().map(|e| e.kind).or(p.store.engine_kind())
+                == Some(slicer::EngineKind::Orca)
+        });
+        let name = if orca { "orca" } else { "bambu" };
+        schemas()
+            .iter()
+            .find(|(n, _)| *n == name)
+            .or(schemas().first())
+            .map(|(_, s)| s)
+            .context("не вдалося завантажити схему налаштувань")
+    }
+
+    fn preset_values(&self, kind: PresetType) -> &Map<String, Value> {
+        match kind {
+            PresetType::Process => &self.overrides.process,
+            PresetType::Filament => &self.overrides.filament,
+            PresetType::Machine => &self.overrides.machine,
+        }
+    }
+
+    fn preset_values_mut(&mut self, kind: PresetType) -> &mut Map<String, Value> {
+        match kind {
+            PresetType::Process => &mut self.overrides.process,
+            PresetType::Filament => &mut self.overrides.filament,
+            PresetType::Machine => &mut self.overrides.machine,
+        }
+    }
+
+    /// Чинні перевизначення: поверх профілів, об’єктів і пластин.
+    pub fn get_overrides(&self, args: GetOverridesArgs) -> Result<Value> {
+        let objects = |only: Option<u32>| -> Result<Vec<Value>> {
+            let p = &self.loaded()?.project;
+            if let Some(id) = only {
+                p.object(id)?;
+            }
+            Ok(p.objects
+                .iter()
+                .filter(|o| only.is_none_or(|id| id == o.id))
+                .map(|o| (o, object_values(&o.config)))
+                .filter(|(_, values)| only.is_some() || !values.is_empty())
+                .map(|(o, values)| json!({"object": o.id, "name": o.name, "values": values}))
+                .collect())
+        };
+        let plates = |only: Option<u32>| -> Result<Vec<Value>> {
+            let p = &self.loaded()?.project;
+            if let Some(index) = only {
+                ensure!(p.plates.iter().any(|pl| pl.index == index), "немає пластини {index}");
+            }
+            Ok(p.plates
+                .iter()
+                .filter(|pl| only.is_none_or(|i| i == pl.index))
+                .map(|pl| (pl.index, plate_values(pl)))
+                .filter(|(_, values)| only.is_some() || !values.is_empty())
+                .map(|(index, values)| json!({"plate": index, "values": values}))
+                .collect())
+        };
+        Ok(match args.scope {
+            None => json!({
+                "process": self.overrides.process, "filament": self.overrides.filament,
+                "machine": self.overrides.machine,
+                "objects": objects(None)?, "plates": plates(None)?,
+            }),
+            Some(scope @ OverrideScope::Object) => match args.object {
+                Some(id) => objects(Some(id))?.remove(0),
+                None => json!({"scope": scope.name(), "objects": objects(None)?}),
+            },
+            Some(scope @ OverrideScope::Plate) => match args.plate {
+                Some(index) => plates(Some(index))?.remove(0),
+                None => json!({"scope": scope.name(), "plates": plates(None)?}),
+            },
+            Some(scope) => {
+                let kind = scope.preset().expect("область профілю");
+                json!({"scope": scope.name(), "values": self.preset_values(kind)})
+            }
+        })
     }
 
     // ---------- зміни (undo-чекпоінт на кожну) ----------
@@ -567,6 +762,111 @@ impl Session {
         self.presets().ok()?.store.bed_bounds(&machine)
     }
 
+    /// Змінює чи скидає перевизначення. Ключ і значення перевіряються за `settings::Schema`;
+    /// невдалий ключ не змінює нічого (навіть з `clear`).
+    pub fn set_overrides(&mut self, args: SetOverridesArgs) -> Result<Value> {
+        ensure!(
+            self.allow_edit,
+            "редагування вимкнено: запусти сервер з --allow-edit"
+        );
+        ensure!(
+            !args.values.is_empty() || args.clear == Some(true),
+            "передай values (null скидає ключ) або clear: true"
+        );
+        let schema = self.settings_schema()?;
+        let clear = args.clear == Some(true);
+        match args.scope {
+            OverrideScope::Object => {
+                ensure!(args.plate.is_none(), "plate не стосується scope: object");
+                let id = args.object.context("для scope: object потрібен object (id з project_summary)")?;
+                let mut checked = Vec::new();
+                for (key, value) in &args.values {
+                    checked.push((key.clone(), object_wire(schema, key, value)?));
+                }
+                self.edit("Налаштування об’єкта (MCP)", |p| {
+                    let mut config = p.object(id)?.config.clone();
+                    if clear {
+                        config.retain(|k, _| keeps_on_clear(k));
+                    }
+                    for (key, value) in checked {
+                        match value {
+                            Some(v) => config.insert(key, v),
+                            None => config.remove(&key),
+                        };
+                    }
+                    p.set_object_config(id, config)
+                })?;
+                let mut out = self.get_overrides(GetOverridesArgs {
+                    scope: Some(OverrideScope::Object),
+                    object: Some(id),
+                    plate: None,
+                })?;
+                out["undoable"] = json!(true);
+                Ok(out)
+            }
+            OverrideScope::Plate => {
+                ensure!(args.object.is_none(), "object не стосується scope: plate");
+                let index = args.plate.context("для scope: plate потрібен plate (номер з 1)")?;
+                let mut checked = Vec::new();
+                for (key, value) in &args.values {
+                    checked.push((key.clone(), plate_wire(schema, key, value)?));
+                }
+                self.edit("Налаштування пластини (MCP)", |p| {
+                    let plate = p
+                        .plates
+                        .iter_mut()
+                        .find(|pl| pl.index == index)
+                        .with_context(|| format!("немає пластини {index}"))?;
+                    if clear {
+                        for key in PLATE_KEYS {
+                            set_plate_value(plate, key, None);
+                        }
+                    }
+                    for (key, value) in checked {
+                        set_plate_value(plate, &key, value);
+                    }
+                    Ok(())
+                })?;
+                let mut out = self.get_overrides(GetOverridesArgs {
+                    scope: Some(OverrideScope::Plate),
+                    object: None,
+                    plate: Some(index),
+                })?;
+                out["undoable"] = json!(true);
+                Ok(out)
+            }
+            scope => {
+                ensure!(
+                    args.object.is_none() && args.plate.is_none(),
+                    "object і plate потрібні лише для scope: object / plate"
+                );
+                let kind = scope.preset().expect("область профілю");
+                let mut checked = Vec::new();
+                for (key, value) in &args.values {
+                    checked.push((key.clone(), preset_wire(schema, kind, key, value)?));
+                }
+                let l = self
+                    .loaded
+                    .as_mut()
+                    .context("проєкт не відкрито: спершу виклич open_project")?;
+                l.dirty = true;
+                let values = self.preset_values_mut(kind);
+                if clear {
+                    values.clear();
+                }
+                for (key, value) in checked {
+                    match value {
+                        Some(v) => values.insert(key, v),
+                        None => values.remove(&key),
+                    };
+                }
+                Ok(json!({
+                    "scope": scope.name(), "values": self.preset_values(kind), "undoable": false,
+                }))
+            }
+        }
+    }
+
     pub fn undo(&mut self) -> Result<Value> {
         self.restore(false)
     }
@@ -607,8 +907,17 @@ impl Session {
             "редагування вимкнено: запусти сервер з --allow-edit"
         );
         let path = check_ext(&args.path, &["3mf"])?;
+        let o = &self.overrides;
         let l = self.loaded.as_mut().context("проєкт не відкрито")?;
-        l.project.save_3mf(&path)?;
+        // Правки поверх профілів — у project_settings, як зберігає застосунок.
+        let mut project = Cow::Borrowed(&l.project);
+        if [&o.machine, &o.process, &o.filament].iter().any(|m| !m.is_empty()) {
+            let config = &mut project.to_mut().config;
+            for values in [&o.machine, &o.process, &o.filament] {
+                config.extend(values.clone());
+            }
+        }
+        project.save_3mf(&path)?;
         l.path = path.clone();
         l.dirty = false;
         Ok(json!({"saved": path}))
@@ -617,10 +926,11 @@ impl Session {
 
 pub struct SliceJob {
     engine: Engine,
-    store: PresetStore,
+    store: Arc<PresetStore>,
     plate: u32,
     input: tempfile::TempPath,
     selection: slicer::Selection,
+    overrides: Overrides,
     allow_newer_file: bool,
 }
 
@@ -639,7 +949,7 @@ impl SliceJob {
                 plate: self.plate,
                 allow_newer_file: self.allow_newer_file,
                 selection: self.selection.clone(),
-                overrides: Default::default(),
+                overrides: self.overrides.clone(),
             },
             cancellation,
         )?;
@@ -660,6 +970,191 @@ impl SliceJob {
             "elapsed_s": out.elapsed.as_secs(), "gcode_3mf": out.gcode_3mf,
             "compatibility_mode": out.compatibility_note,
         }))
+    }
+}
+
+/// Налаштування об’єкта без службових ключів (`name`, `extruder` тощо).
+fn object_values(config: &project::Config) -> Map<String, Value> {
+    config
+        .iter()
+        .filter(|(k, _)| !keeps_on_clear(k))
+        .map(|(k, v)| (k.clone(), json!(v)))
+        .collect()
+}
+
+fn plate_values(plate: &project::Plate) -> Map<String, Value> {
+    let mut values = Map::new();
+    if let Some(bed) = &plate.bed_type {
+        values.insert("curr_bed_type".into(), json!(bed));
+    }
+    let meta = plate.metadata.as_ref().map(|m| m.metadata()).unwrap_or_default();
+    for key in &PLATE_KEYS[1..] {
+        if let Some(v) = meta.get(*key) {
+            values.insert((*key).into(), json!(v));
+        }
+    }
+    values
+}
+
+fn set_plate_value(plate: &mut project::Plate, key: &str, value: Option<String>) {
+    if key == "curr_bed_type" {
+        plate.bed_type = value;
+        return;
+    }
+    let meta = plate
+        .metadata
+        .get_or_insert_with(|| project::XmlNode::new("plate"));
+    match value {
+        Some(v) => meta.set_metadata(key, v),
+        None => meta.children.retain(|c| {
+            !matches!(c, project::XmlContent::Element(n)
+                if n.local_name() == "metadata" && n.attr("key") == Some(key))
+        }),
+    }
+}
+
+/// Опис ключа для підказки в помилці: тип, межі, перелік.
+fn option_hint(def: &OptionDef) -> String {
+    let mut hint = format!("тип {:?}", def.kind);
+    if def.vector {
+        hint.push_str(" (вектор: масив або одне значення)");
+    }
+    match (def.min, def.max) {
+        (Some(lo), Some(hi)) => hint.push_str(&format!(", межі {lo}…{hi}")),
+        (Some(lo), None) => hint.push_str(&format!(", не менше {lo}")),
+        (None, Some(hi)) => hint.push_str(&format!(", не більше {hi}")),
+        (None, None) => {}
+    }
+    if !def.enum_values.is_empty() {
+        hint.push_str(&format!(", допустимі: {}", def.enum_values.join(", ")));
+    }
+    hint
+}
+
+fn option_def<'a>(schema: &'a Schema, key: &str) -> Result<&'a OptionDef> {
+    ensure!(
+        !settings::is_metadata_key(key),
+        "«{key}» — службовий ключ профілю, не налаштування"
+    );
+    schema.options.get(key).with_context(|| {
+        format!(
+            "невідомий ключ «{key}»; схожі: {:?}. Опис ключа — explain_setting",
+            similar_keys(key)
+        )
+    })
+}
+
+/// Значення агента → запис Bambu: числа й bool стають рядками, відсотки отримують `%`,
+/// векторний ключ — масив. Потім `Schema::validate` (тип, межі, перелік).
+fn to_wire(schema: &Schema, key: &str, value: &Value) -> Result<Value> {
+    let def = option_def(schema, key)?;
+    let atom = |v: &Value| -> Result<String, String> {
+        Ok(match v {
+            Value::String(s) => s.clone(),
+            Value::Bool(b) => if *b { "1" } else { "0" }.into(),
+            Value::Number(n) if def.kind.scalar() == OptionType::Percent => format!("{n}%"),
+            Value::Number(n) => n.to_string(),
+            _ => return Err("очікується рядок, число або true/false".into()),
+        })
+    };
+    let wire = match value {
+        Value::Array(items) if def.vector => items
+            .iter()
+            .map(|v| atom(v).map(Value::String))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array),
+        Value::Array(_) => Err("ключ не векторний: передай одне значення, не масив".into()),
+        other => atom(other).map(|s| {
+            if def.vector {
+                json!([s])
+            } else {
+                Value::String(s)
+            }
+        }),
+    };
+    let checked = wire.and_then(|w| schema.validate(key, &w).map(|_| w).map_err(|e| e.message));
+    checked.map_err(|message| {
+        anyhow::anyhow!(
+            "значення {value} не підходить для «{key}»: {message}; {}",
+            option_hint(def)
+        )
+    })
+}
+
+/// До якого профілю належить ключ (за розкладкою сторінок налаштувань).
+fn preset_kinds(schema: &Schema, key: &str) -> Vec<PresetType> {
+    schema
+        .layout
+        .iter()
+        .filter(|(_, pages)| {
+            pages
+                .iter()
+                .flat_map(|p| &p.groups)
+                .flat_map(|g| &g.lines)
+                .any(|l| l.options.iter().any(|o| o == key))
+        })
+        .map(|(kind, _)| *kind)
+        .collect()
+}
+
+fn preset_wire(schema: &Schema, kind: PresetType, key: &str, value: &Value) -> Result<Option<Value>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    option_def(schema, key)?;
+    let kinds = preset_kinds(schema, key);
+    if !kinds.is_empty() && !kinds.contains(&kind) {
+        bail!(
+            "«{key}» — налаштування {}, не {}: передай scope: {}",
+            kinds[0].directory(),
+            kind.directory(),
+            kinds[0].directory()
+        );
+    }
+    to_wire(schema, key, value).map(Some)
+}
+
+fn object_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<String>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let def = option_def(schema, key)?;
+    ensure!(
+        def.can_override_object(),
+        "«{key}» не перевизначається для окремого об’єкта: передай scope: process"
+    );
+    Ok(Some(match to_wire(schema, key, value)? {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::String(s) => s,
+        other => other.to_string(),
+    }))
+}
+
+fn plate_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<String>> {
+    ensure!(
+        PLATE_KEYS.contains(&key),
+        "«{key}» не задається для пластини; для пластини: {}. Інше — scope: process або object",
+        PLATE_KEYS.join(", ")
+    );
+    if value.is_null() {
+        return Ok(None);
+    }
+    if key == "curr_bed_type" {
+        let bed = value.as_str().unwrap_or_default();
+        ensure!(
+            slicer::BED_TYPES.contains(&bed),
+            "невідомий тип столу {value}; допустимі: {}",
+            slicer::BED_TYPES.join(", ")
+        );
+        return Ok(Some(bed.into()));
+    }
+    match to_wire(schema, key, value)? {
+        Value::String(s) => Ok(Some(s)),
+        other => Ok(Some(other.to_string())),
     }
 }
 

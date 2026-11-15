@@ -125,12 +125,14 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         "gcode_stats",
         "slice_plate",
         "printer_status",
+        "get_overrides",
     ] {
         assert!(names.contains(&read.to_owned()), "немає {read}: {names:?}");
     }
     for edit in [
         "transform_object",
         "arrange_plate",
+        "set_overrides",
         "undo",
         "redo",
         "save_project",
@@ -189,6 +191,22 @@ fn allow_edit_server_edits_with_undo() {
         summary["result"]["structuredContent"]["plates"][0]["objects"][0]["bounds_min"][1],
         40.0
     );
+
+    let set = c.call(
+        "set_overrides",
+        json!({"scope": "object", "object": 1, "values": {"wall_loops": 4}}),
+    );
+    assert_eq!(set["result"]["structuredContent"]["values"], json!({"wall_loops": "4"}), "{set}");
+    let bad = c.call(
+        "set_overrides",
+        json!({"scope": "object", "object": 1, "values": {"wall_loopz": 4}}),
+    );
+    assert_eq!(bad["result"]["isError"], true, "{bad}");
+    let got = c.call("get_overrides", json!({"scope": "object", "object": 1}));
+    assert_eq!(got["result"]["structuredContent"]["values"], json!({"wall_loops": "4"}), "{got}");
+    c.call("undo", json!({}));
+    let got = c.call("get_overrides", json!({}));
+    assert_eq!(got["result"]["structuredContent"]["objects"], json!([]), "{got}");
 }
 
 #[test]

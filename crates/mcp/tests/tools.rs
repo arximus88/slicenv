@@ -297,3 +297,142 @@ fn profiles_are_listed_compatibly_and_flattened_with_key_filter() {
             .is_err()
     );
 }
+
+fn open_with_profiles(allow_edit: bool) -> (Session, tempfile::TempDir, tempfile::TempDir) {
+    let (s, dir) = open(allow_edit);
+    let root = tempfile::tempdir().unwrap();
+    common::write_profiles(root.path());
+    let store = PresetStore::open_with_own_root(root.path(), &root.path().join("own")).unwrap();
+    (s.with_store(store), dir, root)
+}
+
+fn err_text(r: anyhow::Result<Value>) -> String {
+    format!("{:#}", r.unwrap_err())
+}
+
+#[test]
+fn preset_overrides_are_validated_normalized_and_reset() {
+    let (mut s, _dir, _root) = open_with_profiles(true);
+    let v = s
+        .set_overrides(args(json!({"scope": "process", "values": {
+            "sparse_infill_density": 40, "wall_loops": 3, "enable_support": true, "layer_height": "0.12"
+        }})))
+        .unwrap();
+    assert_eq!(
+        v["values"],
+        json!({"enable_support": "1", "layer_height": "0.12", "sparse_infill_density": "40%", "wall_loops": "3"})
+    );
+    assert_eq!(v["undoable"], false);
+    assert_eq!(s.project_summary().unwrap()["unsaved_changes"], true);
+    // Векторний ключ філаменту: одне значення стає масивом.
+    let v = s
+        .set_overrides(args(json!({"scope": "filament", "values": {"nozzle_temperature": 215}})))
+        .unwrap();
+    assert_eq!(v["values"], json!({"nozzle_temperature": ["215"]}));
+    assert_eq!(s.preset_overrides().process["wall_loops"], "3");
+
+    let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"wall_loop": 3}}))));
+    assert!(e.contains("невідомий ключ") && e.contains("wall_loops"), "{e}");
+    let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"layer_height": "abc"}}))));
+    assert!(e.contains("layer_height") && e.contains("Float"), "{e}");
+    let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"sparse_infill_pattern": "zigzagx"}}))));
+    assert!(e.contains("допустимі") && e.contains("gyroid"), "{e}");
+    let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"wall_loops": -5}}))));
+    assert!(e.contains("межі") || e.contains("не менше"), "{e}");
+    let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"nozzle_temperature": 200}}))));
+    assert!(e.contains("scope: filament"), "{e}");
+    let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"inherits": "x"}}))));
+    assert!(e.contains("службовий"), "{e}");
+    // Невдалий ключ не змінює нічого, навіть поряд із правильними.
+    assert!(s
+        .set_overrides(args(json!({"scope": "process", "clear": true, "values": {"wall_loops": 9, "bogus_key": 1}})))
+        .is_err());
+    assert_eq!(s.preset_overrides().process.len(), 4);
+
+    let v = s
+        .set_overrides(args(json!({"scope": "process", "values": {"wall_loops": null}})))
+        .unwrap();
+    assert!(v["values"].get("wall_loops").is_none());
+    s.set_overrides(args(json!({"scope": "process", "clear": true}))).unwrap();
+    let all = s.get_overrides(GetOverridesArgs::default()).unwrap();
+    assert_eq!(all["process"], json!({}));
+    assert_eq!(all["filament"], json!({"nozzle_temperature": ["215"]}));
+}
+
+#[test]
+fn object_and_plate_overrides_live_in_the_project_and_undo() {
+    let (mut s, dir, _root) = open_with_profiles(true);
+    let v = s
+        .set_overrides(args(json!({"scope": "object", "object": 1, "values": {"wall_loops": 5, "sparse_infill_density": "30%"}})))
+        .unwrap();
+    assert_eq!(v["values"], json!({"sparse_infill_density": "30%", "wall_loops": "5"}));
+    assert_eq!(v["undoable"], true);
+    let e = err_text(s.set_overrides(args(json!({"scope": "object", "object": 1, "values": {"print_sequence": "by object"}}))));
+    assert!(e.contains("окремого об’єкта"), "{e}");
+    let e = err_text(s.set_overrides(args(json!({"scope": "object", "values": {"wall_loops": 2}}))));
+    assert!(e.contains("потрібен object"), "{e}");
+    assert!(s.set_overrides(args(json!({"scope": "object", "object": 99, "values": {"wall_loops": 2}}))).is_err());
+
+    let v = s
+        .set_overrides(args(json!({"scope": "plate", "plate": 1, "values": {"print_sequence": "by object", "curr_bed_type": "Cool Plate"}})))
+        .unwrap();
+    assert_eq!(v["values"], json!({"curr_bed_type": "Cool Plate", "print_sequence": "by object"}));
+    let e = err_text(s.set_overrides(args(json!({"scope": "plate", "plate": 1, "values": {"wall_loops": 2}}))));
+    assert!(e.contains("print_sequence"), "{e}");
+    let e = err_text(s.set_overrides(args(json!({"scope": "plate", "plate": 1, "values": {"curr_bed_type": "Glass"}}))));
+    assert!(e.contains("Textured PEI Plate"), "{e}");
+
+    // Обидві області — у 3MF: після збереження й повторного відкриття вони на місці.
+    let saved = dir.path().join("saved.3mf");
+    s.save_project(SaveArgs { path: saved.to_str().unwrap().into() }).unwrap();
+    let mut reopened = Session::new(false);
+    reopened.open_project(OpenArgs { path: saved.to_str().unwrap().into() }).unwrap();
+    let all = reopened.get_overrides(GetOverridesArgs::default()).unwrap();
+    assert_eq!(all["objects"][0]["values"]["wall_loops"], "5", "{all}");
+    assert_eq!(all["plates"][0]["values"]["print_sequence"], "by object", "{all}");
+    assert_eq!(all["plates"][0]["values"]["curr_bed_type"], "Cool Plate", "{all}");
+
+    s.undo().unwrap();
+    let all = s.get_overrides(GetOverridesArgs::default()).unwrap();
+    assert_eq!(all["plates"], json!([]));
+    assert_eq!(all["objects"][0]["values"]["wall_loops"], "5");
+    s.undo().unwrap();
+    assert_eq!(s.get_overrides(GetOverridesArgs::default()).unwrap()["objects"], json!([]));
+    s.redo().unwrap();
+    let e = err_text(s.set_overrides(args(json!({"scope": "plate", "plate": 1, "values": {"spiral_mode": true}}))));
+    assert!(e.contains("не задається для пластини"), "CLI рушія ігнорує spiral_mode пластини: {e}");
+    let v = s
+        .set_overrides(args(json!({"scope": "object", "object": 1, "clear": true})))
+        .unwrap();
+    assert_eq!(v["values"], json!({}));
+}
+
+#[test]
+fn clearing_object_overrides_keeps_filament_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = common::write_fixture(dir.path());
+    let mut project = project::Project::load(&path).unwrap();
+    let object = project.objects.iter_mut().find(|o| o.id == 1).unwrap();
+    object.config.insert("extruder".into(), "2".into());
+    object.config.insert("wall_loops".into(), "7".into());
+    let root = tempfile::tempdir().unwrap();
+    common::write_profiles(root.path());
+    let store = PresetStore::open_with_own_root(root.path(), &root.path().join("own")).unwrap();
+    let mut s = Session::from_project(project, path, false, true).with_store(store);
+    let v = s.get_overrides(args(json!({"scope": "object", "object": 1}))).unwrap();
+    assert_eq!(v["values"], json!({"wall_loops": "7"}), "extruder — не налаштування");
+    s.set_overrides(args(json!({"scope": "object", "object": 1, "clear": true}))).unwrap();
+    let (project, ..) = s.into_project().unwrap();
+    let config = &project.objects.iter().find(|o| o.id == 1).unwrap().config;
+    assert_eq!(config.get("extruder").map(String::as_str), Some("2"));
+    assert!(!config.contains_key("wall_loops"));
+}
+
+#[test]
+fn read_only_session_refuses_set_overrides_but_reads_them() {
+    let (mut s, _dir, _root) = open_with_profiles(false);
+    let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"wall_loops": 3}}))));
+    assert!(e.contains("--allow-edit"), "{e}");
+    let v = s.get_overrides(args(json!({"scope": "object", "object": 1}))).unwrap();
+    assert_eq!(v, json!({"object": 1, "name": "cube1", "values": {}}));
+}

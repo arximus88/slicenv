@@ -50,17 +50,39 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | розгорнутий (`inherits` розкритий) профіль; фільтр за ключами |
 | `explain_setting` | `key` | назва, опис (en/uk), тип, межі, типове, enum, `documentation_url`; для опечатки — схожі ключі |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | шари, час, філамент (г/м/см³), межі, довжина екструзії за ролями |
-| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf` |
+| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf`; нарізає з перевизначеннями `set_overrides` |
+| `get_overrides` | `scope?`, `object?`, `plate?` | без `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (лише непорожні); з `scope` — одна область |
 | `printer_status` | `printer?` | стан, прогрес, температури, шари (потрібна сесія Bambu Studio) |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?` (5) | об’єкти пластини після розкладання (стіл — з профілю принтера) |
 | `orient_plate` ✎ | `plate` | об’єкти пластини після автоорієнтації (`project::orient`, алгоритм Orca); заблоковану пластину відхиляє |
+| `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {ключ: значення\|null}`; `clear?` | чинні значення області й `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
 | `save_project` ✎ | `path` (`.3mf`) | `{saved}` |
 
 ✎ — лише з `--allow-edit`. JSON-схеми аргументів віддає `tools/list` (генеруються з Rust-структур у `session.rs`).
 `orient_plate` використовує той самий `Project::orient_instance`, що й кнопка Q в апці; на Phone Stand дає 95.23 × 80.75 × 98 мм — як `orca-slicer --orient 1`.
+
+### Перевизначення налаштувань (`set_overrides`)
+
+| `scope` | Де живе | Undo | Нарізка |
+|---|---|---|---|
+| `process` / `filament` / `machine` | поверх вибраних профілів; у застосунку — ті самі правки, що в «Налаштуваннях» (видно людині, позначка «змінено»). `save_project` пише їх у `project_settings.config` | ні (як і ручні правки профілів) | `--load-settings` / `--load-filaments` |
+| `object` (+ `object`) | налаштування об’єкта в 3MF (`model_settings.config`) | так | рушій бере з 3MF |
+| `plate` (+ `plate`) | `curr_bed_type` (= тип столу пластини), `print_sequence` | так | рушій бере з 3MF |
+
+* Ключ перевіряється за `settings::Schema` рушія (Bambu Studio чи OrcaSlicer): невідомий ключ — помилка зі схожими
+  ключами; значення не того типу, поза межами чи переліком — помилка з типом, межами й допустимими значеннями; ключ іншого
+  профілю (`nozzle_temperature` у `process`) — підказка `scope: filament`; для `object` — лише ключі, які схема дозволяє
+  перевизначати для об’єкта. Помилка в одному ключі не змінює нічого.
+* Значення: рядки Bambu (`"0.2"`, `"15%"`), числа (`40` для відсотка стає `"40%"`), `true`/`false` (→ `"1"`/`"0"`);
+  векторний ключ — масив або одне значення (`205` → `["205"]`). `null` скидає ключ, `clear: true` — усю область
+  (призначення філаменту `extruder` в об’єкта лишається).
+* `spiral_mode` пластини не підтримується: OrcaSlicer 2.4.2 CLI записане в 3MF значення ігнорує — став `spiral_mode` у `process`.
+* Наживо (OrcaSlicer 2.4.2, Phone Stand, A1 / `0.20mm Standard @BBL A1`): без правок 50.59 г; `process`
+  `sparse_infill_density: 60` → 71.08 г; `object` `wall_loops: 6` → 88.99 г; `plate` `print_sequence: by object`,
+  `curr_bed_type: High Temp Plate` → у конфігу G-code `print_sequence = by object`, `curr_bed_type = High Temp Plate`.
 
 ## Підключення до відкритого вікна
 
@@ -113,7 +135,9 @@ Claude: Об'єкт «Iphone Stand v3.stl» мав розмір 95.23 × 106.64 
 ## Тести
 
 `cargo test -p mcp`: `tests/tools.rs` — шар інструментів на 3MF із двох кубів (зміни, undo/redo, атомарність,
-розкладання, збереження, профілі з фейкового каталогу, G-code); `tests/stdio.rs` — справжній процес:
+розкладання, збереження, профілі з фейкового каталогу, G-code, перевірка й скидання `set_overrides`);
+`tests/slice_mock.rs` — `slice_plate` із фіктивним рушієм: правки `set_overrides` доходять до `process.json`,
+`filament.json` і 3MF, який нарізає рушій; `tests/stdio.rs` — справжній процес:
 initialize → tools/list → tools/call (у т.ч. відсутність інструментів зміни без `--allow-edit`, чистота stdout, реальний
 `~/Downloads/Phone+Stand+v3.3mf`, якщо є).
 
@@ -122,7 +146,6 @@ initialize → tools/list → tools/call (у т.ч. відсутність ін�
 ## Далі (за пріоритетом)
 
 2. **`lay_on_face`** як інструмент (автоорієнтація вже є: `orient_plate`).
-3. **Редагування налаштувань:** `set_overrides` (per-object/per-plate/процес) з валідацією через `settings::Schema`, undo і передача в `slice_plate`.
 4. **Ресурси MCP:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — клієнт може прикріпити їх без виклику інструмента.
 5. **Обмеження шляхів** (`--root DIR`) і підтвердження запису поза коренем; журнал викликів.
 6. **Прогрес і скасування `slice_plate`** (`notifications/progress`, `notifications/cancelled`) — нарізка може тривати хвилини.
