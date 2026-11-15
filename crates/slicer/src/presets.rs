@@ -5,7 +5,7 @@
 //! ланцюжок не розгортає, тож ми зливаємо його в один повний JSON.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -64,6 +64,13 @@ pub struct PresetInfo {
     vendor: Option<String>,
     /// Збережений цією програмою (тека [`PresetStore::own_root`]).
     pub own: bool,
+}
+
+impl PresetInfo {
+    /// Системний профіль рушія (з теки вендора), а не користувацький чи збережений Slicenv.
+    pub fn is_system(&self) -> bool {
+        self.vendor.is_some()
+    }
 }
 
 /// Профілі, вибрані в слайсері (Bambu Studio) або збережені в проєкті.
@@ -134,6 +141,42 @@ impl PrinterCatalog {
             .flat_map(|(i, m)| m.machines.iter().map(move |name| (name.clone(), i)))
             .collect();
         Self { models, by_machine }
+    }
+}
+
+/// Ключ «Моїх філаментів»: назва профілю без варіанта після `@`. Рушії роблять із одного
+/// матеріалу окремий профіль під кожен принтер і сопло («Bambu PLA Basic @BBL A1»,
+/// «… @BBL X1C 0.2 nozzle», «Generic PLA @System»), а людина вибирає матеріал один раз.
+/// `filament_id` для цього не годиться: в OrcaSlicer 2.4 один `GFL99` мають і «FLSun S1 PLA
+/// Silk», і «Peopoly Lancer ABS-GF». Назва ж — те, що людина бачить у списку.
+pub fn filament_key(name: &str) -> &str {
+    match name.split_once('@') {
+        Some((base, _)) if !base.trim().is_empty() => base.trim(),
+        _ => name.trim(),
+    }
+}
+
+/// Філамент з каталогу рушія: усі системні профілі з однаковим [`filament_key`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilamentEntry {
+    pub key: String,
+    /// `filament_vendor` (Bambu Lab, Generic, Polymaker…), інакше тека вендора.
+    pub vendor: String,
+    /// `filament_type` (PLA, PETG…); порожньо — не вказано.
+    pub material: String,
+    /// Системні профілі цього філаменту, за абеткою.
+    pub presets: Vec<String>,
+}
+
+/// Усі системні філаменти каталогу: Bambu Lab, Generic, далі виробники за абеткою.
+#[derive(Clone, Debug, Default)]
+pub struct FilamentCatalog {
+    pub entries: Vec<FilamentEntry>,
+}
+
+impl FilamentCatalog {
+    pub fn from_entries(entries: Vec<FilamentEntry>) -> Self {
+        Self { entries }
     }
 }
 
@@ -929,6 +972,91 @@ impl PresetStore {
         PrinterCatalog::from_models(models)
     }
 
+    /// `filament_vendor` і `filament_type` профілю: власні або найближчі в ланцюжку `inherits`.
+    fn filament_traits<'a>(
+        &'a self,
+        mut info: &'a PresetInfo,
+        memo: &mut HashMap<PathBuf, (Option<String>, Option<String>)>,
+    ) -> (Option<String>, Option<String>) {
+        let first = |value: &Value| match value {
+            Value::String(s) => Some(s.trim().to_owned()),
+            Value::Array(items) => items.first()?.as_str().map(|s| s.trim().to_owned()),
+            _ => None,
+        }
+        .filter(|s| !s.is_empty());
+        let (mut vendor, mut material) = (None, None);
+        for _ in 0..32 {
+            let own = memo
+                .entry(info.path.clone())
+                .or_insert_with(|| {
+                    let json = read_json(&info.path).ok();
+                    let field = |key: &str| json.as_ref().and_then(|j| first(j.get(key)?));
+                    (field("filament_vendor"), field("filament_type"))
+                })
+                .clone();
+            vendor = vendor.or(own.0);
+            material = material.or(own.1);
+            if vendor.is_some() && material.is_some() {
+                break;
+            }
+            let Some(parent) = info.inherits.as_deref().and_then(|p| self.parent_of(Kind::Filament, info, p)) else {
+                break;
+            };
+            info = parent;
+        }
+        (vendor, material)
+    }
+
+    /// Системні філаменти, згруповані за [`filament_key`]. Читає файли — викликати у фоні
+    /// (OrcaSlicer 2.4: ~6000 профілів, ~1200 філаментів).
+    pub fn filament_catalog(&self) -> FilamentCatalog {
+        let mut infos: Vec<&PresetInfo> = self
+            .presets
+            .iter()
+            .filter(|((kind, _), p)| *kind == Kind::Filament && p.instantiable && p.is_system())
+            .map(|(_, p)| p)
+            .collect();
+        infos.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut memo = HashMap::new();
+        let mut groups: HashMap<String, FilamentEntry> = HashMap::new();
+        for info in infos {
+            let key = filament_key(&info.name);
+            let entry = groups.entry(key.to_owned()).or_insert_with(|| {
+                let (vendor, material) = self.filament_traits(info, &mut memo);
+                FilamentEntry {
+                    key: key.to_owned(),
+                    vendor: vendor.or_else(|| info.vendor.clone()).unwrap_or_default(),
+                    material: material.unwrap_or_default(),
+                    presets: Vec::new(),
+                }
+            });
+            entry.presets.push(info.name.clone());
+        }
+        let mut entries: Vec<FilamentEntry> = groups.into_values().collect();
+        entries.sort_by_cached_key(|e| {
+            let rank = match e.vendor.as_str() {
+                "Bambu Lab" => 0,
+                "Generic" => 1,
+                _ => 2,
+            };
+            (rank, e.vendor.to_lowercase(), e.key.to_lowercase())
+        });
+        FilamentCatalog::from_entries(entries)
+    }
+
+    /// Ключі ([`filament_key`]) філаментів, сумісних хоча б з одним із профілів принтера.
+    pub fn compatible_filament_keys<'a>(&self, machines: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
+        let mut keys = HashSet::new();
+        for machine in machines {
+            for info in self.compatible(Kind::Filament, machine) {
+                if !keys.contains(filament_key(&info.name)) {
+                    keys.insert(filament_key(&info.name).to_owned());
+                }
+            }
+        }
+        keys
+    }
+
     /// Bed visuals declared by the upstream machine model (`bed_model`, `bed_texture`)
     /// and the engine's `images` directory with plate-type SVGs. Paths are only
     /// returned when the files exist; nothing is copied.
@@ -1510,6 +1638,48 @@ mod tests {
             Some("N1")
         );
         assert!(store.get(Kind::Machine, "Printer model").is_none());
+    }
+
+    #[test]
+    fn filament_key_is_shared_by_printer_variants() {
+        for name in [
+            "Bambu PLA Basic @BBL A1",
+            "Bambu PLA Basic @BBL X1C 0.2 nozzle",
+            "Bambu PLA Basic @base",
+            "Bambu PLA Basic",
+        ] {
+            assert_eq!(filament_key(name), "Bambu PLA Basic");
+        }
+        // Tiertime пише без пробілу перед `@`.
+        assert_eq!(filament_key("Tiertime PLA@300HS"), "Tiertime PLA");
+        assert_eq!(filament_key("@odd"), "@odd");
+    }
+
+    #[test]
+    fn filament_catalog_groups_variants_and_inherits_type() {
+        let f = Fixture::new();
+        f.put(Kind::Machine, "A1 0.4", serde_json::json!({"name":"A1 0.4"}));
+        f.put(Kind::Machine, "X1C 0.4", serde_json::json!({"name":"X1C 0.4"}));
+        f.put(Kind::Filament, "Bambu PLA Basic @base", serde_json::json!({
+            "name":"Bambu PLA Basic @base", "instantiation":"false",
+            "filament_vendor":["Bambu Lab"], "filament_type":["PLA"]}));
+        f.put(Kind::Filament, "Bambu PLA Basic @BBL A1", serde_json::json!({
+            "name":"Bambu PLA Basic @BBL A1", "inherits":"Bambu PLA Basic @base", "compatible_printers":["A1 0.4"]}));
+        f.put(Kind::Filament, "Bambu PLA Basic @BBL X1C", serde_json::json!({
+            "name":"Bambu PLA Basic @BBL X1C", "inherits":"Bambu PLA Basic @base", "compatible_printers":["X1C 0.4"]}));
+        f.put(Kind::Filament, "Generic PETG @BBL X1C", serde_json::json!({
+            "name":"Generic PETG @BBL X1C", "filament_vendor":"Generic", "filament_type":"PETG", "compatible_printers":["X1C 0.4"]}));
+        let store = f.open();
+        let catalog = store.filament_catalog();
+        let keys: Vec<_> = catalog.entries.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["Bambu PLA Basic", "Generic PETG"]);
+        let pla = &catalog.entries[0];
+        assert_eq!((pla.vendor.as_str(), pla.material.as_str()), ("Bambu Lab", "PLA"));
+        assert_eq!(pla.presets, ["Bambu PLA Basic @BBL A1", "Bambu PLA Basic @BBL X1C"]);
+        assert_eq!(catalog.entries[1].material, "PETG");
+        let a1 = store.compatible_filament_keys(["A1 0.4"]);
+        assert_eq!(a1, HashSet::from(["Bambu PLA Basic".to_owned()]));
+        assert_eq!(store.compatible_filament_keys(["A1 0.4", "X1C 0.4"]).len(), 2);
     }
 
     #[test]

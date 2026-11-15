@@ -38,6 +38,9 @@ pub struct Preferences {
     /// «Мої принтери»: моделі, профілі яких видно у списку принтера. Порожньо — усі
     /// (так і в старих файлах без поля).
     pub my_printers: Vec<crate::my_printers::PrinterKey>,
+    /// «Мої філаменти»: ключі [`slicer::filament_key`] («Bambu PLA Basic»), профілі яких видно
+    /// у списку філаменту. Порожньо — усі (так і в старих файлах без поля).
+    pub my_filaments: Vec<String>,
     /// Як відкривати 3MF з іншого слайсера чи з несумісними налаштуваннями.
     pub open_3mf: crate::geometry_import::OpenMode,
     /// Корені бібліотеки моделей на «Головній». `None` — ще не вибирали (типова тека),
@@ -70,6 +73,7 @@ impl Default for Preferences {
             wizard_done: false,
             printer: String::new(),
             my_printers: Vec::new(),
+            my_filaments: Vec::new(),
             open_3mf: Default::default(),
             library_roots: None,
             library_recent: Vec::new(),
@@ -514,6 +518,14 @@ impl Workspace {
                         Some("У списку принтера — лише профілі вибраних моделей."),
                         ui::ghost_button("prefs-my-printers", Some(IconName::ListChecks), "Вибрати принтери…").border_1().border_color(z.border_variant)
                             .on_click(cx.listener(|this, _, window, cx| this.open_my_printers(window, cx)))))
+                    .child(row_owned(
+                        match self.preferences.my_filaments.len() {
+                            0 => crate::i18n::tr("Мої філаменти: усі профілі рушія"),
+                            count => crate::tr_format!("Мої філаменти: {count} вибрано"),
+                        },
+                        Some("У списку філаменту — лише вибрані, у варіанті під поточний принтер."),
+                        ui::ghost_button("prefs-my-filaments", Some(IconName::Spool), "Вибрати філаменти…").border_1().border_color(z.border_variant)
+                            .on_click(cx.listener(|this, _, window, cx| this.open_my_filaments(window, cx)))))
                     .child(section_gap())
                     .child(pref_title("З’єднання"))
                     .child(row("Принтери в мережі та хмарі", Some("Пошук у локальній мережі (LAN), код доступу, камера й надсилання на друк."),
@@ -577,11 +589,16 @@ mod tests {
         std::fs::write(&path, br#"{"wizard_done":true,"printer":"Bambu Lab A1 0.4 nozzle"}"#).unwrap();
         let mut prefs = Preferences::load_from(&path).unwrap();
         assert!(prefs.my_printers.is_empty());
+        assert!(prefs.my_filaments.is_empty());
         assert_eq!(prefs.printer, "Bambu Lab A1 0.4 nozzle");
         prefs.my_printers = vec![crate::my_printers::PrinterKey { vendor: "BBL".into(), model: "Bambu Lab A1".into() }];
         prefs.save_to(&path).unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["my_printers"][0]["model"], "Bambu Lab A1");
+        prefs.my_filaments = vec!["Bambu PLA Basic".into()];
+        prefs.save_to(&path).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["my_filaments"][0], "Bambu PLA Basic");
         assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
     }
 

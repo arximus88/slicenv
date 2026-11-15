@@ -138,6 +138,11 @@ pub struct Workspace {
     pub(crate) printer_catalog_for: usize,
     /// Профіль принтера, з яким збережено відкритий 3MF: у списку видно завжди.
     pub(crate) project_machine: Option<String>,
+    /// Філаменти поточного сховища (ключ — адреса `presets`), для «Моїх філаментів».
+    pub(crate) filament_catalog: Option<(usize, Arc<slicer::FilamentCatalog>)>,
+    pub(crate) filament_catalog_for: usize,
+    /// Філамент, з яким збережено відкритий 3MF: у списку видно завжди.
+    pub(crate) project_filament: Option<String>,
     pub selection: Selection,
     pub machine_select: PresetSelect,
     pub bed_select: PresetSelect,
@@ -312,7 +317,14 @@ impl Workspace {
             )
         });
         let process_select = select(vec![selection.process.clone().into()], window, cx);
-        let filament_select = select(vec![selection.filament.clone().into()], window, cx);
+        let weak = cx.weak_entity();
+        let filament_select = cx.new(|cx| {
+            Dropdown::new(vec![selection.filament.clone().into()], Some(0), cx)
+                .searchable("Пошук…", window, cx)
+                .with_footer("Вибрати філаменти…", crate::ui::IconName::Spool, move |window, cx| {
+                    weak.update(cx, |ws, cx| ws.open_my_filaments(window, cx)).ok();
+                })
+        });
 
         let subscriptions = vec![
             cx.on_app_quit(|this, _| {
@@ -404,6 +416,9 @@ impl Workspace {
             printer_catalog: None,
             printer_catalog_for: 0,
             project_machine: None,
+            filament_catalog: None,
+            filament_catalog_for: 0,
+            project_filament: None,
             selection,
             machine_select,
             bed_select,
@@ -885,10 +900,12 @@ impl Workspace {
         let edited = self.edited;
         let Some(path) = &self.path else {
             self.project_machine = None;
+            self.project_filament = None;
             return;
         };
         let project = slicer::project_selection(path);
         self.project_machine = project.as_ref().map(|p| p.machine.clone()).filter(|m| !m.is_empty());
+        self.project_filament = project.as_ref().map(|p| p.filament.clone()).filter(|f| !f.is_empty());
         if let Some(project) = project {
             let machine = self.selection.machine.clone();
             self.set_selection(
@@ -960,9 +977,10 @@ impl Workspace {
                 names(Kind::Process, &machine),
                 self.selection.process.clone(),
             ),
+            // Філамент — лише «Мої філаменти» (порожній перелік — усі), див. `my_filaments`.
             (
                 &self.filament_select,
-                names(Kind::Filament, &machine),
+                self.filament_names(&machine),
                 self.selection.filament.clone(),
             ),
             (
@@ -1023,6 +1041,10 @@ impl Workspace {
                     .and_then(|s| s.defaults_for_machine(value))
                 {
                     selection = defaults;
+                }
+                // «Мої філаменти»: на новому принтері — вибраний, якщо поточного серед них немає.
+                if let Some(filament) = self.chosen_filament_for(value, &selection.filament, Some(&selection.filament)) {
+                    selection.filament = filament;
                 }
             }
             Kind::Process => selection.process = value.to_string(),

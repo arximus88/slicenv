@@ -80,6 +80,21 @@ pub fn preferred_machine(model: &PrinterModel) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// Яка з вибраних моделей стане поточним принтером: `explicit` (принтер з мережі), інакше
+/// `current` (модель поточного профілю), інакше перша вибрана в порядку каталогу.
+fn primary_of<'a>(
+    catalog: &PrinterCatalog,
+    chosen: &'a [PrinterKey],
+    explicit: Option<&'a PrinterKey>,
+    current: Option<&'a PrinterKey>,
+) -> Option<&'a PrinterKey> {
+    let picked = |k: &&PrinterKey| chosen.contains(k);
+    explicit
+        .filter(picked)
+        .or_else(|| current.filter(picked))
+        .or_else(|| catalog.models.iter().find_map(|m| chosen.iter().find(|k| k.is(m))))
+}
+
 // ---- компонент вибору ----
 
 /// Найвужча картка; справжня ширина ділить рядок порівну, щоб сітка не лишала дірки праворуч.
@@ -98,8 +113,14 @@ enum Row {
 
 pub struct PrinterPicker {
     catalog: Arc<PrinterCatalog>,
-    /// Вибрані моделі в порядку вибору: перша стає поточним принтером у майстрі.
+    /// Вибрані моделі в порядку вибору (так і зберігаються).
     chosen: Vec<PrinterKey>,
+    /// Модель, яку людина явно взяла (принтер з мережі в майстрі).
+    primary: Option<PrinterKey>,
+    /// Модель поточного профілю принтера.
+    current: Option<PrinterKey>,
+    /// Майстер: позначати на картці модель, що стане поточним принтером.
+    show_primary: bool,
     query: Entity<InputState>,
     list: ListState,
     rows: Rc<Vec<Row>>,
@@ -128,6 +149,9 @@ impl PrinterPicker {
         let mut this = Self {
             catalog,
             chosen,
+            primary: None,
+            current: None,
+            show_primary: false,
             query,
             list: ListState::new(0, ListAlignment::Top, px(300.)),
             rows: Rc::default(),
@@ -149,11 +173,26 @@ impl PrinterPicker {
         &self.catalog
     }
 
-    /// Модель угору переліку (принтер з мережі в майстрі): стане поточною.
-    pub fn choose_first(&mut self, key: PrinterKey, cx: &mut Context<Self>) {
-        self.chosen.retain(|k| *k != key);
-        self.chosen.insert(0, key);
+    /// Майстер: позначати модель, що стане поточним принтером ([`Self::primary`]).
+    pub fn with_primary(mut self, current: Option<PrinterKey>) -> Self {
+        self.current = current;
+        self.show_primary = true;
+        self
+    }
+
+    /// Вибрати модель і зробити її поточним принтером (принтер з мережі в майстрі).
+    pub fn choose_primary(&mut self, key: PrinterKey, cx: &mut Context<Self>) {
+        if !self.chosen.contains(&key) {
+            self.chosen.push(key.clone());
+        }
+        self.primary = Some(key);
         cx.notify();
+    }
+
+    /// Яка з вибраних моделей стане поточним принтером: взята з мережі, інакше модель поточного
+    /// профілю, інакше перша вибрана в порядку сітки (не кліків — так видно, яка саме).
+    pub fn primary(&self) -> Option<&PrinterKey> {
+        primary_of(&self.catalog, &self.chosen, self.primary.as_ref(), self.current.as_ref())
     }
 
     /// Місце під компонент (ширина визначає кількість колонок сітки).
@@ -231,6 +270,7 @@ fn render_row(
     card_w: f32,
     catalog: &PrinterCatalog,
     chosen: &HashSet<PrinterKey>,
+    primary: Option<&PrinterKey>,
     covers: &Entity<RetainAllImageCache>,
     picker: &WeakEntity<PrinterPicker>,
 ) -> AnyElement {
@@ -281,6 +321,7 @@ fn render_row(
             .children(items.iter().map(|&i| {
                 let model = &catalog.models[i];
                 let on = chosen.contains(&PrinterKey::of(model));
+                let is_primary = primary.is_some_and(|k| k.is(model));
                 let picker = picker.clone();
                 let full: SharedString = model.model.clone().into();
                 let placeholder = move || {
@@ -344,6 +385,21 @@ fn render_row(
                             .left(px(6.))
                             .child(widgets::checkbox(("printer-card-check", i), on, false)),
                     )
+                    .when(is_primary, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(5.))
+                                .right(px(5.))
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .bg(z.accent_fill)
+                                .text_color(z.on_accent_fill)
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("поточний")),
+                        )
+                    })
                     .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx))
                     .on_click(move |_, _, cx| {
                         picker.update(cx, |p, cx| p.toggle(i, cx)).ok();
@@ -358,6 +414,7 @@ impl Render for PrinterPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let z = zed();
         let chosen: HashSet<PrinterKey> = self.chosen.iter().cloned().collect();
+        let primary = self.show_primary.then(|| self.primary().cloned()).flatten();
         let count = self.chosen.len();
         let rows = self.rows.clone();
         let catalog = self.catalog.clone();
@@ -366,7 +423,7 @@ impl Render for PrinterPicker {
         let picker = cx.entity().downgrade();
         let grid = list(self.list.clone(), move |ix, _, _| {
             rows.get(ix)
-                .map(|row| render_row(row, ix, card_w, &catalog, &chosen, &covers, &picker))
+                .map(|row| render_row(row, ix, card_w, &catalog, &chosen, primary.as_ref(), &covers, &picker))
                 .unwrap_or_else(|| div().into_any_element())
         })
         .size_full();
@@ -657,6 +714,20 @@ mod tests {
         assert_eq!(preferred_machine(&c.models[0]), Some("Bambu Lab A1 0.4 nozzle"));
         assert_eq!(preferred_machine(&model("X", "X", &["X 0.6"])), Some("X 0.6"));
         assert_eq!(preferred_machine(&model("X", "X", &[])), None);
+    }
+
+    #[test]
+    fn primary_is_explicit_then_current_then_grid_order() {
+        let c = catalog();
+        let (a1, p1s, ender) = (key("BBL", "Bambu Lab A1"), key("BBL", "Bambu Lab P1S"), key("Creality", "Creality Ender-3"));
+        // Порядок кліків не важить: P1S вибрано раніше за A1, але в сітці A1 перша.
+        let chosen = [ender.clone(), p1s.clone(), a1.clone()];
+        assert_eq!(primary_of(&c, &chosen, None, None), Some(&a1));
+        assert_eq!(primary_of(&c, &chosen, None, Some(&ender)), Some(&ender));
+        assert_eq!(primary_of(&c, &chosen, Some(&p1s), Some(&ender)), Some(&p1s));
+        // Явну чи поточну модель зняли — далі за правилом.
+        assert_eq!(primary_of(&c, std::slice::from_ref(&ender), Some(&p1s), Some(&a1)), Some(&ender));
+        assert_eq!(primary_of(&c, &[], Some(&p1s), None), None);
     }
 
     #[test]

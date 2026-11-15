@@ -38,15 +38,17 @@ pub enum Step {
     Welcome,
     Engine,
     Printer,
+    Filament,
     Connection,
     Done,
 }
 
 impl Step {
-    const ALL: [Step; 5] = [
+    const ALL: [Step; 6] = [
         Step::Welcome,
         Step::Engine,
         Step::Printer,
+        Step::Filament,
         Step::Connection,
         Step::Done,
     ];
@@ -55,6 +57,7 @@ impl Step {
             Step::Welcome => "Вітання",
             Step::Engine => "Рушій нарізки",
             Step::Printer => "Принтер",
+            Step::Filament => "Філаменти",
             Step::Connection => "З’єднання",
             Step::Done => "Готово",
         }
@@ -64,6 +67,7 @@ impl Step {
             Step::Welcome => IconName::Sparkles,
             Step::Engine => IconName::Cpu,
             Step::Printer => IconName::Printer,
+            Step::Filament => IconName::Spool,
             Step::Connection => IconName::Network,
             Step::Done => IconName::CircleCheck,
         }
@@ -92,6 +96,14 @@ pub enum Scope {
     AddPrinter,
     /// «Bambu Cloud» з діалогу друку, модалки плагіна чи рядка хмари: лише хмара.
     Cloud,
+}
+
+/// З чого зібрано крок «Філаменти»: зміниться щось — компонент збирається заново.
+#[derive(PartialEq)]
+struct FilamentBasis {
+    catalog: usize,
+    printers: Vec<crate::my_printers::PrinterKey>,
+    machine: String,
 }
 
 struct LanForm {
@@ -169,6 +181,9 @@ pub struct Wizard {
     install_family: Option<&'static str>,
     /// «Мої принтери» — той самий компонент, що в діалозі зі списку принтера.
     picker: Option<Entity<crate::my_printers::PrinterPicker>>,
+    /// «Мої філаменти» — той самий компонент, що в діалозі зі списку філаменту; поруч — для
+    /// якого каталогу, принтерів і поточного профілю його зібрано.
+    filaments: Option<(Entity<crate::my_filaments::FilamentPicker>, FilamentBasis)>,
     method: Method,
     pub scope: Scope,
     lan: LanForm,
@@ -252,6 +267,7 @@ impl Wizard {
             engines: Vec::new(),
             install_family: None,
             picker: None,
+            filaments: None,
             method: Method::Lan,
             scope: Scope::Full,
             lan,
@@ -396,6 +412,9 @@ impl Workspace {
         if step == Step::Printer {
             self.apply_wizard_machine(cx);
         }
+        if step == Step::Filament {
+            self.apply_wizard_filaments(cx);
+        }
         match step.next() {
             Some(next) => self.wizard_go(next, window, cx),
             None => self.finish_wizard(window, cx),
@@ -442,6 +461,7 @@ impl Workspace {
                 }
             }
             Step::Printer => self.wizard_prepare_picker(window, cx),
+            Step::Filament => self.wizard_prepare_filaments(window, cx),
             Step::Connection => {
                 if self.wizard.as_ref().is_some_and(|w| {
                     w.method == Method::Cloud && w.cloud.stage == CloudStage::Checking
@@ -518,6 +538,8 @@ impl Workspace {
 
     /// Компонент вибору для поточного каталогу (каталог міняється з рушієм; вибране лишається).
     fn wizard_prepare_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Каталог філаментів — наступний крок: хай будується у фоні, поки людина вибирає принтери.
+        self.filament_catalog(cx);
         let Some(catalog) = self.printer_catalog(cx) else { return };
         let Some(w) = &self.wizard else { return };
         let current = w.picker.as_ref().map(|p| p.read(cx));
@@ -525,7 +547,8 @@ impl Workspace {
             return;
         }
         let chosen = current.map_or_else(|| self.preferences.my_printers.clone(), |p| p.chosen().to_vec());
-        let picker = cx.new(|cx| crate::my_printers::PrinterPicker::new(catalog, chosen, window, cx));
+        let machine_model = catalog.model_of(&self.selection.machine).map(crate::my_printers::PrinterKey::of);
+        let picker = cx.new(|cx| crate::my_printers::PrinterPicker::new(catalog, chosen, window, cx).with_primary(machine_model));
         if let Some(w) = &mut self.wizard {
             w.picker = Some(picker);
         }
@@ -558,20 +581,22 @@ impl Workspace {
             .filter_map(|code| self.model_for_code(&code))
             .collect();
         picker.update(cx, |p, cx| {
+            // Перший знайдений у мережі стає поточним; решта лише позначаються.
             for key in keys.into_iter().rev() {
-                p.choose_first(key, cx);
+                p.choose_primary(key, cx);
             }
         });
     }
 
-    /// «Далі» з кроку «Принтер»: вибране — у «Мої принтери», перша модель — поточний принтер.
+    /// «Далі» з кроку «Принтер»: вибране — у «Мої принтери», позначена «поточний» модель —
+    /// поточний принтер ([`crate::my_printers::PrinterPicker::primary`]).
     fn apply_wizard_machine(&mut self, cx: &mut Context<Self>) {
         let Some(picker) = self.wizard.as_ref().and_then(|w| w.picker.clone()) else { return };
-        let (chosen, catalog) = {
+        let (chosen, catalog, first) = {
             let p = picker.read(cx);
-            (p.chosen().to_vec(), p.catalog().clone())
+            (p.chosen().to_vec(), p.catalog().clone(), p.primary().cloned())
         };
-        let Some(first) = chosen.first().cloned() else { return };
+        let Some(first) = first else { return };
         self.set_my_printers(chosen, cx);
         let Some(store) = self.presets.clone() else { return };
         let Some(model) = catalog.models.iter().find(|m| crate::my_printers::PrinterKey::of(m) == first) else { return };
@@ -588,6 +613,48 @@ impl Workspace {
         if self.preferences.printer != name {
             self.preferences.printer = name;
             self.save_preferences(cx);
+        }
+    }
+
+    // ---- філаменти ----
+
+    /// Компонент кроку «Філаменти» для поточного каталогу, «Моїх принтерів» і принтера.
+    fn wizard_prepare_filaments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(catalog) = self.filament_catalog(cx) else { return };
+        let basis = FilamentBasis {
+            catalog: Arc::as_ptr(&catalog) as usize,
+            printers: self.preferences.my_printers.clone(),
+            machine: self.selection.machine.clone(),
+        };
+        let Some(w) = &self.wizard else { return };
+        if w.filaments.as_ref().is_some_and(|(_, b)| *b == basis) {
+            return;
+        }
+        let chosen = w
+            .filaments
+            .as_ref()
+            .map_or_else(|| self.preferences.my_filaments.clone(), |(p, _)| p.read(cx).chosen().to_vec());
+        let Some(picker) = self.new_filament_picker(chosen, window, cx) else { return };
+        if let Some(w) = &mut self.wizard {
+            w.filaments = Some((picker, basis));
+        }
+    }
+
+    /// «Далі» з кроку «Філаменти»: вибране — у «Мої філаменти»; поточний філамент, якого
+    /// серед вибраних немає, замінюється на вибраний (як підказано під списком).
+    fn apply_wizard_filaments(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = self.wizard.as_ref().and_then(|w| w.filaments.as_ref()).map(|(p, _)| p.clone()) else { return };
+        let (chosen, next) = {
+            let p = picker.read(cx);
+            (p.chosen().to_vec(), p.next_current())
+        };
+        if chosen.is_empty() {
+            return;
+        }
+        self.set_my_filaments(chosen, cx);
+        if let Some((filament, true)) = next {
+            let selection = slicer::Selection { filament, ..self.selection.clone() };
+            self.set_selection(selection, cx);
         }
     }
 
@@ -1530,6 +1597,7 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
         Step::Welcome => welcome(),
         Step::Engine => engine_step(ws, cx),
         Step::Printer => printer_step(ws, window, cx),
+        Step::Filament => filament_step(ws, window, cx),
         Step::Connection => connection_step(ws, window, cx),
         Step::Done => done_step(ws, cx),
     };
@@ -1647,6 +1715,10 @@ fn step_heading(step: Step) -> (&'static str, &'static str) {
         Step::Printer => (
             "Ваші принтери",
             "Позначте моделі, які у вас є: у списку принтера лишаться лише їхні профілі.",
+        ),
+        Step::Filament => (
+            "Ваші філаменти",
+            "Позначте матеріали, якими друкуєте: у списку філаменту лишаться лише вони.",
         ),
         Step::Connection => (
             "З’єднання з принтером",
@@ -1770,6 +1842,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         Step::Done => "Завершити",
         Step::Engine if ws.engine.is_none() => "Пропустити крок",
         Step::Printer if w.picker.as_ref().is_none_or(|p| p.read(cx).chosen().is_empty()) => "Пропустити крок",
+        Step::Filament if w.filaments.as_ref().is_none_or(|(p, _)| p.read(cx).chosen().is_empty()) => "Пропустити крок",
         Step::Connection if !connection_summary(ws).0 => "Пропустити крок",
         _ => "Далі",
     };
@@ -1964,6 +2037,11 @@ fn welcome() -> AnyElement {
                     IconName::Printer,
                     "Принтер",
                     "Позначимо ваші моделі — або визначимо їх за принтерами в мережі.",
+                ))
+                .child(row(
+                    IconName::Spool,
+                    "Філаменти",
+                    "Позначимо матеріали, якими друкуєте, — у списку лишаться лише вони.",
                 ))
                 .child(row(
                     IconName::Network,
@@ -2322,8 +2400,7 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
         return div().into_any_element();
     };
     let picker = w.picker.clone();
-    let chosen: Vec<crate::my_printers::PrinterKey> =
-        picker.as_ref().map(|p| p.read(cx).chosen().to_vec()).unwrap_or_default();
+    let primary: Option<crate::my_printers::PrinterKey> = picker.as_ref().and_then(|p| p.read(cx).primary().cloned());
     let mut body = div().flex().flex_col().gap(px(12.));
 
     // Принтери з мережі: клік позначає модель і ставить її першою (стане поточним принтером).
@@ -2340,7 +2417,7 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
     if has_network {
         let chips = network.into_iter().enumerate().map(|(i, (name, model, ip))| {
             let key = ws.model_for_code(&model);
-            let selected = key.as_ref().is_some_and(|k| chosen.first() == Some(k));
+            let selected = key.is_some() && key == primary;
             let title = if name.is_empty() { lan::model_name(&model).to_owned() } else { name };
             let picker = picker.clone();
             div()
@@ -2374,7 +2451,7 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
                 )
                 .on_click(cx.listener(move |ws, _, _, cx| {
                     match (ws.model_for_code(&model), &picker) {
-                        (Some(key), Some(picker)) => picker.update(cx, |p, cx| p.choose_first(key, cx)),
+                        (Some(key), Some(picker)) => picker.update(cx, |p, cx| p.choose_primary(key, cx)),
                         _ => ws.toast(
                             ToastKind::Warning,
                             tr("У рушії немає профілю для цієї моделі — виберіть її в сітці нижче"),
@@ -2407,21 +2484,79 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
     let card = (f32::from(viewport.width) - 64.).min(CARD_WIDTH);
     // Рейка й межа картки, відступи тіла (24 + 24), рамка й відступи сітки (22).
     let width = card - RAIL_WIDTH - 2. - 48. - 22.;
-    let height = (f32::from(viewport.height) - 96.).clamp(460., 680.) - 190. - if has_network { 76. } else { 0. };
+    let height = (f32::from(viewport.height) - 96.).clamp(460., 680.) - 206. - if has_network { 76. } else { 0. };
     picker.update(cx, |p, cx| p.set_frame(width, height.max(220.), cx));
-    body = body.child(picker).children(chosen.first().map(|first| {
+    let current_model = ws
+        .printer_catalog
+        .as_ref()
+        .and_then(|(_, c)| c.model_of(&ws.selection.machine))
+        .map(crate::my_printers::PrinterKey::of);
+    body = body.child(picker).children(primary.map(|first| {
+        let model = &first.model;
         div()
             .flex()
             .items_center()
             .gap(px(6.))
             .text_xs()
             .text_color(z.text_muted)
-            .child({
-                let model = &first.model;
-                crate::tr_format!("Перша вибрана модель — {model} — стане поточним принтером. Сопло змінюється у списку на «Підготовці».")
-            })
+            .whitespace_normal()
+            .child(ui::icon(IconName::Info).size(px(12.)).text_color(z.text_muted))
+            .child(div().flex_1().min_w_0().child(if current_model.as_ref() == Some(&first) {
+                crate::tr_format!("Поточний принтер — {model} (позначка «поточний») — лишається. Сопло змінюється у списку на «Підготовці».")
+            } else {
+                crate::tr_format!("Поточним принтером стане {model} (позначка «поточний») — перша вибрана в сітці. Сопло змінюється у списку на «Підготовці».")
+            }))
     }));
     body.into_any_element()
+}
+
+fn filament_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    if ws.presets.is_none() {
+        return note(
+            IconName::TriangleAlert,
+            z.warning,
+            tr("Профілі філаментів беруться з рушія нарізки. Спершу виберіть або встановіть рушій."),
+        )
+        .into_any_element();
+    }
+    // Каталог міг щойно добудуватися, а «Мої принтери» — змінитися на попередньому кроці.
+    ws.wizard_prepare_filaments(window, cx);
+    let Some((picker, _)) = ws.wizard.as_ref().and_then(|w| w.filaments.as_ref()) else {
+        return div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .p(px(10.))
+            .child(ui::spinner("wizard-filaments"))
+            .child(muted("Читаю профілі філаментів…"))
+            .into_any_element();
+    };
+    let picker = picker.clone();
+    let next = picker.read(cx).next_current();
+    let height = (f32::from(window.viewport_size().height) - 96.).clamp(460., 680.) - 190.;
+    picker.update(cx, |p, _| p.set_height(height.max(240.)));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(picker)
+        .children(next.map(|(name, replaced)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_xs()
+                .text_color(z.text_muted)
+                .whitespace_normal()
+                .child(ui::icon(IconName::Info).size(px(12.)).text_color(z.text_muted))
+                .child(div().flex_1().min_w_0().child(if replaced {
+                    crate::tr_format!("Поточним філаментом стане {name}: попереднього немає серед вибраних.")
+                } else {
+                    crate::tr_format!("Поточний філамент — {name}: серед вибраних, лишається.")
+                }))
+        }))
+        .into_any_element()
 }
 
 fn connection_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
@@ -3414,6 +3549,16 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         None => (false, tr("не вибрано — нарізка недоступна, поки не встановите рушій")),
     };
     let printer = (ws.presets.is_some(), ws.selection.machine.clone());
+    let filament = (
+        ws.presets.is_some() && !ws.selection.filament.is_empty(),
+        match ws.preferences.my_filaments.len() {
+            0 => ws.selection.filament.clone(),
+            count => {
+                let name = ws.selection.filament.clone();
+                crate::tr_format!("{name} · вибрано філаментів: {count}")
+            }
+        },
+    );
     let connection = connection_summary(ws);
     let _ = w;
     div()
@@ -3427,6 +3572,8 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                 .child(row(IconName::Cpu, engine.0, "Рушій", engine.1))
                 .child(ui::divider())
                 .child(row(IconName::Printer, printer.0, "Принтер", printer.1))
+                .child(ui::divider())
+                .child(row(IconName::Spool, filament.0, "Філамент", filament.1))
                 .child(ui::divider())
                 .child(row(IconName::Network, connection.0, "З’єднання", connection.1)),
         )
