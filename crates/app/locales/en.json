@@ -1858,5 +1858,18 @@
   "Філаменти": "Filaments",
   "Позначимо матеріали, якими друкуєте, — у списку лишаться лише вони.": "We tick the materials you print with — the list keeps only them.",
   "Лише вибрані": "Selected only",
-  "Діаметр сопла": "Nozzle diameter"
+  "Діаметр сопла": "Nozzle diameter",
+  "Відрізняється від вибраних профілів значень: {accidental}. Їх приніс файл — найчастіше це різниця профілів між рушіями чи їхніми версіями.": "Values that differ from the selected profiles: {accidental}. They came with the file — usually a difference between engines or their profile versions.",
+  "Свідомих змін автора проєкту: {intended}. Їх позначив сам файл, тож вони лишаються, доки ти їх не скинеш.": "Deliberate changes by the project author: {intended}. The file marks them itself, so they stay until you reset them.",
+  "Відрізняється значень: {total}. Свідомих змін автора серед них: {intended} — «Узяти з профілю» їх лишить, решту замінить значеннями профілю.": "Values that differ: {total}. Deliberate changes by the author among them: {intended} — “Use profile values” keeps those and replaces the rest with the profile’s values.",
+  "Проєкт має власні налаштування": "This project has its own settings",
+  "Узято значення профілю: {undo}. Нарізка візьме саме їх.": "Profile values applied: {undo}. Slicing will use them.",
+  "Показати відмінності": "Show differences",
+  "Сховати відмінності": "Hide differences",
+  "Узяти з профілю": "Use profile values",
+  "Скинути й їх": "Reset these too",
+  "Повернути значення проєкту": "Bring back project values",
+  "Лишити як є": "Keep as is",
+  "Профіль": "Profile",
+  "свідома": "deliberate"
 }

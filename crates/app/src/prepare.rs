@@ -471,7 +471,8 @@ pub(crate) fn settings_panel(
 ) -> AnyElement {
     let z = zed();
     let title = |ws: &Workspace, kind: PresetType, title: &'static str| {
-        let dirty = ws.editor(kind).is_some_and(|e| e.is_dirty());
+        // Значення проєкту пояснює банер; крапка — для ручних змін (`shows_dirty_dot`).
+        let dirty = ws.shows_dirty_dot(kind);
         ui::group_title(title).when(dirty, |d| {
             d.child(div().size(px(6.)).rounded_full().bg(z.warning))
                 .text_color(z.text)
@@ -514,6 +515,7 @@ pub(crate) fn settings_panel(
                 .overflow_y_scroll()
                 .pb(px(12.))
                 .children(crate::engines::profile_status(ws, cx))
+                .children(crate::project_values::banner(ws, cx))
                 .child(machine_title.pr(px(4.)))
                 .child(control(printer_row(ws)))
                 .child(ui::prop_row("Пластина", ws.bed_select.clone()).pb(px(4.)))

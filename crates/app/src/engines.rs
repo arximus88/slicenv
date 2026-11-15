@@ -202,6 +202,9 @@ pub(crate) struct PresetEdit {
     pub key: String,
     pub old: Option<serde_json::Value>,
     pub new: serde_json::Value,
+    /// Значення приніс проєкт (`Some(свідоме)`): у новому рушії воно лишається значенням
+    /// проєкту, а не стає ручною правкою.
+    pub project: Option<bool>,
 }
 
 /// Стан підготовки профілів для рушія без JSON-каталогу (див. [`crate::profile_fetch`]).
@@ -405,7 +408,7 @@ pub(crate) enum Carry {
     Discard,
 }
 
-fn kind_title(kind: settings::PresetType) -> &'static str {
+pub(crate) fn kind_title(kind: settings::PresetType) -> &'static str {
     match kind {
         settings::PresetType::Process => "Процес",
         settings::PresetType::Filament => "Філамент",
@@ -414,7 +417,7 @@ fn kind_title(kind: settings::PresetType) -> &'static str {
 }
 
 /// Значення для показу в діалозі: перший елемент вектора, без лапок.
-fn shown(value: Option<&serde_json::Value>) -> String {
+pub(crate) fn shown(value: Option<&serde_json::Value>) -> String {
     match value {
         // Значення на кшталт G-code — багаторядкові: у переліку змін лише початок першого рядка.
         Some(serde_json::Value::String(s)) => {
@@ -428,6 +431,25 @@ fn shown(value: Option<&serde_json::Value>) -> String {
         Some(serde_json::Value::Array(items)) => shown(items.first()),
         Some(other) => other.to_string(),
         None => "—".into(),
+    }
+}
+
+/// Людська назва параметра в мові інтерфейсу; де назви немає — ключ.
+pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
+    let own = schema
+        .options
+        .get(key)
+        .map(|d| {
+            let label = d.label(crate::i18n::locale());
+            if label.is_empty() { d.full_label(crate::i18n::locale()) } else { label }.to_owned()
+        })
+        .filter(|l| !l.is_empty());
+    // Перше поле рядка з кількох має власний підпис-фрагмент («For the first»): спереду
+    // підпис усього рядка, як у редакторі.
+    match (crate::preset_editor::line_label(key), own) {
+        (Some(line), Some(own)) => format!("{} · {own}", crate::i18n::tr(line)),
+        (Some(line), None) => crate::i18n::tr(line),
+        (None, own) => own.unwrap_or_else(|| key.to_owned()),
     }
 }
 
@@ -447,6 +469,7 @@ impl Workspace {
                         key: key.to_owned(),
                         old: editor.preset.base().get(key).cloned(),
                         new: editor.preset.value(key).cloned().unwrap_or_default(),
+                        project: editor.project_value(key).map(|pv| pv.intended),
                     })
                     .collect::<Vec<_>>()
             })
@@ -455,16 +478,7 @@ impl Workspace {
 
     /// «Процес — Top surface pattern (Monotonic → Spiral Inset)».
     fn edit_line(&self, edit: &PresetEdit) -> String {
-        let label = self
-            .settings_schema
-            .options
-            .get(&edit.key)
-            .map(|d| {
-                let label = d.label(crate::i18n::locale());
-                if label.is_empty() { d.full_label(crate::i18n::locale()) } else { label }.to_owned()
-            })
-            .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| edit.key.clone());
+        let label = option_label(self.settings_schema, &edit.key);
         format!(
             "{} — {label} ({} → {})",
             crate::i18n::tr(kind_title(edit.kind)),
@@ -743,9 +757,14 @@ impl Workspace {
         for edit in edits {
             let known = schema.options.contains_key(&edit.key);
             let ok = known
-                && self
-                    .editor_mut(edit.kind)
-                    .is_some_and(|editor| editor.preset.set(&edit.key, edit.new.clone()).is_ok());
+                && self.editor_mut(edit.kind).is_some_and(|editor| {
+                    let ok = editor.preset.set(&edit.key, edit.new.clone()).is_ok();
+                    if let (true, Some(intended)) = (ok, edit.project) {
+                        let value = crate::project_values::ProjectValue { value: edit.new.clone(), intended };
+                        editor.project.mark(&edit.key, value);
+                    }
+                    ok
+                });
             if ok {
                 applied += 1;
             } else {

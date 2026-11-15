@@ -36,6 +36,7 @@ mod printer_block;
 mod preset_editor;
 mod profile_fetch;
 mod project_bar;
+mod project_values;
 mod tabs;
 mod preview;
 mod photo_mode;

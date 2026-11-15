@@ -1442,6 +1442,16 @@ impl Workspace {
         if let Some(area) = self.machine_printable_area() {
             config.insert("printable_area".into(), area);
         }
+        // Що змінено свідомо, як у Bambu Studio: `[процес, філамент, принтер]`. Без цього
+        // наступне відкриття не відрізнило б правки від різниці профілів між рушіями.
+        if let (Some(process), Some(filament), Some(machine)) =
+            (&self.process_editor, &self.filament_editor, &self.machine_editor)
+        {
+            config.insert(
+                "different_settings_to_system".into(),
+                serde_json::json!([process.marked_keys(), filament.marked_keys(), machine.marked_keys()]),
+            );
+        }
         config
     }
 

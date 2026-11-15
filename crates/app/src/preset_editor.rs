@@ -34,6 +34,8 @@ pub struct PresetEditor {
     areas: HashMap<String, Entity<TextareaState>>,
     selects: HashMap<String, Entity<Dropdown>>,
     _subscriptions: Vec<Subscription>,
+    /// Значення, які поверх профілю приніс відкритий проєкт (`crate::project_values`).
+    pub(crate) project: crate::project_values::ProjectValues,
 }
 
 impl PresetEditor {
@@ -43,15 +45,20 @@ impl PresetEditor {
         kind: PresetType,
         name: &str,
     ) -> anyhow::Result<Self> {
-        Ok(Self {
-            preset: EditablePreset::from_system(schema, store, kind, name)?,
+        Ok(Self::from_preset(EditablePreset::from_system(schema, store, kind, name)?))
+    }
+
+    pub(crate) fn from_preset(preset: EditablePreset<'static>) -> Self {
+        Self {
+            preset,
             page: 0,
             advanced: false,
             inputs: HashMap::new(),
             areas: HashMap::new(),
             selects: HashMap::new(),
             _subscriptions: Vec::new(),
-        })
+            project: Default::default(),
+        }
     }
 
     pub fn clear_controls(&mut self) {
@@ -207,7 +214,7 @@ fn shown_page(selected: usize, visible: &[usize]) -> usize {
 }
 
 /// Підпис рядка з кількома полями (у Studio він задається в Tab.cpp, а не в описі опцій).
-fn line_label(first_key: &str) -> Option<&'static str> {
+pub(crate) fn line_label(first_key: &str) -> Option<&'static str> {
     Some(match first_key {
         "overhang_1_4_speed" => "Швидкість на нависаннях",
         "filament_prime_volume" => "Об’єм продувки",
@@ -237,6 +244,12 @@ fn is_bool(def: &OptionDef) -> bool {
 
 fn is_enum(def: &OptionDef) -> bool {
     matches!(def.kind, OptionType::Enum | OptionType::Enums) && !def.enum_values.is_empty()
+}
+
+/// Редактор, що лишається для профілю `name`: той самий профіль — з правками й значеннями
+/// проєкту; інший профіль — `None`, і редактор будується заново.
+pub(crate) fn keep_parked(editor: Option<PresetEditor>, name: &str) -> Option<PresetEditor> {
+    editor.filter(|e| e.preset.parent() == name)
 }
 
 impl Workspace {
@@ -269,8 +282,7 @@ impl Workspace {
                     None
                 }
             };
-        let keep =
-            |old: Option<PresetEditor>, name: &str| old.filter(|e| e.preset.parent() == name);
+        let keep = keep_parked;
         self.process_editor = keep(self.process_editor.take(), &self.selection.process)
             .or_else(|| make(PresetType::Process, &self.selection.process));
         self.filament_editor = keep(self.filament_editor.take(), &self.selection.filament)
@@ -355,6 +367,8 @@ impl Workspace {
             self.toast(crate::widgets::ToastKind::Error, err.to_string(), cx);
             return;
         }
+        // Людина змінила ключ сама: далі це її правка, а не значення проєкту.
+        editor.project.forget(key);
         self.edited = true;
         self.cancel_slice();
         cx.notify();
@@ -402,6 +416,7 @@ impl Workspace {
             return;
         };
         editor.preset.reset(key);
+        editor.project.forget(key);
         self.sync_controls(kind, key, window, cx);
         self.edited = true;
         self.cancel_slice();

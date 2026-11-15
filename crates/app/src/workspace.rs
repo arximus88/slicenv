@@ -137,6 +137,8 @@ pub struct Workspace {
     /// Для якого сховища каталог уже будується у фоні.
     pub(crate) printer_catalog_for: usize,
     /// Профіль принтера, з яким збережено відкритий 3MF: у списку видно завжди.
+    /// Банер «Проєкт має власні налаштування» активного документа (`project_values`).
+    pub(crate) project_banner: crate::project_values::ProjectBanner,
     pub(crate) project_machine: Option<String>,
     /// Філаменти поточного сховища (ключ — адреса `presets`), для «Моїх філаментів».
     pub(crate) filament_catalog: Option<(usize, Arc<slicer::FilamentCatalog>)>,
@@ -429,6 +431,7 @@ impl Workspace {
             presets: None,
             printer_catalog: None,
             printer_catalog_for: 0,
+            project_banner: Default::default(),
             project_machine: None,
             filament_catalog: None,
             filament_catalog_for: 0,
@@ -849,6 +852,7 @@ impl Workspace {
         self.process_editor = None;
         self.filament_editor = None;
         self.rebuild_editors();
+        self.project_banner = Default::default();
         self.apply_project_presets(cx);
         self.edited = false;
         // MCP open_project повертається одразу: без цього вікно лишається зі старим кадром.
@@ -952,16 +956,12 @@ impl Workspace {
                         .as_ref()
                         .map(|store| store.stale_project_values(kind, saved_for, &config))
                         .unwrap_or_default();
-                    let keys: Vec<_> = editor.preset.base().keys().cloned().collect();
-                    for key in keys {
-                        if let Some(value) = config.get(&key)
-                            && stale.get(&key) != Some(value)
-                        {
-                            let _ = editor.preset.set(&key, value.clone());
-                        }
-                    }
-                    editor.clear_controls();
+                    // Що з цього автор змінив свідомо — каже сам файл; банер ділить за цим.
+                    let intended = crate::project_values::intended_keys(&config, kind.into())
+                        .unwrap_or_default();
+                    editor.apply_project(&config, &stale, &intended);
                 }
+                self.project_banner.undo.clear();
             }
         }
         self.edited = edited;
