@@ -538,18 +538,9 @@ impl Workspace {
             .collect()
     }
 
-    /// Перебудовує лише список принтера (вибір і нарізка не чіпаються).
+    /// Перебудовує лише блок «Принтер»: модель, сопло, стіл (вибір і нарізка не чіпаються).
     pub(crate) fn refresh_machine_list(&mut self, cx: &mut Context<Self>) {
-        let items = self.machine_names(cx);
-        if items.is_empty() {
-            return;
-        }
-        let current = self.selection.machine.clone();
-        let index = items.iter().position(|n| n.as_ref() == current).unwrap_or(0);
-        self.machine_select.update(cx, |state, cx| {
-            state.set_items(items, cx);
-            state.set_selected_index(Some(index), cx);
-        });
+        self.sync_printer_controls(cx);
     }
 
     /// Діалог «Мої принтери» (пункт «Вибрати принтери…» у списку принтера).

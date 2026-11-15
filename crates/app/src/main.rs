@@ -32,6 +32,7 @@ mod pattern_icons;
 mod preferences;
 mod mcp;
 mod prepare;
+mod printer_block;
 mod preset_editor;
 mod profile_fetch;
 mod project_bar;

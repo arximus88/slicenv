@@ -116,6 +116,78 @@ pub struct PrinterModel {
     pub model_id: Option<String>,
     /// Профілі цієї моделі, які можна вибрати: спершу системні, за абеткою.
     pub machines: Vec<String>,
+    /// Системні профілі, що розкладаються на «модель + сопло» ([`nozzle_variants`]),
+    /// за діаметром. Решта `machines` (власні, з однаковим варіантом) — окремо.
+    pub nozzles: Vec<Nozzle>,
+    /// Типи столу, яких модель не підтримує (`not_support_bed_type`), уже як [`bed_type_key`].
+    pub unsupported_beds: Vec<String>,
+}
+
+/// Варіант моделі принтера: діаметр сопла (`printer_variant`: «0.4», «0.8HF») і профіль.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Nozzle {
+    pub variant: String,
+    pub machine: String,
+}
+
+/// Які профілі моделі стають її соплами: системні з `printer_variant`, у яких варіант
+/// єдиний у моделі. Однаковий варіант у кількох (Raise3D Pro3 0.4 Left / Right / Dual,
+/// Creality K1 Max з профілем «K1 0.8»), власні профілі людини й профілі без варіанта
+/// не вгадуються — вони лишаються окремими пунктами списку. `entries` — (профіль,
+/// системний, варіант). Порядок — за діаметром, далі за написом.
+pub fn nozzle_variants(entries: &[(String, bool, Option<String>)]) -> Vec<Nozzle> {
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for (_, system, variant) in entries {
+        if let (true, Some(v)) = (system, variant) {
+            *count.entry(v.as_str()).or_default() += 1;
+        }
+    }
+    let mut out: Vec<Nozzle> = entries
+        .iter()
+        .filter_map(|(name, system, variant)| {
+            let v = variant.as_deref().filter(|v| *system && count.get(v) == Some(&1))?;
+            Some(Nozzle { variant: v.to_owned(), machine: name.clone() })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let d = |v: &str| {
+            let end = v.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(v.len());
+            v[..end].parse::<f64>().unwrap_or(f64::MAX)
+        };
+        d(&a.variant).total_cmp(&d(&b.variant)).then_with(|| a.variant.cmp(&b.variant))
+    });
+    out
+}
+
+/// Тип столу без різниці в написах рушіїв: OrcaSlicer у `not_support_bed_type` пише
+/// «Smooth Cool Plate» / «Smooth PEI Plate», а значення `curr_bed_type` — «Cool Plate» /
+/// «High Temp Plate». Невідомий тип — як є.
+pub fn bed_type_key(bed_type: &str) -> String {
+    let t = bed_type.trim().to_ascii_lowercase();
+    match t.as_str() {
+        "cool plate" | "smooth cool plate" => "Cool Plate",
+        "high temp plate" | "smooth high temp plate" | "smooth pei plate" | "pei plate" => "High Temp Plate",
+        "engineering plate" => "Engineering Plate",
+        "textured pei plate" => "Textured PEI Plate",
+        "textured cool plate" => "Textured Cool Plate",
+        "supertack plate" | "cool plate (supertack)" => "Supertack Plate",
+        _ => return bed_type.trim().to_owned(),
+    }
+    .to_owned()
+}
+
+/// Файли мініатюри типу столу в `resources/images` рушія (так їх показують самі рушії), за
+/// пріоритетом: текстурований PEI у частині збірок Bambu Studio зветься `bed_texture.png`.
+pub fn bed_image_files(bed_type: &str) -> &'static [&'static str] {
+    match bed_type_key(bed_type).as_str() {
+        "Cool Plate" => &["bed_cool.png"],
+        "Engineering Plate" => &["bed_engineering.png"],
+        "High Temp Plate" => &["bed_high_templ.png"],
+        "Textured PEI Plate" => &["bed_pei.png", "bed_texture.png"],
+        "Textured Cool Plate" => &["bed_pei_cool.png"],
+        "Supertack Plate" => &["bed_cool_supertack.png"],
+        _ => &[],
+    }
 }
 
 /// Усі моделі принтерів каталогу й до якої моделі належить кожен профіль принтера.
@@ -909,28 +981,72 @@ impl PresetStore {
         if self.root.join("system/BBL").is_dir() { self.root.join("system") } else { self.root.clone() }
     }
 
-    /// `printer_model` профілю принтера: власний ключ або перший у ланцюжку `inherits`.
-    /// `memo` — уже прочитані файли (батьки спільні для сотень профілів).
-    fn printer_model_of(&self, machine: &str, memo: &mut HashMap<PathBuf, Option<String>>) -> Option<String> {
-        let mut info = self.get(Kind::Machine, machine)?;
+    /// `printer_model` і `printer_variant` профілю принтера: власні ключі або найближчі в
+    /// ланцюжку `inherits`. `memo` — уже прочитані файли (батьки спільні для сотень профілів).
+    fn printer_model_of(
+        &self,
+        machine: &str,
+        memo: &mut HashMap<PathBuf, (Option<String>, Option<String>)>,
+    ) -> (Option<String>, Option<String>) {
+        let (mut model, mut variant) = (None, None);
+        let Some(mut info) = self.get(Kind::Machine, machine) else { return (None, None) };
         for _ in 0..32 {
             let own = memo
                 .entry(info.path.clone())
                 .or_insert_with(|| {
-                    read_json(&info.path)
-                        .ok()?
-                        .get("printer_model")?
-                        .as_str()
-                        .filter(|m| !m.trim().is_empty())
-                        .map(str::to_owned)
+                    let json = read_json(&info.path).ok();
+                    let field = |key: &str| {
+                        json.as_ref()?
+                            .get(key)?
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|m| !m.is_empty())
+                            .map(str::to_owned)
+                    };
+                    (field("printer_model"), field("printer_variant"))
                 })
                 .clone();
-            if own.is_some() {
-                return own;
+            model = model.or(own.0);
+            variant = variant.or(own.1);
+            if model.is_some() && variant.is_some() {
+                break;
             }
-            info = self.parent_of(Kind::Machine, info, info.inherits.as_deref()?)?;
+            let Some(parent) = info.inherits.as_deref().and_then(|p| self.parent_of(Kind::Machine, info, p)) else {
+                break;
+            };
+            info = parent;
         }
-        None
+        (model, variant)
+    }
+
+    /// Типи столу для профілю принтера: звичні для рушія (OrcaSlicer ще має «Textured Cool
+    /// Plate») без тих, що модель не підтримує (`not_support_bed_type`).
+    pub fn bed_types_for(&self, unsupported: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = BED_TYPES.iter().map(|s| s.to_string()).collect();
+        if self.engine_kind == Some(crate::EngineKind::Orca) {
+            out.push("Textured Cool Plate".into());
+        }
+        out.retain(|t| !unsupported.contains(t));
+        out
+    }
+
+    /// Мініатюра типу столу з `resources/images` рушія ([`bed_image_file`]), якщо є.
+    pub fn bed_image(&self, bed_type: &str) -> Option<PathBuf> {
+        self.bed_image_in(bed_type, &installed_resource_dirs())
+    }
+
+    fn bed_image_in(&self, bed_type: &str, installed: &[PathBuf]) -> Option<PathBuf> {
+        let base = self.vendor_base();
+        let dirs: Vec<PathBuf> = [self.root.parent(), base.parent()]
+            .into_iter()
+            .flatten()
+            .map(Path::to_path_buf)
+            .chain(self.resources.iter().cloned())
+            .chain(installed.iter().cloned())
+            .collect();
+        dirs.iter()
+            .flat_map(|dir| bed_image_files(bed_type).iter().map(move |file| dir.join("images").join(file)))
+            .find(|p| p.is_file())
     }
 
     /// Моделі принтерів каталогу, згруповані з їхніми профілями. Читає файли — викликати
@@ -941,12 +1057,12 @@ impl PresetStore {
 
     fn printer_catalog_in(&self, installed: &[PathBuf]) -> PrinterCatalog {
         let mut memo = HashMap::new();
-        let mut groups: HashMap<(String, String), Vec<(bool, String)>> = HashMap::new();
+        let mut groups: HashMap<(String, String), Vec<(bool, String, Option<String>)>> = HashMap::new();
         for info in self.compatible(Kind::Machine, "") {
-            let Some(model) = self.printer_model_of(&info.name, &mut memo) else { continue };
+            let (Some(model), variant) = self.printer_model_of(&info.name, &mut memo) else { continue };
             let Some(vendor) = self.vendor_for_machine(&info.name) else { continue };
             let system = info.vendor.is_some();
-            groups.entry((vendor, model)).or_default().push((!system, info.name.clone()));
+            groups.entry((vendor, model)).or_default().push((!system, info.name.clone(), variant));
         }
         let base = self.vendor_base();
         let mut models: Vec<PrinterModel> = groups
@@ -954,15 +1070,26 @@ impl PresetStore {
             .map(|((vendor, model), mut machines)| {
                 machines.sort();
                 let safe = !model.contains(['/', '\\']) && model != "." && model != "..";
-                let model_id = safe
+                let json = safe
                     .then(|| read_json(&base.join(&vendor).join("machine").join(format!("{model}.json"))).ok())
-                    .flatten()
+                    .flatten();
+                let model_id = json
+                    .as_ref()
                     .and_then(|json| json.get("model_id")?.as_str().map(str::to_owned))
                     .filter(|id| !id.is_empty());
+                let unsupported_beds = json
+                    .as_ref()
+                    .and_then(|json| json.get("not_support_bed_type")?.as_str().map(str::to_owned))
+                    .map(|list| list.split(';').filter(|t| !t.trim().is_empty()).map(bed_type_key).collect())
+                    .unwrap_or_default();
+                let entries: Vec<(String, bool, Option<String>)> =
+                    machines.iter().map(|(user, name, variant)| (name.clone(), !user, variant.clone())).collect();
                 PrinterModel {
                     cover: self.printer_cover_in(&vendor, &model, installed),
                     model_id,
-                    machines: machines.into_iter().map(|(_, name)| name).collect(),
+                    nozzles: nozzle_variants(&entries),
+                    unsupported_beds,
+                    machines: machines.into_iter().map(|(_, name, _)| name).collect(),
                     vendor,
                     model,
                 }
@@ -1701,6 +1828,81 @@ mod tests {
         assert_eq!(catalog.model_of("Printer 0.4 nozzle").map(|m| m.model.as_str()), Some("Printer model"));
         assert!(catalog.model_of("Loose").is_none());
         assert!(catalog.model_of("common").is_none());
+    }
+
+    #[test]
+    fn nozzle_variants_take_unique_system_variants_by_diameter() {
+        let e = |name: &str, system: bool, variant: Option<&str>| (name.to_owned(), system, variant.map(str::to_owned));
+        let nozzles = nozzle_variants(&[
+            e("A1 0.8 nozzle", true, Some("0.8")),
+            e("A1 0.2 nozzle", true, Some("0.2")),
+            e("A1 0.4 nozzle", true, Some("0.4")),
+            e("A1 0.4 HF nozzle", true, Some("0.4HF")),
+            e("A1 0.25 nozzle", true, Some("0.25")),
+            // Власний профіль успадковує варіант батька — не сопло, окремий пункт.
+            e("My A1", false, Some("0.4")),
+            e("Odd", true, None),
+        ]);
+        let got: Vec<(&str, &str)> = nozzles.iter().map(|n| (n.variant.as_str(), n.machine.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("0.2", "A1 0.2 nozzle"),
+                ("0.25", "A1 0.25 nozzle"),
+                ("0.4", "A1 0.4 nozzle"),
+                ("0.4HF", "A1 0.4 HF nozzle"),
+                ("0.8", "A1 0.8 nozzle")
+            ]
+        );
+        // Однаковий варіант у кількох системних (Raise3D Left / Right / Dual) — жоден не сопло.
+        let same = nozzle_variants(&[
+            e("Pro3 0.4 nozzle (Left)", true, Some("0.4")),
+            e("Pro3 0.4 nozzle (Right)", true, Some("0.4")),
+            e("Pro3 0.6 nozzle", true, Some("0.6")),
+        ]);
+        assert_eq!(same, [Nozzle { variant: "0.6".into(), machine: "Pro3 0.6 nozzle".into() }]);
+    }
+
+    #[test]
+    fn bed_type_names_of_both_engines_meet() {
+        assert_eq!(bed_type_key("Smooth Cool Plate"), "Cool Plate");
+        assert_eq!(bed_type_key(" Smooth PEI Plate"), "High Temp Plate");
+        assert_eq!(bed_type_key("Textured Cool Plate"), "Textured Cool Plate");
+        assert_eq!(bed_type_key("Printer Specific Plate"), "Printer Specific Plate");
+        assert_eq!(bed_image_files("High Temp Plate"), ["bed_high_templ.png"]);
+        assert_eq!(bed_image_files("Textured PEI Plate"), ["bed_pei.png", "bed_texture.png"]);
+        assert!(bed_image_files("Printer Specific Plate").is_empty());
+    }
+
+    #[test]
+    fn catalog_knows_nozzles_and_unsupported_beds() {
+        let f = Fixture::new();
+        f.put(Kind::Machine, "M", serde_json::json!({"type":"machine_model", "name":"M",
+            "not_support_bed_type":"Smooth Cool Plate;Textured Cool Plate"}));
+        f.put(Kind::Machine, "common", serde_json::json!({"name":"common", "instantiation":"false",
+            "printer_model":"M", "printer_variant":"0.4"}));
+        f.put(Kind::Machine, "M 0.4 nozzle", serde_json::json!({"name":"M 0.4 nozzle", "inherits":"common"}));
+        f.put(Kind::Machine, "M 0.6 nozzle", serde_json::json!({"name":"M 0.6 nozzle", "inherits":"common", "printer_variant":"0.6"}));
+        let mut store = f.open();
+        let catalog = store.printer_catalog_in(&[]);
+        let m = &catalog.models[0];
+        let got: Vec<_> = m.nozzles.iter().map(|n| (n.variant.as_str(), n.machine.as_str())).collect();
+        assert_eq!(got, [("0.4", "M 0.4 nozzle"), ("0.6", "M 0.6 nozzle")]);
+        assert_eq!(m.unsupported_beds, ["Cool Plate", "Textured Cool Plate"]);
+        assert!(!store.bed_types_for(&m.unsupported_beds).iter().any(|t| t == "Cool Plate"));
+        store.engine_kind = Some(crate::EngineKind::Orca);
+        assert!(store.bed_types_for(&[]).iter().any(|t| t == "Textured Cool Plate"));
+        store.engine_kind = Some(crate::EngineKind::Bambu);
+        assert!(!store.bed_types_for(&[]).iter().any(|t| t == "Textured Cool Plate"));
+        // Мініатюра — з `resources/images` рушія, без неї — нічого.
+        assert!(store.bed_image_in("Cool Plate", &[]).is_none());
+        let engine = f.0.join("engine/resources");
+        fs::create_dir_all(engine.join("images")).unwrap();
+        fs::write(engine.join("images/bed_cool.png"), b"png").unwrap();
+        store.resources = vec![engine];
+        assert!(store.bed_image_in("Smooth Cool Plate", &[]).is_some_and(|p| p.ends_with("bed_cool.png")));
+        fs::write(store.resources[0].join("images/bed_texture.png"), b"png").unwrap();
+        assert!(store.bed_image_in("Textured PEI Plate", &[]).is_some_and(|p| p.ends_with("bed_texture.png")));
     }
 
     /// Каталог лише з JSON (бібліотека Slicenv для Orca 2.5, `~/.config/BambuStudio/system`):

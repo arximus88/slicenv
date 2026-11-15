@@ -145,6 +145,11 @@ pub struct Workspace {
     pub(crate) project_filament: Option<String>,
     pub selection: Selection,
     pub machine_select: PresetSelect,
+    /// Діаметр сопла моделі поруч зі списком моделей (`printer_block`).
+    pub nozzle_select: PresetSelect,
+    /// Профілі за пунктами `machine_select` і `nozzle_select`.
+    pub(crate) machine_entries: Vec<crate::printer_block::MachineEntry>,
+    pub(crate) nozzle_machines: Vec<String>,
     pub bed_select: PresetSelect,
     pub process_select: PresetSelect,
     pub filament_select: PresetSelect,
@@ -309,6 +314,9 @@ impl Workspace {
                     weak.update(cx, |ws, cx| ws.open_my_printers(window, cx)).ok();
                 })
         });
+        let nozzle_select = cx.new(|cx| Dropdown::new(vec!["—".into()], Some(0), cx)
+            .menu_min_width(96.)
+            .with_tooltip("Діаметр сопла"));
         let bed_select = cx.new(|cx| {
             Dropdown::new(
                 BED_TYPES.iter().map(|s| SharedString::from(*s)).collect(),
@@ -331,8 +339,14 @@ impl Workspace {
                 this.cancel_slice();
                 async {}
             }),
-            cx.subscribe_in(&machine_select, window, |this, _, e, window, cx| {
-                this.on_preset_picked(Kind::Machine, e, window, cx)
+            // Модель і сопло — два способи вибрати той самий профіль принтера.
+            cx.subscribe_in(&machine_select, window, |this, select, _: &DropdownEvent, window, cx| {
+                let machine = select.read(cx).selected_index().and_then(|i| this.machine_for_entry(i));
+                this.on_machine_control(machine, window, cx)
+            }),
+            cx.subscribe_in(&nozzle_select, window, |this, select, _: &DropdownEvent, window, cx| {
+                let machine = select.read(cx).selected_index().and_then(|i| this.nozzle_machines.get(i).cloned());
+                this.on_machine_control(machine, window, cx)
             }),
             cx.subscribe_in(&process_select, window, |this, _, e, window, cx| {
                 this.on_preset_picked(Kind::Process, e, window, cx)
@@ -421,6 +435,9 @@ impl Workspace {
             project_filament: None,
             selection,
             machine_select,
+            nozzle_select,
+            machine_entries: Vec::new(),
+            nozzle_machines: Vec::new(),
             bed_select,
             process_select,
             filament_select,
@@ -959,6 +976,10 @@ impl Workspace {
             return;
         };
         self.selection = store.sanitize(selection);
+        // Тип столу, якого нова модель не підтримує (`not_support_bed_type`), — на перший її.
+        if let (_, Some(bed)) = self.bed_types() {
+            self.selection.bed_type = bed;
+        }
 
         let names = |kind: Kind, machine: &str| -> Vec<SharedString> {
             store
@@ -968,10 +989,9 @@ impl Workspace {
                 .collect()
         };
         let machine = self.selection.machine.clone();
-        // Принтер — лише «Мої принтери» (порожній перелік — усі), див. `my_printers`.
-        let machines = self.machine_names(cx);
+        // Принтер (модель · сопло · стіл) — лише «Мої принтери», див. `printer_block`.
+        self.sync_printer_controls(cx);
         let lists = [
-            (&self.machine_select, machines, self.selection.machine.clone()),
             (
                 &self.process_select,
                 names(Kind::Process, &machine),
@@ -982,18 +1002,6 @@ impl Workspace {
                 &self.filament_select,
                 self.filament_names(&machine),
                 self.selection.filament.clone(),
-            ),
-            (
-                &self.bed_select,
-                {
-                    let mut beds: Vec<SharedString> =
-                        BED_TYPES.iter().map(|s| SharedString::from(*s)).collect();
-                    if !BED_TYPES.contains(&self.selection.bed_type.as_str()) {
-                        beds.push(self.selection.bed_type.clone().into());
-                    }
-                    beds
-                },
-                self.selection.bed_type.clone(),
             ),
         ];
         for (select, items, current) in lists {
@@ -1020,7 +1028,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn on_preset_picked(
+    pub(crate) fn on_preset_picked(
         &mut self,
         kind: Kind,
         event: &DropdownEvent,

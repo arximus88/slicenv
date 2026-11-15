@@ -22,7 +22,8 @@ pub use engine::{Engine, EngineInfo, EngineKind, version_number};
 pub use orca_compat::{ORCA_LEGACY_FILAMENT_KEYS, normalize_orca_config};
 pub use presets::{
     BED_TYPES, BedResources, FilamentCatalog, FilamentEntry, Kind, PresetInfo, PresetStore,
-    PrinterCatalog, PrinterModel, ProfileCatalogMissing, Selection, filament_key,
+    Nozzle, PrinterCatalog, PrinterModel, ProfileCatalogMissing, Selection, bed_image_files,
+    bed_type_key, filament_key, nozzle_variants,
     project_selection,
 };
 

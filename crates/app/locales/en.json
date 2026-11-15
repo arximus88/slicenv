@@ -1857,5 +1857,6 @@
   "{name} · вибрано філаментів: {count}": "{name} · filaments selected: {count}",
   "Філаменти": "Filaments",
   "Позначимо матеріали, якими друкуєте, — у списку лишаться лише вони.": "We tick the materials you print with — the list keeps only them.",
-  "Лише вибрані": "Selected only"
+  "Лише вибрані": "Selected only",
+  "Діаметр сопла": "Nozzle diameter"
 }

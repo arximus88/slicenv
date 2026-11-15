@@ -515,7 +515,7 @@ pub(crate) fn settings_panel(
                 .pb(px(12.))
                 .children(crate::engines::profile_status(ws, cx))
                 .child(machine_title.pr(px(4.)))
-                .child(control(ws.machine_select.clone().into_any_element()))
+                .child(control(printer_row(ws)))
                 .child(ui::prop_row("Пластина", ws.bed_select.clone()).pb(px(4.)))
                 .child(ui::divider())
                 .child(filament_title.pr(px(4.)))
@@ -525,6 +525,17 @@ pub(crate) fn settings_panel(
                 .child(control(ws.process_select.clone().into_any_element()))
                 .child(editor),
         )
+        .into_any_element()
+}
+
+/// Модель принтера й поруч компактний діаметр сопла, як в OrcaSlicer (`printer_block`).
+fn printer_row(ws: &Workspace) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().flex_1().min_w_0().child(ws.machine_select.clone()))
+        .child(div().w(px(84.)).flex_none().child(ws.nozzle_select.clone()))
         .into_any_element()
 }
 
