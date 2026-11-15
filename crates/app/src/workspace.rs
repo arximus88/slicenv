@@ -228,6 +228,8 @@ pub struct Workspace {
     /// Перетягування об’єкта мишею: інстанс і остання точка на площині столу.
     pub moving: Option<(project::InstanceRef, glam::Vec3)>,
     pub panning: Option<Point<Pixels>>,
+    /// Точка сцени, схоплена на початку панорамування: вона лишається під курсором.
+    pub pan_grab: Option<glam::Vec3>,
     pub focus: gpui::FocusHandle,
     /// Інструмент сцени «Підготовки» та стан гізмо.
     pub tool: Option<crate::tools::Tool>,
@@ -453,6 +455,7 @@ impl Workspace {
             drag_moved: false,
             moving: None,
             panning: None,
+            pan_grab: None,
             focus: cx.focus_handle(),
             left_dock: true,
             right_dock: true,

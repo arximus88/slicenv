@@ -271,12 +271,16 @@ impl Workspace {
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, _, _| {
                     this.panning = Some(e.position);
+                    this.pan_grab = this.scene_point(e.position);
                     this.context_press = Some((e.position, false));
                 }),
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|this, e: &MouseDownEvent, _, _| this.panning = Some(e.position)),
+                cx.listener(|this, e: &MouseDownEvent, _, _| {
+                    this.panning = Some(e.position);
+                    this.pan_grab = this.scene_point(e.position);
+                }),
             )
             .on_mouse_up(
                 MouseButton::Right,
@@ -333,8 +337,16 @@ impl Workspace {
                         this.panning = None;
                         return;
                     }
-                    let delta = e.position - from;
-                    this.camera.pan(f32::from(delta.x), f32::from(delta.y));
+                    // Схоплена точка їде за курсором; поза сценою (небо) — зсув на глибині цілі.
+                    match (this.pan_grab, this.ray_at(e.position)) {
+                        (Some(grabbed), Some((origin, dir))) => {
+                            this.camera.pan_to_ray(grabbed, origin, dir)
+                        }
+                        _ => {
+                            let delta = e.position - from;
+                            this.camera.pan(f32::from(delta.x), f32::from(delta.y));
+                        }
+                    }
                     this.panning = Some(e.position);
                     this.dirty = true;
                     // Лише камера: панелі доків лишаються з кешу кадру.
