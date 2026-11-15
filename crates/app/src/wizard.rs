@@ -3533,6 +3533,28 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                 .child(ui::divider())
                 .child(row(IconName::Network, connection.0, "З’єднання", connection.1)),
         )
+        .when(crate::file_assoc::SUPPORTED, |d| {
+            let (description, control) = crate::file_assoc::control("wizard-file-assoc", cx);
+            d.child(
+                card().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(div().text_sm().child(tr("Відкривати файли в Slicenv")))
+                                .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(description)),
+                        )
+                        .child(div().flex_none().child(control)),
+                ),
+            )
+        })
         .child(label("Що далі"))
         .child(
             div()
