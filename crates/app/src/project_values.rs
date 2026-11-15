@@ -8,16 +8,21 @@
 //!
 //! Редактори паркуються разом із вкладкою, тож походження значень переживає перемикання
 //! вкладок. Інший профіль — новий редактор без значень проєкту: проєкт застосовується лише до
-//! профілю, для якого збережений, і банер показує саме це.
+//! профілю, для якого збережений, і діалог показує саме це.
 //!
-//! Банер у правому доку ([`banner`]) рахує відмінності, розгортає їх списком і пропонує:
+//! У рядку стану правого доку — позначка «Власні налаштування · N» ([`chip`]): підсвічена, доки
+//! людина не відкрила її для цього проєкту; сама нічого не відкриває. Клік — діалог
+//! ([`Workspace::open_project_values`]) з таблицею «Проєкт / Профіль» по групах і діями:
 //! «Узяти з профілю» (лише випадкові відмінності, якщо файл позначив свідомі; інакше всі),
-//! «Скинути й їх» для свідомих, що лишились, «Лишити як є» (ховає банер до закриття документа)
-//! і «Повернути значення проєкту» — скасування останнього «узяти».
+//! «Скинути й їх» для свідомих, що лишились, «Лишити як є» (ховає позначку до закриття
+//! документа) і «Повернути значення проєкту» — скасування останнього «узяти».
 
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    rc::Rc,
+};
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, relative};
 use gpui_component::{scroll::ScrollableElement as _, tooltip::Tooltip};
 use serde_json::{Map, Value};
 use settings::PresetType;
@@ -51,7 +56,7 @@ impl ProjectValues {
     }
 }
 
-/// Одна відмінність для списку в банері.
+/// Одна відмінність для таблиці в діалозі.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Diff {
     pub kind: PresetType,
@@ -71,13 +76,13 @@ pub(crate) struct Restore {
     pub value: ProjectValue,
 }
 
-/// Стан банера документа; паркується з вкладкою (`tabs::Doc`).
+/// Стан позначки документа; паркується з вкладкою (`tabs::Doc`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProjectBanner {
-    /// «Лишити як є»: банер схований до закриття документа.
+    /// «Лишити як є»: позначка схована до закриття документа.
     pub dismissed: bool,
-    /// Список відмінностей розгорнуто.
-    pub expanded: bool,
+    /// Людина вже відкривала діалог для цього проєкту: позначка без підсвітки.
+    pub seen: bool,
     /// Останнє «Узяти з профілю»: що повернути.
     pub undo: Vec<Restore>,
 }
@@ -211,7 +216,7 @@ impl PresetEditor {
     }
 }
 
-/// Порядок груп у банері — як блоки в доку.
+/// Порядок груп у діалозі — як блоки в доку.
 const KINDS: [PresetType; 3] = [PresetType::Machine, PresetType::Filament, PresetType::Process];
 
 impl Workspace {
@@ -224,8 +229,8 @@ impl Workspace {
             .collect()
     }
 
-    /// Помаранчева крапка біля заголовка: ручні зміни; значення проєкту — лише коли банер
-    /// сховано («Лишити як є»), бо інакше їх пояснює банер.
+    /// Помаранчева крапка біля заголовка: ручні зміни; значення проєкту — лише коли позначку
+    /// сховано («Лишити як є»), бо інакше їх пояснює вона.
     pub(crate) fn shows_dirty_dot(&self, kind: PresetType) -> bool {
         self.editor(kind).is_some_and(|e| {
             e.has_manual_edits() || (self.project_banner.dismissed && e.is_dirty())
@@ -262,6 +267,12 @@ impl Workspace {
             self.cancel_slice();
         }
         cx.notify();
+    }
+
+    /// Діалог відмінностей; після першого відкриття позначка більше не підсвічена.
+    pub(crate) fn open_project_values(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project_banner.seen = true;
+        self.open_modal(Rc::new(|ws, _, cx| dialog(ws, cx)), window, cx);
     }
 }
 
@@ -311,37 +322,80 @@ fn full_value(value: Option<&Value>) -> String {
     lines.join("\n")
 }
 
-/// Банер «Проєкт має власні налаштування» над блоком «Принтер».
-pub(crate) fn banner(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+/// Позначка «Власні налаштування · N» у рядку стану доку «Друк».
+pub(crate) fn chip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let state = &ws.project_banner;
     if state.dismissed || ws.path.is_none() {
         return None;
     }
+    let diffs = ws.project_diffs().len();
+    let undo = state.undo.len();
+    if diffs == 0 && undo == 0 {
+        return None;
+    }
+    let z = zed();
+    let fresh = !state.seen;
+    let label = if diffs > 0 {
+        crate::tr_format!("Власні налаштування · {diffs}")
+    } else {
+        crate::tr_format!("Узято з профілю · {undo}")
+    };
+    let tip: SharedString = crate::i18n::tr(
+        "Проєкт приніс значення, що відрізняються від вибраних профілів, — натисни, щоб переглянути",
+    )
+    .into();
+    Some(
+        div()
+            .id("project-values-chip")
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .h(px(24.))
+            .px(px(8.))
+            .rounded(px(4.))
+            .border_1()
+            .cursor_pointer()
+            .text_xs()
+            .map(|d| {
+                if fresh {
+                    d.border_color(z.accent.opacity(0.6))
+                        .bg(z.accent.opacity(0.12))
+                        .text_color(z.text)
+                } else {
+                    d.border_color(z.border_variant).text_color(z.text_muted)
+                }
+            })
+            .hover(|s| s.bg(z.element_hover))
+            .child(
+                ui::icon(IconName::FileText)
+                    .size(px(14.))
+                    .text_color(if fresh { z.accent } else { z.text_muted }),
+            )
+            .child(div().min_w_0().truncate().child(label))
+            .when(fresh, |d| d.child(div().flex_none().size(px(8.)).rounded_full().bg(z.accent)))
+            .role(gpui::Role::Button)
+            .aria_label(tip.clone())
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(|this, _, window, cx| this.open_project_values(window, cx)))
+            .into_any_element(),
+    )
+}
+
+/// Діалог «Проєкт має власні налаштування»: пояснення, таблиця відмінностей і дії.
+fn dialog(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    let state = &ws.project_banner;
     let diffs = ws.project_diffs();
     let intended = diffs.iter().filter(|d| d.intended).count();
     let accidental = diffs.len() - intended;
     let undo = state.undo.len();
-    if diffs.is_empty() && undo == 0 {
-        return None;
-    }
-    let z = zed();
     let text = |s: String| div().min_w_0().whitespace_normal().child(s);
 
-    let mut card = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .mx(px(6.))
-        .mt(px(4.))
-        .mb(px(6.))
-        .p(px(8.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(z.border_variant)
-        .bg(z.element)
-        .text_xs();
-
-    if !diffs.is_empty() {
+    let mut body = div().flex().flex_col().gap(px(10.)).p(px(12.)).text_sm();
+    if diffs.is_empty() {
+        body = body.child(text(crate::i18n::tr("Відмінностей від вибраних профілів не лишилось.")).text_color(z.text_muted));
+    } else {
         let explain = match (accidental, intended) {
             (_, 0) => crate::tr_format!(
                 "Відрізняється від вибраних профілів значень: {accidental}. Їх приніс файл — найчастіше це різниця профілів між рушіями чи їхніми версіями."
@@ -354,115 +408,91 @@ pub(crate) fn banner(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyE
                 total = diffs.len()
             ),
         };
-        card = card
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(ui::icon(IconName::FileText).text_color(z.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(z.text)
-                            .whitespace_normal()
-                            .child(crate::i18n::tr("Проєкт має власні налаштування")),
-                    ),
-            )
-            .child(text(explain).text_color(z.text_muted));
+        body = body.child(text(explain).text_color(z.text_muted));
     }
 
     if undo > 0 {
         // Скасування — поруч із тим, що скасовує, а не серед дій над рештою.
-        card = card.child(
+        body = body.child(
             div()
                 .flex()
-                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(6.))
+                .rounded(px(4.))
+                .bg(z.element)
+                .child(ui::icon(IconName::CircleCheck).size(px(14.)).text_color(z.success))
                 .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(6.))
-                        .child(div().pt(px(1.)).child(ui::icon(IconName::CircleCheck).size(px(14.)).text_color(z.success)))
-                        .child(
-                            text(crate::tr_format!("Узято значення профілю: {undo}. Нарізка візьме саме їх."))
-                                .flex_1()
-                                .text_color(z.text),
-                        ),
+                    text(crate::tr_format!("Узято значення профілю: {undo}. Нарізка візьме саме їх."))
+                        .flex_1()
+                        .text_color(z.text),
                 )
                 .child(
                     ui::ghost_button("project-restore", Some(IconName::Undo2), "Повернути значення проєкту")
-                        .ml(px(12.))
                         .on_click(cx.listener(|this, _, _, cx| this.restore_project_values(cx))),
                 ),
         );
     }
 
     if !diffs.is_empty() {
-        let expanded = state.expanded;
-        card = card.child(
-            ui::ghost_button(
-                "project-diffs-toggle",
-                Some(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }),
-                if expanded { "Сховати відмінності" } else { "Показати відмінності" },
-            )
-            .ml(px(-8.))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.project_banner.expanded = !this.project_banner.expanded;
-                cx.notify();
+        body = body.child(diff_table(ws, &diffs));
+    }
+
+    // Дії: головна — одна, залита, праворуч; «Лишити як є» ліворуч від неї.
+    let mut actions = div().flex().items_center().gap(px(6.));
+    if diffs.is_empty() {
+        actions = actions.child(
+            ui::ghost_button("project-close", None, "Закрити")
+                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+        );
+    } else {
+        actions = actions.child(
+            ui::ghost_button("project-keep", None, "Лишити як є").on_click(cx.listener(|this, _, _, cx| {
+                this.project_banner.dismissed = true;
+                this.project_banner.undo.clear();
+                this.close_modal(cx);
             })),
         );
-        if expanded {
-            card = card.child(diff_list(ws, &diffs));
+        if accidental > 0 {
+            actions = actions.child(
+                ui::accent_button("project-take-profile", IconName::RefreshCw, "Узяти з профілю", true)
+                    .on_click(cx.listener(|this, _, _, cx| this.take_profile_values(false, cx))),
+            );
+        } else if intended > 0 {
+            let label = if undo > 0 { "Скинути й їх" } else { "Узяти з профілю" };
+            actions = actions.child(
+                ui::accent_button("project-take-intended", IconName::RefreshCw, label, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.take_profile_values(true, cx))),
+            );
         }
     }
-
-    // Дії: головна — одна, залита; «Лишити як є» поруч.
-    let mut actions = div().flex().flex_wrap().items_center().gap(px(6.));
-    if accidental > 0 {
-        actions = actions.child(
-            ui::accent_button("project-take-profile", IconName::RefreshCw, "Узяти з профілю", true)
-                .on_click(cx.listener(|this, _, _, cx| this.take_profile_values(false, cx))),
-        );
-    } else if intended > 0 {
-        let label = if undo > 0 { "Скинути й їх" } else { "Узяти з профілю" };
-        actions = actions.child(
-            ui::accent_button("project-take-intended", IconName::RefreshCw, label, true)
-                .on_click(cx.listener(|this, _, _, cx| this.take_profile_values(true, cx))),
-        );
-    }
-    actions = actions.child(
-        ui::ghost_button(
-            "project-keep",
-            None,
-            if diffs.is_empty() { "Закрити" } else { "Лишити як є" },
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.project_banner.dismissed = true;
-            this.project_banner.undo.clear();
-            cx.notify();
-        })),
-    );
-    Some(card.child(actions).into_any_element())
+    crate::widgets::modal(
+        "Проєкт має власні налаштування",
+        680.,
+        body,
+        Some(actions.into_any_element()),
+    )
 }
 
-/// Відмінності по групах: назва параметра, значення проєкту й профілю.
-fn diff_list(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
+/// Таблиця відмінностей по групах: параметр, значення проєкту й профілю.
+fn diff_table(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
     let z = zed();
-    let cell = |s: String| div().flex_1().min_w_0().truncate().child(s);
+    // Ширини колонок однакові для заголовка й рядків.
+    let name_col = |d: gpui::Div| d.w(relative(0.44)).flex_none().min_w_0();
+    let value_col = |d: gpui::Div| d.flex_1().min_w_0().truncate();
     let header = div()
         .flex()
-        .gap(px(8.))
-        .px(px(6.))
-        .py(px(3.))
+        .gap(px(12.))
+        .px(px(10.))
+        .py(px(4.))
         .border_b_1()
         .border_color(z.border_variant)
+        .text_xs()
         .text_color(z.text_placeholder)
-        .child(cell(crate::i18n::tr("Проєкт")))
-        .child(cell(crate::i18n::tr("Профіль")));
+        .child(name_col(div()).child(crate::i18n::tr("Параметр")))
+        .child(value_col(div()).child(crate::i18n::tr("Проєкт")))
+        .child(value_col(div()).child(crate::i18n::tr("Профіль")));
     let mut list = div().flex().flex_col().pb(px(4.));
     for kind in KINDS {
         let group: Vec<_> = diffs.iter().filter(|d| d.kind == kind).collect();
@@ -471,9 +501,10 @@ fn diff_list(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
         }
         list = list.child(
             div()
-                .px(px(6.))
-                .pt(px(6.))
+                .px(px(10.))
+                .pt(px(8.))
                 .pb(px(2.))
+                .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(z.text_muted)
                 .child(crate::i18n::tr(crate::engines::kind_title(kind))),
@@ -495,12 +526,14 @@ fn diff_list(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
                 div()
                     .id(SharedString::from(format!("project-diff-{kind:?}-{}", diff.key)))
                     .flex()
-                    .flex_col()
-                    .px(px(6.))
-                    .py(px(3.))
+                    .items_center()
+                    .gap(px(12.))
+                    .min_h(px(26.))
+                    .px(px(10.))
+                    .text_sm()
                     .hover(|s| s.bg(z.element_hover))
                     .child(
-                        div()
+                        name_col(div())
                             .flex()
                             .items_center()
                             .gap(px(6.))
@@ -513,33 +546,28 @@ fn diff_list(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
                                         .rounded(px(3.))
                                         .border_1()
                                         .border_color(z.border_variant)
+                                        .text_xs()
                                         .text_color(z.text_muted)
                                         .child(crate::i18n::tr("свідома")),
                                 )
                             }),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .text_color(z.text_muted)
-                            .child(cell(project).text_color(z.warning))
-                            .child(cell(profile)),
-                    )
+                    .child(value_col(div()).text_color(z.warning).child(project))
+                    .child(value_col(div()).text_color(z.text_muted).child(profile))
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
             );
         }
     }
-    // Десятки рядків — власна прокрутка з видимою смугою, док не розтягується.
+    // Десятки рядків — власна прокрутка з видимою смугою, діалог не росте за екран.
     div()
         .flex()
         .flex_col()
         .rounded(px(4.))
         .border_1()
         .border_color(z.border_variant)
-        .bg(z.panel)
+        .bg(z.editor)
         .child(header)
-        .child(div().max_h(px(240.)).overflow_y_scrollbar().child(list))
+        .child(div().id("project-diff-rows").max_h(px(400.)).overflow_y_scrollbar().child(list))
         .into_any_element()
 }
 
@@ -683,7 +711,7 @@ mod tests {
         // Паркування вкладки переносить сам редактор: походження йде разом із ним.
         let back = crate::preset_editor::keep_parked(Some(e), "0.20mm Standard @BBL A1");
         assert_eq!(back.as_ref().unwrap().project_diffs(PresetType::Process).len(), 2);
-        // Профіль змінився — редактор не підходить, банер його значень не покаже.
+        // Профіль змінився — редактор не підходить, діалог його значень не покаже.
         let mut e = process();
         apply(&mut e, &config(None));
         assert!(crate::preset_editor::keep_parked(Some(e), "0.16mm Optimal @BBL A1").is_none());

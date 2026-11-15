@@ -15,7 +15,10 @@ use gpui::{
     AnyElement, Context, Entity, FontWeight, ScrollStrategy, SharedString, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{
+    input::{Input, InputEvent, InputState},
+    scroll::ScrollableElement as _,
+};
 use slicer::{FilamentCatalog, filament_key};
 
 use crate::{
@@ -449,7 +452,10 @@ impl Render for FilamentPicker {
                     .border_color(z.border_variant)
                     .bg(z.editor)
                     .p(px(4.))
-                    .child(body),
+                    .child(body)
+                    // Смуга прокрутки віртуального списку: видно, скільки ще нижче.
+                    .relative()
+                    .vertical_scrollbar(&self.scroll),
             )
             .child(summary)
             .when(total == 0, |d| {

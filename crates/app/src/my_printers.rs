@@ -13,7 +13,10 @@ use gpui::{
     RetainAllImageCache, SharedString, Subscription, WeakEntity, Window, div, img, list,
     prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::{
+    input::{Input, InputEvent, InputState},
+    scroll::ScrollableElement as _,
+};
 use serde::{Deserialize, Serialize};
 use slicer::{PrinterCatalog, PrinterModel};
 
@@ -487,7 +490,10 @@ impl Render for PrinterPicker {
                     .bg(z.editor)
                     .px(px(10.))
                     .pt(px(6.))
-                    .child(grid),
+                    .child(grid)
+                    // Смуга прокрутки віртуального списку: видно, скільки ще нижче.
+                    .relative()
+                    .vertical_scrollbar(&self.list),
             )
     }
 }

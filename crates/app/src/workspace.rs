@@ -856,6 +856,7 @@ impl Workspace {
         self.filament_editor = None;
         self.rebuild_editors();
         self.project_banner = Default::default();
+        self.guard.popover = None;
         self.apply_project_presets(cx);
         self.edited = false;
         // MCP open_project повертається одразу: без цього вікно лишається зі старим кадром.
@@ -959,7 +960,7 @@ impl Workspace {
                         .as_ref()
                         .map(|store| store.stale_project_values(kind, saved_for, &config))
                         .unwrap_or_default();
-                    // Що з цього автор змінив свідомо — каже сам файл; банер ділить за цим.
+                    // Що з цього автор змінив свідомо — каже сам файл; діалог відмінностей ділить за цим.
                     let intended = crate::project_values::intended_keys(&config, kind.into())
                         .unwrap_or_default();
                     editor.apply_project(&config, &stale, &intended);
@@ -1824,6 +1825,8 @@ impl Render for Workspace {
                         this.scrub_end(true, window, cx);
                     } else if this.modal.is_some() {
                         this.close_modal(cx)
+                    } else if this.guard.popover.is_some() {
+                        this.close_guard_popover(cx);
                     } else if this.wizard.is_some() {
                         this.close_wizard(window, cx)
                     } else if this.scene_menu.is_some() {

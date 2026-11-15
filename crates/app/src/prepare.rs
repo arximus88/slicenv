@@ -470,13 +470,18 @@ pub(crate) fn settings_panel(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let z = zed();
+    let issues = ws.guard_issues();
     let title = |ws: &Workspace, kind: PresetType, title: &'static str| {
-        // Значення проєкту пояснює банер; крапка — для ручних змін (`shows_dirty_dot`).
+        // Значення проєкту пояснює позначка в рядку стану; крапка — для ручних змін
+        // (`shows_dirty_dot`). Зауваження — лічильником з іконкою, не крапкою.
         let dirty = ws.shows_dirty_dot(kind);
-        ui::group_title(title).when(dirty, |d| {
-            d.child(div().size(px(6.)).rounded_full().bg(z.warning))
-                .text_color(z.text)
-        })
+        let own: Vec<_> = issues.iter().filter(|i| i.kind == kind).collect();
+        ui::group_title(title)
+            .when(dirty, |d| {
+                d.child(div().size(px(6.)).rounded_full().bg(z.warning))
+                    .text_color(z.text)
+            })
+            .children(crate::guard_rails::count_mark(&own))
     };
     let gear =
         |id: &'static str, kind: PresetType, tip: &'static str, cx: &mut Context<Workspace>| {
@@ -507,6 +512,7 @@ pub(crate) fn settings_panel(
     ui::dock()
         .child(ui::panel_header("Друк", Vec::new()))
         .child(engine_button(ws, cx))
+        .children(status_strip(ws, cx))
         .child(
             div()
                 .id("prepare-settings")
@@ -516,8 +522,6 @@ pub(crate) fn settings_panel(
                 .track_scroll(&ws.guard.dock_scroll)
                 .pb(px(12.))
                 .children(crate::engines::profile_status(ws, cx))
-                .children(crate::project_values::banner(ws, cx))
-                .children(crate::guard_rails::block(ws, cx))
                 .child(machine_title.pr(px(4.)))
                 .child(control(printer_row(ws)))
                 .child(ui::prop_row("Пластина", ws.bed_select.clone()).pb(px(4.)))
@@ -530,6 +534,31 @@ pub(crate) fn settings_panel(
                 .child(editor),
         )
         .into_any_element()
+}
+
+/// Рядок стану над налаштуваннями: позначки «Власні налаштування · N» і зауважень. Висота
+/// стала, нічого не розгортає (подробиці — у діалозі й спливному вікні поверх вмісту);
+/// коли сказати нічого — рядка немає.
+fn status_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let project = crate::project_values::chip(ws, cx);
+    let guard = crate::guard_rails::chips(ws, cx);
+    if project.is_none() && guard.is_none() {
+        return None;
+    }
+    Some(
+        div()
+            .id("settings-status")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .h(px(32.))
+            .mx(px(6.))
+            .children(project)
+            .child(div().flex_1())
+            .children(guard)
+            .into_any_element(),
+    )
 }
 
 /// Модель принтера й поруч компактний діаметр сопла, як в OrcaSlicer (`printer_block`).

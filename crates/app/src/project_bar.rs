@@ -441,7 +441,7 @@ impl Workspace {
             print_primary || running || can_slice || no_engine,
         )
         .relative()
-        .children(guard.as_deref().and_then(crate::guard_rails::slice_badge))
+        .children(guard.as_deref().map(|issues| crate::guard_rails::slice_badge(self, issues, cx)).into_iter().flatten())
         .role(gpui::Role::Button)
         .aria_label(slice_tip.clone())
         .tooltip(move |window, cx| Tooltip::new(slice_tip.clone()).build(window, cx))

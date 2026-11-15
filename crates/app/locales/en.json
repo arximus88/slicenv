@@ -1864,8 +1864,6 @@
   "Відрізняється значень: {total}. Свідомих змін автора серед них: {intended} — «Узяти з профілю» їх лишить, решту замінить значеннями профілю.": "Values that differ: {total}. Deliberate changes by the author among them: {intended} — “Use profile values” keeps those and replaces the rest with the profile’s values.",
   "Проєкт має власні налаштування": "This project has its own settings",
   "Узято значення профілю: {undo}. Нарізка візьме саме їх.": "Profile values applied: {undo}. Slicing will use them.",
-  "Показати відмінності": "Show differences",
-  "Сховати відмінності": "Hide differences",
   "Узяти з профілю": "Use profile values",
   "Скинути й їх": "Reset these too",
   "Повернути значення проєкту": "Bring back project values",
@@ -1892,10 +1890,14 @@
   "авто": "auto",
   "Поставити:": "Set:",
   "Зауваження до налаштувань ({n})": "Settings warnings ({n})",
-  "Сховати зауваження": "Hide warnings",
-  "Показати зауваження": "Show warnings",
   "Виправити": "Fix",
   "Показати": "Show",
-  "Зауважень до налаштувань: {n}, з них помилок: {errors} — див. панель «Друк».": "Settings warnings: {n}, errors among them: {errors} — see the Print panel.",
-  "Зауважень до налаштувань: {n} — див. панель «Друк».": "Settings warnings: {n} — see the Print panel."
+  "Зауважень до налаштувань: {n}, з них помилок: {errors} — натисни на лічильник, щоб переглянути.": "Settings warnings: {n}, errors among them: {errors} — click the counter to review them.",
+  "Зауважень до налаштувань: {n} — натисни на лічильник, щоб переглянути.": "Settings warnings: {n} — click the counter to review them.",
+  "Зауваження до налаштувань ({n}) — натисни, щоб переглянути й виправити": "Settings warnings ({n}) — click to review and fix",
+  "Власні налаштування · {diffs}": "Project settings · {diffs}",
+  "Узято з профілю · {undo}": "Profile values used · {undo}",
+  "Проєкт приніс значення, що відрізняються від вибраних профілів, — натисни, щоб переглянути": "The project brought values that differ from the selected profiles — click to review",
+  "Відмінностей від вибраних профілів не лишилось.": "No differences from the selected profiles are left.",
+  "Параметр": "Setting"
 }

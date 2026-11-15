@@ -1,15 +1,25 @@
 //! Запобіжники налаштувань у доці «Друк»: очевидно помилкові поєднання значень принтера,
 //! філаменту й процесу (`settings::guard`) з виправленням в один клік.
 //!
+//! Подача: позначки в рядку стану доку (`chips`), спливне вікно зі списком (`popover`, шар
+//! поверх вмісту — панель під ним не рухається), лічильник на «Нарізати» й позначки біля
+//! самих параметрів у редакторі профілю (`field_mark`, `count_mark`).
+//!
 //! Перевірка перераховується лише тоді, коли змінився хоч один профіль (`EditablePreset::revision`
 //! — номер редактора й лічильник правок), тип пластини, схема чи рушій; інакше кадр бере
 //! збережений результат. «Виправити» — звичайна правка значення (`commit_json`): помаранчева
 //! крапка, скидання й «Скинути все» працюють, як для ручної зміни.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use gpui::{AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window, canvas, div, prelude::*, px};
-use gpui_component::tooltip::Tooltip;
+use gpui::{
+    Anchor, AnyElement, Bounds, Context, FontWeight, Pixels, ScrollHandle, SharedString, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px,
+};
+use gpui_component::{scroll::ScrollableElement as _, tooltip::Tooltip};
 use settings::{
     PresetType,
     guard::{Change, Inputs, Issue, Rule, Severity, num},
@@ -23,11 +33,24 @@ use crate::{
 
 type Key = ([(u64, u64); 3], String, bool, usize);
 
-/// Стан блоку документа: кеш перевірки, розгорнутість і параметр, до якого вели «Показати».
+/// Звідки відкрито спливне вікно зауважень: до того й прив’язане.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PopoverAnchor {
+    /// Позначки в рядку стану доку «Друк».
+    Strip,
+    /// Лічильник на кнопці «Нарізати».
+    Slice,
+}
+
+/// Стан запобіжників документа: кеш перевірки, спливне вікно й параметр, до якого вели «Показати».
 #[derive(Default)]
 pub(crate) struct GuardState {
     cache: RefCell<Option<(Key, Rc<[Issue]>)>>,
-    pub expanded: bool,
+    /// Відкрите спливне вікно зі списком зауважень.
+    pub popover: Option<PopoverAnchor>,
+    /// Межі позначок у рядку стану й лічильника на «Нарізати» з останнього кадру.
+    strip_bounds: Rc<Cell<Bounds<Pixels>>>,
+    slice_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Рядок редактора, підсвічений «Показати», поки зауваження до нього лишається.
     pub reveal: Option<(PresetType, String)>,
     /// Прокрутити до підсвіченого рядка в наступному кадрі.
@@ -77,12 +100,33 @@ impl Workspace {
     }
 
     /// «Виправити»: ті самі правки, що й ручні (крапка, скидання, «Скинути все»).
+    /// Список оновлюється сам; коли зауважень не лишилось — спливне вікно закривається.
     pub(crate) fn apply_guard_fix(&mut self, fix: &[Change], window: &mut Window, cx: &mut Context<Self>) {
         self.guard.reveal = None;
         for change in fix {
             self.commit_json(change.kind, &change.key, change.value.clone(), window, cx);
             self.sync_controls(change.kind, &change.key, window, cx);
         }
+        if self.guard_issues().is_empty() {
+            self.guard.popover = None;
+        }
+        cx.notify();
+    }
+
+    /// Відкриває або закриває спливне вікно зауважень біля `anchor`.
+    pub(crate) fn toggle_guard_popover(&mut self, anchor: PopoverAnchor, window: &mut Window, cx: &mut Context<Self>) {
+        self.guard.popover = if self.guard.popover == Some(anchor) { None } else { Some(anchor) };
+        // Esc (`CloseModal`) іде через фокус робочого простору.
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_guard_popover(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.guard.popover.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
     }
 
     /// «Показати»: сторінка редактора з параметром (і «Розширені», якщо він лише там),
@@ -101,6 +145,7 @@ impl Workspace {
         }
         self.guard.reveal = Some((kind, key.to_owned()));
         self.guard.scroll_pending = true;
+        self.guard.popover = None;
         if kind != PresetType::Process {
             self.open_editor_dialog(kind, window, cx);
         }
@@ -110,9 +155,7 @@ impl Workspace {
     /// Підсвітка рядка редактора, до якого вело «Показати»: лише поки зауваження є.
     pub(crate) fn revealed(&self, kind: PresetType, key: &str) -> bool {
         self.guard.reveal.as_ref().is_some_and(|(k, rk)| *k == kind && rk == key)
-            && self.guard_issues().iter().any(|i| {
-                i.kind == kind && (i.key == key || i.related.iter().any(|r| r == key))
-            })
+            && self.guard_issues().iter().any(|i| touches(i, kind, key))
     }
 
     /// Невидимий шар у підсвіченому рядку: одного разу доводить його до видимої області.
@@ -253,114 +296,246 @@ fn severity_icon(severity: Severity) -> (IconName, gpui::Hsla) {
     }
 }
 
-/// Блок «Зауваження (N)» над блоком «Принтер»: згорнутий — один рядок, розгорнутий — список.
-pub(crate) fn block(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+
+/// Зауваження стосується параметра `key` профілю `kind` (сам параметр чи пов’язаний).
+pub(crate) fn touches(issue: &Issue, kind: PresetType, key: &str) -> bool {
+    issue.kind == kind && (issue.key == key || issue.related.iter().any(|r| r == key))
+}
+
+fn worst(issues: &[&Issue]) -> Option<Severity> {
+    issues.iter().map(|i| i.severity).min()
+}
+
+/// Невидимий шар, що запам’ятовує межі батька: до них прив’язане спливне вікно.
+fn bounds_tracker(cell: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    let cell = cell.clone();
+    canvas(move |b, _, _| cell.set(b), |_, _, _, _| {}).absolute().inset_0()
+}
+
+/// Позначка рівня в рядку стану: іконка й число, тло й рамка кольором рівня.
+fn severity_chip(severity: Severity, count: usize) -> gpui::Div {
+    let (icon, color) = severity_icon(severity);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .h(px(22.))
+        .px(px(6.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(color.opacity(0.5))
+        .bg(color.opacity(0.12))
+        .child(ui::icon(icon).size(px(14.)).text_color(color))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(zed().text)
+                .child(count.to_string()),
+        )
+}
+
+/// Позначки зауважень у рядку стану доку: помилки й попередження окремо. Клік — спливне вікно.
+pub(crate) fn chips(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let issues = ws.guard_issues();
+    if issues.is_empty() {
+        return None;
+    }
+    let errors = issues.iter().filter(|i| i.severity == Severity::Error).count();
+    let warnings = issues.len() - errors;
+    let open = ws.guard.popover == Some(PopoverAnchor::Strip);
+    let tip: SharedString = crate::tr_format!(
+        "Зауваження до налаштувань ({n}) — натисни, щоб переглянути й виправити",
+        n = issues.len()
+    )
+    .into();
+    Some(
+        div()
+            .id("guard-chips")
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .p(px(2.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(zed().element_hover))
+            .when(open, |d| d.bg(zed().element_selected))
+            .when(errors > 0, |d| d.child(severity_chip(Severity::Error, errors)))
+            .when(warnings > 0, |d| d.child(severity_chip(Severity::Warning, warnings)))
+            .child(bounds_tracker(&ws.guard.strip_bounds))
+            .role(gpui::Role::Button)
+            .aria_label(tip.clone())
+            .when(!open, |d| d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_guard_popover(PopoverAnchor::Strip, window, cx)))
+            .into_any_element(),
+    )
+}
+
+/// Один пункт списку: причина з числами, «Виправити» й «Показати».
+fn issue_row(ws: &Workspace, i: usize, issue: &Issue, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    let (icon, color) = severity_icon(issue.severity);
+    let mut actions = div().flex().flex_wrap().items_center().gap(px(4.)).ml(px(20.));
+    if !issue.fix.is_empty() {
+        let fix = issue.fix.clone();
+        let tip: SharedString = fix_text(ws, &fix).into();
+        actions = actions.child(
+            ui::ghost_button(("guard-fix", i), Some(IconName::Wrench), "Виправити")
+                .border_1()
+                .border_color(z.border_variant)
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .on_click(cx.listener(move |this, _, window, cx| this.apply_guard_fix(&fix, window, cx))),
+        );
+    }
+    let (kind, key) = (issue.kind, issue.key.clone());
+    actions = actions.child(
+        ui::ghost_button(("guard-show", i), Some(IconName::ArrowRight), "Показати")
+            .text_color(z.text_muted)
+            .on_click(cx.listener(move |this, _, window, cx| this.reveal_setting(kind, &key, window, cx))),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .px(px(10.))
+        .py(px(8.))
+        .when(i > 0, |d| d.border_t_1().border_color(z.border_variant))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(6.))
+                .child(div().pt(px(1.)).flex_none().child(ui::icon(icon).size(px(14.)).text_color(color)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_xs()
+                        .text_color(z.text)
+                        .child(reason(ws, issue)),
+                ),
+        )
+        .child(actions)
+        .into_any_element()
+}
+
+/// Спливне вікно зі списком зауважень поверх вмісту; Esc і клік поза ним закривають.
+pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let anchor = ws.guard.popover?;
     let issues = ws.guard_issues();
     if issues.is_empty() {
         return None;
     }
     let z = zed();
-    let expanded = ws.guard.expanded;
-    let worst = issues.iter().map(|i| i.severity).min().unwrap_or(Severity::Warning);
-    let (icon, color) = severity_icon(worst);
-
+    let bounds = match anchor {
+        PopoverAnchor::Strip => ws.guard.strip_bounds.get(),
+        PopoverAnchor::Slice => ws.guard.slice_bounds.get(),
+    };
     let header = div()
-        .id("guard-toggle")
         .flex()
+        .flex_none()
         .items_center()
         .gap(px(6.))
-        .cursor_pointer()
-        .rounded(px(4.))
-        .child(ui::icon(icon).text_color(color))
+        .h(px(32.))
+        .px(px(10.))
+        .border_b_1()
+        .border_color(z.border_variant)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(z.text)
+                .font_weight(FontWeight::MEDIUM)
                 .child(crate::tr_format!("Зауваження до налаштувань ({n})", n = issues.len())),
         )
-        .child(
-            ui::icon(if expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                .text_color(z.text_muted),
-        )
-        .role(gpui::Role::Button)
-        .aria_label(crate::i18n::tr(if expanded { "Сховати зауваження" } else { "Показати зауваження" }))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.guard.expanded = !this.guard.expanded;
-            cx.notify();
-        }));
-
-    let mut card = div()
+        .child(ui::kbd("Esc"));
+    let rows: Vec<AnyElement> = issues.iter().enumerate().map(|(i, issue)| issue_row(ws, i, issue, cx)).collect();
+    let (strip, slice) = (ws.guard.strip_bounds.clone(), ws.guard.slice_bounds.clone());
+    // Лічильник виступає за кнопку: межі кнопки з запасом під нього.
+    let slice_hit = move |p: &gpui::Point<Pixels>| {
+        let b = slice.get();
+        Bounds::from_corners(b.origin - point(px(0.), px(6.)), b.bottom_right() + point(px(8.), px(0.))).contains(p)
+    };
+    let card = div()
+        .id("guard-popover")
+        .occlude()
+        .w(px(380.))
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .mx(px(6.))
-        .mt(px(4.))
-        .mb(px(6.))
-        .p(px(8.))
         .rounded(px(6.))
+        .bg(z.panel)
         .border_1()
-        .border_color(z.border_variant)
-        .bg(z.element)
-        .text_xs()
-        .child(header);
-
-    if expanded {
-        let mut list = div().flex().flex_col().gap(px(8.));
-        for (i, issue) in issues.iter().enumerate() {
-            let (icon, color) = severity_icon(issue.severity);
-            let mut actions = div().flex().flex_wrap().items_center().gap(px(4.)).ml(px(14.));
-            if !issue.fix.is_empty() {
-                let fix = issue.fix.clone();
-                let tip: SharedString = fix_text(ws, &fix).into();
-                actions = actions.child(
-                    ui::ghost_button(("guard-fix", i), Some(IconName::Wrench), "Виправити")
-                        .border_1()
-                        .border_color(z.border_variant)
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(move |this, _, window, cx| this.apply_guard_fix(&fix, window, cx))),
-                );
+        .border_color(z.border)
+        .shadow_lg()
+        .text_color(z.text)
+        .font_family(crate::theme::UI_FONT)
+        .on_mouse_down_out(cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+            // Клік по самій позначці перемикає вікно сам — тут не закриваємо.
+            if !strip.get().contains(&e.position) && !slice_hit(&e.position) {
+                this.close_guard_popover(cx);
             }
-            let (kind, key) = (issue.kind, issue.key.clone());
-            actions = actions.child(
-                ui::ghost_button(("guard-show", i), Some(IconName::ArrowRight), "Показати")
-                    .text_color(z.text_muted)
-                    .on_click(cx.listener(move |this, _, window, cx| this.reveal_setting(kind, &key, window, cx))),
-            );
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(6.))
-                            .child(div().pt(px(1.)).flex_none().child(ui::icon(icon).size(px(14.)).text_color(color)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .text_color(z.text)
-                                    .child(reason(ws, issue)),
-                            ),
-                    )
-                    .child(actions),
-            );
-        }
-        card = card.child(div().h(px(1.)).bg(z.border_variant)).child(list);
-    }
-    Some(card.into_any_element())
+        }))
+        .child(header)
+        .child(div().id("guard-popover-list").max_h(px(360.)).overflow_y_scrollbar().children(rows));
+    Some(
+        deferred(
+            anchored()
+                .anchor(Anchor::TopRight)
+                .position(point(bounds.right(), bounds.bottom() + px(4.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(card),
+        )
+        .with_priority(3)
+        .into_any_element(),
+    )
 }
 
-/// Позначка на кнопці «Нарізати»: кількість зауважень кольором найгіршого.
-pub(crate) fn slice_badge(issues: &[Issue]) -> Option<AnyElement> {
-    let worst = issues.iter().map(|i| i.severity).min()?;
+/// Позначка біля параметра в редакторі: іконка рівня, у підказці — текст зауважень.
+pub(crate) fn field_mark(ws: &Workspace, issues: &[&Issue], id: SharedString) -> Option<AnyElement> {
+    let severity = worst(issues)?;
+    let (icon, color) = severity_icon(severity);
+    let tip: SharedString = issues.iter().map(|i| reason(ws, i)).collect::<Vec<_>>().join("\n\n").into();
+    Some(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(16.))
+            .child(ui::icon(icon).size(px(14.)).text_color(color))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .into_any_element(),
+    )
+}
+
+/// Лічильник зауважень у заголовку секції чи на вкладці: іконка найгіршого рівня й число.
+pub(crate) fn count_mark(issues: &[&Issue]) -> Option<AnyElement> {
+    let severity = worst(issues)?;
+    let (icon, color) = severity_icon(severity);
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(ui::icon(icon).size(px(12.)).text_color(color))
+            .child(issues.len().to_string())
+            .into_any_element(),
+    )
+}
+
+/// Позначка на кнопці «Нарізати»: кількість зауважень кольором найгіршого; клік — спливне
+/// вікно під кнопкою (другий елемент запам’ятовує межі самої кнопки).
+pub(crate) fn slice_badge(ws: &Workspace, issues: &[Issue], cx: &mut Context<Workspace>) -> Vec<AnyElement> {
+    let Some(worst) = issues.iter().map(|i| i.severity).min() else { return Vec::new() };
     let bg = match worst {
         Severity::Error => zed().error,
         Severity::Warning => zed().warning,
@@ -369,8 +544,8 @@ pub(crate) fn slice_badge(issues: &[Issue]) -> Option<AnyElement> {
     let rgb = gpui::Rgba::from(bg);
     let fg = if 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b > 0.5 { gpui::black() } else { gpui::white() };
     let count = if issues.len() > 9 { "9+".to_owned() } else { issues.len().to_string() };
-    Some(
-        div()
+    let badge = div()
+            .id("slice-guard-badge")
             .absolute()
             .top(px(-4.))
             .right(px(-6.))
@@ -385,9 +560,14 @@ pub(crate) fn slice_badge(issues: &[Issue]) -> Option<AnyElement> {
             .text_color(fg)
             .text_size(px(10.))
             .font_weight(FontWeight::BOLD)
+            .cursor_pointer()
             .child(count)
-            .into_any_element(),
-    )
+            // Клік по лічильнику — не нарізка: кнопка під ним його не отримує.
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.toggle_guard_popover(PopoverAnchor::Slice, window, cx);
+            }));
+    vec![badge.into_any_element(), bounds_tracker(&ws.guard.slice_bounds).into_any_element()]
 }
 
 /// Рядок для підказки кнопки «Нарізати».
@@ -398,11 +578,14 @@ pub(crate) fn slice_hint(issues: &[Issue]) -> Option<String> {
     let errors = issues.iter().filter(|i| i.severity == Severity::Error).count();
     Some(if errors > 0 {
         crate::tr_format!(
-            "Зауважень до налаштувань: {n}, з них помилок: {errors} — див. панель «Друк».",
+            "Зауважень до налаштувань: {n}, з них помилок: {errors} — натисни на лічильник, щоб переглянути.",
             n = issues.len(),
             errors = errors
         )
     } else {
-        crate::tr_format!("Зауважень до налаштувань: {n} — див. панель «Друк».", n = issues.len())
+        crate::tr_format!(
+            "Зауважень до налаштувань: {n} — натисни на лічильник, щоб переглянути.",
+            n = issues.len()
+        )
     })
 }

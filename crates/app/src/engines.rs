@@ -434,22 +434,106 @@ pub(crate) fn shown(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-/// Людська назва параметра в мові інтерфейсу; де назви немає — ключ.
+/// Де параметр стоїть у розмітці редактора: перше поле його рядка й секція.
+struct LabelPlace {
+    /// Перше поле рядка з кількох: його підпис-рядок стосується всього рядка.
+    first: String,
+    kind: settings::PresetType,
+    page: usize,
+    group: usize,
+    /// Той самий підпис має інше поле того самого профілю («Other layers», «Inner wall»).
+    ambiguous: bool,
+}
+
+/// Розмітка по ключах для схеми; схем дві (Bambu Studio й OrcaSlicer), обидві `'static`.
+fn label_places(schema: &settings::Schema) -> Rc<std::collections::HashMap<String, LabelPlace>> {
+    use std::{cell::RefCell, collections::HashMap};
+    thread_local! {
+        static CACHE: RefCell<Vec<(usize, Rc<HashMap<String, LabelPlace>>)>> = const { RefCell::new(Vec::new()) };
+    }
+    let id = std::ptr::from_ref(schema) as usize;
+    if let Some(found) = CACHE.with_borrow(|c| c.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())) {
+        return found;
+    }
+    let mut places: HashMap<String, LabelPlace> = HashMap::new();
+    for (&kind, pages) in &schema.layout {
+        for (page, p) in pages.iter().enumerate() {
+            for (group, g) in p.groups.iter().enumerate() {
+                for line in &g.lines {
+                    let first = line.options.first().cloned().unwrap_or_default();
+                    for key in &line.options {
+                        places.entry(key.clone()).or_insert_with(|| LabelPlace {
+                            first: first.clone(),
+                            kind,
+                            page,
+                            group,
+                            ambiguous: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    // Неоднозначність — за англійським підписом без секції в межах одного профілю.
+    let mut seen: std::collections::BTreeMap<(settings::PresetType, String), usize> = Default::default();
+    let base = |key: &str, place: &LabelPlace| {
+        let own = schema.options.get(key).map(|d| {
+            if d.label.is_empty() { d.full_label.clone() } else { d.label.clone() }
+        });
+        (crate::preset_editor::line_label(&place.first), own.unwrap_or_else(|| key.to_owned()))
+    };
+    for (key, place) in &places {
+        let (line, own) = base(key, place);
+        *seen.entry((place.kind, format!("{line:?}{own}"))).or_default() += 1;
+    }
+    let ambiguous: Vec<String> = places
+        .iter()
+        .filter(|(key, place)| {
+            let (line, own) = base(key, place);
+            seen.get(&(place.kind, format!("{line:?}{own}"))).is_some_and(|n| *n > 1)
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in ambiguous {
+        if let Some(place) = places.get_mut(&key) {
+            place.ambiguous = true;
+        }
+    }
+    let places = Rc::new(places);
+    CACHE.with_borrow_mut(|c| c.push((id, places.clone())));
+    places
+}
+
+/// Людська назва параметра в мові інтерфейсу; де назви немає — ключ. Для списків без
+/// контексту редактора (зміни, відмінності проєкту, зауваження): підпис рядка — для кожного
+/// поля рядка, не лише першого («High Temp Plate · Other layers»), а однаковий підпис кількох
+/// полів профілю уточнює секція («Inner wall (Line width)»).
 pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
+    let locale = crate::i18n::locale();
     let own = schema
         .options
         .get(key)
         .map(|d| {
-            let label = d.label(crate::i18n::locale());
-            if label.is_empty() { d.full_label(crate::i18n::locale()) } else { label }.to_owned()
+            let label = d.label(locale);
+            if label.is_empty() { d.full_label(locale) } else { label }.to_owned()
         })
         .filter(|l| !l.is_empty());
-    // Перше поле рядка з кількох має власний підпис-фрагмент («For the first»): спереду
-    // підпис усього рядка, як у редакторі.
-    match (crate::preset_editor::line_label(key), own) {
+    let places = label_places(schema);
+    let place = places.get(key);
+    let first = place.map_or(key, |p| p.first.as_str());
+    let label = match (crate::preset_editor::line_label(first), own) {
         (Some(line), Some(own)) => format!("{} · {own}", crate::i18n::tr(line)),
         (Some(line), None) => crate::i18n::tr(line),
         (None, own) => own.unwrap_or_else(|| key.to_owned()),
+    };
+    let group = place
+        .filter(|p| p.ambiguous)
+        .and_then(|p| schema.pages(p.kind).get(p.page)?.groups.get(p.group))
+        .map(|g| g.title(locale))
+        .filter(|t| !t.is_empty());
+    match group {
+        Some(group) => format!("{label} ({group})"),
+        None => label,
     }
 }
 
@@ -1152,5 +1236,28 @@ mod list_tests {
     fn engine_names_have_no_duplicated_product() {
         assert_eq!(engine_name(EngineKind::Orca, "OrcaSlicer-2.5.0"), "OrcaSlicer 2.5.0");
         assert_eq!(engine_name(EngineKind::Orca, "2.5.0"), "OrcaSlicer 2.5.0");
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::option_label;
+
+    #[test]
+    fn fields_of_one_line_and_shared_labels_are_told_apart() {
+        for schema in [crate::preset_editor::schema(), &settings::Schema::load_orca().unwrap()] {
+            // Друге поле рядка «пластина»: раніше всі — «Інші шари».
+            let plates: Vec<String> =
+                ["hot_plate_temp", "cool_plate_temp", "textured_plate_temp", "nozzle_temperature"]
+                    .iter()
+                    .map(|k| option_label(schema, k))
+                    .collect();
+            let unique: std::collections::BTreeSet<_> = plates.iter().collect();
+            assert_eq!(unique.len(), plates.len(), "{plates:?}");
+            // Той самий підпис у різних секціях процесу.
+            assert_ne!(option_label(schema, "inner_wall_speed"), option_label(schema, "inner_wall_line_width"));
+            // Однозначний підпис лишається як був.
+            assert!(!option_label(schema, "wall_loops").contains('('));
+        }
     }
 }

@@ -124,7 +124,7 @@ pub struct Dropdown {
     tooltip: Option<&'static str>,
     selected: Option<usize>,
     open: bool,
-    /// Підсвічений рядок серед відфільтрованих.
+    /// Підсвічений рядок серед відфільтрованих; рівний їх кількості — підвал ([`Self::with_footer`]).
     highlighted: usize,
     disabled: bool,
     menu_max_h: Pixels,
@@ -219,13 +219,13 @@ impl Dropdown {
         self._subscription = Some(cx.subscribe_in(
             &input,
             window,
-            |this, _, event: &InputEvent, _, cx| match event {
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.highlighted = 0;
                     this.scroll.scroll_to_item(0);
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => this.confirm_highlighted(cx),
+                InputEvent::PressEnter { .. } => this.confirm_highlighted(window, cx),
                 _ => {}
             },
         ));
@@ -308,25 +308,43 @@ impl Dropdown {
         cx.notify();
     }
 
-    fn confirm_highlighted(&mut self, cx: &mut Context<Self>) {
-        if let Some(&index) = self.visible(cx).get(self.highlighted) {
+    fn confirm_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible(cx);
+        if let Some(&index) = visible.get(self.highlighted) {
             self.confirm(index, cx);
+        } else if self.highlighted == visible.len() {
+            self.activate_footer(window, cx);
         }
+    }
+
+    /// Підвал-команда: закрити меню й викликати дію вже після поточної події — обробник
+    /// відкриває модалку, що забирає фокус.
+    fn activate_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(on_click) = self.footer.as_ref().map(|f| f.on_click.clone()) else { return };
+        self.open = false;
+        self.thumb_cache = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+        window.defer(cx, move |window, cx| on_click(window, cx));
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.visible(cx).len();
+        // Стрілка вниз з останнього пункту — на підвал, якщо він є.
+        let last = if self.footer.is_some() { count } else { count.saturating_sub(1) };
         match event.keystroke.key.as_str() {
-            "down" if self.open && count > 0 => {
-                self.highlighted = (self.highlighted + 1).min(count - 1)
+            "down" if self.open && (count > 0 || self.footer.is_some()) => {
+                self.highlighted = (self.highlighted + 1).min(last)
             }
-            "up" if self.open => self.highlighted = self.highlighted.saturating_sub(1),
-            "enter" if self.open => self.confirm_highlighted(cx),
+            "up" if self.open => self.highlighted = self.highlighted.saturating_sub(1).min(last),
+            "enter" if self.open => self.confirm_highlighted(window, cx),
             "enter" | "space" | "down" if !self.open => self.set_open(true, window, cx),
             "escape" if self.open => self.set_open(false, window, cx),
             _ => return,
         }
-        self.scroll.scroll_to_item(self.highlighted);
+        if self.highlighted < count {
+            self.scroll.scroll_to_item(self.highlighted);
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -560,7 +578,8 @@ impl Render for Dropdown {
                                     }),
                             )
                             .children(self.footer.as_ref().map(|footer| {
-                                let on_click = footer.on_click.clone();
+                                let row = visible.len();
+                                let highlighted = self.highlighted == row;
                                 div()
                                     .p(px(4.))
                                     .border_t_1()
@@ -576,18 +595,19 @@ impl Render for Dropdown {
                                             .rounded(px(4.))
                                             .cursor_pointer()
                                             .text_sm()
-                                            .text_color(z.text_muted)
+                                            .text_color(if highlighted { z.text } else { z.text_muted })
+                                            .when(highlighted, |d| d.bg(z.element_hover))
                                             .hover(|s| s.bg(z.element_hover).text_color(z.text))
                                             .child(ui::icon(footer.icon).text_color(z.text_muted))
                                             .child(crate::i18n::tr(footer.label))
-                                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                                this.open = false;
-                                                window.focus(&this.focus, cx);
-                                                cx.notify();
-                                                let on_click = on_click.clone();
-                                                // Після цього кліку: обробник відкриває модалку,
-                                                // що забирає фокус.
-                                                window.defer(cx, move |window, cx| on_click(window, cx));
+                                            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                                if this.highlighted != row {
+                                                    this.highlighted = row;
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                this.activate_footer(window, cx)
                                             })),
                                     )
                             })),
@@ -1238,6 +1258,7 @@ impl crate::workspace::Workspace {
                 .into_any_element(),
             );
         }
+        out.extend(crate::guard_rails::popover(self, cx));
         out.extend(crate::file_menu::render(self, cx));
         out.extend(crate::home::library_menu(self, window, cx));
         out.extend(self.scene_menu_overlay(window, cx));

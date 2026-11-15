@@ -247,6 +247,7 @@ impl Workspace {
         self.early_preview = None;
         self.photo_memory = doc.photo_memory;
         self.project_banner = doc.project_banner;
+        self.guard.popover = None;
         self.collapsed_objects = doc.collapsed_objects;
         self.active_plate = usize::MAX;
         self.show_plate(doc.active_plate.min(self.plates.len().saturating_sub(1)));

@@ -656,6 +656,31 @@ impl Workspace {
         let Some(page) = pages.get(page_index) else {
             return div().into_any_element();
         };
+        // Зауваження запобіжників: позначка біля поля, лічильник у заголовку секції й на вкладці.
+        let issues = self.guard_issues();
+        let touching = |keys: &mut dyn Iterator<Item = &str>| -> Vec<&settings::guard::Issue> {
+            let keys: Vec<&str> = keys.collect();
+            issues
+                .iter()
+                .filter(|i| keys.iter().any(|k| crate::guard_rails::touches(i, kind, k)))
+                .collect()
+        };
+        let mut page_marks: Vec<Option<gpui::AnyElement>> = pages
+            .iter()
+            .map(|p| {
+                if issues.is_empty() {
+                    return None;
+                }
+                let mut keys = p
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.lines)
+                    .flat_map(|l| &l.options)
+                    .map(String::as_str)
+                    .filter(|k| editor.preset.is_shown(k, advanced));
+                crate::guard_rails::count_mark(&touching(&mut keys))
+            })
+            .collect();
 
         // Збираємо, що показувати, до того як позичати self мутабельно під віджети.
         struct Row {
@@ -714,6 +739,7 @@ impl Workspace {
         let z = crate::theme::zed();
         let mut group_elements = Vec::new();
         for (source_title, title, rows) in groups {
+            let group_mark = crate::guard_rails::count_mark(&touching(&mut rows.iter().map(|r| r.key)));
             let mut row_elements = Vec::new();
             for row in rows {
                 let key = row.key;
@@ -931,6 +957,12 @@ impl Workspace {
                         });
                 // «Показати» із зауважень доку: рядок підсвічений, поки зауваження лишається.
                 let revealed = self.revealed(kind, key);
+                // Іконка, не крапка: помаранчева крапка — ручні зміни, тут — зауваження.
+                let mark = crate::guard_rails::field_mark(
+                    self,
+                    &touching(&mut std::iter::once(key)),
+                    SharedString::from(format!("guard-mark-{kind:?}-{key}")),
+                );
                 let row_element = div()
                     .id(SharedString::from(format!("row-{kind:?}-{key}")))
                     .relative()
@@ -943,7 +975,8 @@ impl Workspace {
                     .when(revealed, |d| {
                         d.bg(z.warning.opacity(0.14))
                             .children(self.reveal_scroller(kind, cx))
-                    });
+                    })
+                    .children(mark.map(|m| div().absolute().left(px(6.)).top(px(6.)).child(m)));
                 let row_element = if wide {
                     // Багаторядкове поле — на всю ширину під підписом.
                     row_element
@@ -1002,6 +1035,7 @@ impl Workspace {
                                 },
                             ))
                             .child(title.to_owned())
+                            .children(group_mark)
                             .child(div().flex_1().h(px(1.)).bg(z.border_variant)),
                     )
                     .children(row_elements),
@@ -1023,6 +1057,7 @@ impl Workspace {
                 )
                 .text_color(z.text_muted)
                 .toggled(i == page_index)
+                .children(page_marks.get_mut(i).and_then(Option::take))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(editor) = this.editor_mut(kind) {
                         editor.page = i;
