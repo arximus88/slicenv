@@ -1,0 +1,38 @@
+# Після публікації релізу просить репозиторій лендингу (arximus88/slicenv-site) перезібратись:
+# сайт бере номер версії, дату й посилання на файли з GitHub API лише під час своєї збірки.
+#
+# Реліз створюється вручну (`gh release create`, див. docs/PUBLISHING.md) — уже з усіма файлами,
+# тож подія `published` настає після їх завантаження. Чернетка події не дає, доки її не
+# опублікують.
+#
+# Секрет SITE_DISPATCH_TOKEN — fine-grained PAT з доступом лише до arximus88/slicenv-site
+# (Contents: read and write — цього вимагає repository_dispatch). Без секрету чи при збої
+# запуск лишається зеленим із попередженням: перезбірка сайту не має валити реліз.
+name: Перезбірка лендингу
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    # Передрелізи на сайт не потрапляють.
+    if: ${{ !github.event.release.prerelease }}
+    steps:
+      - name: repository_dispatch → slicenv-site
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::SITE_DISPATCH_TOKEN не задано — лендинг не перезібрано"
+            exit 0
+          fi
+          gh api repos/arximus88/slicenv-site/dispatches \
+            -f event_type=slicenv-release \
+            -f "client_payload[tag]=$TAG" \
+            || echo "::warning::не вдалося запустити перезбірку лендингу для $TAG"
