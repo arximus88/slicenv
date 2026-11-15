@@ -35,6 +35,9 @@ pub struct Preferences {
     pub wizard_done: bool,
     /// Останній вибраний профіль принтера (машини); порожній — як у рушія.
     pub printer: String,
+    /// «Мої принтери»: моделі, профілі яких видно у списку принтера. Порожньо — усі
+    /// (так і в старих файлах без поля).
+    pub my_printers: Vec<crate::my_printers::PrinterKey>,
     /// Як відкривати 3MF з іншого слайсера чи з несумісними налаштуваннями.
     pub open_3mf: crate::geometry_import::OpenMode,
     /// Корені бібліотеки моделей на «Головній». `None` — ще не вибирали (типова тека),
@@ -66,6 +69,7 @@ impl Default for Preferences {
             last_scheme: 0,
             wizard_done: false,
             printer: String::new(),
+            my_printers: Vec::new(),
             open_3mf: Default::default(),
             library_roots: None,
             library_recent: Vec::new(),
@@ -502,6 +506,14 @@ impl Workspace {
                 let printer = self.selection.machine.clone();
                 body = body.child(pref_title("Принтер"))
                     .child(row_owned(if printer.is_empty() { crate::i18n::tr("Не вибрано") } else { printer }, Some("Профіль принтера вибирається в панелі «Друк» на «Підготовці»."), div()))
+                    .child(row_owned(
+                        match self.preferences.my_printers.len() {
+                            0 => crate::i18n::tr("Мої принтери: усі профілі рушія"),
+                            count => crate::tr_format!("Мої принтери: {count} моделей"),
+                        },
+                        Some("У списку принтера — лише профілі вибраних моделей."),
+                        ui::ghost_button("prefs-my-printers", Some(IconName::ListChecks), "Вибрати принтери…").border_1().border_color(z.border_variant)
+                            .on_click(cx.listener(|this, _, window, cx| this.open_my_printers(window, cx)))))
                     .child(section_gap())
                     .child(pref_title("З’єднання"))
                     .child(row("Принтери в мережі та хмарі", Some("Пошук у локальній мережі (LAN), код доступу, камера й надсилання на друк."),
@@ -555,6 +567,22 @@ mod tests {
         assert!(!Preferences::default().wizard_done);
         std::fs::write(&path, br#"{"wizard_done":false}"#).unwrap();
         assert!(!Preferences::load_from(&path).unwrap().wizard_done);
+    }
+
+    #[test]
+    fn my_printers_default_to_empty_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        // Файл версії без «Моїх принтерів»: порожній перелік — у списку все, як було.
+        std::fs::write(&path, br#"{"wizard_done":true,"printer":"Bambu Lab A1 0.4 nozzle"}"#).unwrap();
+        let mut prefs = Preferences::load_from(&path).unwrap();
+        assert!(prefs.my_printers.is_empty());
+        assert_eq!(prefs.printer, "Bambu Lab A1 0.4 nozzle");
+        prefs.my_printers = vec![crate::my_printers::PrinterKey { vendor: "BBL".into(), model: "Bambu Lab A1".into() }];
+        prefs.save_to(&path).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["my_printers"][0]["model"], "Bambu Lab A1");
+        assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
     }
 
     #[test]

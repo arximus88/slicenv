@@ -95,6 +95,48 @@ pub struct BedResources {
     pub images: Option<PathBuf>,
 }
 
+/// Модель принтера з каталогу рушія (`<вендор>/machine/<модель>.json`, `machine_model`)
+/// разом з профілями, які на неї посилаються через `printer_model`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrinterModel {
+    /// Тека вендора в каталозі (`BBL`, `Creality`…).
+    pub vendor: String,
+    /// Назва моделі (`Bambu Lab A1`), як у `printer_model` профілю.
+    pub model: String,
+    /// Фото моделі з профілів рушія ([`PresetStore::printer_cover`]).
+    pub cover: Option<PathBuf>,
+    /// Код пристрою Bambu (`N2S`), якщо вказано в описі моделі.
+    pub model_id: Option<String>,
+    /// Профілі цієї моделі, які можна вибрати: спершу системні, за абеткою.
+    pub machines: Vec<String>,
+}
+
+/// Усі моделі принтерів каталогу й до якої моделі належить кожен профіль принтера.
+#[derive(Clone, Debug, Default)]
+pub struct PrinterCatalog {
+    /// Bambu Lab першим, далі вендори й моделі за абеткою.
+    pub models: Vec<PrinterModel>,
+    /// Профіль → індекс у `models`.
+    by_machine: HashMap<String, usize>,
+}
+
+impl PrinterCatalog {
+    /// Модель, до якої належить профіль; `None` — профіль без `printer_model`.
+    pub fn model_of(&self, machine: &str) -> Option<&PrinterModel> {
+        self.by_machine.get(machine).map(|&i| &self.models[i])
+    }
+
+    /// Каталог з готових моделей (для тестів інтерфейсу без файлів рушія).
+    pub fn from_models(models: Vec<PrinterModel>) -> Self {
+        let by_machine = models
+            .iter()
+            .enumerate()
+            .flat_map(|(i, m)| m.machines.iter().map(move |name| (name.clone(), i)))
+            .collect();
+        Self { models, by_machine }
+    }
+}
+
 #[derive(Clone)]
 pub struct PresetStore {
     root: PathBuf,
@@ -805,15 +847,86 @@ impl PresetStore {
     /// Зображення моделі принтера з профілів рушія (`<вендор>/<модель>_cover.png`), якщо є.
     /// Нічого не копіюється — лише шлях до файлу встановленого рушія.
     pub fn printer_cover(&self, vendor: &str, model: &str) -> Option<PathBuf> {
+        self.printer_cover_in(vendor, model, &installed_resource_dirs())
+    }
+
+    fn printer_cover_in(&self, vendor: &str, model: &str, installed: &[PathBuf]) -> Option<PathBuf> {
         if [vendor, model].iter().any(|p| p.is_empty() || p.contains(['/', '\\']) || *p == "." || *p == "..") {
             return None;
         }
-        let base = if self.root.join("system/BBL").is_dir() { self.root.join("system") } else { self.root.clone() };
         let file = format!("{model}_cover.png");
         // Каталог профілів буває копією без картинок — тоді з `resources` встановлених рушіїв.
-        std::iter::once(base.join(vendor).join(&file))
-            .chain(installed_resource_dirs().into_iter().map(|dir| dir.join("profiles").join(vendor).join(&file)))
+        std::iter::once(self.vendor_base().join(vendor).join(&file))
+            .chain(installed.iter().map(|dir| dir.join("profiles").join(vendor).join(&file)))
             .find(|path| path.is_file())
+    }
+
+    /// Тека з теками вендорів: `<root>/system` у конфігу рушія або сам `<root>`.
+    fn vendor_base(&self) -> PathBuf {
+        if self.root.join("system/BBL").is_dir() { self.root.join("system") } else { self.root.clone() }
+    }
+
+    /// `printer_model` профілю принтера: власний ключ або перший у ланцюжку `inherits`.
+    /// `memo` — уже прочитані файли (батьки спільні для сотень профілів).
+    fn printer_model_of(&self, machine: &str, memo: &mut HashMap<PathBuf, Option<String>>) -> Option<String> {
+        let mut info = self.get(Kind::Machine, machine)?;
+        for _ in 0..32 {
+            let own = memo
+                .entry(info.path.clone())
+                .or_insert_with(|| {
+                    read_json(&info.path)
+                        .ok()?
+                        .get("printer_model")?
+                        .as_str()
+                        .filter(|m| !m.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .clone();
+            if own.is_some() {
+                return own;
+            }
+            info = self.parent_of(Kind::Machine, info, info.inherits.as_deref()?)?;
+        }
+        None
+    }
+
+    /// Моделі принтерів каталогу, згруповані з їхніми профілями. Читає файли — викликати
+    /// у фоні (на OrcaSlicer 2.4: ~1500 профілів, ~400 моделей).
+    pub fn printer_catalog(&self) -> PrinterCatalog {
+        self.printer_catalog_in(&installed_resource_dirs())
+    }
+
+    fn printer_catalog_in(&self, installed: &[PathBuf]) -> PrinterCatalog {
+        let mut memo = HashMap::new();
+        let mut groups: HashMap<(String, String), Vec<(bool, String)>> = HashMap::new();
+        for info in self.compatible(Kind::Machine, "") {
+            let Some(model) = self.printer_model_of(&info.name, &mut memo) else { continue };
+            let Some(vendor) = self.vendor_for_machine(&info.name) else { continue };
+            let system = info.vendor.is_some();
+            groups.entry((vendor, model)).or_default().push((!system, info.name.clone()));
+        }
+        let base = self.vendor_base();
+        let mut models: Vec<PrinterModel> = groups
+            .into_iter()
+            .map(|((vendor, model), mut machines)| {
+                machines.sort();
+                let safe = !model.contains(['/', '\\']) && model != "." && model != "..";
+                let model_id = safe
+                    .then(|| read_json(&base.join(&vendor).join("machine").join(format!("{model}.json"))).ok())
+                    .flatten()
+                    .and_then(|json| json.get("model_id")?.as_str().map(str::to_owned))
+                    .filter(|id| !id.is_empty());
+                PrinterModel {
+                    cover: self.printer_cover_in(&vendor, &model, installed),
+                    model_id,
+                    machines: machines.into_iter().map(|(_, name)| name).collect(),
+                    vendor,
+                    model,
+                }
+            })
+            .collect();
+        models.sort_by_cached_key(|m| (m.vendor != "BBL", m.vendor.to_lowercase(), m.model.to_lowercase()));
+        PrinterCatalog::from_models(models)
     }
 
     /// Bed visuals declared by the upstream machine model (`bed_model`, `bed_texture`)
@@ -1397,6 +1510,27 @@ mod tests {
             Some("N1")
         );
         assert!(store.get(Kind::Machine, "Printer model").is_none());
+    }
+
+    #[test]
+    fn printer_catalog_groups_profiles_by_model() {
+        let f = Fixture::new();
+        f.put(Kind::Machine, "Printer model", serde_json::json!({"type":"machine_model", "name":"Printer model", "model_id":"N1"}));
+        f.put(Kind::Machine, "common", serde_json::json!({"name":"common", "instantiation":"false", "printer_model":"Printer model"}));
+        f.put(Kind::Machine, "Printer 0.4 nozzle", serde_json::json!({"name":"Printer 0.4 nozzle", "inherits":"common"}));
+        f.put(Kind::Machine, "Printer 0.2 nozzle", serde_json::json!({"name":"Printer 0.2 nozzle", "printer_model":"Printer model"}));
+        f.put(Kind::Machine, "Loose", serde_json::json!({"name":"Loose"}));
+        fs::write(f.0.join("system/BBL/Printer model_cover.png"), b"png").unwrap();
+        let catalog = f.open().printer_catalog_in(&[]);
+        assert_eq!(catalog.models.len(), 1);
+        let model = &catalog.models[0];
+        assert_eq!((model.vendor.as_str(), model.model.as_str()), ("BBL", "Printer model"));
+        assert_eq!(model.model_id.as_deref(), Some("N1"));
+        assert_eq!(model.machines, ["Printer 0.2 nozzle", "Printer 0.4 nozzle"]);
+        assert!(model.cover.as_ref().is_some_and(|p| p.ends_with("Printer model_cover.png")));
+        assert_eq!(catalog.model_of("Printer 0.4 nozzle").map(|m| m.model.as_str()), Some("Printer model"));
+        assert!(catalog.model_of("Loose").is_none());
+        assert!(catalog.model_of("common").is_none());
     }
 
     /// Каталог лише з JSON (бібліотека Slicenv для Orca 2.5, `~/.config/BambuStudio/system`):

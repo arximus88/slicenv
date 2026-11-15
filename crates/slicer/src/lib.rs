@@ -21,7 +21,8 @@ pub use cli::{Overrides, SliceOutput, SliceRequest, cache_dir, find_bambu_studio
 pub use engine::{Engine, EngineInfo, EngineKind, version_number};
 pub use orca_compat::{ORCA_LEGACY_FILAMENT_KEYS, normalize_orca_config};
 pub use presets::{
-    BED_TYPES, BedResources, Kind, PresetInfo, PresetStore, ProfileCatalogMissing, Selection,
+    BED_TYPES, BedResources, Kind, PresetInfo, PresetStore, PrinterCatalog, PrinterModel,
+    ProfileCatalogMissing, Selection,
     project_selection,
 };
 

@@ -43,7 +43,15 @@ pub struct Dropdown {
     query_placeholder: String,
     scroll: ScrollHandle,
     trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Пункт-дія під списком («Вибрати принтери…»): не значення, а команда.
+    footer: Option<DropdownFooter>,
     _subscription: Option<Subscription>,
+}
+
+struct DropdownFooter {
+    label: &'static str,
+    icon: IconName,
+    on_click: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 impl EventEmitter<DropdownEvent> for Dropdown {}
@@ -64,8 +72,20 @@ impl Dropdown {
             query_placeholder: String::new(),
             scroll: ScrollHandle::new(),
             trigger_bounds: Rc::default(),
+            footer: None,
             _subscription: None,
         }
+    }
+
+    /// Пункт-дія під списком, відокремлений лінією; клік закриває меню й викликає `on_click`.
+    pub fn with_footer(
+        mut self,
+        label: &'static str,
+        icon: IconName,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.footer = Some(DropdownFooter { label, icon, on_click: Rc::new(on_click) });
+        self
     }
 
     pub fn with_icons(mut self, icons: Vec<Option<SharedString>>) -> Self {
@@ -388,7 +408,39 @@ impl Render for Dropdown {
                                                 .child(crate::i18n::tr("Нічого не знайдено")),
                                         )
                                     }),
-                            ),
+                            )
+                            .children(self.footer.as_ref().map(|footer| {
+                                let on_click = footer.on_click.clone();
+                                div()
+                                    .p(px(4.))
+                                    .border_t_1()
+                                    .border_color(z.border_variant)
+                                    .child(
+                                        div()
+                                            .id("dropdown-footer")
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .h(px(24.))
+                                            .px(px(8.))
+                                            .rounded(px(4.))
+                                            .cursor_pointer()
+                                            .text_sm()
+                                            .text_color(z.text_muted)
+                                            .hover(|s| s.bg(z.element_hover).text_color(z.text))
+                                            .child(ui::icon(footer.icon).text_color(z.text_muted))
+                                            .child(crate::i18n::tr(footer.label))
+                                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                                this.open = false;
+                                                window.focus(&this.focus, cx);
+                                                cx.notify();
+                                                let on_click = on_click.clone();
+                                                // Після цього кліку: обробник відкриває модалку,
+                                                // що забирає фокус.
+                                                window.defer(cx, move |window, cx| on_click(window, cx));
+                                            })),
+                                    )
+                            })),
                     ),
             )
             .with_priority(3)

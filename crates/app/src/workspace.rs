@@ -132,6 +132,12 @@ pub struct Workspace {
     pub engine_revision: u64,
     pub settings_schema: &'static settings::Schema,
     pub presets: Option<Arc<PresetStore>>,
+    /// Моделі принтерів поточного сховища (ключ — адреса `presets`), для «Моїх принтерів».
+    pub(crate) printer_catalog: Option<(usize, Arc<slicer::PrinterCatalog>)>,
+    /// Для якого сховища каталог уже будується у фоні.
+    pub(crate) printer_catalog_for: usize,
+    /// Профіль принтера, з яким збережено відкритий 3MF: у списку видно завжди.
+    pub(crate) project_machine: Option<String>,
     pub selection: Selection,
     pub machine_select: PresetSelect,
     pub bed_select: PresetSelect,
@@ -290,7 +296,14 @@ impl Workspace {
         let select = |items: Vec<SharedString>, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| Dropdown::new(items, Some(0), cx).searchable("Пошук…", window, cx))
         };
-        let machine_select = select(vec![selection.machine.clone().into()], window, cx);
+        let weak = cx.weak_entity();
+        let machine_select = cx.new(|cx| {
+            Dropdown::new(vec![selection.machine.clone().into()], Some(0), cx)
+                .searchable("Пошук…", window, cx)
+                .with_footer("Вибрати принтери…", crate::ui::IconName::ListChecks, move |window, cx| {
+                    weak.update(cx, |ws, cx| ws.open_my_printers(window, cx)).ok();
+                })
+        });
         let bed_select = cx.new(|cx| {
             Dropdown::new(
                 BED_TYPES.iter().map(|s| SharedString::from(*s)).collect(),
@@ -388,6 +401,9 @@ impl Workspace {
             engine_revision: 0,
             settings_schema: crate::preset_editor::schema(),
             presets: None,
+            printer_catalog: None,
+            printer_catalog_for: 0,
+            project_machine: None,
             selection,
             machine_select,
             bed_select,
@@ -867,8 +883,13 @@ impl Workspace {
     /// Для 3MF беремо профілі, з якими проєкт збережений (якщо вони підходять до принтера).
     pub(crate) fn apply_project_presets(&mut self, cx: &mut Context<Self>) {
         let edited = self.edited;
-        let Some(path) = &self.path else { return };
-        if let Some(project) = slicer::project_selection(path) {
+        let Some(path) = &self.path else {
+            self.project_machine = None;
+            return;
+        };
+        let project = slicer::project_selection(path);
+        self.project_machine = project.as_ref().map(|p| p.machine.clone()).filter(|m| !m.is_empty());
+        if let Some(project) = project {
             let machine = self.selection.machine.clone();
             self.set_selection(
                 Selection {
@@ -930,12 +951,10 @@ impl Workspace {
                 .collect()
         };
         let machine = self.selection.machine.clone();
+        // Принтер — лише «Мої принтери» (порожній перелік — усі), див. `my_printers`.
+        let machines = self.machine_names(cx);
         let lists = [
-            (
-                &self.machine_select,
-                names(Kind::Machine, &machine),
-                self.selection.machine.clone(),
-            ),
+            (&self.machine_select, machines, self.selection.machine.clone()),
             (
                 &self.process_select,
                 names(Kind::Process, &machine),

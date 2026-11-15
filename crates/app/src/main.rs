@@ -18,6 +18,7 @@ mod jobs;
 mod i18n;
 mod library;
 mod migration;
+mod my_printers;
 mod navigation;
 mod objects;
 mod open_plugin;
