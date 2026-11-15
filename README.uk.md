@@ -4,7 +4,7 @@
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 ![Платформи](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey.svg)
 
-[English](README.md) · **Українська**
+[English](README.md) · **Українська** · Сайт: [slicenv.borys.app](https://slicenv.borys.app/uk/)
 
 Slicenv — швидкий нативний застосунок для 3D-друку на Rust, GPUI і wgpu. У ньому готують моделі на пластинах, переглядають G-code і надсилають завдання на принтер. Ріже рушій, якому ви вже довіряєте: **OrcaSlicer** або **Bambu Studio** через їхній CLI. G-code той самий, а застосунок значно легший.
 

@@ -73,7 +73,7 @@
   <launchable type="desktop-id">app.borys.slicenv.desktop</launchable>
   <icon type="stock">app.borys.slicenv</icon>
 
-  <url type="homepage">https://github.com/arximus88/slicenv</url>
+  <url type="homepage">https://slicenv.borys.app</url>
   <url type="bugtracker">https://github.com/arximus88/slicenv/issues</url>
   <url type="vcs-browser">https://github.com/arximus88/slicenv</url>
 
