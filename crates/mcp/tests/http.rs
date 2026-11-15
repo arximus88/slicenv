@@ -160,6 +160,8 @@ fn host_edits_share_state_and_undo() {
     assert_eq!(before["plates"], restored["plates"]);
 }
 
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 /// GUI-хост: `ui_state` є в `tools/list` і віддає знімок стану вікна як є.
 struct UiHost(Mutex<Session>);
 impl Host for UiHost {
@@ -168,6 +170,9 @@ impl Host for UiHost {
     }
     fn ui_state(&self) -> anyhow::Result<Value> {
         Ok(json!({"page": "prepare", "camera": [0.5, 0.3, 300.0, 128.0, 128.0, 0.0]}))
+    }
+    fn render_plate(&self, args: mcp::session::RenderArgs) -> anyhow::Result<(Vec<u8>, Value)> {
+        Ok((PNG_MAGIC.to_vec(), json!({"plate": args.plate, "size_px": args.size_px()?})))
     }
     fn call(&self, name: &'static str, op: mcp::host::Operation) -> anyhow::Result<Value> {
         self.0.call(name, op)
@@ -219,13 +224,39 @@ async fn ui_state_only_on_gui_hosts() {
             let reply = decode(
                 post(
                     json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui_state","arguments":{}}}),
-                    Some(session),
+                    Some(session.clone()),
                 )
                 .await
                 .unwrap(),
             )
             .await;
             assert_eq!(reply["result"]["structuredContent"]["page"], "prepare", "{reply}");
+        }
+        // render_plate є в обох: застосунок віддає PNG як image-контент, stdio-хост — помилку.
+        let reply = decode(
+            post(
+                json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"render_plate","arguments":{"plate":1,"size":256}}}),
+                Some(session),
+            )
+            .await
+            .unwrap(),
+        )
+        .await;
+        let result = &reply["result"];
+        if listed {
+            assert_eq!(result["isError"], false, "{reply}");
+            assert_eq!(result["content"][0]["type"], "image", "{reply}");
+            assert_eq!(result["content"][0]["mimeType"], "image/png");
+            use base64::Engine as _;
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(result["content"][0]["data"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(png, PNG_MAGIC);
+            assert_eq!(result["structuredContent"]["size_px"], 256);
+        } else {
+            assert_eq!(result["isError"], true, "{reply}");
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("лише в застосунку"), "{text}");
         }
     }
 }

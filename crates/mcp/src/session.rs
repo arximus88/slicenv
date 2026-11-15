@@ -125,6 +125,36 @@ pub struct ArrangeArgs {
     pub spacing_mm: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RenderView {
+    /// Ракурс мініатюри пластини: збоку згори.
+    #[default]
+    Iso,
+    /// Згори: видно розкладку по XY.
+    Top,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RenderArgs {
+    /// Номер пластини з 1.
+    pub plate: u32,
+    /// Сторона квадратного PNG у пікселях, 128–2048 (за замовчуванням 768).
+    pub size: Option<u32>,
+    /// `iso` (за замовчуванням) або `top`.
+    pub view: Option<RenderView>,
+}
+
+impl RenderArgs {
+    pub const DEFAULT_SIZE: u32 = 768;
+
+    pub fn size_px(&self) -> Result<u32> {
+        let size = self.size.unwrap_or(Self::DEFAULT_SIZE);
+        ensure!((128..=2048).contains(&size), "size — від 128 до 2048 пікселів (отримано {size})");
+        Ok(size)
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct SaveArgs {
     /// Куди записати `.3mf`. Оригінал не перезаписується мовчки: шлях обов’язковий.
@@ -335,6 +365,26 @@ impl Session {
         self.selection = selection;
         self.overrides = overrides;
         self
+    }
+
+    /// Відкритий проєкт (знімок хоста), якщо є.
+    pub fn project(&self) -> Option<&Project> {
+        self.loaded.as_ref().map(|l| &l.project)
+    }
+
+    /// Об’єкти пластини в тому ж форматі, що `project_summary`; немає пластини — помилка.
+    pub fn plate_objects(&self, plate: u32) -> Result<Value> {
+        let p = &self.loaded()?.project;
+        let pl = p
+            .plates
+            .iter()
+            .find(|pl| pl.index == plate)
+            .with_context(|| format!("немає пластини {plate}"))?;
+        pl.objects
+            .iter()
+            .map(|k| instance_info(p, *k))
+            .collect::<Result<Vec<_>>>()
+            .map(Value::from)
     }
 
     /// Правки поверх профілів, які піде в `slice_plate`.

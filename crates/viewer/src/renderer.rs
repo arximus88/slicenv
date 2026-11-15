@@ -1933,7 +1933,7 @@ impl Renderer {
         }
         camera.frame_tight(lo, hi);
 
-        let mut pixels = self.render_target(
+        let pixels = self.render_target(
             size,
             size,
             &camera,
@@ -1945,15 +1945,57 @@ impl Renderer {
             },
             false,
         );
-        for px in pixels.as_chunks_mut::<4>().0 {
-            px.swap(0, 2); // BGRA -> RGBA
-        }
-        let img = image::RgbaImage::from_raw(size, size, pixels)?;
-        let mut png = Vec::new();
-        let mut cursor = std::io::Cursor::new(&mut png);
-        img.write_to(&mut cursor, image::ImageFormat::Png).ok()?;
-        Some(png)
+        bgra_png(pixels, size, size)
     }
+
+    /// Знімок пластини разом зі столом `bed_lo..bed_hi` (мм) для AI-агента (MCP `render_plate`):
+    /// `top` — згори (видно розкладку XY), інакше ракурс мініатюри пластини. Кадр уміщує і
+    /// стіл, і модель, тож видно, що виходить за межі. Непрозоре тло в’юпорта.
+    pub fn render_plate_view(
+        &mut self,
+        mesh: &Mesh,
+        bed_lo: [f32; 2],
+        bed_hi: [f32; 2],
+        size: u32,
+        top: bool,
+    ) -> Option<Vec<u8>> {
+        self.set_mesh(mesh);
+        self.clear_toolpath();
+        self.set_overlay(&[]);
+        self.set_surface_overlay(&[]);
+        self.set_highlight(None);
+        self.set_hover(None);
+        self.set_bed_bounds(bed_lo, bed_hi);
+
+        let mut camera = Camera::default();
+        if top {
+            camera.set_angles(-90.0, 90.0);
+        }
+        let (mut lo, mut hi) = (
+            glam::Vec3::new(bed_lo[0], bed_lo[1], 0.0),
+            glam::Vec3::new(bed_hi[0], bed_hi[1], 0.0),
+        );
+        if let Some((min, max)) = mesh.bounds() {
+            lo = lo.min(min);
+            hi = hi.max(max);
+        }
+        camera.frame_scene(lo, hi, 1.0);
+        let clear = self.live_clear();
+        let pixels = self.render_target(size, size, &camera, clear, true);
+        bgra_png(pixels, size, size)
+    }
+}
+
+/// Пікселі BGRA з `render_target` → PNG.
+fn bgra_png(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    for px in pixels.as_chunks_mut::<4>().0 {
+        px.swap(0, 2); // BGRA -> RGBA
+    }
+    let img = image::RgbaImage::from_raw(width, height, pixels)?;
+    let mut png = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut png);
+    img.write_to(&mut cursor, image::ImageFormat::Png).ok()?;
+    Some(png)
 }
 
 fn read_pixels(t: &Targets) -> Result<Vec<u8>> {

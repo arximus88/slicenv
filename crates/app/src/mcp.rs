@@ -11,7 +11,7 @@ use anyhow::{Result, bail, ensure};
 use gpui::{Context, Window};
 use mcp::{
     host::{Host, Operation},
-    session::{Session, SliceArgs, SliceJob},
+    session::{RenderArgs, RenderView, Session, SliceArgs, SliceJob},
 };
 use serde_json::Value;
 use std::sync::{Arc, mpsc};
@@ -22,7 +22,14 @@ enum Job {
     Background(&'static str, Operation, mpsc::Sender<Result<Value>>),
     Slice(SliceArgs, slicer::SliceCancellation, mpsc::Sender<Result<Value>>),
     Snapshot(mpsc::Sender<Result<Session>>),
+    /// Знімок для `render_plate`: проєкт, стіл (мм) і колір моделі.
+    Render(mpsc::Sender<Result<RenderInput>>),
     UiState(mpsc::Sender<Value>),
+}
+struct RenderInput {
+    session: Session,
+    bed: ([f32; 2], [f32; 2]),
+    color: [f32; 3],
 }
 /// Редагувальні інструменти, що рахують усю пластину: не блокують UI.
 const BACKGROUND_TOOLS: &[&str] = &["orient_plate", "arrange_plate"];
@@ -81,6 +88,30 @@ impl Host for Bridge {
             Job::Call(name, op, tx)
         })?;
         wait(rx)
+    }
+    /// На UI-потоці лише знімок (меші спільні через `Arc`); сітка й рендер — у потоці HTTP.
+    fn render_plate(&self, args: RenderArgs) -> Result<(Vec<u8>, Value)> {
+        let size = args.size_px()?;
+        let view = args.view.unwrap_or_default();
+        let (tx, rx) = mpsc::channel();
+        self.send(Job::Render(tx))?;
+        let input = rx.recv().map_err(|_| anyhow::anyhow!("MCP зупинено"))??;
+        let objects = input.session.plate_objects(args.plate)?;
+        let project = input.session.project().ok_or_else(|| anyhow::anyhow!("проєкт не відкрито"))?;
+        let soup = project.plate_mesh(Some(args.plate))?;
+        let mesh = viewer::Mesh {
+            positions: soup.positions,
+            normals: soup.normals,
+        };
+        let png = viewer::plate_snapshot(&mesh, input.bed, size, view == RenderView::Top, Some(input.color))
+            .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину: немає wgpu-адаптера"))?;
+        let (lo, hi) = input.bed;
+        let meta = serde_json::json!({
+            "plate": args.plate, "size_px": size,
+            "view": if view == RenderView::Top { "top" } else { "iso" },
+            "bed_mm": {"min": lo, "max": hi}, "objects": objects,
+        });
+        Ok((png, meta))
     }
     fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
         let (tx, rx) = mpsc::channel();
@@ -148,6 +179,17 @@ impl Workspace {
                         }
                         Job::Snapshot(reply) => {
                             let _ = reply.send(ws.mcp_snapshot());
+                        }
+                        Job::Render(reply) => {
+                            let input = ws.mcp_snapshot().map(|session| {
+                                let (lo, hi) = ws.bed_bounds();
+                                RenderInput {
+                                    session,
+                                    bed: (lo.map(|v| v as f32), hi.map(|v| v as f32)),
+                                    color: ws.model_color(),
+                                }
+                            });
+                            let _ = reply.send(input);
                         }
                         Job::UiState(reply) => {
                             let _ = reply.send(ws.ui_state(cx));

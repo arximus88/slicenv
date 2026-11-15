@@ -271,6 +271,30 @@ impl Server {
         )
     }
 
+    /// PNG snapshot of a plate with the bed, so the agent can see the layout (image content plus
+    /// a JSON description of the frame and the plate objects). `view`: iso (default) or top.
+    /// Desktop app only: slicenv-mcp (stdio) has no renderer and returns an error.
+    #[tool(annotations(read_only_hint = true))]
+    async fn render_plate(&self, Parameters(a): Parameters<RenderArgs>) -> CallToolResult {
+        let host = self.host.clone();
+        let result = tokio::task::spawn_blocking(move || host.render_plate(a))
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
+        match result {
+            Ok((png, meta)) => {
+                use base64::Engine as _;
+                let data = base64::engine::general_purpose::STANDARD.encode(png);
+                let mut out = CallToolResult::success(vec![
+                    rmcp::model::ContentBlock::image(data, "image/png"),
+                    rmcp::model::ContentBlock::text(meta.to_string()),
+                ]);
+                out.structured_content = Some(meta);
+                out
+            }
+            Err(err) => reply(Err(err)),
+        }
+    }
+
     /// Save the current project to a new .3mf path (writes a file).
     #[tool(annotations(destructive_hint = true))]
     async fn save_project(&self, Parameters(a): Parameters<SaveArgs>) -> CallToolResult {

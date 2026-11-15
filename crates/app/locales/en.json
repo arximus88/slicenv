@@ -1824,5 +1824,7 @@
   "Новий проєкт (Ctrl+N)": "New project (Ctrl+N)",
   "get_overrides / set_overrides — перевизначення налаштувань процесу, об’єкта, пластини": "get_overrides / set_overrides — process, object and plate setting overrides",
   "профілі ще не завантажено": "profiles are not loaded yet",
-  "профілі ще завантажуються: повтори за кілька секунд": "profiles are still loading: retry in a few seconds"
+  "профілі ще завантажуються: повтори за кілька секунд": "profiles are still loading: retry in a few seconds",
+  "render_plate — знімок пластини (PNG), щоб агент бачив розкладку": "render_plate — plate snapshot (PNG) so the agent can see the layout",
+  "не вдалося відрендерити пластину: немає wgpu-адаптера": "could not render the plate: no wgpu adapter"
 }

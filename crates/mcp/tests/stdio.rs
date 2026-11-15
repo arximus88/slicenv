@@ -152,6 +152,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         "slice_plate",
         "printer_status",
         "get_overrides",
+        "render_plate",
     ] {
         assert!(names.contains(&read.to_owned()), "немає {read}: {names:?}");
     }
@@ -186,6 +187,12 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         plates[0]["objects"][0]["size_mm"],
         json!([20.0, 20.0, 20.0])
     );
+
+    // render_plate у stdio немає чим малювати: зрозуміла помилка, а не збій.
+    let reply = c.call("render_plate", json!({"plate": 1}));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("лише в застосунку"), "{text}");
 
     // Виклик відсутнього інструмента (зміни) — помилка протоколу, не виконання.
     let reply = c.call(
