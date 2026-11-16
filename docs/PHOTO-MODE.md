@@ -69,6 +69,7 @@ Renderer::submit_frame ─► prepare_photo (уніформи, ключ тіне
 | Стан режиму й панель | `crates/app/src/photo_mode.rs` |
 | Знімок без застосунку | `crates/viewer/examples/photo_snapshot.rs` |
 | Стенд згладжування й нормалей (ракурси, форми, матеріали, час кадру) | `crates/viewer/examples/photo_aa.rs` |
+| Стенд матеріалів: справжні нарізки пробних тіл, ракурси, числа, пари «фото — рендер» | `crates/viewer/examples/material_stand.rs`, `tools/material-stand/` (README) |
 
 ### Геометрія
 
