@@ -78,6 +78,10 @@ struct Targets {
     resolve: wgpu::Texture,
     readback: wgpu::Buffer,
     padded_row: u32,
+    /// Номер набору цілей (ключ накопичення «Фото»).
+    id: u64,
+    /// Буфер накопичення кадрів «Фото» (згладжування); лише поки режим увімкнено.
+    accum: Option<wgpu::TextureView>,
 }
 
 /// Completed tightly packed BGRA8 sRGB frame. Dimensions belong to this submission,
@@ -188,6 +192,8 @@ pub struct Renderer {
     ghost_models: bool,
     flat_toolpath: bool,
     targets: Option<Targets>,
+    /// Скільки наборів цілей кадру створено (номер наступного).
+    targets_made: u64,
     pending: Option<PendingFrame>,
     ready: Option<Arc<RenderedFrame>>,
     device_lost: Arc<Mutex<Option<String>>>,
@@ -655,6 +661,7 @@ impl Renderer {
             ghost_models: false,
             flat_toolpath: false,
             targets: None,
+            targets_made: 0,
             pending: None,
             ready: None,
             device_lost,
@@ -1310,7 +1317,13 @@ impl Renderer {
     /// ставить її через [`Self::set_toolpath`] замість звичайної.
     pub fn set_photo(&mut self, settings: Option<photo::PhotoSettings>) {
         match (settings, &mut self.photo) {
-            (None, _) => self.photo = None,
+            (None, _) => {
+                self.photo = None;
+                // Буфер накопичення — ресурс режиму: після виходу пам’ять як у Preview.
+                for t in self.targets.iter_mut().chain(self.pending.iter_mut().map(|p| &mut p.targets)) {
+                    t.accum = None;
+                }
+            }
             (Some(settings), Some(photo)) => photo.set_settings(&self.queue, settings),
             (Some(settings), None) => {
                 let _s = crate::profile::Span::new("viewer::photo_enter");
@@ -1348,7 +1361,14 @@ impl Renderer {
 
     /// Оцінка VRAM ресурсів «Фото» в байтах (текстури IBL, тіньові карти, буфери).
     pub fn photo_bytes(&self) -> Option<u64> {
-        self.photo.as_ref().map(photo::Photo::bytes)
+        // Плюс буфер накопичення (RGBA16F на розмір кадру), що живе в цілях кадру.
+        let accum = self
+            .targets
+            .iter()
+            .filter(|t| t.accum.is_some())
+            .map(|t| u64::from(t.width) * u64::from(t.height) * 8)
+            .sum::<u64>();
+        self.photo.as_ref().map(|p| p.bytes() + accum)
     }
 
     /// Знімок у режимі «Фото» поза екраном у PNG (RGBA, непрозорий). Розмір довільний у
@@ -1357,7 +1377,9 @@ impl Renderer {
         anyhow::ensure!(self.photo.is_some(), "режим «Фото» не ввімкнено");
         let limit = self.device.limits().max_texture_dimension_2d;
         anyhow::ensure!(width <= limit && height <= limit, "знімок більший за {limit} px");
-        let mut pixels = self.render_target(width, height, camera, self.live_clear(), true);
+        // Згладжування: кадр накопичується `PNG_FRAMES` разів з різним субпіксельним зсувом;
+        // readback — лише останнього.
+        let mut pixels = self.render_frames(width, height, camera, self.live_clear(), true, Some(photo::accum::PNG_FRAMES));
         for px in pixels.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
             px[3] = 255;
@@ -1365,8 +1387,12 @@ impl Renderer {
         let img = image::RgbaImage::from_raw(width, height, pixels).context("розмір знімка")?;
         let mut png = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
-        // Великі цілі знімка не тримаємо: наступний кадр в’юпорта створить свої.
+        // Великі цілі знімка не тримаємо: наступний кадр в’юпорта створить свої (і почне
+        // накопичення заново).
         self.targets = None;
+        if let Some(photo) = &mut self.photo {
+            photo.reset_accumulation();
+        }
         Ok(png)
     }
 
@@ -1377,22 +1403,35 @@ impl Renderer {
         range.start.min(total)..range.end.min(total)
     }
 
-    /// Уніформи «Фото» й ключ тіньових карт; `true` — карти треба перемалювати.
-    fn prepare_photo(&mut self, width: u32, height: u32, camera: &Camera) -> bool {
+    /// Уніформи «Фото», ключ тіньових карт і місце кадру в накопиченні.
+    fn prepare_photo(&mut self, t: &Targets, camera: &Camera, frames: u32) -> photo::PhotoPlan {
         let visible = self.visible_instances();
+        let travel = self.toolpath.as_ref().map_or(0..0, |tp| {
+            let travel = self.visible.as_ref().map_or(0..tp.travel_count, |v| v.1.clone());
+            travel.start.min(tp.travel_count)..travel.end.min(tp.travel_count)
+        });
         let Some(photo) = &mut self.photo else {
-            return false;
+            return photo::PhotoPlan::default();
         };
         let view = photo::PhotoView {
             camera,
-            width,
-            height,
+            width: t.width,
+            height: t.height,
             instance_buffer: self.toolpath.as_ref().map(|tp| &tp.instance_buffer),
             visible,
             bounds: self.toolpath.as_ref().and_then(|tp| tp.bounds),
             bed_shift: self.bed_shift,
+            travel,
+            target: t.id,
+            frames,
         };
         photo.prepare(&self.device, &self.queue, &view)
+    }
+
+    /// Режим «Фото» ще згладжує нерухомий кадр: застосунок має подати наступний кадр
+    /// (той самий ракурс) без вводу. Після `accum::LIVE_FRAMES` кадрів — `false`.
+    pub fn photo_refining(&self) -> bool {
+        self.photo.as_ref().is_some_and(|p| p.refining(photo::accum::LIVE_FRAMES))
     }
 
     /// Прив’язки шматків і діапазони вершин валиків для видимих інстансів `range`.
@@ -1458,13 +1497,35 @@ impl Renderer {
         clear: wgpu::Color,
         show_bed: bool,
     ) -> Vec<u8> {
+        self.render_frames(width, height, camera, clear, show_bed, None)
+    }
+
+    /// Синхронний кадр. `converge` у «Фото» — той самий ракурс малюється, доки не
+    /// накопичиться стільки кадрів (з урахуванням уже накопичених); `None` — один кадр.
+    fn render_frames(
+        &mut self,
+        width: u32,
+        height: u32,
+        camera: &Camera,
+        clear: wgpu::Color,
+        show_bed: bool,
+        converge: Option<u32>,
+    ) -> Vec<u8> {
+        let photo_frames = converge.unwrap_or(photo::accum::LIVE_FRAMES);
         let started = Instant::now();
         self.check_device().expect("viewer device lost");
         let t = self
             .take_targets(width, height)
             .expect("invalid snapshot dimensions");
-        let photo_shadows = self.prepare_photo(width, height, camera);
-        self.encode_frame(&t, camera, clear, show_bed, photo_shadows);
+        let mut plan = self.prepare_photo(&t, camera, photo_frames);
+        if converge.is_some() {
+            // Знімок: усі кадри накопичення в чергу GPU поспіль, readback — останнього.
+            while self.photo.as_ref().is_some_and(|p| p.refining(photo_frames)) {
+                self.encode_frame(&t, camera, clear, show_bed, plan, false);
+                plan = self.prepare_photo(&t, camera, photo_frames);
+            }
+        }
+        self.encode_frame(&t, camera, clear, show_bed, plan, true);
         let (sender, receiver) = mpsc::sync_channel(1);
         t.readback
             .slice(..)
@@ -1503,8 +1564,8 @@ impl Renderer {
         };
         {
             let _s = crate::profile::Span::new("viewer::encode_submit");
-            let photo_shadows = self.prepare_photo(targets.width, targets.height, camera);
-            self.encode_frame(&targets, camera, self.live_clear(), self.show_bed, photo_shadows);
+            let plan = self.prepare_photo(&targets, camera, photo::accum::LIVE_FRAMES);
+            self.encode_frame(&targets, camera, self.live_clear(), self.show_bed, plan, true);
         }
         let (sender, completion) = mpsc::channel();
         targets
@@ -1651,10 +1712,16 @@ impl Renderer {
         {
             self.targets = None;
         }
-        Ok(self
-            .targets
-            .take()
-            .unwrap_or_else(|| create_targets(&self.device, width, height)))
+        let mut t = self.targets.take().unwrap_or_else(|| {
+            self.targets_made += 1;
+            create_targets(&self.device, width, height, self.targets_made)
+        });
+        if self.photo.is_none() {
+            t.accum = None;
+        } else if t.accum.is_none() {
+            t.accum = Some(photo::accum::Accumulator::target(&self.device, width, height));
+        }
+        Ok(t)
     }
 
     fn encode_frame(
@@ -1663,7 +1730,8 @@ impl Renderer {
         camera: &Camera,
         clear: wgpu::Color,
         show_bed: bool,
-        photo_shadows: bool,
+        photo: photo::PhotoPlan,
+        readback: bool,
     ) {
         let (width, height) = (t.width, t.height);
         let (top, front) = light_dirs(camera);
@@ -1700,8 +1768,8 @@ impl Renderer {
         let bed_last = camera.eye().z < 0.0;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if let Some(photo) = &self.photo {
-            self.encode_photo(photo, &mut encoder, t, camera, photo_shadows);
+        if let Some(state) = &self.photo {
+            self.encode_photo(state, &mut encoder, t, camera, photo);
         } else {
             let resolve_view = t.resolve.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1849,22 +1917,24 @@ impl Renderer {
                 pass.draw(0..*count, 0..1);
             }
         }
-        encoder.copy_texture_to_buffer(
-            t.resolve.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &t.readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(t.padded_row),
-                    rows_per_image: Some(height),
+        if readback {
+            encoder.copy_texture_to_buffer(
+                t.resolve.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &t.readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(t.padded_row),
+                        rows_per_image: Some(height),
+                    },
                 },
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let _s = crate::profile::Span::new("viewer::queue_submit");
         self.queue.submit([encoder.finish()]);
     }
@@ -1876,8 +1946,9 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         t: &Targets,
         camera: &Camera,
-        shadows: bool,
+        plan: photo::PhotoPlan,
     ) {
+        let shadows = plan.shadows;
         let visible = self.visible_instances();
         let (draws, shadow_draws, travel) = match &self.toolpath {
             Some(tp) if !visible.is_empty() => {
@@ -1929,6 +2000,10 @@ impl Renderer {
             ..Default::default()
         });
         photo.draw(&mut pass, &frame);
+        drop(pass);
+        if let Some(accum) = &t.accum {
+            photo.encode_accumulate(&self.device, encoder, &resolve_view, accum, plan);
+        }
     }
 
     /// Що малювати для видимих інстансів `range`: спрощена копія, якщо навіть найближча
@@ -2075,7 +2150,7 @@ fn upload<T: Pod>(device: &wgpu::Device, label: &str, vertices: &[T]) -> (wgpu::
     (buffer, vertices.len() as u32)
 }
 
-fn create_targets(device: &wgpu::Device, width: u32, height: u32) -> Targets {
+fn create_targets(device: &wgpu::Device, width: u32, height: u32, id: u64) -> Targets {
     let size = wgpu::Extent3d {
         width,
         height,
@@ -2100,7 +2175,8 @@ fn create_targets(device: &wgpu::Device, width: u32, height: u32) -> Targets {
         "resolve",
         COLOR_FORMAT,
         1,
-        attachment | wgpu::TextureUsages::COPY_SRC,
+        // TEXTURE_BINDING — накопичення кадрів «Фото» читає розв’язаний кадр.
+        attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
     );
 
     let padded_row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -2119,6 +2195,8 @@ fn create_targets(device: &wgpu::Device, width: u32, height: u32) -> Targets {
         resolve,
         readback,
         padded_row,
+        id,
+        accum: None,
     }
 }
 

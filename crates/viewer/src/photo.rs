@@ -6,6 +6,8 @@
 //! звичайний Preview нічого не платить. Кадр малюється в ті самі цілі рендерера
 //! (sRGB, MSAA ×4, обернена глибина), тонмапінг — у фрагментному шейдері.
 
+#[path = "photo/accum.rs"]
+pub(crate) mod accum;
 #[path = "photo/bead.rs"]
 pub mod bead;
 #[path = "photo/material.rs"]
@@ -286,6 +288,45 @@ pub(super) struct PhotoView<'a> {
     pub bounds: Option<(Vec3, Vec3)>,
     /// Зсув активної пластини, на якій лежать написи столу.
     pub bed_shift: Vec3,
+    /// Видимі переміщення (ключ накопичення).
+    pub travel: Range<u32>,
+    /// Номер набору цілей кадру: нові цілі — новий буфер накопичення.
+    pub target: u64,
+    /// Скільки кадрів накопичувати (`accum::LIVE_FRAMES` чи `PNG_FRAMES`).
+    pub frames: u32,
+}
+
+/// Що робити в кадрі «Фото» (`Photo::prepare`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct PhotoPlan {
+    /// Тіньові карти застаріли й перемальовуються в цьому кадрі.
+    pub shadows: bool,
+    /// Місце кадру в накопиченні (згладжування).
+    pub sample: accum::Sample,
+}
+
+/// Усе, від чого залежить кадр «Фото», без субпіксельного зсуву: доки не змінюється,
+/// кадри накопичуються.
+struct AccumKey {
+    globals: Globals,
+    decal: DecalGlobals,
+    settings: PhotoSettings,
+    shadow: Option<ShadowKey>,
+    travel: Range<u32>,
+    target: u64,
+    bed: u64,
+}
+
+impl PartialEq for AccumKey {
+    fn eq(&self, other: &Self) -> bool {
+        bytemuck::bytes_of(&self.globals) == bytemuck::bytes_of(&other.globals)
+            && bytemuck::bytes_of(&self.decal) == bytemuck::bytes_of(&other.decal)
+            && self.settings == other.settings
+            && self.shadow == other.shadow
+            && self.travel == other.travel
+            && self.target == other.target
+            && self.bed == other.bed
+    }
 }
 
 pub(crate) struct Photo {
@@ -327,6 +368,10 @@ pub(crate) struct Photo {
     bed_mesh: Option<(wgpu::Buffer, u32)>,
     floor_mesh: Option<(wgpu::Buffer, u32, [f32; 4])>,
     shadow_key: Mutex<Option<ShadowKey>>,
+    accum: accum::Accumulation<AccumKey>,
+    accumulator: accum::Accumulator,
+    /// Лічильник змін столу (ключ накопичення).
+    bed_generation: u64,
     /// Байти текстур і буферів режиму (оцінка VRAM).
     bytes: u64,
     bake_time: Duration,
@@ -1100,6 +1145,9 @@ impl Photo {
             bed_mesh: None,
             floor_mesh: None,
             shadow_key: Mutex::new(None),
+            accum: accum::Accumulation::default(),
+            accumulator: accum::Accumulator::new(device),
+            bed_generation: 0,
             bytes,
             bake_time: started.elapsed(),
         };
@@ -1210,6 +1258,7 @@ impl Photo {
                 normal: *n,
             })
             .collect();
+        self.bed_generation += 1;
         self.bed_mesh = (!vertices.is_empty()).then(|| {
             (
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1257,9 +1306,9 @@ impl Photo {
         key
     }
 
-    /// Готує уніформи кадру (і за потреби підлогу) — до кодування. `true` — тіньові карти
-    /// застаріли й їх треба перемалювати в цьому кадрі.
-    pub(super) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &PhotoView<'_>) -> bool {
+    /// Готує уніформи кадру (і за потреби підлогу) — до кодування: чи перемальовувати
+    /// тіньові карти й місце кадру в накопиченні (субпіксельний зсув проєкції).
+    pub(super) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &PhotoView<'_>) -> PhotoPlan {
         let floor = self.ensure_floor(device, frame.bounds);
         self.ensure_frame(device, frame.width, frame.height);
         let mask = self.transparent_mask();
@@ -1278,7 +1327,7 @@ impl Photo {
             visible_last,
             u32::from(self.settings.stage == Stage::Bed),
         ];
-        let globals = Globals {
+        let mut globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             eye: [eye.x, eye.y, eye.z, 0.0],
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
@@ -1294,14 +1343,11 @@ impl Photo {
             clear: [mask, 0, 0, 0],
             screen: [1.0 / frame.width.max(1) as f32, 1.0 / frame.height.max(1) as f32, 0.0, 0.0],
         };
-        queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        let decal = DecalGlobals {
+        let mut decal = DecalGlobals {
             view_proj: (view_proj * Mat4::from_translation(-frame.bed_shift)).to_cols_array_2d(),
             // w — яскравість написів: вони не освітлюються, тож приглушені під тонмапінг.
             eye: [eye.x, eye.y, eye.z, 0.45],
         };
-        queue.write_buffer(&self.decal_globals, 0, bytemuck::bytes_of(&decal));
-
         let key = frame.instance_buffer.map(|buffer| ShadowKey {
             buffer: buffer.clone(),
             visible: frame.visible.clone(),
@@ -1309,9 +1355,37 @@ impl Photo {
             bounds: [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z],
             materials: self.settings.materials.iter().map(gpu_key).collect(),
         });
+        let sample = self.accum.next(
+            AccumKey {
+                globals,
+                decal,
+                settings: self.settings.clone(),
+                shadow: key.clone(),
+                travel: frame.travel.clone(),
+                target: frame.target,
+                bed: self.bed_generation,
+            },
+            frame.frames,
+        );
+        if sample.index > 0 {
+            // Зсув у пікселях → NDC; той самий для валиків, попереднього проходу, фону й написів.
+            let [jx, jy] = sample.jitter;
+            let shift = Mat4::from_translation(Vec3::new(
+                2.0 * jx / frame.width.max(1) as f32,
+                2.0 * jy / frame.height.max(1) as f32,
+                0.0,
+            ));
+            let jittered = shift * view_proj;
+            globals.view_proj = jittered.to_cols_array_2d();
+            globals.inv_view_proj = jittered.inverse().to_cols_array_2d();
+            decal.view_proj = (jittered * Mat4::from_translation(-frame.bed_shift)).to_cols_array_2d();
+        }
+        queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        queue.write_buffer(&self.decal_globals, 0, bytemuck::bytes_of(&decal));
+
         let mut current = self.shadow_key.lock().unwrap_or_else(|e| e.into_inner());
         if *current == key && key.is_some() {
-            return false;
+            return PhotoPlan { shadows: false, sample };
         }
         *current = key;
         let pass = |vp: Mat4, dir: Vec3, beads: u32| ShadowPass {
@@ -1325,7 +1399,24 @@ impl Photo {
         queue.write_buffer(&self.shadow_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, KEY_LIGHT, shadow_beads)));
         queue.write_buffer(&self.occupancy_pass, 0, bytemuck::bytes_of(&pass(occupancy_vp, Vec3::Z, BEADS_ALL)));
         queue.write_buffer(&self.transmit_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, KEY_LIGHT, BEADS_CLEAR)));
-        true
+        PhotoPlan { shadows: true, sample }
+    }
+
+    /// Чи картинка ще «доводиться»: камера й сцена не змінились, а накопичено менше за
+    /// `frames` кадрів. Застосунок тоді подає наступний кадр сам, без вводу.
+    pub(super) fn refining(&self, frames: u32) -> bool {
+        self.accum.refining(frames)
+    }
+
+    /// Наступний кадр почне накопичення заново (знімок замінив цілі кадру).
+    pub(super) fn reset_accumulation(&mut self) {
+        self.accum.reset();
+    }
+
+    /// Після основного проходу: додати розв’язаний кадр `frame` у буфер `accum` і з другого
+    /// кадру показати середнє.
+    pub(super) fn encode_accumulate(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, frame: &wgpu::TextureView, accum: &wgpu::TextureView, plan: PhotoPlan) {
+        self.accumulator.encode(device, encoder, frame, accum, plan.sample);
     }
 
     /// Тіньова карта й карта висот (лише коли змінились траєкторія, видимі шари чи підтримки).

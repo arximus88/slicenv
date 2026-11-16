@@ -557,6 +557,30 @@ fn photo_gpu(report: &mut Report) -> Result<()> {
             })
         });
     }
+    // Камера стоїть: кадри накопичуються зі субпіксельним зсувом (згладжування,
+    // docs/PHOTO-MODE.md). Кадр доведення — повний кадр + змішування в буфер накопичення.
+    report.time("Photo still-camera refine frame (accumulation)", 2, 30, || {
+        if !renderer.photo_refining() {
+            camera.orbit(4., 0.);
+            assert!(renderer.submit_frame(w, h, &camera).unwrap());
+            wait(&mut renderer).unwrap();
+        }
+        timed(|| {
+            assert!(renderer.submit_frame(w, h, &camera).unwrap());
+            wait(&mut renderer).unwrap();
+        })
+    });
+    report.time("Photo still camera: first frame to converged image", 1, 5, || {
+        camera.orbit(4., 0.);
+        timed(|| {
+            assert!(renderer.submit_frame(w, h, &camera).unwrap());
+            wait(&mut renderer).unwrap();
+            while renderer.photo_refining() {
+                assert!(renderer.submit_frame(w, h, &camera).unwrap());
+                wait(&mut renderer).unwrap();
+            }
+        })
+    });
     // Повзунок шарів: кожен кадр — нові межі видимих шарів, тож і тіньові карти.
     let layers = toolpath.layer_count();
     let mut top = layers;

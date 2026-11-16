@@ -606,8 +606,11 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let extent = select(hw, hh_layer, wall);
     let u = clamp(dot(hit.pos - hit.axis, across) / extent, -1.0, 1.0);
     let depth = select(TOP_GROOVE, WALL_GROOVE, wall);
-    // Шар чи лінія на екрані, пікселів.
-    let lod = relief_lod(2.0 * extent / max(world_fw, 1e-5));
+    // Шар чи лінія на екрані, пікселів: `world_fw` — піксель на прямокутнику, повернутому до
+    // камери, а шар під ковзним кутом стиснутий ракурсом (|across × v|) — інакше рельєф
+    // лишався там, де шар уже менший за піксель, і давав муар.
+    let foreshort = sqrt(max(1.0 - dot(across, v) * dot(across, v), 0.0));
+    let lod = relief_lod(2.0 * extent * foreshort / max(world_fw, 1e-5));
     let phi = profile_angle(u, depth) * lod;
     // Заокруглений кінець валика (обрив лінії) — теж рельєф: здалеку зливається з поверхнею.
     let a_f = clamp(dot(n_ellipse, fwd), -1.0, 1.0) * lod;
