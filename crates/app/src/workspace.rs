@@ -132,8 +132,28 @@ pub struct Workspace {
     pub engine_revision: u64,
     pub settings_schema: &'static settings::Schema,
     pub presets: Option<Arc<PresetStore>>,
+    /// Моделі принтерів поточного сховища (ключ — адреса `presets`), для «Моїх принтерів».
+    pub(crate) printer_catalog: Option<(usize, Arc<slicer::PrinterCatalog>)>,
+    /// Для якого сховища каталог уже будується у фоні.
+    pub(crate) printer_catalog_for: usize,
+    /// Профіль принтера, з яким збережено відкритий 3MF: у списку видно завжди.
+    /// Банер «Проєкт має власні налаштування» активного документа (`project_values`).
+    pub(crate) project_banner: crate::project_values::ProjectBanner,
+    /// Запобіжники налаштувань у доці «Друк» (`guard_rails`).
+    pub(crate) guard: crate::guard_rails::GuardState,
+    pub(crate) project_machine: Option<String>,
+    /// Філаменти поточного сховища (ключ — адреса `presets`), для «Моїх філаментів».
+    pub(crate) filament_catalog: Option<(usize, Arc<slicer::FilamentCatalog>)>,
+    pub(crate) filament_catalog_for: usize,
+    /// Філамент, з яким збережено відкритий 3MF: у списку видно завжди.
+    pub(crate) project_filament: Option<String>,
     pub selection: Selection,
     pub machine_select: PresetSelect,
+    /// Діаметр сопла моделі поруч зі списком моделей (`printer_block`).
+    pub nozzle_select: PresetSelect,
+    /// Профілі за пунктами `machine_select` і `nozzle_select`.
+    pub(crate) machine_entries: Vec<crate::printer_block::MachineEntry>,
+    pub(crate) nozzle_machines: Vec<String>,
     pub bed_select: PresetSelect,
     pub process_select: PresetSelect,
     pub filament_select: PresetSelect,
@@ -194,7 +214,8 @@ pub struct Workspace {
     /// Рамки частин і інстансів без зсуву інстанса (див. `project::bounds_cache`).
     pub volume_bounds_cache: project::bounds_cache::VolumeBoundsCache,
     pub instance_bounds_cache: project::bounds_cache::InstanceBoundsCache,
-    pub boolean_mesh: Option<(u64, viewer::Mesh)>,
+    /// Булеве прев’ю по об’єктах (`boolean_cache.rs`).
+    pub boolean: crate::boolean_cache::BooleanCache,
     /// Сітки частин, завантажені в GPU, за ідентичністю `Arc` меша. Клон `Arc` тримає
     /// адресу зайнятою, тож ключ не може перейти до іншого меша.
     pub gpu_meshes: std::collections::HashMap<u64, (std::sync::Arc<project::IndexedMesh>, glam::DVec3)>,
@@ -227,7 +248,13 @@ pub struct Workspace {
     pub drag_moved: bool,
     /// Перетягування об’єкта мишею: інстанс і остання точка на площині столу.
     pub moving: Option<(project::InstanceRef, glam::Vec3)>,
+    /// Груповий рух: усі рухомі об’єкти множинного вибору (порожньо — рухається лише `moving`).
+    pub moving_group: Vec<project::InstanceRef>,
+    /// Натиснули на член множинного вибору: простий клік без руху згорне вибір до нього.
+    pub click_collapse: Option<project::InstanceRef>,
     pub panning: Option<Point<Pixels>>,
+    /// Точка сцени, схоплена на початку панорамування: вона лишається під курсором.
+    pub pan_grab: Option<glam::Vec3>,
     pub focus: gpui::FocusHandle,
     /// Інструмент сцени «Підготовки» та стан гізмо.
     pub tool: Option<crate::tools::Tool>,
@@ -288,7 +315,17 @@ impl Workspace {
         let select = |items: Vec<SharedString>, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| Dropdown::new(items, Some(0), cx).searchable("Пошук…", window, cx))
         };
-        let machine_select = select(vec![selection.machine.clone().into()], window, cx);
+        let weak = cx.weak_entity();
+        let machine_select = cx.new(|cx| {
+            Dropdown::new(vec![selection.machine.clone().into()], Some(0), cx)
+                .searchable("Пошук…", window, cx)
+                .with_footer("Вибрати принтери…", crate::ui::IconName::ListChecks, move |window, cx| {
+                    weak.update(cx, |ws, cx| ws.open_my_printers(window, cx)).ok();
+                })
+        });
+        let nozzle_select = cx.new(|cx| Dropdown::new(vec!["—".into()], Some(0), cx)
+            .menu_min_width(96.)
+            .with_tooltip("Діаметр сопла"));
         let bed_select = cx.new(|cx| {
             Dropdown::new(
                 BED_TYPES.iter().map(|s| SharedString::from(*s)).collect(),
@@ -297,15 +334,28 @@ impl Workspace {
             )
         });
         let process_select = select(vec![selection.process.clone().into()], window, cx);
-        let filament_select = select(vec![selection.filament.clone().into()], window, cx);
+        let weak = cx.weak_entity();
+        let filament_select = cx.new(|cx| {
+            Dropdown::new(vec![selection.filament.clone().into()], Some(0), cx)
+                .searchable("Пошук…", window, cx)
+                .with_footer("Вибрати філаменти…", crate::ui::IconName::Spool, move |window, cx| {
+                    weak.update(cx, |ws, cx| ws.open_my_filaments(window, cx)).ok();
+                })
+        });
 
         let subscriptions = vec![
             cx.on_app_quit(|this, _| {
                 this.cancel_slice();
                 async {}
             }),
-            cx.subscribe_in(&machine_select, window, |this, _, e, window, cx| {
-                this.on_preset_picked(Kind::Machine, e, window, cx)
+            // Модель і сопло — два способи вибрати той самий профіль принтера.
+            cx.subscribe_in(&machine_select, window, |this, select, _: &DropdownEvent, window, cx| {
+                let machine = select.read(cx).selected_index().and_then(|i| this.machine_for_entry(i));
+                this.on_machine_control(machine, window, cx)
+            }),
+            cx.subscribe_in(&nozzle_select, window, |this, select, _: &DropdownEvent, window, cx| {
+                let machine = select.read(cx).selected_index().and_then(|i| this.nozzle_machines.get(i).cloned());
+                this.on_machine_control(machine, window, cx)
             }),
             cx.subscribe_in(&process_select, window, |this, _, e, window, cx| {
                 this.on_preset_picked(Kind::Process, e, window, cx)
@@ -386,8 +436,19 @@ impl Workspace {
             engine_revision: 0,
             settings_schema: crate::preset_editor::schema(),
             presets: None,
+            printer_catalog: None,
+            printer_catalog_for: 0,
+            project_banner: Default::default(),
+            guard: Default::default(),
+            project_machine: None,
+            filament_catalog: None,
+            filament_catalog_for: 0,
+            project_filament: None,
             selection,
             machine_select,
+            nozzle_select,
+            machine_entries: Vec::new(),
+            nozzle_machines: Vec::new(),
             bed_select,
             process_select,
             filament_select,
@@ -419,7 +480,7 @@ impl Workspace {
             selected_volume: None,
             selected_instances: Vec::new(),
             collapsed_objects: Default::default(),
-            show_modifiers: false,
+            show_modifiers: true,
             boolean_preview: true,
             geometry_revision: 0,
             project_epoch: 0,
@@ -428,7 +489,7 @@ impl Workspace {
             tab_cursor: 0,
             volume_bounds_cache: Default::default(),
             instance_bounds_cache: Default::default(),
-            boolean_mesh: None,
+            boolean: Default::default(),
             window_handle: window.window_handle(),
             gpu_meshes: Default::default(),
             local_box_cache: Default::default(),
@@ -452,7 +513,10 @@ impl Workspace {
             viewport_bounds: None,
             drag_moved: false,
             moving: None,
+            moving_group: Vec::new(),
+            click_collapse: None,
             panning: None,
+            pan_grab: None,
             focus: cx.focus_handle(),
             left_dock: true,
             right_dock: true,
@@ -798,6 +862,8 @@ impl Workspace {
         self.process_editor = None;
         self.filament_editor = None;
         self.rebuild_editors();
+        self.project_banner = Default::default();
+        self.guard.popover = None;
         self.apply_project_presets(cx);
         self.edited = false;
         // MCP open_project повертається одразу: без цього вікно лишається зі старим кадром.
@@ -864,8 +930,15 @@ impl Workspace {
     /// Для 3MF беремо профілі, з якими проєкт збережений (якщо вони підходять до принтера).
     pub(crate) fn apply_project_presets(&mut self, cx: &mut Context<Self>) {
         let edited = self.edited;
-        let Some(path) = &self.path else { return };
-        if let Some(project) = slicer::project_selection(path) {
+        let Some(path) = &self.path else {
+            self.project_machine = None;
+            self.project_filament = None;
+            return;
+        };
+        let project = slicer::project_selection(path);
+        self.project_machine = project.as_ref().map(|p| p.machine.clone()).filter(|m| !m.is_empty());
+        self.project_filament = project.as_ref().map(|p| p.filament.clone()).filter(|f| !f.is_empty());
+        if let Some(project) = project {
             let machine = self.selection.machine.clone();
             self.set_selection(
                 Selection {
@@ -894,16 +967,12 @@ impl Workspace {
                         .as_ref()
                         .map(|store| store.stale_project_values(kind, saved_for, &config))
                         .unwrap_or_default();
-                    let keys: Vec<_> = editor.preset.base().keys().cloned().collect();
-                    for key in keys {
-                        if let Some(value) = config.get(&key)
-                            && stale.get(&key) != Some(value)
-                        {
-                            let _ = editor.preset.set(&key, value.clone());
-                        }
-                    }
-                    editor.clear_controls();
+                    // Що з цього автор змінив свідомо — каже сам файл; діалог відмінностей ділить за цим.
+                    let intended = crate::project_values::intended_keys(&config, kind.into())
+                        .unwrap_or_default();
+                    editor.apply_project(&config, &stale, &intended);
                 }
+                self.project_banner.undo.clear();
             }
         }
         self.edited = edited;
@@ -918,6 +987,10 @@ impl Workspace {
             return;
         };
         self.selection = store.sanitize(selection);
+        // Тип столу, якого нова модель не підтримує (`not_support_bed_type`), — на перший її.
+        if let (_, Some(bed)) = self.bed_types() {
+            self.selection.bed_type = bed;
+        }
 
         let names = |kind: Kind, machine: &str| -> Vec<SharedString> {
             store
@@ -927,33 +1000,19 @@ impl Workspace {
                 .collect()
         };
         let machine = self.selection.machine.clone();
+        // Принтер (модель · сопло · стіл) — лише «Мої принтери», див. `printer_block`.
+        self.sync_printer_controls(cx);
         let lists = [
-            (
-                &self.machine_select,
-                names(Kind::Machine, &machine),
-                self.selection.machine.clone(),
-            ),
             (
                 &self.process_select,
                 names(Kind::Process, &machine),
                 self.selection.process.clone(),
             ),
+            // Філамент — лише «Мої філаменти» (порожній перелік — усі), див. `my_filaments`.
             (
                 &self.filament_select,
-                names(Kind::Filament, &machine),
+                self.filament_names(&machine),
                 self.selection.filament.clone(),
-            ),
-            (
-                &self.bed_select,
-                {
-                    let mut beds: Vec<SharedString> =
-                        BED_TYPES.iter().map(|s| SharedString::from(*s)).collect();
-                    if !BED_TYPES.contains(&self.selection.bed_type.as_str()) {
-                        beds.push(self.selection.bed_type.clone().into());
-                    }
-                    beds
-                },
-                self.selection.bed_type.clone(),
             ),
         ];
         for (select, items, current) in lists {
@@ -980,7 +1039,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn on_preset_picked(
+    pub(crate) fn on_preset_picked(
         &mut self,
         kind: Kind,
         event: &DropdownEvent,
@@ -1001,6 +1060,10 @@ impl Workspace {
                     .and_then(|s| s.defaults_for_machine(value))
                 {
                     selection = defaults;
+                }
+                // «Мої філаменти»: на новому принтері — вибраний, якщо поточного серед них немає.
+                if let Some(filament) = self.chosen_filament_for(value, &selection.filament, Some(&selection.filament)) {
+                    selection.filament = filament;
                 }
             }
             Kind::Process => selection.process = value.to_string(),
@@ -1769,6 +1832,8 @@ impl Render for Workspace {
                         this.scrub_end(true, window, cx);
                     } else if this.modal.is_some() {
                         this.close_modal(cx)
+                    } else if this.guard.popover.is_some() {
+                        this.close_guard_popover(cx);
                     } else if this.wizard.is_some() {
                         this.close_wizard(window, cx)
                     } else if this.scene_menu.is_some() {

@@ -605,6 +605,26 @@ impl Workspace {
             .map(|(_, key)| key)
     }
 
+    /// Частина інстансу під курсором, найближча до камери, серед видимих у сцені: деталі
+    /// завжди, негативні частини й модифікатори — коли їх показано або вибрано.
+    /// Об’єкт з однієї частини «всередину» не відкривається.
+    pub fn volume_at(&self, key: InstanceRef, position: gpui::Point<gpui::Pixels>) -> Option<usize> {
+        let (origin, dir) = self.ray_at(position)?;
+        let origin = origin - self.instance_offset(key);
+        let project = self.project.as_ref()?;
+        if project.object(key.object).ok()?.volumes.len() < 2 {
+            return None;
+        }
+        let selected = (self.selected == Some(key)).then_some(self.selected_volume).flatten();
+        let show = self.show_modifiers;
+        project
+            .raycast_volumes(key, origin.as_dvec3(), dir.as_dvec3(), |index, volume| {
+                volume.kind == project::VolumeKind::Part || show || selected == Some(index)
+            })
+            .ok()?
+            .map(|(_, index)| index)
+    }
+
     /// Точка на площині столу (Z=0) під курсором.
     pub fn bed_point(&self, position: gpui::Point<gpui::Pixels>) -> Option<glam::Vec3> {
         let (origin, dir) = self.ray_at(position)?;
@@ -620,9 +640,12 @@ impl Workspace {
         &mut self,
         position: gpui::Point<gpui::Pixels>,
         modifiers: gpui::Modifiers,
+        click_count: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.click_collapse = None;
+        self.moving_group.clear();
         let Some(key) = self.hit_test(position) else {
             if let Some(index) = self.plate_at(position) {
                 self.show_plate(index);
@@ -631,17 +654,50 @@ impl Workspace {
             }
             return false;
         };
-        // Ctrl/Shift+клік додає чи прибирає об’єкт із вибору, не починаючи перетягування.
-        if modifiers.control || modifiers.shift {
+        // Shift+клік додає чи прибирає об’єкт із вибору, не починаючи перетягування.
+        if modifiers.shift {
             self.toggle_instance(key, window, cx);
             self.drag_from = Some(position);
             self.moving = None;
             return false;
         }
-        if self.selected != Some(key) {
+        // Ctrl+клік або подвійний клік «заходить усередину», як вибір вкладеного шару у Figma:
+        // частина під курсором, і далі перетягування рухає саме її.
+        let inner = (modifiers.control || click_count >= 2)
+            .then(|| self.volume_at(key, position))
+            .flatten();
+        // Натискання на об’єкт множинного вибору не скидає вибір: потягнули — рухається
+        // вся група, простий клік згортає вибір до цього об’єкта на відпусканні (`end_drag`).
+        let group = inner.is_none() && crate::group_drag::keeps_group(&self.selected_instances, key);
+        if let Some(index) = inner {
+            if self.selected_volume != Some(index) || self.selected != Some(key) {
+                self.choose_volume(key, index, window, cx);
+            }
+        } else if group {
+            self.click_collapse = Some(key);
+        } else if self.selected != Some(key) {
             self.select_instance(Some(key), window, cx);
         }
         self.drag_from = Some(position);
+        if group {
+            // Об’єкти заблокованих пластин лишаються на місці, решта групи рухається.
+            self.moving_group = self
+                .project
+                .as_ref()
+                .map(|p| crate::group_drag::movable(p, &self.selected_instances))
+                .unwrap_or_default();
+            self.moving = if self.preferences.left_drag_moves && !self.moving_group.is_empty() {
+                self.bed_point(position).map(|p| (key, p))
+            } else {
+                None
+            };
+            if self.moving.is_some() {
+                self.checkpoint("Переміщення");
+            } else {
+                self.moving_group.clear();
+            }
+            return self.moving.is_some();
+        }
         // Площина різання рухається незалежно від об’єкта.
         // Об’єкти заблокованої пластини лише вибираються, як у Bambu Studio.
         let locked = self.project.as_ref().is_some_and(|p| {
@@ -669,6 +725,9 @@ impl Workspace {
         let (Some((key, from)), Some(to)) = (self.moving, self.bed_point(position)) else {
             return;
         };
+        if !self.moving_group.is_empty() {
+            return self.drag_group(key, to - from, to);
+        }
         self.ensure_live_drag(key);
         let Some(project) = self.project.as_mut() else {
             return;
@@ -698,6 +757,50 @@ impl Workspace {
         self.live_drag_moved(key);
     }
 
+    /// Груповий рух: той самий зсув усім рухомим об’єктам вибору. Кожен інстанс — окремий
+    /// елемент сцени з матрицею, тож оновлюються лише матриці й рамки, без перебудови пластини.
+    fn drag_group(&mut self, key: project::InstanceRef, delta: glam::Vec3, to: glam::Vec3) {
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
+        let shift = DVec3::new(f64::from(delta.x), f64::from(delta.y), 0.0);
+        crate::group_drag::translate_all(project, &self.moving_group, shift);
+        // Привиди негативних частин і модифікаторів їдуть разом, якщо їх показано.
+        let ghosts = self.show_modifiers
+            && self.moving_group.iter().any(|k| {
+                project
+                    .object(k.object)
+                    .is_ok_and(|o| o.volumes.iter().any(|v| v.kind != project::VolumeKind::Part))
+            });
+        self.moving = Some((key, to));
+        self.edited = true;
+        self.sync_scene_items();
+        if ghosts {
+            self.refresh_modifiers();
+        }
+        // Рамки з кешу без зсуву інстанса: перенесення їх не перераховує.
+        self.update_highlight();
+        self.cancel_slice();
+        self.preview = None;
+        self.invalidate_geometry_live();
+        self.dirty = true;
+    }
+
+    /// Розкладка пластин сцени для перенесення об’єктів між ними (`group_drag::settle`).
+    fn plate_layout(&self) -> crate::group_drag::Layout {
+        let (lo, hi) = self.bed_bounds();
+        crate::group_drag::Layout {
+            plates: self
+                .plates
+                .iter()
+                .filter(|p| p.number > 0)
+                .map(|p| (p.number, self.plate_offset(p.number)))
+                .collect(),
+            lo,
+            hi,
+        }
+    }
+
     /// Перед першою зміною перетягування: рухомий інстанс — окрема GPU-сітка,
     /// решта пластини — без нього. Далі кожен рух міняє лише матрицю.
     pub(crate) fn ensure_live_drag(&mut self, key: project::InstanceRef) {
@@ -705,22 +808,14 @@ impl Workspace {
             return;
         }
         let _profile = settings::profile::Span::new("live_drag_begin");
-        // Булеве прев’ю — одна сітка на пластину; під час жесту частини рухаються окремо,
-        // тож переходимо на них одразу, інакше стара булева сітка лишається «привидом».
-        if self.boolean_mesh.take().is_some() {
-            self.sync_plate_scene();
-        }
+        // Булеве прев’ю — елемент сцени з матрицею інстансу (`boolean_cache.rs`): під час
+        // жесту воно рухається разом з об’єктом, перемикатися на невирізані частини не треба.
+        // Негативні частини й модифікатори теж тягнуться наживо: їхній об’єм-привид
+        // оновлює `live_drag_moved`, а не повна перебудова сцени на кожен рух миші.
         let Some(project) = &self.project else { return };
         let Ok(instance) = project.instance(key) else {
             return;
         };
-        if self
-            .selected_volume
-            .and_then(|index| project.object(key.object).ok()?.volumes.get(index))
-            .is_some_and(|volume| volume.kind != project::VolumeKind::Part)
-        {
-            return;
-        }
         let number = instance.plate.unwrap_or(0);
         let Some(bounds) = self.selected_bounds() else {
             return;
@@ -738,12 +833,14 @@ impl Workspace {
                 })
                 .unwrap_or(project::DAffine3::IDENTITY);
         let offset = self.plate_offset(number);
+        let object_bounds = self.cached_instance_bounds(key);
         self.live_drag = Some(LiveDrag {
             key,
             volume: self.selected_volume,
             start,
             offset,
             bounds,
+            object_bounds,
         });
     }
 
@@ -778,7 +875,6 @@ impl Workspace {
             return;
         };
         let delta = current * drag.start.inverse();
-        let matrix = glam::Mat4::from_translation(drag.offset) * glam::DMat4::from(delta).as_mat4();
         // Рамка — з кутів стартової, без обходу вершин.
         let (lo, hi) = (drag.bounds.min, drag.bounds.max);
         let (mut min, mut max) = (DVec3::MAX, DVec3::MIN);
@@ -793,9 +889,26 @@ impl Workspace {
             max = max.max(p);
         }
         let offset = drag.offset;
-        let _ = matrix;
+        // Привид їде за курсором: коли тягнуть саму негативну частину чи модифікатор, і коли
+        // тягнуть увесь об’єкт, а показ таких частин увімкнено.
+        let object = self.project.as_ref().and_then(|p| p.object(key.object).ok());
+        let ghost = match drag.volume {
+            Some(index) => object
+                .and_then(|o| o.volumes.get(index))
+                .is_some_and(|v| v.kind != project::VolumeKind::Part),
+            None => {
+                self.show_modifiers
+                    && object.is_some_and(|o| {
+                        o.volumes.iter().any(|v| v.kind != project::VolumeKind::Part)
+                    })
+            }
+        };
         // Частини малюються окремими сітками: рух — лише нові матриці елементів сцени.
         self.sync_scene_items();
+        if ghost {
+            // Об’єм-привид негативної частини чи модифікатора йде за курсором.
+            self.refresh_modifiers();
+        }
         self.renderer
             .set_highlight(Some((min.as_vec3() + offset, max.as_vec3() + offset)));
         self.cancel_slice();
@@ -830,46 +943,55 @@ impl Workspace {
 
     pub fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_live_drag();
-        let Some((key, _)) = self.moving.take() else {
-            return;
-        };
+        let collapse = self.click_collapse.take();
+        let group = std::mem::take(&mut self.moving_group);
+        let moving = self.moving.take();
         if !self.drag_moved {
-            self.finish_checkpoint();
+            if moving.is_some() {
+                self.finish_checkpoint();
+            }
+            // Простий клік по члену множинного вибору згортає вибір до нього.
+            if let Some(key) = collapse {
+                let next = crate::group_drag::after_release(&self.selected_instances, Some(key), false);
+                self.select_instance(next.first().copied(), window, cx);
+            }
             return;
         }
-        {
-            // Preserve the world position when changing the local plate coordinate system.
-            if self.selected_volume.is_none() {
-                let source = self.instance_offset(key);
-                let center = self
-                    .project
-                    .as_ref()
-                    .and_then(|p| p.instance_bounds(key).ok().flatten())
-                    .map(|b| b.center().as_vec3() + source);
-                if let Some(center) = center {
-                    let (lo, hi) = self.bed_bounds();
-                    let target = self.plates.iter().filter(|p| p.number > 0).find_map(|p| {
-                        let q = center - self.plate_offset(p.number);
-                        (q.x >= lo[0] as f32
-                            && q.x <= hi[0] as f32
-                            && q.y >= lo[1] as f32
-                            && q.y <= hi[1] as f32)
-                            .then_some(p.number)
-                    });
-                    let offset = target.map_or(glam::Vec3::ZERO, |n| self.plate_offset(n));
-                    if let Some(project) = &mut self.project {
-                        let current = project.instance(key).ok().and_then(|i| i.plate);
-                        let locked = target.is_some_and(|n| project.plate_locked(n));
-                        if current != target
-                            && !locked
-                            && project.move_to_plate(key, target).is_ok()
-                        {
-                            let _ = project.translate(key, (source - offset).as_dvec3());
-                        }
-                    }
+        let Some((key, _)) = moving else {
+            return;
+        };
+        let layout = self.plate_layout();
+        if !group.is_empty() {
+            // Кожен об’єкт групи — на пластину під своїм центром, за тим самим правилом.
+            if let Some(project) = &mut self.project {
+                for key in &group {
+                    crate::group_drag::settle(project, *key, &layout);
                 }
             }
+            // Вибір лишається (`project_changed` звіряє його); показуємо пластину схопленого.
             self.project_changed(window, cx);
+            let number = self
+                .project
+                .as_ref()
+                .and_then(|p| p.instance(key).ok())
+                .map(|i| i.plate.unwrap_or(0));
+            if let Some(index) = self.plates.iter().position(|p| Some(p.number) == number) {
+                self.show_plate(index);
+            }
+            self.sync_selection(window, cx);
+            cx.notify();
+            return;
+        }
+        // Preserve the world position when changing the local plate coordinate system.
+        if self.selected_volume.is_none()
+            && let Some(project) = &mut self.project
+        {
+            crate::group_drag::settle(project, key, &layout);
+        }
+        self.project_changed(window, cx);
+        // Тягнули частину — вона й лишається вибраною (`project_changed` уже звірив вибір).
+        // Цілий об’єкт міг перейти на іншу пластину: `select_instance` показує її.
+        if self.selected_volume.is_none() {
             self.select_instance(Some(key), window, cx);
         }
     }
@@ -882,6 +1004,9 @@ pub struct LiveDrag {
     pub(crate) start: project::DAffine3,
     offset: glam::Vec3,
     pub(crate) bounds: project::Bounds,
+    /// Рамка цілого об’єкта на початку жесту — для розміру в дереві, поки тягнуть частину
+    /// (кеш рамок на час жесту скинуто).
+    pub(crate) object_bounds: Option<project::Bounds>,
 }
 
 /// Відстань уздовж променя до перетину з рамкою (slab test).
@@ -892,6 +1017,53 @@ pub fn ray_box(origin: glam::Vec3, dir: glam::Vec3, lo: glam::Vec3, hi: glam::Ve
     let near = t1.min(t2).max_element();
     let far = t1.max(t2).min_element();
     (far >= near.max(0.0)).then_some(near.max(0.0))
+}
+
+/// Перемикачі видимості в заголовку «Об’єктів»: з’являються, лише коли в проєкті є
+/// частини, яких вони стосуються (без них кнопки нічого б не змінили).
+fn visibility_toggles(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElement> {
+    let volumes = || {
+        ws.project
+            .iter()
+            .flat_map(|p| &p.objects)
+            .flat_map(|o| &o.volumes)
+    };
+    let mut out = Vec::new();
+    if volumes().any(|v| v.kind != project::VolumeKind::Part) {
+        out.push(
+            ui::icon_button(
+                "objects-show-modifiers",
+                IconName::Layers,
+                "Показати негативні частини й модифікатори",
+            )
+            .toggled(ws.show_modifiers)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_modifiers = !this.show_modifiers;
+                this.refresh_modifiers();
+                this.dirty = true;
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+    if volumes().any(|v| v.kind == project::VolumeKind::NegativeVolume) {
+        out.push(
+            ui::icon_button(
+                "objects-boolean",
+                IconName::ScissorsLineDashed,
+                "Віднімання негативних частин перед нарізкою",
+            )
+            .toggled(ws.boolean_preview)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.boolean_preview = !this.boolean_preview;
+                this.geometry_error = None;
+                this.refresh_prepare_mesh();
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+    out
 }
 
 /// Секція «Об’єкти» лівої панелі.
@@ -905,17 +1077,16 @@ pub fn panel(
     let z = zed();
     let number = ws.plates.get(ws.active_plate).map_or(0, |p| p.number);
     let on_plate = number > 0 && ws.project.is_some();
-    let header = ui::panel_header(
-        "Об’єкти",
-        vec![
+    let mut trailing = visibility_toggles(ws, cx);
+    trailing.push(
             ui::icon_button("plate-add", IconName::Plus, "Додати пластину")
             .inert(ws.project.is_none())
             .when(ws.project.is_some(), |d| {
                 d.on_click(cx.listener(|this, _, window, cx| this.add_plate(window, cx)))
             })
             .into_any_element(),
-        ],
     );
+    let header = ui::panel_header("Об’єкти", trailing);
     let Some(project) = &ws.project else {
         let hint = if ws.path.is_some() {
             "Цей файл відкрито лише для перегляду — редагування розміщення недоступне."
@@ -964,9 +1135,8 @@ pub fn panel(
             })
             .collect();
         rows.push(
-            ui::list_item(("plate-row", plate_index), 0, false)
+            ui::tree_row(("plate-row", plate_index), 0, false, active)
                 .text_color(if active { z.text } else { z.text_muted })
-                .child(ui::icon(IconName::ChevronDown).text_color(z.text_placeholder))
                 .child(
                     ui::icon(if plate.number > 0 {
                         IconName::Layers2
@@ -1040,10 +1210,13 @@ pub fn panel(
                 .into_any_element(),
         );
         for (key, name, printable) in members {
-            let size = if ws.selected == Some(key) && ws.live_drag.is_some() {
-                ws.selected_bounds()
-            } else {
-                ws.cached_instance_bounds(key)
+            // Жива рамка — лише коли тягнуть цілий об’єкт; при перетягуванні частини
+            // `selected_bounds` — рамка частини, а не об’єкта.
+            let live = ws.live_drag.as_ref().filter(|d| d.key == key);
+            let size = match live {
+                Some(drag) if drag.volume.is_none() => ws.selected_bounds(),
+                Some(drag) => drag.object_bounds,
+                None => ws.cached_instance_bounds(key),
             }
             .map(|b| b.size())
             .unwrap_or_default();
@@ -1055,10 +1228,11 @@ pub fn panel(
             let hovered = ws.hovered == Some(key);
             let on_active = plate_index == ws.active_plate;
             rows.push(
-                ui::list_item(
+                ui::tree_row(
                     SharedString::from(format!("obj-{}-{}", key.object, key.instance)),
-                    1,
+                    0,
                     selected,
+                    on_active,
                 )
                 .when(hovered, |d| d.bg(z.element_hover))
                 .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
@@ -1073,25 +1247,34 @@ pub fn panel(
                         cx.notify();
                     }
                 }))
-                .when(has_children, |d| {
-                    d.child(
-                        ui::icon_button(
-                            SharedString::from(format!("expand-{}-{}", key.object, key.instance)),
-                            if collapsed {
-                                IconName::ChevronRight
-                            } else {
-                                IconName::ChevronDown
-                            },
-                            "Частини та діапазони",
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.collapsed_objects.remove(&key) {
-                                this.collapsed_objects.insert(key);
-                            }
-                            cx.stop_propagation();
-                            cx.notify();
-                        })),
-                    )
+                .child({
+                    // Стрілка лише в об’єкта з частинами; поле лишається й без неї.
+                    let slot = ui::tree_slot()
+                        .id(SharedString::from(format!("expand-{}-{}", key.object, key.instance)));
+                    if has_children {
+                        let tip: SharedString = crate::i18n::tr("Частини та діапазони").into();
+                        slot.rounded(px(3.))
+                            .text_color(z.text_muted)
+                            .hover(|s| s.bg(z.element_hover).text_color(z.text))
+                            .child(
+                                ui::icon(if collapsed {
+                                    IconName::ChevronRight
+                                } else {
+                                    IconName::ChevronDown
+                                })
+                                .size(px(12.)),
+                            )
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.collapsed_objects.remove(&key) {
+                                    this.collapsed_objects.insert(key);
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
+                    } else {
+                        slot
+                    }
                 })
                 .child(
                     ui::icon(if has_children {
@@ -1146,26 +1329,28 @@ pub fn panel(
                     for (index, volume) in object.volumes.iter().enumerate() {
                         let part_selected =
                             ws.selected == Some(key) && ws.selected_volume == Some(index);
-                        let hint = format!(
+                        let hint: SharedString = format!(
                             "{} · {}",
                             volume.name,
-                            crate::assembly::role_name(volume.kind)
-                        );
+                            crate::i18n::tr(crate::assembly::role_name(volume.kind)),
+                        )
+                        .into();
+                        // Підказка про жест — другорядним кольором: вона не про цей рядок.
+                        let gesture: SharedString =
+                            crate::i18n::tr("У сцені: Ctrl+клік вибирає частину").into();
                         rows.push(
-                            ui::list_item(
+                            ui::tree_row(
                                 SharedString::from(format!(
                                     "part-{}-{}-{index}",
                                     key.object, key.instance
                                 )),
-                                2,
+                                1,
                                 part_selected,
+                                on_active,
                             )
+                            .child(ui::tree_slot())
                             .child(
-                                ui::icon(if volume.kind == project::VolumeKind::Part {
-                                    IconName::Box
-                                } else {
-                                    IconName::SquareDashed
-                                })
+                                ui::icon(crate::assembly::role_icon(volume.kind))
                                 .text_color(
                                     if volume.kind == project::VolumeKind::NegativeVolume {
                                         z.warning
@@ -1189,7 +1374,22 @@ pub fn panel(
                                         volume.kind,
                                     ))),
                             )
-                            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                            .tooltip(move |window, cx| {
+                                let (hint, gesture) = (hint.clone(), gesture.clone());
+                                Tooltip::element(move |_, _| {
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(hint.clone())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(zed().text_placeholder)
+                                                .child(gesture.clone()),
+                                        )
+                                })
+                                .build(window, cx)
+                            })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.active_plate != plate_index {
                                     this.show_plate(plate_index);
@@ -1208,11 +1408,13 @@ pub fn panel(
                         .map(|s| format!("h {s}"))
                         .unwrap_or_default();
                     rows.push(
-                        ui::list_item(
+                        ui::tree_row(
                             SharedString::from(format!("range-{}-{index}", key.object)),
-                            2,
+                            1,
                             false,
+                            on_active,
                         )
+                        .child(ui::tree_slot())
                         .child(ui::icon(IconName::Layers).text_color(z.accent))
                         .child(div().flex_1().child(label))
                         .child(div().text_xs().text_color(z.text_muted).child(height))
@@ -1441,6 +1643,16 @@ impl Workspace {
         let mut config = self.effective_project_config_inner();
         if let Some(area) = self.machine_printable_area() {
             config.insert("printable_area".into(), area);
+        }
+        // Що змінено свідомо, як у Bambu Studio: `[процес, філамент, принтер]`. Без цього
+        // наступне відкриття не відрізнило б правки від різниці профілів між рушіями.
+        if let (Some(process), Some(filament), Some(machine)) =
+            (&self.process_editor, &self.filament_editor, &self.machine_editor)
+        {
+            config.insert(
+                "different_settings_to_system".into(),
+                serde_json::json!([process.marked_keys(), filament.marked_keys(), machine.marked_keys()]),
+            );
         }
         config
     }

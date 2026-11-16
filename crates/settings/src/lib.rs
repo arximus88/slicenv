@@ -2,6 +2,7 @@
 
 mod editable;
 mod fields;
+pub mod guard;
 pub mod mo;
 mod migration;
 mod rules;

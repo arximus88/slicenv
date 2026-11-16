@@ -34,6 +34,8 @@ pub struct PresetEditor {
     areas: HashMap<String, Entity<TextareaState>>,
     selects: HashMap<String, Entity<Dropdown>>,
     _subscriptions: Vec<Subscription>,
+    /// Значення, які поверх профілю приніс відкритий проєкт (`crate::project_values`).
+    pub(crate) project: crate::project_values::ProjectValues,
 }
 
 impl PresetEditor {
@@ -43,15 +45,20 @@ impl PresetEditor {
         kind: PresetType,
         name: &str,
     ) -> anyhow::Result<Self> {
-        Ok(Self {
-            preset: EditablePreset::from_system(schema, store, kind, name)?,
+        Ok(Self::from_preset(EditablePreset::from_system(schema, store, kind, name)?))
+    }
+
+    pub(crate) fn from_preset(preset: EditablePreset<'static>) -> Self {
+        Self {
+            preset,
             page: 0,
             advanced: false,
             inputs: HashMap::new(),
             areas: HashMap::new(),
             selects: HashMap::new(),
             _subscriptions: Vec::new(),
-        })
+            project: Default::default(),
+        }
     }
 
     pub fn clear_controls(&mut self) {
@@ -207,7 +214,7 @@ fn shown_page(selected: usize, visible: &[usize]) -> usize {
 }
 
 /// Підпис рядка з кількома полями (у Studio він задається в Tab.cpp, а не в описі опцій).
-fn line_label(first_key: &str) -> Option<&'static str> {
+pub(crate) fn line_label(first_key: &str) -> Option<&'static str> {
     Some(match first_key {
         "overhang_1_4_speed" => "Швидкість на нависаннях",
         "filament_prime_volume" => "Об’єм продувки",
@@ -237,6 +244,12 @@ fn is_bool(def: &OptionDef) -> bool {
 
 fn is_enum(def: &OptionDef) -> bool {
     matches!(def.kind, OptionType::Enum | OptionType::Enums) && !def.enum_values.is_empty()
+}
+
+/// Редактор, що лишається для профілю `name`: той самий профіль — з правками й значеннями
+/// проєкту; інший профіль — `None`, і редактор будується заново.
+pub(crate) fn keep_parked(editor: Option<PresetEditor>, name: &str) -> Option<PresetEditor> {
+    editor.filter(|e| e.preset.parent() == name)
 }
 
 impl Workspace {
@@ -269,8 +282,7 @@ impl Workspace {
                     None
                 }
             };
-        let keep =
-            |old: Option<PresetEditor>, name: &str| old.filter(|e| e.preset.parent() == name);
+        let keep = keep_parked;
         self.process_editor = keep(self.process_editor.take(), &self.selection.process)
             .or_else(|| make(PresetType::Process, &self.selection.process));
         self.filament_editor = keep(self.filament_editor.take(), &self.selection.filament)
@@ -335,7 +347,7 @@ impl Workspace {
     }
 
     /// Записує значення; помилку перевірки показує й повертає поле до чинного значення.
-    fn commit_json(
+    pub(crate) fn commit_json(
         &mut self,
         kind: PresetType,
         key: &str,
@@ -355,13 +367,15 @@ impl Workspace {
             self.toast(crate::widgets::ToastKind::Error, err.to_string(), cx);
             return;
         }
+        // Людина змінила ключ сама: далі це її правка, а не значення проєкту.
+        editor.project.forget(key);
         self.edited = true;
         self.cancel_slice();
         cx.notify();
     }
 
     /// Поля вводу й випадні списки ключа — до чинного значення пресета.
-    fn sync_controls(
+    pub(crate) fn sync_controls(
         &mut self,
         kind: PresetType,
         key: &str,
@@ -402,6 +416,7 @@ impl Workspace {
             return;
         };
         editor.preset.reset(key);
+        editor.project.forget(key);
         self.sync_controls(kind, key, window, cx);
         self.edited = true;
         self.cancel_slice();
@@ -641,6 +656,31 @@ impl Workspace {
         let Some(page) = pages.get(page_index) else {
             return div().into_any_element();
         };
+        // Зауваження запобіжників: позначка біля поля, лічильник у заголовку секції й на вкладці.
+        let issues = self.guard_issues();
+        let touching = |keys: &mut dyn Iterator<Item = &str>| -> Vec<&settings::guard::Issue> {
+            let keys: Vec<&str> = keys.collect();
+            issues
+                .iter()
+                .filter(|i| keys.iter().any(|k| crate::guard_rails::touches(i, kind, k)))
+                .collect()
+        };
+        let mut page_marks: Vec<Option<gpui::AnyElement>> = pages
+            .iter()
+            .map(|p| {
+                if issues.is_empty() {
+                    return None;
+                }
+                let mut keys = p
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.lines)
+                    .flat_map(|l| &l.options)
+                    .map(String::as_str)
+                    .filter(|k| editor.preset.is_shown(k, advanced));
+                crate::guard_rails::count_mark(&touching(&mut keys))
+            })
+            .collect();
 
         // Збираємо, що показувати, до того як позичати self мутабельно під віджети.
         struct Row {
@@ -699,6 +739,7 @@ impl Workspace {
         let z = crate::theme::zed();
         let mut group_elements = Vec::new();
         for (source_title, title, rows) in groups {
+            let group_mark = crate::guard_rails::count_mark(&touching(&mut rows.iter().map(|r| r.key)));
             let mut row_elements = Vec::new();
             for row in rows {
                 let key = row.key;
@@ -914,14 +955,28 @@ impl Workspace {
                                 )),
                             )
                         });
+                // «Показати» із зауважень доку: рядок підсвічений, поки зауваження лишається.
+                let revealed = self.revealed(kind, key);
+                // Іконка, не крапка: помаранчева крапка — ручні зміни, тут — зауваження.
+                let mark = crate::guard_rails::field_mark(
+                    self,
+                    &touching(&mut std::iter::once(key)),
+                    SharedString::from(format!("guard-mark-{kind:?}-{key}")),
+                );
                 let row_element = div()
                     .id(SharedString::from(format!("row-{kind:?}-{key}")))
+                    .relative()
                     .flex()
                     .gap(px(8.))
                     .min_h(px(28.))
                     .pl(px(26.))
                     .pr(px(4.))
-                    .hover(|s| s.bg(z.element_hover.opacity(0.5)));
+                    .hover(|s| s.bg(z.element_hover.opacity(0.5)))
+                    .when(revealed, |d| {
+                        d.bg(z.warning.opacity(0.14))
+                            .children(self.reveal_scroller(kind, cx))
+                    })
+                    .children(mark.map(|m| div().absolute().left(px(6.)).top(px(6.)).child(m)));
                 let row_element = if wide {
                     // Багаторядкове поле — на всю ширину під підписом.
                     row_element
@@ -980,6 +1035,7 @@ impl Workspace {
                                 },
                             ))
                             .child(title.to_owned())
+                            .children(group_mark)
                             .child(div().flex_1().h(px(1.)).bg(z.border_variant)),
                     )
                     .children(row_elements),
@@ -1001,6 +1057,7 @@ impl Workspace {
                 )
                 .text_color(z.text_muted)
                 .toggled(i == page_index)
+                .children(page_marks.get_mut(i).and_then(Option::take))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(editor) = this.editor_mut(kind) {
                         editor.page = i;
@@ -1283,6 +1340,7 @@ impl Workspace {
                         .min_h_0()
                         .max_h(px(640.))
                         .overflow_y_scroll()
+                        .track_scroll(&ws.guard.dialog_scroll)
                         .pb(px(8.))
                         .child(body),
                     None,

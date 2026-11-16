@@ -11,6 +11,20 @@ use gpui_component::input::{Input, InputState};
 use project::{Bounds, InstanceRef, VolumeKind};
 use std::rc::Rc;
 
+/// Іконка ролі частини: одна родина (квадрат) зі знаком — «+» деталь, «−» віднімання,
+/// «*» модифікатор, «×» блокувальник підтримки, «✓» примусові підтримки.
+pub fn role_icon(kind: project::VolumeKind) -> crate::ui::IconName {
+    use crate::ui::IconName;
+    use project::VolumeKind::*;
+    match kind {
+        Part => IconName::SquarePlus,
+        NegativeVolume => IconName::SquareMinus,
+        Modifier => IconName::SquareAsterisk,
+        SupportBlocker => IconName::SquareX,
+        SupportEnforcer => IconName::SquareCheck,
+    }
+}
+
 pub fn role_name(kind: VolumeKind) -> &'static str {
     match kind {
         VolumeKind::Part => "Деталь",
@@ -176,16 +190,24 @@ impl Workspace {
         } else {
             viewer::Mesh::default()
         };
+        // Вибрана негативна частина чи модифікатор видні завжди, навіть цілком усередині
+        // моделі: перемикач «Показати…» керує лише невибраними.
+        let mut xray = if self.page == Page::Prepare {
+            self.selected_volume_mesh().unwrap_or_default()
+        } else {
+            viewer::Mesh::default()
+        };
         if self.page == Page::Prepare {
             let offset = self
                 .plates
                 .get(self.active_plate)
                 .map_or(glam::Vec3::ZERO, |p| self.plate_offset(p.number));
-            for p in &mut mesh.positions {
+            for p in mesh.positions.iter_mut().chain(xray.positions.iter_mut()) {
                 *p = (glam::Vec3::from(*p) + offset).to_array();
             }
         }
         self.renderer.set_modifiers(&mesh);
+        self.renderer.set_modifier_xray(&xray);
     }
 
     fn selected_volume_mesh(&self) -> Option<viewer::Mesh> {
@@ -622,9 +644,8 @@ impl Workspace {
     pub(crate) fn reset_geometry_caches(&mut self) {
         self.geometry_revision = self.geometry_revision.wrapping_add(1);
         self.invalidate_plate_bounds();
-        self.jobs.cancel(JobKind::BooleanPreview);
-        self.boolean_mesh = None;
-        self.geometry_error = None;
+        // Булеве прев’ю тут не скидається: результати прив’язані до відбитків частин
+        // кожного об’єкта (`boolean_cache.rs`), рух усього об’єкта їх не робить застарілими.
     }
 
     pub fn refresh_prepare_mesh(&mut self) {
@@ -632,53 +653,97 @@ impl Workspace {
         self.sync_plate_scene();
     }
 
+    /// Фонове віднімання для об’єктів показаних пластин, чий результат застарів. Працює й
+    /// під час жесту: поки тягнуть негативну частину, кожен готовий результат одразу
+    /// запускає наступний (пропуск кадрів замість черги), а на екрані — останній готовий.
     pub fn ensure_geometry_preview(&mut self, cx: &mut Context<Self>) {
-        if !self.boolean_preview
-            || self.jobs.is_running(JobKind::BooleanPreview)
-            || self.boolean_mesh.is_some()
-            || self.geometry_error.is_some()
-            || self.moving.is_some()
-            || self.gizmo_drag.is_some()
-        {
+        if !self.boolean_preview || self.jobs.is_running(JobKind::BooleanPreview) {
             return;
         }
         let Some(project) = &self.project else { return };
-        let Some(plate) = self.plates.get(self.active_plate) else {
-            return;
+        self.boolean.reset_for(self.project_epoch);
+        let solo = self.solo_plate();
+        let shown: Vec<Option<u32>> = self
+            .plates
+            .iter()
+            .filter(|p| solo.is_none_or(|s| s == p.number))
+            .map(|p| (p.number > 0).then_some(p.number))
+            .collect();
+        let active = self
+            .plates
+            .get(self.active_plate)
+            .map(|p| (p.number > 0).then_some(p.number));
+        let on = |object: &project::Object, plates: &dyn Fn(Option<u32>) -> bool| {
+            object.instances.iter().any(|i| plates(i.plate))
         };
-        let number = (plate.number > 0).then_some(plate.number);
-        if !project.objects.iter().any(|o| {
-            o.instances.iter().any(|i| i.plate == number)
-                && o.volumes
-                    .iter()
-                    .any(|v| v.kind == VolumeKind::NegativeVolume)
-        }) {
+        let visible: Vec<&project::Object> = project
+            .objects
+            .iter()
+            .filter(|o| on(o, &|plate| shown.contains(&plate)))
+            .collect();
+        if !visible.iter().any(|o| self.boolean.failed_now(o)) {
+            self.geometry_error = None;
+        }
+        // Спершу показана пластина: її чекають, решта — у наступних задачах.
+        let mut stale: Vec<&project::Object> = visible
+            .iter()
+            .copied()
+            .filter(|o| self.boolean.needs(o) && on(o, &|plate| Some(plate) == active))
+            .collect();
+        if stale.is_empty() {
+            stale = visible.into_iter().filter(|o| self.boolean.needs(o)).collect();
+        }
+        if stale.is_empty() {
             return;
         }
-        let project = project.clone();
-        let revision = self.geometry_revision;
+        // Лише те, що бере участь у відніманні: без інстансів, конфігу й метаданих об’єкта.
+        let work: Vec<_> = stale
+            .into_iter()
+            .map(|o| {
+                let print = crate::boolean_cache::fingerprint(o);
+                let object = project::Object {
+                    id: o.id,
+                    name: o.name.clone(),
+                    volumes: o.volumes.clone(),
+                    ..project::Object::default()
+                };
+                (o.id, print, object)
+            })
+            .collect();
+        // Лише документ: зміни геометрії перевіряють відбитки при показі, а не відкидають задачу.
         self.spawn_job(
             JobKind::BooleanPreview,
-            self.job_target().geometry().active_plate(),
-            move || geometry::plate_preview(&project, number),
-            move |this, result, _, cx| match result {
-                Ok(mesh) => {
-                    this.boolean_mesh = Some((
-                        revision,
-                        viewer::Mesh {
-                            positions: mesh.positions,
-                            normals: mesh.normals,
-                        },
-                    ));
-                    if this.page == Page::Prepare {
-                        this.refresh_prepare_mesh();
+            self.job_target(),
+            move || {
+                work.into_iter()
+                    .map(|(id, print, object)| {
+                        let result =
+                            geometry::object_preview(&object).map_err(|err| format!("{err:#}"));
+                        (id, print, result)
+                    })
+                    .collect::<Vec<_>>()
+            },
+            move |this, results, _, cx| {
+                let mut first_error = None;
+                for (id, print, result) in results {
+                    if let Err(err) = this.boolean.store(id, print, result) {
+                        first_error.get_or_insert(err);
                     }
                 }
-                Err(err) => {
+                if let Some(err) = first_error {
                     let error = crate::tr_format!("Попередній вигляд віднімання: {err:#}");
-                    this.geometry_error = Some(error.clone().into());
-                    this.toast(ToastKind::Error, error, cx);
+                    // Під час жесту кожен кадр — новий стан: сповіщення лише про першу помилку.
+                    let gesture = this.moving.is_some() || this.gizmo_drag.is_some();
+                    if this.geometry_error.is_none() && !gesture {
+                        this.toast(ToastKind::Error, error.clone(), cx);
+                    }
+                    this.geometry_error = Some(error.into());
                 }
+                if this.page == Page::Prepare {
+                    this.sync_scene_items();
+                    this.dirty = true;
+                }
+                cx.notify();
             },
             cx,
         );
@@ -715,6 +780,8 @@ impl Workspace {
             }
         }
         self.moving = None;
+        self.moving_group.clear();
+        self.click_collapse = None;
         self.gizmo_drag = None;
         self.drag_from = None;
         self.drag_moved = false;

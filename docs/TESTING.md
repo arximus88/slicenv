@@ -34,7 +34,9 @@ let Some(mut renderer) = viewer::test_renderer("my_test") else {
 
 `#[ignore]` мають тести з зовнішніми фікстурами або вимірами часу:
 `project::orient` (release-вимір), `geometry/tests/boolean.rs` (`GEOMETRY_ANGEL_FIXTURE`),
-`app/src/migration.rs` (`ANGEL_MIGRATION_FIXTURE` + Orca CLI). Запуск:
+`app/src/migration.rs` (`ANGEL_MIGRATION_FIXTURE` + Orca CLI),
+`settings/tests/guard_profiles.rs` (`SLICENV_GUARD_PROFILES='bambu=<…/resources/profiles>;orca=<…>'`
+— запобіжники на копіях системних профілів, без хибних тривог). Запуск:
 `cargo test -p <crate> -- --ignored` з відповідною змінною.
 
 ## Бюджети без вікна: `perf`

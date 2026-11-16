@@ -100,6 +100,22 @@ impl Camera {
         self.target += (-right * dx + up * dy) * scale;
     }
 
+    /// Панорамування за схопленою точкою: зсуває камеру так, щоб `grabbed` опинилась на промені
+    /// курсора (`origin`, `dir`). На відміну від [`Self::pan`], точка не «втікає» з-під курсора,
+    /// коли вона ближче чи далі за точку огляду.
+    pub fn pan_to_ray(&mut self, grabbed: Vec3, origin: Vec3, dir: Vec3) {
+        let forward = (self.target - self.eye()).normalize_or_zero();
+        let along = dir.dot(forward);
+        if along.abs() < 1e-6 {
+            return;
+        }
+        // Площина через схоплену точку, паралельна екрану.
+        let t = (grabbed - origin).dot(forward) / along;
+        if t > 0.0 {
+            self.target += grabbed - (origin + dir * t);
+        }
+    }
+
     /// `amount` > 0 — наблизити.
     pub fn zoom(&mut self, amount: f32) {
         self.distance = (self.distance * (-amount * 0.0015).exp()).clamp(5.0, 2000.0);
@@ -153,6 +169,21 @@ mod tests {
                 let projected = camera.view_proj(aspect).project_point3(p);
                 assert!(projected.x.abs() < 1. && projected.y.abs() < 1.);
             }
+        }
+    }
+
+    #[test]
+    fn grabbed_point_stays_under_the_cursor_while_panning() {
+        let aspect = 1.6;
+        // Точка значно ближче до ока, ніж точка огляду: старе панорамування тут промахувалось.
+        let mut camera = Camera { distance: 400.0, ..Camera::default() };
+        let forward = (camera.target - camera.eye()).normalize();
+        let grabbed = camera.eye() + forward * 60.0 + Vec3::new(3.0, -2.0, 1.0);
+        for cursor in [glam::Vec2::new(0.4, -0.3), glam::Vec2::new(-0.7, 0.5), glam::Vec2::ZERO] {
+            let (origin, dir) = camera.ray(cursor, aspect);
+            camera.pan_to_ray(grabbed, origin, dir);
+            let seen = camera.view_proj(aspect).project_point3(grabbed);
+            assert!((seen.truncate() - cursor).length() < 1e-3, "{seen:?} vs {cursor:?}");
         }
     }
 

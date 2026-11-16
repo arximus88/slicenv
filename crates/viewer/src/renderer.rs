@@ -130,6 +130,7 @@ pub struct Renderer {
     bind_group: wgpu::BindGroup,
     mesh_pipeline: wgpu::RenderPipeline,
     modifier_pipeline: wgpu::RenderPipeline,
+    modifier_xray_pipeline: wgpu::RenderPipeline,
     ghost_depth_pipeline: wgpu::RenderPipeline,
     ghost_pipeline: wgpu::RenderPipeline,
     section_pipeline: wgpu::RenderPipeline,
@@ -172,6 +173,8 @@ pub struct Renderer {
     section_plane: Option<([f32; 4], (glam::Vec3, glam::Vec3))>,
     section_mesh: Option<(wgpu::Buffer, u32)>,
     modifiers: Option<(wgpu::Buffer, u32)>,
+    /// Вибрана негативна частина чи модифікатор, видна й усередині моделі.
+    modifier_xray: Option<(wgpu::Buffer, u32)>,
     highlight: Vec<(wgpu::Buffer, u32)>,
     hover: Option<(wgpu::Buffer, u32)>,
     overlay: Option<(wgpu::Buffer, u32)>,
@@ -302,13 +305,14 @@ impl Renderer {
 
         let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let flat_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
-        let pipeline = |label,
-                        vs,
-                        fs,
-                        stride,
-                        attrs: &[wgpu::VertexAttribute],
-                        topology,
-                        depth_write: bool| {
+        let pipeline_with = |label,
+                             vs,
+                             fs,
+                             stride,
+                             attrs: &[wgpu::VertexAttribute],
+                             topology,
+                             depth_write: bool,
+                             depth_compare: wgpu::CompareFunction| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
@@ -349,7 +353,7 @@ impl Renderer {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    depth_compare: Some(depth_compare),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -360,6 +364,18 @@ impl Renderer {
                 multiview_mask: None,
                 cache: None,
             })
+        };
+        let pipeline = |label, vs, fs, stride, attrs: &[wgpu::VertexAttribute], topology, depth_write| {
+            pipeline_with(
+                label,
+                vs,
+                fs,
+                stride,
+                attrs,
+                topology,
+                depth_write,
+                wgpu::CompareFunction::GreaterEqual,
+            )
         };
         let mesh_pipeline = pipeline(
             "mesh",
@@ -388,6 +404,17 @@ impl Renderer {
             &mesh_attrs,
             wgpu::PrimitiveTopology::TriangleList,
             false,
+        );
+        // Вибрана негативна частина / модифікатор крізь модель: без перевірки глибини, блідо.
+        let modifier_xray_pipeline = pipeline_with(
+            "modifiers_xray",
+            "vs_mesh",
+            "fs_modifier_xray",
+            size_of::<MeshVertex>() as u64,
+            &mesh_attrs,
+            wgpu::PrimitiveTopology::TriangleList,
+            false,
+            wgpu::CompareFunction::Always,
         );
         let ghost_depth_pipeline = pipeline(
             "ghost_depth",
@@ -577,6 +604,7 @@ impl Renderer {
             bind_group,
             mesh_pipeline,
             modifier_pipeline,
+            modifier_xray_pipeline,
             ghost_depth_pipeline,
             ghost_pipeline,
             section_pipeline,
@@ -615,6 +643,7 @@ impl Renderer {
             section_plane: None,
             section_mesh: None,
             modifiers: None,
+            modifier_xray: None,
             highlight: Vec::new(),
             hover: None,
             overlay: None,
@@ -869,6 +898,20 @@ impl Renderer {
             .collect();
         self.modifiers =
             (!vertices.is_empty()).then(|| upload(&self.device, "modifiers", &vertices));
+    }
+
+    /// Вибрана негативна частина чи модифікатор «рентгеном»: блідий об’єм без перевірки
+    /// глибини, тож частину видно й тоді, коли вона цілком усередині моделі. Порожня сітка
+    /// прибирає. Видима частина над моделлю додатково малюється через [`Self::set_modifiers`].
+    pub fn set_modifier_xray(&mut self, mesh: &Mesh) {
+        let vertices: Vec<MeshVertex> = mesh
+            .positions
+            .iter()
+            .zip(&mesh.normals)
+            .map(|(&pos, &normal)| MeshVertex { pos, normal })
+            .collect();
+        self.modifier_xray =
+            (!vertices.is_empty()).then(|| upload(&self.device, "modifiers_xray", &vertices));
     }
 
     /// Рамка навколо вибраного обʼєкта (як виділення в Bambu Studio).
@@ -1762,6 +1805,13 @@ impl Renderer {
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(travel, 0..1);
                 }
+            }
+
+            if let Some((buffer, count)) = &self.modifier_xray {
+                pass.set_pipeline(&self.modifier_xray_pipeline);
+                pass.set_vertex_buffer(1, self.zero_offset.slice(..));
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, 0..1);
             }
 
             if let Some((buffer, count)) = &self.modifiers {

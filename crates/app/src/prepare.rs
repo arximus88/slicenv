@@ -215,15 +215,6 @@ impl Workspace {
             .sum()
     }
 
-    /// Пластина, яку зараз показує булеве прев’ю (одна сітка замість частин).
-    fn boolean_plate(&self) -> Option<u32> {
-        let active = self.plates.get(self.active_plate)?.number;
-        self.boolean_mesh
-            .as_ref()
-            .filter(|(revision, _)| self.boolean_preview && *revision == self.geometry_revision)
-            .map(|_| active)
-    }
-
     /// Елементи сцени «Підготовки»: кожна друкована частина кожної копії — своя GPU-сітка
     /// (спільна для копій) зі світовою матрицею. Вершини вантажаться лише для нових мешів.
     pub(crate) fn sync_scene_items(&mut self) {
@@ -233,17 +224,31 @@ impl Workspace {
             self.gpu_meshes.clear();
             return;
         };
-        let skip = self.boolean_plate();
         let solo = self.solo_plate();
+        // Об’єкти з відніманням: замість деталей — порахований результат з матрицею інстансу.
+        let mut boolean_shown = std::collections::HashSet::new();
         let mut items = Vec::new();
         let mut used = std::collections::HashSet::new();
         let mut uploads = Vec::new();
         let mut uploads_origin_pending: Vec<usize> = Vec::new();
         let mut item_parts: Vec<(u64, project::DAffine3, glam::DMat4)> = Vec::new();
         for object in &project.objects {
+            let solid = self
+                .boolean_preview
+                .then(|| self.boolean.shown(object))
+                .flatten();
             for placement in &object.instances {
                 let number = placement.plate.unwrap_or(0);
-                if skip == Some(number) || solo.is_some_and(|s| s != number) {
+                if solo.is_some_and(|s| s != number) {
+                    continue;
+                }
+                if let Some(entry) = solid {
+                    let matrix = entry.placement(placement.transform, self.scene_offset(number).as_dvec3());
+                    items.push((entry.gpu_key(), matrix.as_mat4()));
+                    used.insert(entry.gpu_key());
+                    // Запис лише тримає `item_parts` вирівняним з `items` (`uploads_origin_pending`).
+                    item_parts.push((entry.gpu_key(), project::DAffine3::IDENTITY, glam::DMat4::IDENTITY));
+                    boolean_shown.insert(object.id);
                     continue;
                 }
                 let offset = glam::DMat4::from_translation(self.scene_offset(number).as_dvec3());
@@ -285,6 +290,19 @@ impl Workspace {
             let local = local * project::DAffine3::from_translation(origin);
             items[index] = (key, (offset * glam::DMat4::from(local)).as_mat4());
         }
+        for id in &boolean_shown {
+            if let Some(entry) = self.boolean.entry_mut(*id)
+                && !entry.uploaded
+            {
+                self.renderer.set_volume_mesh(entry.gpu_key(), &entry.mesh);
+                entry.uploaded = true;
+            }
+        }
+        self.boolean.mark_unloaded_except(&boolean_shown);
+        if let Some(project) = &self.project {
+            self.boolean
+                .retain(|id| project.objects.iter().any(|o| o.id == id));
+        }
         self.gpu_meshes.retain(|key, _| used.contains(key));
         self.renderer.retain_volume_meshes(&used);
         self.renderer.set_scene_items(&items);
@@ -308,17 +326,11 @@ impl Workspace {
         let active = self.plates.get(self.active_plate).map_or(1, |p| p.number);
         self.renderer.retain_scene_meshes(&shown);
         self.renderer.set_scene_beds(Some(beds), active);
-        // З проєктом сітки пластин порожні (частини — `sync_scene_items`); булеве прев’ю
-        // й показ без проєкту лишаються однією сіткою на пластину.
-        let boolean = self.boolean_plate();
+        // З проєктом сітки пластин порожні: частини й булеве прев’ю — елементи сцени
+        // (`sync_scene_items`); однією сіткою на пластину лишається лише показ без проєкту.
         for plate in self.plates.iter().filter(|p| shown.contains(&p.number)) {
             let offset = self.scene_offset(plate.number);
-            let mesh = self
-                .boolean_mesh
-                .as_ref()
-                .filter(|_| boolean == Some(plate.number))
-                .map_or(&plate.mesh, |(_, mesh)| mesh);
-            self.renderer.set_scene_mesh(plate.number, mesh, offset);
+            self.renderer.set_scene_mesh(plate.number, &plate.mesh, offset);
         }
         self.sync_scene_items();
         self.dirty = true;
@@ -470,12 +482,18 @@ pub(crate) fn settings_panel(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let z = zed();
+    let issues = ws.guard_issues();
     let title = |ws: &Workspace, kind: PresetType, title: &'static str| {
-        let dirty = ws.editor(kind).is_some_and(|e| e.is_dirty());
-        ui::group_title(title).when(dirty, |d| {
-            d.child(div().size(px(6.)).rounded_full().bg(z.warning))
-                .text_color(z.text)
-        })
+        // Значення проєкту пояснює позначка в рядку стану; крапка — для ручних змін
+        // (`shows_dirty_dot`). Зауваження — лічильником з іконкою, не крапкою.
+        let dirty = ws.shows_dirty_dot(kind);
+        let own: Vec<_> = issues.iter().filter(|i| i.kind == kind).collect();
+        ui::group_title(title)
+            .when(dirty, |d| {
+                d.child(div().size(px(6.)).rounded_full().bg(z.warning))
+                    .text_color(z.text)
+            })
+            .children(crate::guard_rails::count_mark(&own))
     };
     let gear =
         |id: &'static str, kind: PresetType, tip: &'static str, cx: &mut Context<Workspace>| {
@@ -506,16 +524,18 @@ pub(crate) fn settings_panel(
     ui::dock()
         .child(ui::panel_header("Друк", Vec::new()))
         .child(engine_button(ws, cx))
+        .children(status_strip(ws, cx))
         .child(
             div()
                 .id("prepare-settings")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&ws.guard.dock_scroll)
                 .pb(px(12.))
                 .children(crate::engines::profile_status(ws, cx))
                 .child(machine_title.pr(px(4.)))
-                .child(control(ws.machine_select.clone().into_any_element()))
+                .child(control(printer_row(ws)))
                 .child(ui::prop_row("Пластина", ws.bed_select.clone()).pb(px(4.)))
                 .child(ui::divider())
                 .child(filament_title.pr(px(4.)))
@@ -525,6 +545,42 @@ pub(crate) fn settings_panel(
                 .child(control(ws.process_select.clone().into_any_element()))
                 .child(editor),
         )
+        .into_any_element()
+}
+
+/// Рядок стану над налаштуваннями: позначки «Власні налаштування · N» і зауважень. Висота
+/// стала, нічого не розгортає (подробиці — у діалозі й спливному вікні поверх вмісту);
+/// коли сказати нічого — рядка немає.
+fn status_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let project = crate::project_values::chip(ws, cx);
+    let guard = crate::guard_rails::chips(ws, cx);
+    if project.is_none() && guard.is_none() {
+        return None;
+    }
+    Some(
+        div()
+            .id("settings-status")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .h(px(32.))
+            .mx(px(6.))
+            .children(project)
+            .child(div().flex_1())
+            .children(guard)
+            .into_any_element(),
+    )
+}
+
+/// Модель принтера й поруч компактний діаметр сопла, як в OrcaSlicer (`printer_block`).
+fn printer_row(ws: &Workspace) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().flex_1().min_w_0().child(ws.machine_select.clone()))
+        .child(div().w(px(84.)).flex_none().child(ws.nozzle_select.clone()))
         .into_any_element()
 }
 

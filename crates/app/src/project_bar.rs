@@ -396,6 +396,9 @@ impl Workspace {
         });
         let modes: Vec<_> = modes.collect();
 
+        // Зауваження до налаштувань нарізку не блокують: позначка й рядок у підказці.
+        let guard = if running || no_engine { None } else { Some(self.guard_issues()) };
+        let guard = guard.filter(|issues| !issues.is_empty());
         let slice_tip: SharedString = if running {
             crate::i18n::tr("Зупинити нарізку")
         } else if installing {
@@ -403,10 +406,14 @@ impl Workspace {
         } else if no_engine {
             crate::i18n::tr("Рушія нарізки немає — встановити OrcaSlicer або Bambu Studio")
         } else {
-            crate::tr_format!(
+            let tip = crate::tr_format!(
                 "Нарізати активну пластину рушієм нарізки {} (Ctrl+R)",
                 self.engine_label
-            )
+            );
+            match guard.as_deref().and_then(crate::guard_rails::slice_hint) {
+                Some(hint) => format!("{tip}\n{hint}"),
+                None => tip,
+            }
         }
         .into();
         // Іконка без підпису під час нарізки — спінер: видно, що кнопка зупиняє.
@@ -433,6 +440,8 @@ impl Workspace {
             !print_primary,
             print_primary || running || can_slice || no_engine,
         )
+        .relative()
+        .children(guard.as_deref().map(|issues| crate::guard_rails::slice_badge(self, issues, cx)).into_iter().flatten())
         .role(gpui::Role::Button)
         .aria_label(slice_tip.clone())
         .tooltip(move |window, cx| Tooltip::new(slice_tip.clone()).build(window, cx))

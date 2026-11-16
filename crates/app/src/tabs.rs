@@ -49,6 +49,8 @@ pub(crate) struct Doc {
     selected_instances: Vec<project::InstanceRef>,
     collapsed_objects: std::collections::BTreeSet<project::InstanceRef>,
     photo_memory: Option<crate::photo_mode::PhotoMemory>,
+    /// Банер «Проєкт має власні налаштування»: сховано, розгорнуто, що повернути.
+    project_banner: crate::project_values::ProjectBanner,
 }
 
 /// Вкладка: активний документ живе в полях `Workspace`, решта — припарковані.
@@ -175,6 +177,7 @@ impl Workspace {
             selected_instances: std::mem::take(&mut self.selected_instances),
             collapsed_objects: std::mem::take(&mut self.collapsed_objects),
             photo_memory: self.photo_memory.take(),
+            project_banner: std::mem::take(&mut self.project_banner),
         };
         self.history_pending = None;
         self.selected_volume = None;
@@ -228,7 +231,7 @@ impl Workspace {
         let [machine, process, filament] = doc.editors;
         let keep = |parked: Option<PresetEditor>, rebuilt: &mut Option<PresetEditor>, name: &str| {
             // Профіль міг зникнути з каталогу (інший рушій): тоді лишається перебудований.
-            if let Some(editor) = parked.filter(|e| e.preset.parent() == name) {
+            if let Some(editor) = crate::preset_editor::keep_parked(parked, name) {
                 *rebuilt = Some(editor);
             }
         };
@@ -243,6 +246,8 @@ impl Workspace {
         self.preview = None;
         self.early_preview = None;
         self.photo_memory = doc.photo_memory;
+        self.project_banner = doc.project_banner;
+        self.guard.popover = None;
         self.collapsed_objects = doc.collapsed_objects;
         self.active_plate = usize::MAX;
         self.show_plate(doc.active_plate.min(self.plates.len().saturating_sub(1)));

@@ -19,7 +19,13 @@ pub struct EditablePreset<'a> {
     parent: String,
     base: Map<String, Value>,
     edits: BTreeMap<String, Value>,
+    /// Унікальний на процес номер і лічильник змін: дешевий ключ кешу похідних даних
+    /// (запобіжники `guard` у доці) без порівняння значень.
+    id: u64,
+    revision: u64,
 }
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl<'a> EditablePreset<'a> {
     /// `parent` — системний профіль, відносно якого зберігається дельта.
@@ -49,7 +55,14 @@ impl<'a> EditablePreset<'a> {
             parent: parent.into(),
             base,
             edits: BTreeMap::new(),
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            revision: 0,
         }
+    }
+
+    /// `(номер редактора, номер зміни)`: інше значення — значення могли змінитись.
+    pub fn revision(&self) -> (u64, u64) {
+        (self.id, self.revision)
     }
 
     pub fn schema(&self) -> &'a Schema {
@@ -91,6 +104,7 @@ impl<'a> EditablePreset<'a> {
 
     pub fn set(&mut self, key: &str, value: Value) -> std::result::Result<(), ValidationError> {
         self.schema.validate(key, &value)?;
+        self.revision += 1;
         if self.base.get(key).is_some_and(|base| same_value(base, &value)) {
             self.edits.remove(key);
         } else {
@@ -116,10 +130,12 @@ impl<'a> EditablePreset<'a> {
     }
 
     pub fn reset(&mut self, key: &str) {
+        self.revision += 1;
         self.edits.remove(key);
     }
 
     pub fn reset_all(&mut self) {
+        self.revision += 1;
         self.edits.clear();
     }
 

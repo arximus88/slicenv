@@ -46,6 +46,18 @@ fn icon_button_content(
     content: impl IntoElement,
     tooltip: impl Into<SharedString>,
 ) -> Stateful<gpui::Div> {
+    square_button(id, content, tooltip, 24., false)
+}
+
+/// Квадратна кнопка без фону. `hover`/`active` у GPUI задаються лише раз (повторний
+/// виклик — паніка), тому вигляд руйнівної дії обирається тут, а не поверх готової кнопки.
+fn square_button(
+    id: impl Into<ElementId>,
+    content: impl IntoElement,
+    tooltip: impl Into<SharedString>,
+    size: f32,
+    danger: bool,
+) -> Stateful<gpui::Div> {
     let z = zed();
     let tooltip: SharedString = translated(tooltip).into();
     div()
@@ -54,12 +66,19 @@ fn icon_button_content(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(24.))
+        .size(px(size))
         .rounded(crate::theme::radius())
         .cursor_pointer()
         .text_color(z.text_muted)
-        .hover(|s| s.bg(z.element_hover).text_color(z.text))
-        .active(|s| s.bg(z.element_selected))
+        .map(|d| {
+            if danger {
+                d.hover(|s| s.bg(z.error.opacity(0.12)).text_color(z.error))
+                    .active(|s| s.bg(z.error.opacity(0.2)))
+            } else {
+                d.hover(|s| s.bg(z.element_hover).text_color(z.text))
+                    .active(|s| s.bg(z.element_selected))
+            }
+        })
         .child(content)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
@@ -86,6 +105,30 @@ pub fn danger_icon_button(
         .active(|s| s.bg(z.error.opacity(0.2)))
         .child(icon(name))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+}
+
+/// Іконка плаваючого тулбара під 3D-сценою: більша за звичайну, бо тулбар лежить
+/// поверх моделі й потребує більшої цілі для миші.
+pub const TOOL_ICON: f32 = 16.;
+/// Кнопка плаваючого тулбара (перемикачі — через [`Toggle::toggled`]).
+pub const TOOL_BUTTON: f32 = 26.;
+
+/// Кнопка-іконка плаваючого тулбара сцени: 26 px з іконкою 16 px.
+pub fn tool_button(
+    id: impl Into<ElementId>,
+    name: IconName,
+    tooltip: impl Into<SharedString>,
+) -> Stateful<gpui::Div> {
+    square_button(id, icon(name).size(px(TOOL_ICON)), tooltip, TOOL_BUTTON, false)
+}
+
+/// Руйнівна дія в плаваючому тулбарі сцени, розміром як [`tool_button`].
+pub fn danger_tool_button(
+    id: impl Into<ElementId>,
+    name: IconName,
+    tooltip: impl Into<SharedString>,
+) -> Stateful<gpui::Div> {
+    square_button(id, icon(name).size(px(TOOL_ICON)), tooltip, TOOL_BUTTON, true)
 }
 
 /// Кнопка руйнівної дії з підписом (зупинити друк).
@@ -349,6 +392,57 @@ pub fn list_item(id: impl Into<ElementId>, depth: usize, selected: bool) -> Stat
                 .w(px(1.))
                 .bg(z.indent_guide)
         }))
+}
+
+/// Рядок дерева об’єктів: без напрямних ліній; `marked` — смужка кольору виділення на лівій
+/// грані (рядки активної пластини утворюють суцільну смугу).
+pub fn tree_row(
+    id: impl Into<ElementId>,
+    depth: usize,
+    selected: bool,
+    marked: bool,
+) -> Stateful<gpui::Div> {
+    let z = zed();
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(ROW_HEIGHT))
+        .pl(px(10. + depth as f32 * INDENT))
+        .pr(px(8.))
+        .text_sm()
+        .cursor_pointer()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .map(|d| {
+            if selected {
+                d.bg(z.element_selected).border_color(z.border_focused)
+            } else {
+                d
+            }
+        })
+        .hover(|s| s.bg(z.element_hover))
+        .when(marked, |d| {
+            // Поверх рамки рядка (−1 px), щоб сусідні рядки зливались в одну смугу.
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .bottom(px(-1.))
+                    .left(px(-1.))
+                    .w(px(2.))
+                    .bg(z.accent),
+            )
+        })
+}
+
+/// Поле стрілки в рядку дерева (14 px). Його має кожен рядок, і без стрілки теж: тоді іконки
+/// рядків одного рівня стоять одна під одною, а дочірні — правіше від батьківської.
+pub fn tree_slot() -> gpui::Div {
+    div().flex().flex_none().items_center().justify_center().size(px(14.))
 }
 
 /// Смуга вкладок Zed: вкладки зліва, порожнє місце з нижньою межею, дії справа.

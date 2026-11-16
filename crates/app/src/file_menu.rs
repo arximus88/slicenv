@@ -112,6 +112,7 @@ impl Workspace {
         self.process_editor = None;
         self.filament_editor = None;
         self.rebuild_editors();
+        self.project_banner = Default::default();
         self.edited = false;
         self.enter_page(crate::workspace::Page::Home, cx);
         // Сусідня вкладка, якщо є, стає активною; «Головна» — лише після останньої.

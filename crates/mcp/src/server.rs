@@ -74,7 +74,8 @@ impl Server {
         self.run("open_project", move |s| s.open_project(a)).await
     }
 
-    /// Plates, objects, sizes (mm) and transforms of the open project, plus its saved profile names.
+    /// Plates, objects, sizes (mm) and transforms of the open project, plus its saved profile names
+    /// and `settings_check`: obviously wrong setting combinations (severity, message, suggested fix).
     #[tool(annotations(read_only_hint = true))]
     async fn project_summary(&self) -> CallToolResult {
         self.run("project_summary", |s| s.project_summary()).await

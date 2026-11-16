@@ -154,7 +154,7 @@ pub fn buttons(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
         .items_center()
         .gap(px(2.))
         .child(
-            ui::icon_button("prepare-undo", IconName::Undo2, undo_tip)
+            ui::tool_button("prepare-undo", IconName::Undo2, undo_tip)
                 .inert(undo.is_none())
                 .when(undo.is_some(), |d| {
                     d.on_click(
@@ -163,7 +163,7 @@ pub fn buttons(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
                 }),
         )
         .child(
-            ui::icon_button("prepare-redo", IconName::Redo2, redo_tip)
+            ui::tool_button("prepare-redo", IconName::Redo2, redo_tip)
                 .inert(redo.is_none())
                 .when(redo.is_some(), |d| {
                     d.on_click(

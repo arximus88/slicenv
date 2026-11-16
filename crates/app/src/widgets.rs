@@ -3,12 +3,13 @@
 //!
 //! Від gpui-component лишається тільки рушій редагування тексту (`InputState` без оформлення).
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable as _, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle, SharedString,
-    Stateful, Subscription, Window, anchored, canvas, deferred, div, point, prelude::*, px,
+    Focusable as _, FontWeight, KeyDownEvent, MouseButton, ObjectFit, Pixels, RetainAllImageCache,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, anchored, canvas, deferred, div, img,
+    point, prelude::*, px,
 };
 use gpui_component::{
     Icon, Sizable as _,
@@ -26,14 +27,104 @@ pub enum DropdownEvent {
     Confirm(SharedString),
 }
 
+/// Мініатюра пункту списку зліва від назви: фото моделі, текстура столу.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Thumb {
+    /// Картинка з ресурсів встановленого рушія (у репозиторії їх немає).
+    Image(PathBuf),
+    /// Немає картинки — іконка (принтер без фото).
+    Icon(IconName),
+    /// Немає картинки столу — власна позначка типу ([`bed_mark`]).
+    Bed(String),
+}
+
+/// Висота рядка меню з мініатюрами: фото 20 px і відступи.
+const THUMB_ROW_H: f32 = 28.;
+
+/// Власна позначка типу столу, коли рушій не має картинки: колір поверхні, а текстуровані
+/// — ще й зернистість крапками. Кольори — фізичні, однакові в усіх темах.
+pub fn bed_mark(bed_type: &str, size: f32) -> gpui::Div {
+    let key = slicer::bed_type_key(bed_type);
+    let (surface, grain) = match key.as_str() {
+        "Cool Plate" => (0x3b3f45, None),
+        "Engineering Plate" => (0x4d5863, None),
+        "High Temp Plate" => (0xc8a25a, None),
+        "Textured PEI Plate" => (0xb7853d, Some(0xe0b878)),
+        "Textured Cool Plate" => (0x3b3f45, Some(0x6b717a)),
+        "Supertack Plate" => (0x23272c, Some(0x3a4048)),
+        _ => (0x8a8f98, None),
+    };
+    let z = zed();
+    let dot = (size / 8.).round().max(2.);
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(z.border)
+        .bg(gpui::rgb(surface))
+        .when_some(grain, |d, grain| {
+            // Сітка 3×3 крапок у межах позначки.
+            d.flex().flex_col().justify_around().children((0..3).map(move |row| {
+                div().flex().justify_around().children((0..3).map(move |col| {
+                    let shift = if row % 2 == 1 && col == 0 { dot / 2. } else { 0. };
+                    div().ml(px(shift)).size(px(dot)).rounded_full().bg(gpui::rgb(grain))
+                }))
+            }))
+        })
+}
+
+/// Мініатюра пункту. `load = false` — рядок поза видимою частиною меню: лише місце під неї,
+/// без читання файлу (сотні фото моделей не вантажаться разом).
+fn thumb_element(
+    thumb: &Thumb,
+    size: f32,
+    cache: Option<&Entity<RetainAllImageCache>>,
+    load: bool,
+) -> AnyElement {
+    let z = zed();
+    match thumb {
+        Thumb::Image(_) | Thumb::Icon(_) | Thumb::Bed(_) if !load => {
+            div().size(px(size)).flex_none().into_any_element()
+        }
+        Thumb::Image(path) => {
+            let image = img(path.clone())
+                .size(px(size))
+                .flex_none()
+                .object_fit(ObjectFit::Contain)
+                .with_fallback(move || div().size(px(size)).into_any_element());
+            match cache {
+                Some(cache) => image.image_cache(cache).into_any_element(),
+                None => image.into_any_element(),
+            }
+        }
+        Thumb::Icon(name) => div()
+            .size(px(size))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(ui::icon(*name).text_color(z.text_placeholder))
+            .into_any_element(),
+        Thumb::Bed(bed) => bed_mark(bed, size).into_any_element(),
+    }
+}
+
 /// Випадний список як у Zed: кнопка з назвою й стрілками, меню-поповер з необовʼязковим пошуком,
 /// клавіатура (↑ ↓ Enter Esc).
 pub struct Dropdown {
     items: Vec<SharedString>,
     icons: Vec<Option<SharedString>>,
+    /// Мініатюри пунктів ([`Self::set_thumbs`]); порожньо — звичайний список.
+    thumbs: Vec<Option<Thumb>>,
+    /// Кеш картинок меню: живе, лише поки меню відкрите.
+    thumb_cache: Option<Entity<RetainAllImageCache>>,
+    menu_min_w: Pixels,
+    /// Підказка на кнопці (лише поки меню закрите — інакше лягає на перші пункти).
+    tooltip: Option<&'static str>,
     selected: Option<usize>,
     open: bool,
-    /// Підсвічений рядок серед відфільтрованих.
+    /// Підсвічений рядок серед відфільтрованих; рівний їх кількості — підвал ([`Self::with_footer`]).
     highlighted: usize,
     disabled: bool,
     menu_max_h: Pixels,
@@ -43,7 +134,15 @@ pub struct Dropdown {
     query_placeholder: String,
     scroll: ScrollHandle,
     trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Пункт-дія під списком («Вибрати принтери…»): не значення, а команда.
+    footer: Option<DropdownFooter>,
     _subscription: Option<Subscription>,
+}
+
+struct DropdownFooter {
+    label: &'static str,
+    icon: IconName,
+    on_click: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 impl EventEmitter<DropdownEvent> for Dropdown {}
@@ -53,6 +152,10 @@ impl Dropdown {
         Self {
             items,
             icons: Vec::new(),
+            thumbs: Vec::new(),
+            thumb_cache: None,
+            menu_min_w: px(220.),
+            tooltip: None,
             selected,
             open: false,
             highlighted: 0,
@@ -64,13 +167,44 @@ impl Dropdown {
             query_placeholder: String::new(),
             scroll: ScrollHandle::new(),
             trigger_bounds: Rc::default(),
+            footer: None,
             _subscription: None,
         }
+    }
+
+    /// Пункт-дія під списком, відокремлений лінією; клік закриває меню й викликає `on_click`.
+    pub fn with_footer(
+        mut self,
+        label: &'static str,
+        icon: IconName,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.footer = Some(DropdownFooter { label, icon, on_click: Rc::new(on_click) });
+        self
     }
 
     pub fn with_icons(mut self, icons: Vec<Option<SharedString>>) -> Self {
         self.icons = icons;
         self
+    }
+
+    /// Найменша ширина меню (типово 220 px); вужча кнопка — меню все одно не вужче.
+    pub fn menu_min_width(mut self, width: f32) -> Self {
+        self.menu_min_w = px(width);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: &'static str) -> Self {
+        self.tooltip = Some(tooltip);
+        self
+    }
+
+    /// Мініатюри пунктів, паралельно до `items` (задавати після [`Self::set_items`]).
+    pub fn set_thumbs(&mut self, thumbs: Vec<Option<Thumb>>, cx: &mut Context<Self>) {
+        if self.thumbs != thumbs {
+            self.thumbs = thumbs;
+            cx.notify();
+        }
     }
 
     /// Поле пошуку зверху меню — для довгих списків (філаменти, процеси).
@@ -85,13 +219,13 @@ impl Dropdown {
         self._subscription = Some(cx.subscribe_in(
             &input,
             window,
-            |this, _, event: &InputEvent, _, cx| match event {
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.highlighted = 0;
                     this.scroll.scroll_to_item(0);
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => this.confirm_highlighted(cx),
+                InputEvent::PressEnter { .. } => this.confirm_highlighted(window, cx),
                 _ => {}
             },
         ));
@@ -146,6 +280,7 @@ impl Dropdown {
             return;
         }
         self.open = open;
+        self.thumb_cache = (open && !self.thumbs.is_empty()).then(|| RetainAllImageCache::new(cx));
         if open {
             if let Some(query) = &self.query {
                 query.update(cx, |q, cx| q.set_value("", window, cx));
@@ -168,29 +303,48 @@ impl Dropdown {
         };
         self.selected = Some(index);
         self.open = false;
+        self.thumb_cache = None;
         cx.emit(DropdownEvent::Confirm(value));
         cx.notify();
     }
 
-    fn confirm_highlighted(&mut self, cx: &mut Context<Self>) {
-        if let Some(&index) = self.visible(cx).get(self.highlighted) {
+    fn confirm_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible(cx);
+        if let Some(&index) = visible.get(self.highlighted) {
             self.confirm(index, cx);
+        } else if self.highlighted == visible.len() {
+            self.activate_footer(window, cx);
         }
+    }
+
+    /// Підвал-команда: закрити меню й викликати дію вже після поточної події — обробник
+    /// відкриває модалку, що забирає фокус.
+    fn activate_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(on_click) = self.footer.as_ref().map(|f| f.on_click.clone()) else { return };
+        self.open = false;
+        self.thumb_cache = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+        window.defer(cx, move |window, cx| on_click(window, cx));
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.visible(cx).len();
+        // Стрілка вниз з останнього пункту — на підвал, якщо він є.
+        let last = if self.footer.is_some() { count } else { count.saturating_sub(1) };
         match event.keystroke.key.as_str() {
-            "down" if self.open && count > 0 => {
-                self.highlighted = (self.highlighted + 1).min(count - 1)
+            "down" if self.open && (count > 0 || self.footer.is_some()) => {
+                self.highlighted = (self.highlighted + 1).min(last)
             }
-            "up" if self.open => self.highlighted = self.highlighted.saturating_sub(1),
-            "enter" if self.open => self.confirm_highlighted(cx),
+            "up" if self.open => self.highlighted = self.highlighted.saturating_sub(1).min(last),
+            "enter" if self.open => self.confirm_highlighted(window, cx),
             "enter" | "space" | "down" if !self.open => self.set_open(true, window, cx),
             "escape" if self.open => self.set_open(false, window, cx),
             _ => return,
         }
-        self.scroll.scroll_to_item(self.highlighted);
+        if self.highlighted < count {
+            self.scroll.scroll_to_item(self.highlighted);
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -262,6 +416,17 @@ impl Render for Dropdown {
                             .text_color(z.text_muted)
                     }),
             )
+            .children(
+                self.selected
+                    .and_then(|i| self.thumbs.get(i))
+                    .and_then(|t| t.as_ref())
+                    .map(|t| {
+                        div()
+                            .flex_none()
+                            .when(disabled, |d| d.opacity(0.5))
+                            .child(thumb_element(t, 16., None, true))
+                    }),
+            )
             .child(
                 div()
                     .flex_1()
@@ -270,6 +435,11 @@ impl Render for Dropdown {
                     .child(crate::i18n::tr(&label)),
             )
             .child(ui::icon(IconName::ChevronsUpDown).text_color(z.text_placeholder))
+            .when_some(self.tooltip.filter(|_| !self.open), |d, tip| {
+                d.tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(crate::i18n::tr(tip)).build(window, cx)
+                })
+            })
             .child(
                 canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
                     .absolute()
@@ -278,18 +448,26 @@ impl Render for Dropdown {
 
         let menu = self.open.then(|| {
             let anchor = self.trigger_bounds.get();
-            let width = anchor.size.width.max(px(220.));
+            let width = anchor.size.width.max(self.menu_min_w);
             let visible = self.visible(cx);
+            let with_thumbs = !self.thumbs.is_empty();
+            let row_h = if with_thumbs { THUMB_ROW_H } else { 24. };
+            // Картинки — лише рядкам у видимій частині меню (із запасом): рядків сотні.
+            let first = (-f32::from(self.scroll.offset().y) / row_h).floor().max(0.) as usize;
+            let shown = first.saturating_sub(4)..first + (f32::from(self.menu_max_h) / row_h) as usize + 6;
+            let cache = self.thumb_cache.clone();
             let rows = visible.iter().enumerate().map(|(row, &index)| {
                 let selected = self.selected == Some(index);
                 let highlighted = row == self.highlighted;
+                let thumb = self.thumbs.get(index).cloned().flatten();
+                let load = shown.contains(&row);
                 div()
                     .id(("dropdown-item", index))
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(6.))
-                    .h(px(24.))
+                    .gap(px(if with_thumbs { 8. } else { 6. }))
+                    .h(px(row_h))
                     .px(px(8.))
                     .rounded(px(4.))
                     .cursor_pointer()
@@ -300,6 +478,12 @@ impl Render for Dropdown {
                             .size(px(16.))
                             .text_color(z.text_muted)
                     }))
+                    .when(with_thumbs, |d| {
+                        d.child(match &thumb {
+                            Some(t) => thumb_element(t, 20., cache.as_ref(), load),
+                            None => div().size(px(20.)).flex_none().into_any_element(),
+                        })
+                    })
                     .when(highlighted, |d| d.bg(z.element_hover))
                     .hover(|s| s.bg(z.element_hover))
                     .child(
@@ -377,6 +561,10 @@ impl Render for Dropdown {
                                     .max_h(self.menu_max_h)
                                     .overflow_y_scroll()
                                     .track_scroll(&self.scroll)
+                                    // Прокрутка відкриває нові рядки — їм потрібні картинки.
+                                    .when(with_thumbs, |d| {
+                                        d.on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                                    })
                                     .children(rows)
                                     .when(visible.is_empty(), |d| {
                                         d.child(
@@ -388,7 +576,41 @@ impl Render for Dropdown {
                                                 .child(crate::i18n::tr("Нічого не знайдено")),
                                         )
                                     }),
-                            ),
+                            )
+                            .children(self.footer.as_ref().map(|footer| {
+                                let row = visible.len();
+                                let highlighted = self.highlighted == row;
+                                div()
+                                    .p(px(4.))
+                                    .border_t_1()
+                                    .border_color(z.border_variant)
+                                    .child(
+                                        div()
+                                            .id("dropdown-footer")
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .h(px(24.))
+                                            .px(px(8.))
+                                            .rounded(px(4.))
+                                            .cursor_pointer()
+                                            .text_sm()
+                                            .text_color(if highlighted { z.text } else { z.text_muted })
+                                            .when(highlighted, |d| d.bg(z.element_hover))
+                                            .hover(|s| s.bg(z.element_hover).text_color(z.text))
+                                            .child(ui::icon(footer.icon).text_color(z.text_muted))
+                                            .child(crate::i18n::tr(footer.label))
+                                            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                                if this.highlighted != row {
+                                                    this.highlighted = row;
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                this.activate_footer(window, cx)
+                                            })),
+                                    )
+                            })),
                     ),
             )
             .with_priority(3)
@@ -1036,6 +1258,7 @@ impl crate::workspace::Workspace {
                 .into_any_element(),
             );
         }
+        out.extend(crate::guard_rails::popover(self, cx));
         out.extend(crate::file_menu::render(self, cx));
         out.extend(crate::home::library_menu(self, window, cx));
         out.extend(self.scene_menu_overlay(window, cx));
