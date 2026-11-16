@@ -192,16 +192,49 @@ specular = 0.6
 anisotropy = 0.35
 
 [[preset]]
-id = "cf"
-label = "Вуглеволокно (CF)"
-keywords = ["cf", "gf", "carbon", "fiber", "fibre"]
-# Дуже матовий, з дрібним темним зерном волокон; лінії шарів ледь видно.
-roughness = 0.9
-specular = 0.22
-sheen = 0.12
+id = "gf"
+label = "Скловолокно (GF)"
+keywords = ["gf", "glass"]
+# ABS-GF, PA6-GF, PPA-GF (engineering/SEEN.md: Siraya ABS-GF зблизька, Fiberon PA6-GF25 сірий):
+# дрібнозернистий мат, «сіль» світлих кінчиків волокон по всій поверхні, біля отворів і ребер —
+# окремі світлі волоски; лінії шарів видно. Чорний — вугільний, світліший за CF (`color_rule`).
+# Цятки дрібніші за піксель зливаються в тон (без мерехтіння), тож «сіль» фото зблизька густіша,
+# ніж у рендері; менша комірка її не повертає — лише світлішає тон.
+# Насичені кольори не приглушуються: придатного фото кольорового GF немає (набір кронштейнів
+# ABS-GF — різних авторів, матеріал не підтверджено), чорного PA6-GF теж. Числа обережні.
+roughness = 0.7
+specular = 0.4
+sheen = 0.3
 pattern = "carbon"
 pattern_scale = 1.0
 pattern_strength = 0.7
+pattern_density = 1.0
+pattern_stretch = 2.0
+
+[[preset]]
+id = "cf"
+label = "Вуглеволокно (CF)"
+keywords = ["cf", "carbon"]
+# PLA-CF, PETG-CF, PET-CF, PAHT-CF, PA6/PA12-CF, ASA-CF, PPA-CF (engineering/SEEN.md,
+# colors/SEEN.md, pla/SEEN-rest.md). Графітовий мат: чорний — вугільний, не чорний (фото
+# зразків у світлі FilamentColors: PLA-CF 35, PETG-CF 29, PET-CF 61, PAHT-CF 64 проти Basic
+# Black 25 і Matte Charcoal 52 — `color_rule`). Широкого відблиску немає, але волокна дають
+# м’який сірий розсіяний полиск (PA12-CF — «анодований» сатин, PPA-CF — оксамит зі світлими
+# ребрами): specular 0.45 / roughness 0.6 і sheen 0.3 піднімають грань від світла — з 0.22 /
+# 0.9 вона йшла в тональний «носок» і чорніла (куб: грань до світла / від світла 30, на фото
+# чорних CF-деталей 2.2–2.4; p95/p5 деталі 2.9–4.3). Кольоровий CF не «припилений»: PETG-CF
+# Violet і PLA-CF Burgundy на фото насичені. Окремих волокон на фото не видно — лише рідкі
+# світлі кінчики, частіше по контуру, і нерівність тону вздовж лінії (візерунок `carbon`).
+# Без ключових слів fiber / fibre: як префікс вони ловили бренди Fiberlogy і Fiberon (той має
+# і GF); CF і GF у назві чи типі профілю й так є («PA6-CF20» → cf20 → cf).
+roughness = 0.6
+specular = 0.45
+sheen = 0.3
+pattern = "carbon"
+pattern_scale = 1.0
+pattern_strength = 0.5
+pattern_density = 0.15
+pattern_stretch = 5.0
 
 [[preset]]
 id = "matte"
@@ -266,17 +299,29 @@ id = "abs"
 label = "ABS / ASA"
 keywords = ["abs", "asa"]
 types = ["ABS", "ASA", "HIPS", "PC", "PC-ABS"]
-roughness = 0.46
-specular = 0.5
-clearcoat = 0.05
-clearcoat_roughness = 0.3
+# ABS, ASA, ASA Aero, PC, PC-FR (engineering/SEEN.md). Необроблений ASA — сатин, матовіший за
+# PLA Basic (блоки нависань Prusa: червоний PLA блищить, чорний ASA поруч — м’якший сатин;
+# сфінкс до ацетону — сатин, після — дзеркало). Відблиск — тонкі смуги вздовж шарів (ваза
+# PC-FR), тож трохи анізотропії вздовж лінії; лаку немає (лак — «мокрий» вигляд ацетону).
+# Придатного фото саме ABS немає — виведено з ASA. Bambu PC за єдиним фото (ваза PC-FR) —
+# такий самий сатин; прозорий PC за назвою йде в «Напівпрозорий».
+roughness = 0.55
+specular = 0.6
+anisotropy = 0.35
 
 [[preset]]
 id = "pa"
 label = "Нейлон (PA)"
 keywords = ["nylon"]
-types = ["PA", "PA6", "PA12", "PAHT", "PPA", "PPS"]
-roughness = 0.62
-specular = 0.4
-sheen = 0.15
-translucency = 0.1
+types = ["PA", "PA6", "PA11", "PA12", "PAHT", "PPA", "PPS"]
+# Ненаповнений нейлон (engineering/SEEN.md: шестерні PA11 Natural, CoPA Natural): восковий
+# молочний сатин, не «паперовий» білий — світло заходить у пластик, тож освітлена сторона
+# натурального темніша за білий PLA (`color_rule`: білий 0.55 замість 0.80; частка білих
+# пікселів стенда 0.46 → ≈ 0.1), тіні м’якші (обгорнутий дифуз, translucency 0.6), блиск —
+# м’який сатин на зубах шестерні й кромці кришки. Кольоровий нейлон просвічує менше
+# (`material::nylon_translucency`). Сітку заповнення крізь стінку (фото шестерні) пресет НЕ
+# показує: прозорий прохід її дає, але робить тінь ґраткою заповнення й коштує як прозорі
+# (+40 % кадру, docs/PHOTO-MODE.md, «Інженерні й волокнисті»).
+roughness = 0.45
+specular = 0.5
+translucency = 0.6

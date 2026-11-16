@@ -47,6 +47,7 @@ fn preset_color(id: &str) -> &'static str {
         "wood" => "#995F11",
         "metal" => "#39699E",
         "cf" => "#000000",
+        "gf" => "#000000",
         "petg" => "#EB3A3A",
         "tpu" => "#101820",
         "abs" => "#00AE42",
@@ -426,6 +427,35 @@ fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Ca
             };
             ratio("slab/niche", med(slabs), med(niches));
         }
+        // Коробка згори: сітка заповнення крізь верхню шкірку (нейлон, прозорі). Квадрат ±5 мм
+        // посередині верху, яскравість розмита вікном 9 px (≈ крок ліній верху — їх штриховка
+        // не рахується); контраст (p95 − p5) / (p95 + p5). Непрозорі — ≈ 0.
+        ("box", "top") => {
+            let (w, h) = img.dimensions();
+            let to_px = |p: Vec3| {
+                let ndc = cam.view_proj(w as f32 / h as f32).project_point3(p);
+                (((ndc.x + 1.0) * 0.5 * w as f32) as i32, ((1.0 - ndc.y) * 0.5 * h as f32) as i32)
+            };
+            let (cx, cy) = to_px(Vec3::new(c.x, c.y, hi.z));
+            let (ex, _) = to_px(Vec3::new(c.x + 5.0, c.y, hi.z));
+            let r = (ex - cx).abs().max(4);
+            let l: Vec<f32> = img.pixels().map(luma).collect();
+            let blurred = box_mean(&l, w as usize, h as usize, 4);
+            let mut v = Vec::new();
+            for y in (cy - r).max(0)..(cy + r).min(h as i32) {
+                for x in (cx - r).max(0)..(cx + r).min(w as i32) {
+                    let i = (y as u32 * w + x as u32) as usize;
+                    if mask[i] {
+                        v.push(blurred[i]);
+                    }
+                }
+            }
+            v.sort_by(f32::total_cmp);
+            if v.len() > 100 {
+                let (lo_, hi_) = (percentile(&v, 0.05), percentile(&v, 0.95));
+                out.push(("grid".into(), (hi_ - lo_) / (hi_ + lo_).max(1.0)));
+            }
+        }
         // Крупний план стінки: гребені шарів проти основи в центрі кадру.
         (_, "close") => {
             let (w, h) = img.dimensions();
@@ -501,6 +531,9 @@ impl Stand {
                 "pattern_strength" => m.pattern_strength = *v,
                 "pattern_stretch" => m.pattern_stretch = *v,
                 "emission" => m.emission = *v,
+                // Правило кольору (`material::color_rule`): альбедо каталожного чорного й білого.
+                "black" => m.color_rule.black = *v,
+                "white" => m.color_rule.white = *v,
                 other => anyhow::bail!("--set: невідомий параметр {other}"),
             }
         }
@@ -679,6 +712,28 @@ const REFS: &[RefPair] = &[
     RefPair { photo: "pla/img/pla-wood-prusa-groot.jpg", gcode: "cube-020", preset: "wood", color: "#D6CCA3", yaw: -60.0, pitch: 30.0, note: "wood: матова фігурка (Prusa)", ..R },
     RefPair { photo: "colors/img/bambu_pla_glow_pink.jpg", gcode: "swatch-020", preset: "glow", color: "#F17B8F", yaw: -90.0, pitch: 89.0, note: "glow: Pink удень, зразок згори", ..R },
     RefPair { photo: "pla/img/pla-glow-esun-green-front.jpg", gcode: "swatch-020", preset: "glow", color: "#A1FFAC", yaw: -90.0, pitch: 89.0, note: "glow: Green удень (eSUN), зразок згори", ..R },
+    // Інженерні й волокнисті (engineering/SEEN.md, colors/SEEN.md, pla/SEEN-rest.md —
+    // «Найкращі референси»). Матеріал на більшості фото відомий лише з назви файлу.
+    RefPair { photo: "colors/img/bambu_paht_cf_black.jpg", gcode: "swatch-020", preset: "cf", color: "#000000", yaw: -90.0, pitch: 89.0, note: "cf: PAHT-CF Black, зразок згори (графіт)", ..R },
+    RefPair { photo: "colors/img/bambu_paht_cf_black.jpg", gcode: "swatch-020", preset: "cf", color: "#000000", note: "cf: PAHT-CF Black, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "colors/img/bambu_petg_cf_black.jpg", gcode: "swatch-020", preset: "cf", color: "#000000", yaw: -90.0, pitch: 89.0, note: "cf: PETG-CF Black, зразок згори (найтемніший)", ..R },
+    RefPair { photo: "colors/img/bambu_pla_cf_black.jpg", gcode: "swatch-020", preset: "cf", color: "#000000", note: "cf: PLA-CF Black, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "engineering/img/g4-fc-bambu-petg-cf-violet-swatch.jpg", gcode: "swatch-020", preset: "cf", color: "#583061", yaw: -90.0, pitch: 89.0, note: "cf: PETG-CF Violet Purple, зразок згори (насичений)", ..R },
+    RefPair { photo: "colors/img/bambu_pla_cf_burgundy_red.jpg", gcode: "swatch-020", preset: "cf", color: "#951E23", yaw: -90.0, pitch: 89.0, note: "cf: PLA-CF Burgundy Red, зразок згори", ..R },
+    RefPair { photo: "engineering/img/g4-siraya-ppa-cf-core-part.jpg", gcode: "cube-020", preset: "cf", color: "#000000", yaw: -60.0, pitch: 25.0, note: "cf: PPA-CF, оксамитовий мат", crop: [700, 850, 1600, 1600], ..R },
+    RefPair { photo: "engineering/img/g4-fiberon-pa12-cf10-part.jpg", gcode: "cylinder-020", preset: "cf", color: "#000000", yaw: -100.0, pitch: 15.0, note: "cf: PA12-CF, сатиновий полиск на циліндрі", crop: [200, 0, 1300, 1100], ..R },
+    RefPair { photo: "engineering/img/g4-siraya-pet-cf-part.jpg", gcode: "relief-020", preset: "cf", color: "#000000", yaw: -60.0, pitch: 40.0, note: "cf: PET-CF, оксамитовий мат", ..R },
+    RefPair { photo: "engineering/img/g5-siraya-abs-gf-part.jpg", gcode: "cube-020", preset: "gf", color: "#000000", yaw: -60.0, pitch: 25.0, note: "gf: ABS-GF чорний, зернистий мат", crop: [600, 500, 3400, 3500], ..R },
+    RefPair { photo: "engineering/img/g5-siraya-abs-gf-part.jpg", gcode: "swatch-020", preset: "gf", color: "#000000", note: "gf: ABS-GF зблизька (≈ 25 px/мм) — макро 30 px/мм", crop: [1500, 1500, 2200, 2000], view: "macro", ..R },
+    RefPair { photo: "engineering/img/g5-fiberon-pa6-gf25-part-1.jpg", gcode: "tower-020", preset: "gf", color: "#75787B", yaw: -60.0, pitch: 30.0, note: "gf: PA6-GF25 сірий", crop: [250, 350, 1250, 1050], ..R },
+    RefPair { photo: "engineering/img/g1-prusa-pla-vs-asa-overhangs-and-acetone.jpg", gcode: "slopes-020", preset: "abs", color: "#000000", yaw: -60.0, pitch: 25.0, note: "abs: необроблений чорний ASA (посередині) — сатин", crop: [1400, 250, 3000, 2329], ..R },
+    RefPair { photo: "engineering/img/g1-bambu-pc-fr-printed-part.jpg", gcode: "vase-020", preset: "abs", color: "#000000", yaw: -100.0, pitch: 10.0, note: "abs (PC-FR): смуги блиску вздовж шарів", crop: [600, 450, 2300, 2300], ..R },
+    RefPair { photo: "engineering/img/g1-fc-prusament-asa-jet-black-swatch.jpg", gcode: "swatch-020", preset: "abs", color: "#000000", yaw: -90.0, pitch: 89.0, note: "abs: Prusament ASA Jet Black, зразок згори", ..R },
+    RefPair { photo: "engineering/img/g1-prusa-asa-acetone-smoothed.jpg", gcode: "owner-capybara-020", preset: "abs", color: "#FF6A13", yaw: -100.0, pitch: 10.0, zoom: 2.0, note: "abs: ASA помаранчевий без ацетону (праворуч) — сатин", crop: [2600, 0, 5184, 2920], ..R },
+    RefPair { photo: "engineering/img/g3-prusa-pa11-natural-part-3.jpg", gcode: "box-020-w2", preset: "pa", color: "#EAEAE4", yaw: -90.0, pitch: 89.0, note: "pa: натуральний нейлон — сітка заповнення крізь шестерню", crop: [480, 280, 780, 520], ..R },
+    RefPair { photo: "engineering/img/g3-prusa-pa11-natural-part-3.jpg", gcode: "box-020-w2", preset: "pa", color: "#EAEAE4", yaw: -60.0, pitch: 30.0, note: "pa: натуральний нейлон, коробка 2 стінки + заповнення", crop: [380, 230, 830, 560], ..R },
+    RefPair { photo: "engineering/img/g3-polymaker-copa-unfilled-nylon-1.jpg", gcode: "cylinder-020", preset: "pa", color: "#EFE8CF", yaw: -100.0, pitch: 15.0, note: "pa: CoPA Natural, кремовий восковий сатин", ..R },
+    RefPair { photo: "engineering/img/g3-prusa-pa11-natural-translucent-2.jpg", gcode: "vase-020", preset: "pa", color: "#EAEAE4", yaw: -100.0, pitch: 10.0, note: "pa: біла вставка — молочна, світиться на тонких кромках", ..R },
 ];
 
 /// Синтетична сцена за ім’ям (`--clear`, `synth:` у парах фото — рендер).

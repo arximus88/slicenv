@@ -151,6 +151,10 @@ pub struct ColorRule {
     /// Найсвітліше альбедо білого: якщо всі канали світліші (майже білий), колір темнішає
     /// рівно, відтінок той самий.
     pub white: f32,
+    /// Наскільки насиченість гасить підлогу чорного (0 — не гасить; 1 — підлога × (1 −
+    /// насиченість)): у CF і GF чорний — світлий графіт, і та сама підлога на темних
+    /// насичених кольорах (PETG-CF Violet `#583061`) «припилювала» б їх.
+    pub keep_chroma: f32,
 }
 
 /// Правило кольору для сімейства (id пресету з `photo-materials.toml`). Сюди додаються
@@ -169,6 +173,14 @@ pub struct ColorRule {
 ///   більше відбиття панелі, тож альбедо нижче — 0.004 (зразок згори на стенді ≈ 53 проти 46
 ///   у Basic). Білий — як у Basic.
 /// - `tpu`: TPU 95A HF Black на фото ≈ 29–39, як Basic Black, — правило Basic.
+/// - `cf`: чорний CF — графіт: зразки в тому самому світлі FilamentColors 29–64 (PETG-CF 29,
+///   PLA-CF 35, PET-CF 61, PAHT-CF 64) проти Basic Black 25 і Matte Charcoal 52 → 0.02 (з
+///   м’яким полиском волокон зразок згори на стенді ≈ 63). Підлогу гасить насиченість
+///   (`keep_chroma`): кольоровий CF на фото насичений (PETG-CF Violet, PLA-CF Burgundy).
+/// - `gf`: вугільний (ABS-GF Siraya) → 0.025, так само без «припилення» кольорів.
+/// - `pa`: нейлон восковий — білий 0.55: світло заходить у пластик, освітлена сторона
+///   натурального не «паперова» (частка білих пікселів стенда 0.46 → 0.13).
+/// - `translucent`: тотожне — колір прозорого задає пропускання ([`absorption`]).
 ///
 /// Насичені кольори правило не приглушує в жодному сімействі: підлога спадає як
 /// (1 − найбільший канал)².
@@ -177,10 +189,19 @@ pub struct ColorRule {
 /// PHOTO-MODE.md, «Освітлення») колишні 0.02 / 0.045 давали чорний зразок 60 замість 25–37.
 pub fn color_rule(preset: &str) -> ColorRule {
     match preset {
-        "matte" => ColorRule { black: 0.027, white: 0.82 },
-        "petg" => ColorRule { black: 0.004, white: 0.80 },
-        _ => ColorRule { black: 0.009, white: 0.80 },
+        "translucent" => ColorRule::IDENTITY,
+        "matte" => ColorRule { black: 0.027, white: 0.82, keep_chroma: 0.0 },
+        "petg" => ColorRule { black: 0.004, white: 0.80, keep_chroma: 0.0 },
+        "cf" => ColorRule { black: 0.02, white: 0.80, keep_chroma: 1.0 },
+        "gf" => ColorRule { black: 0.025, white: 0.80, keep_chroma: 1.0 },
+        "pa" => ColorRule { black: 0.009, white: 0.55, keep_chroma: 0.0 },
+        _ => ColorRule { black: 0.009, white: 0.80, keep_chroma: 0.0 },
     }
+}
+
+impl ColorRule {
+    /// Без змін: прозорий колір — пропускання шляху (`absorption`), його правило не чіпає.
+    pub const IDENTITY: ColorRule = ColorRule { black: 0.0, white: 1.0, keep_chroma: 0.0 };
 }
 
 /// Колір надрукованого пластику (sRGB) з каталожного `color` (sRGB) за правилом `rule`:
@@ -194,7 +215,9 @@ pub fn color_rule(preset: &str) -> ColorRule {
 pub fn printed_color(color: [f32; 3], rule: ColorRule) -> [f32; 3] {
     let lin = color.map(|c| srgb_to_linear(c.clamp(0.0, 1.0)));
     let max = lin.iter().copied().fold(0.0, f32::max);
-    let lift = rule.black * (1.0 - max) * (1.0 - max);
+    let min = lin.iter().copied().fold(1.0, f32::min);
+    let chroma = if max > 0.0 { (max - min) / max } else { 0.0 };
+    let lift = rule.black * (1.0 - max) * (1.0 - max) * (1.0 - rule.keep_chroma * chroma);
     let lin = lin.map(|c| lift + c * (1.0 - lift));
     let whiteness = lin.iter().copied().fold(f32::INFINITY, f32::min);
     let k = if whiteness > rule.white { rule.white / whiteness } else { 1.0 };
@@ -215,6 +238,20 @@ pub fn catalog_fix(preset: &str, color: [f32; 3]) -> [f32; 3] {
         }
     }
     color
+}
+
+/// Просвітність нейлону за кольором: натуральний і білий — повна (`translucency` пресета),
+/// насичений чи темний — третина (пігмент гасить розсіяне всередині світло; на фото білі
+/// шестерні PA11 просвічують, чорний корпус поруч — ні). Множник 0.35 + 0.65·smoothstep(0.2,
+/// 0.8, w), де w — найменший лінійний канал, поділений на найбільший (білизна відтінку), × √
+/// найбільшого (світлота): натуральний `#EAEAE4` і кремовий — повна, пастельний — частково.
+pub fn nylon_translucency(color: [f32; 3]) -> f32 {
+    let lin = color.map(srgb_to_linear);
+    let max = lin.iter().copied().fold(0.0, f32::max);
+    let min = lin.iter().copied().fold(1.0, f32::min);
+    let w = if max > 0.0 { (min / max) * max.sqrt() } else { 0.0 };
+    let t = ((w - 0.2) / 0.6).clamp(0.0, 1.0);
+    0.35 + 0.65 * t * t * (3.0 - 2.0 * t)
 }
 
 /// Колір вкраплень мармуру (sRGB). Фото зразків Bambu (colors/SEEN.md, 30 px/мм): на білому
@@ -487,7 +524,9 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 
 fn keyword_matches(word: &str, keyword: &str) -> bool {
     let keyword = keyword.to_lowercase();
-    word == keyword || (keyword.chars().count() >= 4 && word.starts_with(&keyword))
+    // Частка наповнювача після короткого слова: «PA6-CF20» → cf20, «PA6-GF25» → gf25.
+    let numbered = word.strip_prefix(keyword.as_str()).is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
+    word == keyword || numbered || (keyword.chars().count() >= 4 && word.starts_with(&keyword))
 }
 
 /// Готові параметри матеріалу слота (колір уже лінійний). Те, що бачить шейдер.
@@ -546,7 +585,9 @@ impl PhotoMaterial {
     /// надрукованого пластику ([`printed_color`]: чорний не чорний, білий не білий).
     pub fn shading_color(&self) -> [f32; 3] {
         if self.is_transparent() {
-            transmitted_color(self.absorption(), self.absorption_distance)
+            // Молочні (нейлон) — теж не чисто білі; у «Напівпрозорого» правило тотожне.
+            let c = transmitted_color(self.absorption(), self.absorption_distance);
+            if self.color_rule == ColorRule::IDENTITY { c } else { printed_color(c, self.color_rule) }
         } else {
             printed_color(self.color, self.color_rule)
         }
@@ -590,7 +631,7 @@ impl MaterialTable {
             clearcoat_roughness: p.clearcoat_roughness,
             sheen: p.sheen,
             anisotropy: p.anisotropy,
-            translucency: p.translucency,
+            translucency: if p.id == "pa" { p.translucency * nylon_translucency(color) } else { p.translucency },
             transmission: p.transmission,
             haze: p.haze,
             absorption_distance: p.absorption_distance,
@@ -621,7 +662,7 @@ mod tests {
         let t = MaterialTable::builtin();
         for family in [
             "basic", "matte", "silk", "petg", "translucent", "marble", "sparkle", "galaxy", "glow",
-            "wood", "metal", "cf", "tpu", "abs", "pa",
+            "wood", "metal", "cf", "gf", "tpu", "abs", "pa",
         ] {
             assert!(t.index_of(family).is_some(), "немає пресету {family}");
         }
@@ -632,10 +673,21 @@ mod tests {
         // легкий глянець, TPU — напівмат, CF і Matte матові; Silk — анізотропний блиск.
         let p = |id: &str| &t.presets[t.index_of(id).unwrap()];
         assert!(p("petg").roughness < p("basic").roughness);
-        assert!(p("basic").roughness + 0.4 < p("cf").roughness);
-        assert!(p("cf").roughness < p("matte").roughness);
+        // CF — графітовий мат із м’яким розсіяним полиском волокон (не чорна пляма): шорсткіший
+        // за Basic, але з відбиттям, що піднімає грань від світла; GF — ще матовіший.
+        assert!(p("basic").roughness + 0.2 < p("cf").roughness && p("cf").roughness < p("matte").roughness);
+        assert!(p("cf").specular >= 0.4 && p("cf").sheen > 0.2 && p("cf").pattern == Pattern::Carbon);
+        assert!(p("gf").pattern == Pattern::Carbon && p("gf").roughness > p("cf").roughness);
+        // Кінчики волокон: у GF густіші, ніж у CF; видовжені вздовж лінії.
+        assert!(p("gf").pattern_density > 2.0 * p("cf").pattern_density);
+        assert!(p("cf").pattern_stretch.is_some_and(|v| v >= 3.0) && p("gf").pattern_stretch.is_some_and(|v| v > 1.0));
+        // ABS / ASA — сатин, матовіший за Basic, без лаку; смуги вздовж шарів (трохи анізотропії).
+        assert!(p("abs").roughness > p("basic").roughness && p("abs").clearcoat == 0.0);
+        assert!(p("abs").anisotropy > 0.0 && p("abs").anisotropy < p("silk").anisotropy);
+        // Нейлон — восковий: просвічує сильніше за Basic і PETG, сатин.
+        assert!(p("pa").translucency > p("petg").translucency && p("pa").transmission == 0.0);
         assert!(p("petg").specular >= p("basic").specular && p("petg").clearcoat == 0.0);
-        assert!(p("basic").roughness < p("tpu").roughness && p("tpu").roughness < p("cf").roughness);
+        assert!(p("basic").roughness < p("tpu").roughness && p("tpu").roughness < p("matte").roughness);
         assert!(p("silk").anisotropy >= 0.7);
         // Silk — металево-перламутровий без лаку (білий лак — «мокрий» пластик), «пухкі»
         // валики; Metal — рівний сатин без іскор; блискітки — лише Sparkle і Galaxy.
@@ -651,7 +703,7 @@ mod tests {
         // Glow удень — не пласкі: світіння ледь помітне.
         assert!(p("glow").emission <= 0.05 && p("glow").translucency > p("petg").translucency);
         // Решта — як були: relief 1, без видовження.
-        for id in ["basic", "matte", "petg", "tpu", "translucent", "cf", "abs", "pa"] {
+        for id in ["basic", "matte", "petg", "tpu", "translucent", "abs", "pa"] {
             assert_eq!((p(id).relief, p(id).pattern_stretch), (1.0, None), "{id}");
         }
         // Прозорий — лише «Напівпрозорий»: решта малюються як і раніше, непрозорими.
@@ -739,6 +791,35 @@ mod tests {
         assert_eq!(id(&t, "PLA-CF", "Bambu PLA-CF @BBL X1C"), "cf");
         // CF лише в типі.
         assert_eq!(id(&t, "PA6-CF", "Generic PA"), "cf");
+        // Інженерні й волокнисті: чотири вигляди — CF, GF, ABS/ASA сатин, ненаповнений нейлон.
+        for (kind, name, want) in [
+            ("PETG-CF", "Bambu PETG-CF @BBL X1C", "cf"),
+            ("PAHT-CF", "Bambu PAHT-CF @BBL X1C", "cf"),
+            ("PA6-CF", "Bambu PA6-CF @BBL X1C", "cf"),
+            ("ASA-CF", "Bambu ASA-CF @BBL X1C", "cf"),
+            ("PET-CF", "Bambu PET-CF @BBL X1C", "cf"),
+            ("PPA-CF", "Bambu PPA-CF @BBL X1C", "cf"),
+            ("PPS-CF", "Bambu PPS-CF @BBL H2D", "cf"),
+            ("PA6-GF", "Bambu PA6-GF @BBL X1C", "gf"),
+            ("ABS-GF", "Bambu ABS-GF @BBL X1C", "gf"),
+            ("PA", "Polymaker Fiberon PA6-CF20", "cf"),
+            ("PA", "Polymaker Fiberon PA6-GF25", "gf"),
+            ("ABS", "Bambu ABS @BBL X1C", "abs"),
+            ("ASA", "Bambu ASA @BBL X1C", "abs"),
+            ("ASA", "Bambu ASA Aero @BBL X1C", "abs"),
+            ("PC", "Bambu PC @BBL X1C", "abs"),
+            ("PC", "Bambu PC FR @BBL X1C", "abs"),
+            ("PC-FR", "Generic PC-FR", "abs"),
+            ("PA", "Generic PA", "pa"),
+            ("PA12", "Generic PA12", "pa"),
+            ("PA11", "Prusament PA11 Natural", "pa"),
+            ("PA", "Polymaker PolyMide CoPA Nylon", "pa"),
+        ] {
+            assert_eq!(id(&t, kind, name), want, "{kind} / {name}");
+        }
+        // Бренди Fiberlogy / Fiberon без CF чи GF — не вуглеволокно.
+        assert_eq!(id(&t, "PLA", "Fiberlogy Easy PLA"), "basic");
+        assert_eq!(id(&t, "PETG", "Fiberlogy Easy PETG"), "petg");
         assert_eq!(id(&t, "TPU", "Bambu TPU 95A HF @BBL A1"), "tpu");
         assert_eq!(id(&t, "ABS", "Bambu ABS @BBL A1"), "abs");
         assert_eq!(id(&t, "ASA", "Generic ASA"), "abs");
@@ -802,6 +883,27 @@ mod tests {
         let (petg, tpu) = (color_rule("petg"), color_rule("tpu"));
         assert!(petg.black < basic.black && petg.white == basic.white);
         assert_eq!(tpu, basic);
+        // CF і GF — графіт: чорний світліший за Basic (фото зразків CF 29–64 проти Basic Black
+        // 25 у тому самому світлі), але не світліший за Matte Charcoal; насичені кольори не
+        // приглушуються (PETG-CF Violet і PLA-CF Burgundy на фото насичені).
+        for rule in [color_rule("cf"), color_rule("gf")] {
+            assert!(rule.black > 1.5 * basic.black && rule.black <= matte.black, "{rule:?}");
+            for hex in ["#583061", "#951E23"] {
+                let c = parse_hex(hex).unwrap();
+                let sat = |v: [f32; 3]| {
+                    let v = lin(v);
+                    let max = v.iter().copied().fold(0.0, f32::max);
+                    (max - v.iter().copied().fold(1.0, f32::min)) / max
+                };
+                assert!(sat(printed_color(c, rule)) > sat(c) - 0.06, "{hex}");
+            }
+        }
+        // Нейлон: натуральний білий — восковий, помітно темніший за білий PLA; чорний — як Basic.
+        let pa = color_rule("pa");
+        assert!(pa.white < basic.white - 0.15 && pa.black == basic.black);
+        // Прозорі: правило не чіпає колір пропускання.
+        let id_rule = color_rule("translucent");
+        assert_eq!(id_rule, ColorRule::IDENTITY);
         for hex in ["#EB3A3A", "#0A2989", "#00AE42"] {
             let c = parse_hex(hex).unwrap();
             let p = printed_color(c, petg);
@@ -883,6 +985,17 @@ mod tests {
         for gold in [brown, green] {
             assert!(gold[0] > gold[1] && gold[1] > gold[2] + 0.2, "{gold:?}");
         }
+        // Нейлон: натуральний просвічує повністю, кольоровий і чорний — третину.
+        let pa = t.index_of("pa").unwrap();
+        let full = t.presets[pa].translucency;
+        let natural = t.resolve(pa, parse_hex("#EAEAE4").unwrap()).translucency;
+        assert!(natural > 0.9 * full, "{natural}");
+        for hex in ["#000000", "#C12E1F", "#0A2989"] {
+            let tr = t.resolve(pa, parse_hex(hex).unwrap()).translucency;
+            assert!(tr < 0.45 * full, "{hex}: {tr}");
+        }
+        // Інші пресети — translucency з таблиці, від кольору не залежить.
+        assert_eq!(t.resolve(t.default, [0.0; 3]).translucency, t.presets[t.default].translucency);
         // Дерево: волокна світліші й жовтіші за основу.
         let rose = t.resolve(t.index_of("wood").unwrap(), parse_hex("#4C241C").unwrap());
         assert!(rose.pattern_color.iter().zip(rose.color).all(|(f, c)| *f > c) && rose.pattern_stretch >= 3.0);

@@ -1931,5 +1931,6 @@
   "Нарізано пластин: {done} з {total}, з попередженнями: {warned}": "Plates sliced: {done} of {total}, with warnings: {warned}",
   "{done} · попереджень: {n}": "{done} · warnings: {n}",
   "Прозорість": "Clarity",
-  "Галактика (Galaxy)": "Galaxy"
+  "Галактика (Galaxy)": "Galaxy",
+  "Скловолокно (GF)": "Glass fiber (GF)"
 }

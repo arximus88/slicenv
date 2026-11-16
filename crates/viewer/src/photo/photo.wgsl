@@ -139,6 +139,10 @@ fn thread_seed(in: BeadOut) -> vec3<f32> {
 // Мармур і дерево: комірка плям (мм) за pattern_scale 1.
 const MARBLE_CELL: f32 = 0.6;
 const WOOD_CELL: f32 = 0.6;
+// Кінчики волокон CF / GF: комірка, мм, і лінійна яскравість світлого кінчика (на фото
+// PAHT-CF і ABS-GF — світло-сірі ворсинки `#8A8A8A`…`#A0A0A0` на графіті).
+const FIBER_CELL: f32 = 0.3;
+const FIBER_GRAY: f32 = 0.25;
 // Блискітки: діаметр лусочки (мм) за pattern_scale 1, шорсткість її відблиску, F0 і
 // світлота пігменту (множник кольору лусочки).
 const FLAKE_SIZE: f32 = 0.13;
@@ -924,22 +928,29 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     }
     // Мармур і дерево — плями в нитці: уздовж — довжина нитки, поперек — зміщення від осі
     // вбік і вгору, зерно — висота шару; кожен шар і лінія мають свій малюнок, а пляму
-    // обрізає край її валика.
+    // обрізає край її валика. Те саме — кінчики волокон CF / GF. Один виклик на всі три
+    // візерунки: окремий у гілці волокон збільшував тиск на регістри всього шейдера валика
+    // (+2–9 % кадру на 780M, і в пресетів без візерунка, і в прозорих).
+    var specks = 0.0;
+    if pattern == PATTERN_MARBLE || pattern == PATTERN_WOOD || pattern == PATTERN_CARBON {
+        let cell = select(select(FIBER_CELL, WOOD_CELL, pattern == PATTERN_WOOD), MARBLE_CELL, pattern == PATTERN_MARBLE);
+        // Волокна стирчать переважно по контуру: на верху вдвічі рідші.
+        let density = m.p5.z * select(1.0, select(0.5, 1.0, wall), pattern == PATTERN_CARBON);
+        specks = fiber_specks(thread_along(in, hit.pos, fwd), hit.local, thread_seed(in), cell / scale, m.p5.w, density, world_fw);
+    }
     if pattern == PATTERN_MARBLE {
         // Bambu PLA Marble — однотонний матовий пластик із рідкими вкрапленнями по всій
         // площі, без прожилок. Фото зразків (30 px/мм): White — тонкі сіро-фіолетові штрихи
         // вздовж ліній (довжина / ширина ≈ 3.5–4), Red Granite — темно-сині зерна, майже
         // круглі (≈ 1.7); обидва ≈ 0.45 плями на мм², 2–3 % площі, рівновеликий діаметр
         // ≈ 0.2 мм. Видовженість і колір — від кольору філаменту (`material::marble_*`).
-        let w = fiber_specks(thread_along(in, hit.pos, fwd), hit.local, thread_seed(in), MARBLE_CELL / scale, m.p5.w, m.p5.z, world_fw) * strength;
-        s.base = mix(s.base, m.p3.rgb, w * 0.85);
+        s.base = mix(s.base, m.p3.rgb, specks * strength * 0.85);
     } else if pattern == PATTERN_WOOD {
         // Bambu PLA Wood (фото Rosewood, 30 px/мм): матовий, по всій поверхні — світлі
         // жовтуваті волокна деревного пилу вздовж ліній (≈ 0.4 на мм², видовжені), тон
         // трохи нерівний. Волокна — ті самі штрихи в нитці, що й у мармуру, кольору
         // `pattern_color`; тон — повільний шум від шару до шару і вздовж.
-        let w = fiber_specks(thread_along(in, hit.pos, fwd), hit.local, thread_seed(in), WOOD_CELL / scale, m.p5.w, m.p5.z, world_fw);
-        s.base = mix(s.base, m.p3.rgb, w * 0.8);
+        s.base = mix(s.base, m.p3.rgb, specks * 0.8);
         let band = fbm(vec3<f32>(p.x * 0.03, p.y * 0.03, p.z * 3.0));
         let grain = vnoise(vec3<f32>(p.x * 0.6, p.y * 0.6, p.z * 0.05));
         s.base *= 1.0 + strength * ((band - 0.5) * 0.9 + (grain - 0.5) * 0.3);
@@ -981,16 +992,20 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         let key_align = smoothstep(0.85, 0.95, dot(rf, globals.light.xyz));
         sparkle = m.p3.rgb * glint * mix(1.0, shadow, key_align) * FLAKE_F0 * cover * strength;
     } else if pattern == PATTERN_CARBON {
-        // Короткі волокна: шум, витягнутий уздовж валика, змінює тон і шорсткість, плюс дрібне
-        // темне «зерно» кінчиків волокон. Дрібніше за піксель — середнє (без мерехтіння).
+        // Вуглець і скло (CF, GF; фото зразків FilamentColors 30 px/мм, ABS-GF Siraya): мат,
+        // окремих темних волокон не видно; легка нерівність тону вздовж лінії (волокна лежать
+        // уздовж руху сопла) і світлі кінчики волокон, що стирчать із поверхні, — рідкі в CF
+        // (PAHT-CF, PET-CF), густа дрібна «сіль» у GF. Кінчики — ті самі штрихи в нитці, що й
+        // у дерева (`fiber_specks`, видовжені вздовж лінії в `pattern_stretch` раз, густота
+        // `pattern_density`), на стінці (контур) удвічі густіші, ніж на верху: на фото волокна
+        // стирчать переважно по контуру. Колір — світло-сірий, `pattern_strength` — частка
+        // змішування. Дрібніші за піксель — середній тон (без мерехтіння).
         let t = s.tangent;
         let q = vec3<f32>(dot(p, t) * 1.2, dot(p, cross(t, vec3<f32>(0.0, 0.0, 1.0))) * 14.0, p.z * 14.0) * scale;
         let aa = 1.0 - smoothstep(0.3, 0.9, world_fw * 14.0 * scale);
         let fib = mix(0.5, vnoise(q) * 0.65 + vnoise(q * 2.7) * 0.35, aa);
-        let grain = speckle(p * 6.0 * scale, 0.6, 0.12, 0.28, world_fw * 6.0 * scale);
-        s.base *= mix(1.0, (0.75 + 0.5 * fib) * (1.0 - 0.6 * grain), strength);
-        s.roughness = clamp(s.roughness + (0.5 - fib) * 0.25 * strength, 0.05, 1.0);
-        s.sheen = s.sheen * (0.6 + fib * 0.8);
+        s.base = mix(s.base * (0.88 + 0.24 * fib), max(s.base * 2.0, vec3<f32>(FIBER_GRAY)), specks * strength);
+        s.roughness = clamp(s.roughness + (0.5 - fib) * 0.15, 0.05, 1.0);
     }
 
     var alpha = 1.0;
