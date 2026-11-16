@@ -124,17 +124,21 @@ pub fn instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
                 out.travel_segment.push(index);
             }
             while let Some(m) = markers.next_if(|m| m.segment <= index) {
-                // Горбик шва: валик нульової довжини (еліпсоїд), трохи ширший і вищий за
-                // стінку, тож виступає з неї, як справжній шов.
+                // Горбик шва: валик нульової довжини (еліпсоїд) заввишки в шар і трохи
+                // ширший за стінку — виступає з неї на кілька сотих, як справжній шов.
+                // Вищий за шар горбик звисав у шар нижче, і його затінений низ здалеку
+                // читався темною крапкою-діркою (шари 0.06–0.08 мм).
                 let center = m.pos;
-                let mut seam = ToolpathInstance::new(
+                let width = if m.width > 0.0 { m.width } else { 0.45 };
+                let height = if m.height > 0.0 { m.height } else { 0.2 };
+                let seam = ToolpathInstance::new(
                     center,
                     center,
                     encode(last_slot, FLAG_SEAM, 0.0),
-                    m.width.max(0.2) * 1.12,
-                    m.height.max(0.08) * 1.08,
-                );
-                seam.caps = ToolpathInstance::CAP_START | ToolpathInstance::CAP_END;
+                    width * SEAM_SWELL,
+                    height,
+                )
+                .wall(true);
                 out.instances.push(seam);
                 out.instance_segment.push(index);
             }
@@ -143,10 +147,90 @@ pub fn instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
         out.travel_layer_ranges
             .push(start_travel..out.travel_vertices.len() as u32);
     }
+    // Петлі, які рушій не домкнув (проміжок шва), — замкнуті: див. `close_loops`.
+    let closed = close_loops(&mut out.instances, &out.layer_ranges);
     // Спільний косий стик сусідніх сегментів: шейдер обрізає ним циліндр валика (без
     // перекриття й щілини); вільні кінці — заокруглені.
     ToolpathInstance::join(&mut out.instances);
+    for &(last, first) in &closed {
+        ToolpathInstance::join_pair(&mut out.instances, last, first);
+    }
+    // Косі зрізи, що перетинаються всередині короткого сегмента, — назад на торці.
+    ToolpathInstance::unjoin_crossing(&mut out.instances, &closed);
     out
+}
+
+/// У скільки разів горбик шва ширший за стінку.
+pub const SEAM_SWELL: f32 = 1.06;
+/// Найбільший проміжок між кінцем і початком петлі, частка ширини лінії, який «Фото»
+/// домикає. Проміжок шва (`seam_gap`) — 10–15 % сопла, тобто 0.03–0.06 мм на лінії
+/// 0.22–0.45; сусідні паралельні лінії (U-подібний хід) лежать на ~0.9 ширини — їх не
+/// чіпаємо.
+pub const CLOSE_GAP: f32 = 0.5;
+/// Петля коротша за стільки ширин лінії — не петля (крапля, дрібний зигзаг).
+const CLOSE_MIN_LENGTH: f32 = 4.0;
+
+/// Замикає петлі, які рушій лишив відкритими: ланцюжок суміжних ліній одного шару (кінець
+/// кожної — початок наступної, той самий переріз, слот і прапорці), чий кінець лежить
+/// ближче за [`CLOSE_GAP`] ширини від початку на тій самій висоті. Кінець останньої лінії
+/// переноситься в початок першої; повертає пари (остання, перша) для спільного косого
+/// стику після `join` (`ToolpathInstance::join_pair`).
+///
+/// Рушій обриває зовнішню стінку за `seam_gap` до початку (0.03 мм на соплі 0.2): два
+/// вільні торці-півеліпсоїди майже змикаються посередині шару, але біля канавки між
+/// шарами переріз вузький — там лишалась щілина. На друці пластик змикається. Справжні
+/// проміжки (окремі контури, отвори моделі) ширші за пів лінії й лишаються.
+pub fn close_loops(
+    instances: &mut [ToolpathInstance],
+    layer_ranges: &[std::ops::Range<u32>],
+) -> Vec<(usize, usize)> {
+    let link = |a: &ToolpathInstance, b: &ToolpathInstance| {
+        Vec3::from(a.to).distance_squared(Vec3::from(b.from)) < 1e-6 && same_bead(a, b)
+    };
+    let mut closed = Vec::new();
+    for range in layer_ranges {
+        let (end, mut i) = (range.end as usize, range.start as usize);
+        while i < end {
+            let first = i;
+            while i + 1 < end && link(&instances[i], &instances[i + 1]) {
+                i += 1;
+            }
+            let last = i;
+            i += 1;
+            let (a, b) = (instances[last], instances[first]);
+            let (tail, head) = (Vec3::from(a.to), Vec3::from(b.from));
+            if last < first + 2
+                || a.caps & ToolpathInstance::DOT != 0
+                || (tail.z - head.z).abs() > 1e-3
+                || tail.distance_squared(head) > (CLOSE_GAP * a.width).powi(2)
+            {
+                continue;
+            }
+            // Довжина — лише для ланцюжків, чиї кінці зійшлись (їх мало).
+            let length: f32 = instances[first..=last]
+                .iter()
+                .map(|s| Vec3::from(s.from).distance(Vec3::from(s.to)))
+                .sum();
+            if length < CLOSE_MIN_LENGTH * a.width {
+                continue;
+            }
+            // Хвіст подовжується до початку петлі (на 0.03 мм — у межах ширини лінії).
+            let wall = a.caps & ToolpathInstance::WALL != 0;
+            instances[last] =
+                ToolpathInstance::new(Vec3::from(a.from), head, a.color, a.width, a.height).wall(wall);
+            closed.push((last, first));
+        }
+    }
+    closed
+}
+
+/// Той самий валик: переріз, слот і прапорці (байти R і G кольору; довжина нитки в B і A
+/// не порівнюється).
+fn same_bead(a: &ToolpathInstance, b: &ToolpathInstance) -> bool {
+    (a.width - b.width).abs() < 0.02
+        && (a.height - b.height).abs() < 0.02
+        && a.color[..2] == b.color[..2]
+        && (a.caps ^ b.caps) & (ToolpathInstance::WALL | ToolpathInstance::DOT) == 0
 }
 
 /// У скільки разів переріз валика вищий за шар (`BEAD_OVERLAP` у bead.wgsl): сусідні шари
@@ -337,6 +421,87 @@ mod tests {
         assert!(lo.z <= bottom + 1e-3 && lo.z >= seam_bottom - 1e-3, "{lo} {hi}");
         assert!((hi.z - 0.2).abs() < 0.03, "{lo} {hi}");
         assert!(lo.x < 0.0 && hi.x > 20.0);
+    }
+
+    /// Квадратна петля стінки, що обривається за `gap` мм до початку (проміжок шва), і
+    /// поруч U-подібний хід, кінці якого лежать на відстані кроку ліній (0.4 мм).
+    fn seam_gap_gcode(gap: f32) -> String {
+        format!(
+            concat!(
+                "M83\n; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.2\nG1 Z0.2\n",
+                "; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\n",
+                "G0 X0 Y0\nG1 X10 E1\nG1 Y10 E1\nG1 X0 E1\nG1 Y{end} E1\n",
+                "G0 X20 Y0\nG1 X30 E1\nG1 Y0.4 E1\nG1 X20 E1\n",
+            ),
+            end = gap
+        )
+    }
+
+    #[test]
+    fn seam_gap_closes_the_loop_with_a_miter_but_real_gaps_stay_open() {
+        let t = parse(&seam_gap_gcode(0.03));
+        let built = instances(&t);
+        let walls: Vec<_> = built.instances.iter().filter(|i| decode(i.color).1 == 0).collect();
+        assert_eq!(walls.len(), 7);
+        let (first, last) = (walls[0], walls[3]);
+        // Хвіст подовжено до початку петлі: проміжку 0.03 мм немає.
+        assert!(Vec3::from(last.to).distance(Vec3::from(first.from)) < 1e-6, "{:?} {:?}", last.to, first.from);
+        // Кут 90° — косий стик (поворот до 60°) не ставиться, обидва кінці заокруглені, але
+        // в одній точці: півкулі збігаються, щілини немає.
+        assert!(last.caps & ToolpathInstance::CAP_END != 0 && first.caps & ToolpathInstance::CAP_START != 0);
+        // Проміжок шва посеред прямої сторони — косий стик без торців.
+        let t = parse(concat!(
+            "M83\n; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.2\nG1 Z0.2\n",
+            "; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\n",
+            "G0 X5 Y0\nG1 X10 E1\nG1 Y10 E1\nG1 X0 E1\nG1 Y0 E1\nG1 X4.95 E1\n",
+        ));
+        let walls: Vec<_> = instances(&t).instances.into_iter().filter(|i| decode(i.color).1 == 0).collect();
+        let (first, last) = (walls[0], walls[walls.len() - 1]);
+        assert!(Vec3::from(last.to).distance(Vec3::from(first.from)) < 1e-6);
+        assert_eq!(last.caps & ToolpathInstance::CAP_END, 0, "кінець петлі зшитий");
+        assert_eq!(first.caps & ToolpathInstance::CAP_START, 0, "початок петлі зшитий");
+        assert_eq!(last.side_to, first.side_from, "спільний косий зріз");
+
+        // U-подібний хід: кінці на 0.4 мм (≈ ширина лінії) — окремі лінії, не замикаються.
+        let t = parse(&seam_gap_gcode(0.03));
+        let built = instances(&t);
+        let walls: Vec<_> = built.instances.iter().filter(|i| decode(i.color).1 == 0).collect();
+        let (u_first, u_last) = (walls[4], walls[6]);
+        assert!((Vec3::from(u_last.to) - Vec3::new(20.0, 0.4, 0.2)).length() < 1e-5);
+        assert!(u_first.caps & ToolpathInstance::CAP_START != 0 && u_last.caps & ToolpathInstance::CAP_END != 0);
+
+        // Справжній проміжок (1 мм > пів ширини) лишається.
+        let t = parse(&seam_gap_gcode(1.0));
+        let walls: Vec<_> = instances(&t).instances.into_iter().filter(|i| decode(i.color).1 == 0).collect();
+        assert!((Vec3::from(walls[3].to) - Vec3::new(0.0, 1.0, 0.2)).length() < 1e-5);
+        assert!(walls[3].caps & ToolpathInstance::CAP_END != 0);
+    }
+
+    #[test]
+    fn miters_never_cross_inside_a_short_segment() {
+        // Кут 50° через сегмент 0.016 мм (як у G-code рушія біля шва): косі зрізи на обох
+        // кінцях перетнулись би всередині валика 0.22 — там була б наскрізна дірка.
+        let t = parse(concat!(
+            "M83\n; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.06\nG1 Z0.2\n",
+            "; FEATURE: Outer wall\n; LINE_WIDTH: 0.22\n",
+            "G0 X0 Y0\nG1 X1 Y0.0 E1\nG1 X1.0137 Y-0.0083 E1\nG1 X1.6 Y-0.6 E1\nG1 X2.2 Y-1.3 E1\n",
+        ));
+        let walls: Vec<_> = instances(&t).instances.into_iter().filter(|i| decode(i.color).1 == 0).collect();
+        assert_eq!(walls.len(), 4);
+        for w in &walls {
+            let (from, to) = (Vec3::from(w.from), Vec3::from(w.to));
+            let d = (to - from).truncate().normalize();
+            let shift = |side: [f32; 2], joined: bool| {
+                let m = glam::Vec2::from(side).normalize();
+                let sin = m.dot(d).abs();
+                if joined { 0.5 * w.width * sin / (1.0 - sin * sin).sqrt() } else { 0.0 }
+            };
+            let need = shift(w.side_from, w.caps & ToolpathInstance::CAP_START == 0)
+                + shift(w.side_to, w.caps & ToolpathInstance::CAP_END == 0);
+            assert!(from.distance(to) + 1e-6 >= need, "{w:?}: {need}");
+        }
+        // Плавні стики довгих сегментів лишились косими.
+        assert_eq!(walls[3].caps & ToolpathInstance::CAP_START, 0);
     }
 
     #[test]

@@ -65,21 +65,69 @@ impl ToolpathInstance {
     /// різкіші повороти й обриви отримують заокруглені торці.
     pub fn join(instances: &mut [Self]) {
         for i in 1..instances.len() {
-            let (a, b) = (instances[i - 1], instances[i]);
-            let contiguous = Vec3::from(a.to).distance_squared(Vec3::from(b.from)) < 1e-6
-                && (a.width - b.width).abs() < 0.02
-                && (a.height - b.height).abs() < 0.02;
-            let (sa, sb) = (glam::Vec2::from(a.side_to), glam::Vec2::from(b.side_from));
-            let cos = sa.dot(sb);
-            if !contiguous || cos < 0.5 || sa == glam::Vec2::ZERO || sb == glam::Vec2::ZERO {
+            Self::join_pair(instances, i - 1, i);
+        }
+    }
+
+    /// Косий стик кінця лінії `a` з початком лінії `b` (див. [`Self::join`]); `b` не
+    /// обов’язково наступна — так замикається петля (останній сегмент з першим).
+    pub fn join_pair(instances: &mut [Self], a: usize, b: usize) {
+        let (ia, ib) = (instances[a], instances[b]);
+        let contiguous = Vec3::from(ia.to).distance_squared(Vec3::from(ib.from)) < 1e-6
+            && (ia.width - ib.width).abs() < 0.02
+            && (ia.height - ib.height).abs() < 0.02;
+        let (sa, sb) = (glam::Vec2::from(ia.side_to), glam::Vec2::from(ib.side_from));
+        let cos = sa.dot(sb);
+        if !contiguous || cos < 0.5 || sa == glam::Vec2::ZERO || sb == glam::Vec2::ZERO {
+            return;
+        }
+        let bisector = (sa + sb).normalize_or_zero();
+        let miter = bisector / bisector.dot(sa).max(0.5);
+        instances[a].side_to = miter.to_array();
+        instances[a].caps &= !Self::CAP_END;
+        instances[b].side_from = miter.to_array();
+        instances[b].caps &= !Self::CAP_START;
+    }
+
+    /// Знімає косі стики, які перетинаються всередині короткого сегмента, — після
+    /// [`Self::join`] і [`Self::join_pair`] (`wraps` — пари, зшиті `join_pair`, напр. петлі).
+    ///
+    /// Косий стик зрізає валик площиною під половиною кута повороту φ: на боці ±півширини
+    /// зріз зсунутий уздовж осі на `hw·tg φ`. Сегмент, коротший за суму зсувів на своїх
+    /// кінцях (рушій дає сегменти 0.005–0.05 мм біля кутів і швів при ширині 0.22), з
+    /// одного боку порожній, а сусіди обрізані тими самими площинами — у стінці наскрізна
+    /// дірка на всю висоту шару. Тоді стик з більшим поворотом стає парою заокруглених
+    /// торців: ланцюжок капсул зі спільними кінцями суцільний за будь-якої довжини.
+    /// Геометрія не змінюється; на квітці власника (шари 0.06) таких стиків ≈ 1.5 %.
+    pub fn unjoin_crossing(instances: &mut [Self], wraps: &[(usize, usize)]) {
+        // Партнер стику: попередній/наступний інстанс, для петель — пара з `wraps`.
+        let wrap_start: std::collections::HashMap<usize, usize> =
+            wraps.iter().map(|&(last, first)| (first, last)).collect();
+        let wrap_end: std::collections::HashMap<usize, usize> = wraps.iter().copied().collect();
+        // tg половини повороту зі стикового вектора: |m| = 1/cos (як `tan_a` у bead.wgsl);
+        // на торці бік — власний, |m| = 1.
+        let tan = |m: [f32; 2]| (m[0] * m[0] + m[1] * m[1] - 1.0).max(0.0).sqrt();
+        // Один прохід досить: зняття стику лише зменшує потребу обох його сегментів.
+        for i in 0..instances.len() {
+            let inst = instances[i];
+            if inst.caps & (Self::CAP_START | Self::CAP_END) == Self::CAP_START | Self::CAP_END {
                 continue;
             }
-            let bisector = (sa + sb).normalize_or_zero();
-            let miter = bisector / bisector.dot(sa).max(0.5);
-            instances[i - 1].side_to = miter.to_array();
-            instances[i - 1].caps &= !Self::CAP_END;
-            instances[i].side_from = miter.to_array();
-            instances[i].caps &= !Self::CAP_START;
+            let (ta, tb) = (tan(inst.side_from), tan(inst.side_to));
+            let length = Vec3::from(inst.from).distance(Vec3::from(inst.to));
+            if length >= inst.width.max(0.02) * 0.5 * (ta + tb) {
+                continue;
+            }
+            let (a, b) = if ta >= tb {
+                (wrap_start.get(&i).copied().unwrap_or(i.wrapping_sub(1)), i)
+            } else {
+                (i, wrap_end.get(&i).copied().unwrap_or(i + 1))
+            };
+            let own = |s: &Self| side_of(Vec3::from(s.from), Vec3::from(s.to));
+            instances[a].caps |= Self::CAP_END;
+            instances[a].side_to = own(&instances[a]);
+            instances[b].caps |= Self::CAP_START;
+            instances[b].side_from = own(&instances[b]);
         }
     }
 }

@@ -146,7 +146,9 @@ fn bead_vertex(vertex: u32, view_proj: mat4x4<f32>, eye: vec4<f32>, view: vec4<u
     let ta = dot(a - origin, d);
     let tb = dot(b - origin, d);
     let rd_ext = bead_extent(d, up, hw, hh);
-    let t_near = max(min(ta, tb) - rd_ext, 1e-3);
+    // Косий зріз виступає за кінець осі на hw·tg(φ/2): прямокутник стоїть перед ним, інакше
+    // на опуклому куті він різав валик і вхід у циліндр опинявся позаду променя.
+    let t_near = max(min(ta, tb) - rd_ext - hw * max(tan_a, tan_b), 1e-3);
     var pa: vec3<f32>;
     var pb: vec3<f32>;
     // Масштаб проєкції на площину t_near для кожного кінця (ортогонально — 1).
@@ -317,6 +319,11 @@ fn bead_trace(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>, side: ve
 
     var t = -1.0;
     var n = g;
+    // Є перетин. Вхід у циліндр може лежати й трохи позаду початку променя (t < 0): початок
+    // — точка прямокутника, а не око, і промінь там уже на поверхні валика. Раніше такий
+    // вхід відкидався, і піксель ішов гілкою «край силуету» з точкою навмання — на ребрі
+    // опуклого кута світилась темна «лінза» на кожному шарі.
+    var found = false;
     if dist <= hw {
         // Циліндр.
         let a2 = d.y * d.y + d.z * d.z;
@@ -329,6 +336,7 @@ fn bead_trace(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>, side: ve
                 let xc = o.x + d.x * tc;
                 if xc >= x_lo && xc <= x_hi {
                     t = tc;
+                    found = true;
                     n = vec3<f32>(0.0, o.y + d.y * tc, o.z + d.z * tc) / hw;
                 }
             }
@@ -345,15 +353,16 @@ fn bead_trace(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>, side: ve
             let h = bs * bs - (dot(oc, oc) - hw * hw);
             if h >= 0.0 {
                 let ts = -bs - sqrt(h);
-                if ts >= 0.0 && (t < 0.0 || ts < t) {
+                if ts >= 0.0 && (!found || ts < t) {
                     t = ts;
+                    found = true;
                     n = (oc + d * ts) / hw;
                 }
             }
         }
     }
     var ps: vec3<f32>;
-    if t >= 0.0 {
+    if found {
         ps = o + d * t;
     } else {
         // Край пікселя поза капсулою: найближча точка силуету.

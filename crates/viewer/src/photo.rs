@@ -1668,6 +1668,59 @@ mod tests {
         out
     }
 
+    /// Опуклий кут 38° із G-code рушія (шар 292 квітки власника, лінія 0.22, шар 0.06),
+    /// п’ять шарів, зблизька під косим кутом. Прямокутник сусіднього сегмента лежить
+    /// усередині продовження його ж циліндра за косим стиком: вхід у циліндр позаду
+    /// променя, і без входу крізь площину стику на кожному шарі світилась темна «лінза».
+    #[test]
+    fn photo_convex_miter_corner_has_no_holes() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_miter_corner") else {
+            return;
+        };
+        let pts = [
+            (-0.20372, 0.0635), (-0.16717, 0.039424), (-0.12846, 0.01901), (-0.08796, 0.002444),
+            (-0.046, -0.01), (0.093, 0.019), (0.160074, 0.098834), (0.21891, 0.18493),
+            (0.268915, 0.27643), (0.30961, 0.37244),
+        ];
+        let mut g = String::from("M83\n");
+        for layer in 0..5 {
+            let z = 0.06 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.06\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.22");
+            let _ = writeln!(g, "G0 X{} Y{}", pts[0].0, pts[0].1);
+            for (x, y) in &pts[1..] {
+                let _ = writeln!(g, "G1 X{x} Y{y} E0.01");
+            }
+        }
+        let t = gcode::parse(&g).unwrap();
+        let built = t.build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let matte = table.resolve(table.index_of("matte").unwrap(), [0.88, 0.44, 0.19]);
+        r.set_photo(Some(PhotoSettings { materials: vec![matte], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.set_angles(-60.0, 15.0);
+        camera.target = glam::Vec3::new(0.093, 0.0, 0.15);
+        camera.distance = 0.45;
+        let (w, h) = (200u32, 200u32);
+        let px = r.render(w, h, &camera);
+        let lum: Vec<u32> = (60..140)
+            .flat_map(|y| (60..140).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let i = ((y * w + x) * 4) as usize;
+                u32::from(px[i]) + u32::from(px[i + 1]) + u32::from(px[i + 2])
+            })
+            .collect();
+        let mut sorted = lum.clone();
+        sorted.sort_unstable();
+        let median = sorted[sorted.len() / 2];
+        // Темне — лише канавки між шарами в куті (~50 пікселів); «лінзи» давали ~400.
+        let dark = lum.iter().filter(|&&l| l * 10 < median * 3).count();
+        assert!(median > 120, "кут не в кадрі: медіана {median}");
+        assert!(dark < 150, "дірки на косому стику: {dark} темних пікселів із {}", lum.len());
+    }
+
     #[test]
     fn photo_frame_shades_material_hides_supports_and_frees_resources() {
         use crate::ToolpathGpuExt as _;
