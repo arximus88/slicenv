@@ -1053,7 +1053,12 @@ pub fn panel(
         rows.push(
             ui::list_item(("plate-row", plate_index), 0, false)
                 .text_color(if active { z.text } else { z.text_muted })
-                .child(ui::icon(IconName::ChevronDown).text_color(z.text_placeholder))
+                // Пластина не згортається — крапка замість стрілки, у тому ж полі 14 px.
+                .child(
+                    div().flex().flex_none().items_center().justify_center().size(px(14.)).child(
+                        div().size(px(4.)).rounded_full().bg(z.text_placeholder),
+                    ),
+                )
                 .child(
                     ui::icon(if plate.number > 0 {
                         IconName::Layers2
