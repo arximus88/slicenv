@@ -875,7 +875,6 @@ impl Workspace {
             return;
         };
         let delta = current * drag.start.inverse();
-        let matrix = glam::Mat4::from_translation(drag.offset) * glam::DMat4::from(delta).as_mat4();
         // Рамка — з кутів стартової, без обходу вершин.
         let (lo, hi) = (drag.bounds.min, drag.bounds.max);
         let (mut min, mut max) = (DVec3::MAX, DVec3::MIN);
@@ -890,13 +889,20 @@ impl Workspace {
             max = max.max(p);
         }
         let offset = drag.offset;
-        let _ = matrix;
-        let ghost = drag.volume.is_some_and(|index| {
-            self.project
-                .as_ref()
-                .and_then(|p| p.object(key.object).ok()?.volumes.get(index))
-                .is_some_and(|v| v.kind != project::VolumeKind::Part)
-        });
+        // Привид їде за курсором: коли тягнуть саму негативну частину чи модифікатор, і коли
+        // тягнуть увесь об’єкт, а показ таких частин увімкнено.
+        let object = self.project.as_ref().and_then(|p| p.object(key.object).ok());
+        let ghost = match drag.volume {
+            Some(index) => object
+                .and_then(|o| o.volumes.get(index))
+                .is_some_and(|v| v.kind != project::VolumeKind::Part),
+            None => {
+                self.show_modifiers
+                    && object.is_some_and(|o| {
+                        o.volumes.iter().any(|v| v.kind != project::VolumeKind::Part)
+                    })
+            }
+        };
         // Частини малюються окремими сітками: рух — лише нові матриці елементів сцени.
         self.sync_scene_items();
         if ghost {
