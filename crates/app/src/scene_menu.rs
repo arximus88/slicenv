@@ -939,26 +939,26 @@ fn primitive_label(shape: Primitive) -> (&'static str, IconName) {
 
 /// Ролі частин, які можна додати з меню об’єкта.
 const ADD_VOLUMES: [(VolumeKind, &str, IconName); 5] = [
-    (VolumeKind::Part, "Додати елемент", IconName::Box),
+    (VolumeKind::Part, "Додати елемент", IconName::SquarePlus),
     (
         VolumeKind::NegativeVolume,
         "Додати об’єм для віднімання",
-        IconName::SquareDashed,
+        IconName::SquareMinus,
     ),
     (
         VolumeKind::Modifier,
         "Додати модифікатор",
-        IconName::SlidersHorizontal,
+        IconName::SquareAsterisk,
     ),
     (
         VolumeKind::SupportBlocker,
         "Додати блокувальник підтримки",
-        IconName::EyeOff,
+        IconName::SquareX,
     ),
     (
         VolumeKind::SupportEnforcer,
         "Додати примусові підтримки",
-        IconName::Layers2,
+        IconName::SquareCheck,
     ),
 ];
 

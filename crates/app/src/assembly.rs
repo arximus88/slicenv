@@ -11,6 +11,20 @@ use gpui_component::input::{Input, InputState};
 use project::{Bounds, InstanceRef, VolumeKind};
 use std::rc::Rc;
 
+/// Іконка ролі частини: одна родина (квадрат) зі знаком — «+» деталь, «−» віднімання,
+/// «*» модифікатор, «×» блокувальник підтримки, «✓» примусові підтримки.
+pub fn role_icon(kind: project::VolumeKind) -> crate::ui::IconName {
+    use crate::ui::IconName;
+    use project::VolumeKind::*;
+    match kind {
+        Part => IconName::SquarePlus,
+        NegativeVolume => IconName::SquareMinus,
+        Modifier => IconName::SquareAsterisk,
+        SupportBlocker => IconName::SquareX,
+        SupportEnforcer => IconName::SquareCheck,
+    }
+}
+
 pub fn role_name(kind: VolumeKind) -> &'static str {
     match kind {
         VolumeKind::Part => "Деталь",

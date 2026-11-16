@@ -1268,11 +1268,7 @@ pub fn panel(
                             )
                             .child(ui::tree_slot())
                             .child(
-                                ui::icon(if volume.kind == project::VolumeKind::Part {
-                                    IconName::Box
-                                } else {
-                                    IconName::SquareDashed
-                                })
+                                ui::icon(crate::assembly::role_icon(volume.kind))
                                 .text_color(
                                     if volume.kind == project::VolumeKind::NegativeVolume {
                                         z.warning
