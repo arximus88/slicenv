@@ -1248,12 +1248,15 @@ pub fn panel(
                     for (index, volume) in object.volumes.iter().enumerate() {
                         let part_selected =
                             ws.selected == Some(key) && ws.selected_volume == Some(index);
-                        let hint = format!(
-                            "{} · {}\n{}",
+                        let hint: SharedString = format!(
+                            "{} · {}",
                             volume.name,
                             crate::i18n::tr(crate::assembly::role_name(volume.kind)),
-                            crate::i18n::tr("Ctrl+клік або подвійний клік по об’єкту в сцені вибирає частину під курсором"),
-                        );
+                        )
+                        .into();
+                        // Підказка про жест — другорядним кольором: вона не про цей рядок.
+                        let gesture: SharedString =
+                            crate::i18n::tr("У сцені: Ctrl+клік вибирає частину").into();
                         rows.push(
                             ui::list_item(
                                 SharedString::from(format!(
@@ -1293,7 +1296,22 @@ pub fn panel(
                                         volume.kind,
                                     ))),
                             )
-                            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                            .tooltip(move |window, cx| {
+                                let (hint, gesture) = (hint.clone(), gesture.clone());
+                                Tooltip::element(move |_, _| {
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(hint.clone())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(zed().text_placeholder)
+                                                .child(gesture.clone()),
+                                        )
+                                })
+                                .build(window, cx)
+                            })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.active_plate != plate_index {
                                     this.show_plate(plate_index);
