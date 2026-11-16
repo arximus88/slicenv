@@ -1309,6 +1309,9 @@ impl crate::workspace::Workspace {
                     .child(div().flex_1().min_w_0().pt(px(1.)).child(t.text.clone()))
                     .children(t.action.map(|action| match action {
                         ToastAction::SliceWarnings => ui::ghost_button(("toast-action", id), None, "Показати")
+                            // Без рамки підпис не відрізнити від тексту сповіщення.
+                            .border_1()
+                            .border_color(z.border)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.toasts.retain(|t| t.id != id);
                                 this.show_after_slice_warnings(window, cx);
