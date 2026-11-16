@@ -218,7 +218,7 @@ impl Workspace {
                         } else if this.begin_gizmo(e.position) {
                             this.moving = None;
                         } else {
-                            this.begin_pointer(e.position, e.modifiers, window, cx);
+                            this.begin_pointer(e.position, e.modifiers, e.click_count, window, cx);
                         }
                     }
                 }),

@@ -332,28 +332,49 @@ impl Project {
         dir: DVec3,
     ) -> anyhow::Result<Option<(f64, usize, usize)>> {
         let mut best: Option<(f64, usize, usize)> = None;
-        for (vi, ti, [a, b, c]) in self.world_triangles(key)? {
-            // Möller–Trumbore.
-            let (e1, e2) = (b - a, c - a);
-            let p = dir.cross(e2);
-            let det = e1.dot(p);
-            if det.abs() < 1e-12 {
-                continue;
-            }
-            let inv = 1.0 / det;
-            let s = origin - a;
-            let u = s.dot(p) * inv;
-            if !(0.0..=1.0).contains(&u) {
-                continue;
-            }
-            let q = s.cross(e1);
-            let v = dir.dot(q) * inv;
-            if v < 0.0 || u + v > 1.0 {
-                continue;
-            }
-            let t = e2.dot(q) * inv;
-            if t > 1e-9 && best.is_none_or(|(bt, _, _)| t < bt) {
+        for (vi, ti, triangle) in self.world_triangles(key)? {
+            if let Some(t) = ray_triangle(origin, dir, triangle)
+                && best.is_none_or(|(bt, _, _)| t < bt)
+            {
                 best = Some((t, vi, ti));
+            }
+        }
+        Ok(best)
+    }
+
+    /// Найближча до початку променя частина інстансу будь-якої ролі, яку пропускає
+    /// `include` (індекс частини, частина): (відстань, індекс). Для вибору частини в сцені.
+    pub fn raycast_volumes(
+        &self,
+        key: InstanceRef,
+        origin: DVec3,
+        dir: DVec3,
+        include: impl Fn(usize, &Volume) -> bool,
+    ) -> anyhow::Result<Option<(f64, usize)>> {
+        let object = self.object(key.object)?;
+        let instance = self.instance(key)?;
+        let mut best: Option<(f64, usize)> = None;
+        for (vi, volume) in object.volumes.iter().enumerate() {
+            if !include(vi, volume) {
+                continue;
+            }
+            let transform = instance.transform * volume.transform;
+            let point = |i: u32| {
+                volume
+                    .mesh
+                    .positions
+                    .get(i as usize)
+                    .map(|p| transform.transform_point3(DVec3::from(*p)))
+            };
+            for t in &volume.mesh.triangles {
+                let (Some(a), Some(b), Some(c)) = (point(t[0]), point(t[1]), point(t[2])) else {
+                    continue;
+                };
+                if let Some(t) = ray_triangle(origin, dir, [a, b, c])
+                    && best.is_none_or(|(bt, _)| t < bt)
+                {
+                    best = Some((t, vi));
+                }
             }
         }
         Ok(best)
@@ -490,5 +511,79 @@ impl Project {
             }
         }
         Ok(out)
+    }
+}
+
+/// Möller–Trumbore: відстань уздовж променя до трикутника (лише попереду початку).
+fn ray_triangle(origin: DVec3, dir: DVec3, [a, b, c]: [DVec3; 3]) -> Option<f64> {
+    let (e1, e2) = (b - a, c - a);
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = origin - a;
+    let u = s.dot(p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = dir.dot(q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(q) * inv;
+    (t > 1e-9).then_some(t)
+}
+
+#[cfg(test)]
+mod raycast_tests {
+    use super::*;
+
+    /// Куб 20 мм на столі й негативний куб 6 мм, що виступає над його верхом.
+    fn part_with_negative() -> (Project, InstanceRef) {
+        let mut project = Project::default();
+        project.add_plate("").unwrap();
+        let key = project
+            .add_mesh_object("Куб", Primitive::Cube.mesh(), 1, [100., 100.], [0., 0.], [200., 200.])
+            .unwrap();
+        let index = project
+            .add_primitive_volume(key, VolumeKind::NegativeVolume, "Отвір", Primitive::Cube.mesh())
+            .unwrap();
+        let object = project.object_mut(key.object).unwrap();
+        // Масштаб 0.3 і підйом: верх негативного куба вище верху деталі.
+        let volume = &mut object.volumes[index];
+        // Масштаб 0.3 навколо центру й підйом на 9 мм: верх виступає над деталлю.
+        let center = volume.mesh.bounds().unwrap().center();
+        volume.transform = volume.transform
+            * DAffine3::from_translation(center + DVec3::new(0.0, 0.0, 9.0))
+            * DAffine3::from_scale(DVec3::splat(0.3))
+            * DAffine3::from_translation(-center);
+        (project, key)
+    }
+
+    #[test]
+    fn nearest_visible_volume_wins() {
+        let (project, key) = part_with_negative();
+        let bounds = project.instance_bounds(key).unwrap().unwrap();
+        let center = bounds.center();
+        let origin = DVec3::new(center.x, center.y, 200.0);
+        let down = DVec3::new(0.0, 0.0, -1.0);
+        let all = project.raycast_volumes(key, origin, down, |_, _| true).unwrap();
+        assert_eq!(all.map(|(_, i)| i), Some(1), "негативна частина ближча до камери");
+        let parts = project
+            .raycast_volumes(key, origin, down, |_, v| v.kind == VolumeKind::Part)
+            .unwrap();
+        assert_eq!(parts.map(|(_, i)| i), Some(0), "прихована негативна — лише деталь");
+        // Промінь повз негативну частину влучає в деталь.
+        let side = DVec3::new(bounds.min.x + 1.0, bounds.min.y + 1.0, 200.0);
+        let hit = project.raycast_volumes(key, side, down, |_, _| true).unwrap();
+        assert_eq!(hit.map(|(_, i)| i), Some(0));
+        // Повз об’єкт — нічого.
+        let miss = project
+            .raycast_volumes(key, DVec3::new(-50.0, -50.0, 200.0), down, |_, _| true)
+            .unwrap();
+        assert!(miss.is_none());
     }
 }

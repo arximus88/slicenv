@@ -744,8 +744,10 @@ pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
                 .child(crate::i18n::tr("Автоорієнтація…")),
         );
     }
-    // Фонове віднімання негативних частин: статична позначка, без анімації.
-    if ws.jobs.is_running(crate::jobs::JobKind::BooleanPreview) {
+    // Фонове віднімання негативних частин. Під час жесту задачі йдуть одна за одною —
+    // спінер блимав би щокадру, тож лише поза жестом.
+    let gesture = ws.moving.is_some() || ws.gizmo_drag.is_some();
+    if ws.jobs.is_running(crate::jobs::JobKind::BooleanPreview) && !gesture {
         bar = bar.child(ui::spinner("boolean-preview-progress"));
     } else if ws.geometry_error.is_some() {
         bar = bar.child(
@@ -772,7 +774,8 @@ fn orient_button(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Stateful<
     .on_click(cx.listener(|this, _, _, cx| this.orient_selection(cx)))
 }
 
-/// Глобальна група: розкладка пластини, показ модифікаторів, віднімання, переріз.
+/// Глобальна група: автоорієнтація, розкладка пластини, переріз. Показ негативних частин
+/// і прев’ю віднімання — у заголовку панелі «Об’єкти» (`objects::visibility_toggles`).
 fn scene_tools(
     bar: gpui::Stateful<gpui::Div>,
     ws: &Workspace,
@@ -784,34 +787,6 @@ fn scene_tools(
         .child(
             ui::tool_button("tool-arrange", IconName::LayoutGrid, "Розкласти пластину")
             .on_click(cx.listener(|this, _, window, cx| this.arrange_plate(window, cx))),
-        )
-        .child(
-            ui::tool_button(
-                "tool-modifiers",
-                IconName::Layers,
-                "Показати негативні частини й модифікатори",
-            )
-            .toggled(ws.show_modifiers)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_modifiers = !this.show_modifiers;
-                this.refresh_modifiers();
-                this.dirty = true;
-                cx.notify();
-            })),
-        )
-        .child(
-            ui::tool_button(
-                "tool-boolean",
-                IconName::ScissorsLineDashed,
-                "Віднімання негативних частин перед нарізкою",
-            )
-            .toggled(ws.boolean_preview)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.boolean_preview = !this.boolean_preview;
-                this.geometry_error = None;
-                this.refresh_prepare_mesh();
-                cx.notify();
-            })),
         )
         .child(
             ui::tool_button("tool-section", IconName::Scissors, "Переріз перед нарізкою")

@@ -605,6 +605,26 @@ impl Workspace {
             .map(|(_, key)| key)
     }
 
+    /// Частина інстансу під курсором, найближча до камери, серед видимих у сцені: деталі
+    /// завжди, негативні частини й модифікатори — коли їх показано або вибрано.
+    /// Об’єкт з однієї частини «всередину» не відкривається.
+    pub fn volume_at(&self, key: InstanceRef, position: gpui::Point<gpui::Pixels>) -> Option<usize> {
+        let (origin, dir) = self.ray_at(position)?;
+        let origin = origin - self.instance_offset(key);
+        let project = self.project.as_ref()?;
+        if project.object(key.object).ok()?.volumes.len() < 2 {
+            return None;
+        }
+        let selected = (self.selected == Some(key)).then_some(self.selected_volume).flatten();
+        let show = self.show_modifiers;
+        project
+            .raycast_volumes(key, origin.as_dvec3(), dir.as_dvec3(), |index, volume| {
+                volume.kind == project::VolumeKind::Part || show || selected == Some(index)
+            })
+            .ok()?
+            .map(|(_, index)| index)
+    }
+
     /// Точка на площині столу (Z=0) під курсором.
     pub fn bed_point(&self, position: gpui::Point<gpui::Pixels>) -> Option<glam::Vec3> {
         let (origin, dir) = self.ray_at(position)?;
@@ -620,6 +640,7 @@ impl Workspace {
         &mut self,
         position: gpui::Point<gpui::Pixels>,
         modifiers: gpui::Modifiers,
+        click_count: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -638,7 +659,16 @@ impl Workspace {
             self.moving = None;
             return false;
         }
-        if self.selected != Some(key) {
+        // Подвійний клік «заходить усередину», як вибір вкладеного шару у Figma: частина під
+        // курсором, і далі перетягування рухає саме її. Ctrl/Shift уже зайняті множинним вибором.
+        let inner = (click_count >= 2)
+            .then(|| self.volume_at(key, position))
+            .flatten();
+        if let Some(index) = inner {
+            if self.selected_volume != Some(index) || self.selected != Some(key) {
+                self.choose_volume(key, index, window, cx);
+            }
+        } else if self.selected != Some(key) {
             self.select_instance(Some(key), window, cx);
         }
         self.drag_from = Some(position);
@@ -705,22 +735,14 @@ impl Workspace {
             return;
         }
         let _profile = settings::profile::Span::new("live_drag_begin");
-        // Булеве прев’ю — одна сітка на пластину; під час жесту частини рухаються окремо,
-        // тож переходимо на них одразу, інакше стара булева сітка лишається «привидом».
-        if self.boolean_mesh.take().is_some() {
-            self.sync_plate_scene();
-        }
+        // Булеве прев’ю — елемент сцени з матрицею інстансу (`boolean_cache.rs`): під час
+        // жесту воно рухається разом з об’єктом, перемикатися на невирізані частини не треба.
+        // Негативні частини й модифікатори теж тягнуться наживо: їхній об’єм-привид
+        // оновлює `live_drag_moved`, а не повна перебудова сцени на кожен рух миші.
         let Some(project) = &self.project else { return };
         let Ok(instance) = project.instance(key) else {
             return;
         };
-        if self
-            .selected_volume
-            .and_then(|index| project.object(key.object).ok()?.volumes.get(index))
-            .is_some_and(|volume| volume.kind != project::VolumeKind::Part)
-        {
-            return;
-        }
         let number = instance.plate.unwrap_or(0);
         let Some(bounds) = self.selected_bounds() else {
             return;
@@ -738,12 +760,14 @@ impl Workspace {
                 })
                 .unwrap_or(project::DAffine3::IDENTITY);
         let offset = self.plate_offset(number);
+        let object_bounds = self.cached_instance_bounds(key);
         self.live_drag = Some(LiveDrag {
             key,
             volume: self.selected_volume,
             start,
             offset,
             bounds,
+            object_bounds,
         });
     }
 
@@ -794,8 +818,18 @@ impl Workspace {
         }
         let offset = drag.offset;
         let _ = matrix;
+        let ghost = drag.volume.is_some_and(|index| {
+            self.project
+                .as_ref()
+                .and_then(|p| p.object(key.object).ok()?.volumes.get(index))
+                .is_some_and(|v| v.kind != project::VolumeKind::Part)
+        });
         // Частини малюються окремими сітками: рух — лише нові матриці елементів сцени.
         self.sync_scene_items();
+        if ghost {
+            // Об’єм-привид негативної частини чи модифікатора йде за курсором.
+            self.refresh_modifiers();
+        }
         self.renderer
             .set_highlight(Some((min.as_vec3() + offset, max.as_vec3() + offset)));
         self.cancel_slice();
@@ -870,7 +904,11 @@ impl Workspace {
                 }
             }
             self.project_changed(window, cx);
-            self.select_instance(Some(key), window, cx);
+            // Тягнули частину — вона й лишається вибраною (`project_changed` уже звірив вибір).
+            // Цілий об’єкт міг перейти на іншу пластину: `select_instance` показує її.
+            if self.selected_volume.is_none() {
+                self.select_instance(Some(key), window, cx);
+            }
         }
     }
 }
@@ -882,6 +920,9 @@ pub struct LiveDrag {
     pub(crate) start: project::DAffine3,
     offset: glam::Vec3,
     pub(crate) bounds: project::Bounds,
+    /// Рамка цілого об’єкта на початку жесту — для розміру в дереві, поки тягнуть частину
+    /// (кеш рамок на час жесту скинуто).
+    pub(crate) object_bounds: Option<project::Bounds>,
 }
 
 /// Відстань уздовж променя до перетину з рамкою (slab test).
@@ -892,6 +933,53 @@ pub fn ray_box(origin: glam::Vec3, dir: glam::Vec3, lo: glam::Vec3, hi: glam::Ve
     let near = t1.min(t2).max_element();
     let far = t1.max(t2).min_element();
     (far >= near.max(0.0)).then_some(near.max(0.0))
+}
+
+/// Перемикачі видимості в заголовку «Об’єктів»: з’являються, лише коли в проєкті є
+/// частини, яких вони стосуються (без них кнопки нічого б не змінили).
+fn visibility_toggles(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElement> {
+    let volumes = || {
+        ws.project
+            .iter()
+            .flat_map(|p| &p.objects)
+            .flat_map(|o| &o.volumes)
+    };
+    let mut out = Vec::new();
+    if volumes().any(|v| v.kind != project::VolumeKind::Part) {
+        out.push(
+            ui::icon_button(
+                "objects-show-modifiers",
+                IconName::Layers,
+                "Показати негативні частини й модифікатори",
+            )
+            .toggled(ws.show_modifiers)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_modifiers = !this.show_modifiers;
+                this.refresh_modifiers();
+                this.dirty = true;
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+    if volumes().any(|v| v.kind == project::VolumeKind::NegativeVolume) {
+        out.push(
+            ui::icon_button(
+                "objects-boolean",
+                IconName::ScissorsLineDashed,
+                "Віднімання негативних частин перед нарізкою",
+            )
+            .toggled(ws.boolean_preview)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.boolean_preview = !this.boolean_preview;
+                this.geometry_error = None;
+                this.refresh_prepare_mesh();
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+    }
+    out
 }
 
 /// Секція «Об’єкти» лівої панелі.
@@ -905,17 +993,16 @@ pub fn panel(
     let z = zed();
     let number = ws.plates.get(ws.active_plate).map_or(0, |p| p.number);
     let on_plate = number > 0 && ws.project.is_some();
-    let header = ui::panel_header(
-        "Об’єкти",
-        vec![
+    let mut trailing = visibility_toggles(ws, cx);
+    trailing.push(
             ui::icon_button("plate-add", IconName::Plus, "Додати пластину")
             .inert(ws.project.is_none())
             .when(ws.project.is_some(), |d| {
                 d.on_click(cx.listener(|this, _, window, cx| this.add_plate(window, cx)))
             })
             .into_any_element(),
-        ],
     );
+    let header = ui::panel_header("Об’єкти", trailing);
     let Some(project) = &ws.project else {
         let hint = if ws.path.is_some() {
             "Цей файл відкрито лише для перегляду — редагування розміщення недоступне."
@@ -1040,10 +1127,13 @@ pub fn panel(
                 .into_any_element(),
         );
         for (key, name, printable) in members {
-            let size = if ws.selected == Some(key) && ws.live_drag.is_some() {
-                ws.selected_bounds()
-            } else {
-                ws.cached_instance_bounds(key)
+            // Жива рамка — лише коли тягнуть цілий об’єкт; при перетягуванні частини
+            // `selected_bounds` — рамка частини, а не об’єкта.
+            let live = ws.live_drag.as_ref().filter(|d| d.key == key);
+            let size = match live {
+                Some(drag) if drag.volume.is_none() => ws.selected_bounds(),
+                Some(drag) => drag.object_bounds,
+                None => ws.cached_instance_bounds(key),
             }
             .map(|b| b.size())
             .unwrap_or_default();
@@ -1147,9 +1237,10 @@ pub fn panel(
                         let part_selected =
                             ws.selected == Some(key) && ws.selected_volume == Some(index);
                         let hint = format!(
-                            "{} · {}",
+                            "{} · {}\n{}",
                             volume.name,
-                            crate::assembly::role_name(volume.kind)
+                            crate::i18n::tr(crate::assembly::role_name(volume.kind)),
+                            crate::i18n::tr("Подвійний клік по об’єкту в сцені вибирає частину під курсором"),
                         );
                         rows.push(
                             ui::list_item(

@@ -3,6 +3,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod support_fins;
 mod assembly;
+mod boolean_cache;
 mod assets;
 mod bed_look;
 mod cut_tool;

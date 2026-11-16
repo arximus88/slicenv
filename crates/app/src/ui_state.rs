@@ -67,7 +67,7 @@ impl Workspace {
             "volume_count": self.selected.and_then(|k| self.project.as_ref()?.object(k.object).ok()).map(|o| o.volumes.len()),
             "edited": self.edited,
             "save_confirmed": self.save_target.is_some(),
-            "boolean_ready": self.boolean_mesh.is_some(),
+            "boolean_ready": !self.boolean.is_empty() && self.project.as_ref().is_some_and(|p| self.boolean.is_current(p.objects.iter())),
             "section": self.cut_enabled,
             "section_axis": self.cut_axis,
             "section_position": self.cut_position.read(cx).values().1,

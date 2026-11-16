@@ -1899,5 +1899,6 @@
   "Узято з профілю · {undo}": "Profile values used · {undo}",
   "Проєкт приніс значення, що відрізняються від вибраних профілів, — натисни, щоб переглянути": "The project brought values that differ from the selected profiles — click to review",
   "Відмінностей від вибраних профілів не лишилось.": "No differences from the selected profiles are left.",
-  "Параметр": "Setting"
+  "Параметр": "Setting",
+  "Подвійний клік по об’єкту в сцені вибирає частину під курсором": "Double-click an object in the scene to select the part under the cursor"
 }

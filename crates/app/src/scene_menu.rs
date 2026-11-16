@@ -1453,11 +1453,35 @@ impl Workspace {
             return;
         };
         let name = crate::i18n::tr(name);
-        self.mutate("Додавання частини", window, cx, move |p| {
-            p.add_primitive_volume(key, kind, &name, shape.mesh())?;
+        let mut added = None;
+        let done = self.mutate("Додавання частини", window, cx, |p| {
+            added = Some(p.add_primitive_volume(key, kind, &name, shape.mesh())?);
             Ok(Some(vec![key]))
         });
         self.collapsed_objects.remove(&key);
+        if done && let Some(index) = added {
+            self.reveal_new_volume(key, index, window, cx);
+        }
+    }
+
+    /// Щойно додана частина: вибрана в дереві й у сцені, з гізмо. Без активного
+    /// інструмента вмикається «Перемістити» — видно, що це за об’єм і як його рухати.
+    pub(crate) fn reveal_new_volume(
+        &mut self,
+        key: InstanceRef,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.collapsed_objects.remove(&key);
+        self.choose_volume(key, index, window, cx);
+        let tool = match self.tool {
+            Some(tool) if self.tool_allowed(tool) => tool,
+            _ => crate::tools::Tool::Move,
+        };
+        if self.tool != Some(tool) {
+            self.set_tool(Some(tool), window, cx);
+        }
     }
 
     pub fn split_to_parts(&mut self, window: &mut Window, cx: &mut Context<Self>) {

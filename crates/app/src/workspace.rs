@@ -214,7 +214,8 @@ pub struct Workspace {
     /// Рамки частин і інстансів без зсуву інстанса (див. `project::bounds_cache`).
     pub volume_bounds_cache: project::bounds_cache::VolumeBoundsCache,
     pub instance_bounds_cache: project::bounds_cache::InstanceBoundsCache,
-    pub boolean_mesh: Option<(u64, viewer::Mesh)>,
+    /// Булеве прев’ю по об’єктах (`boolean_cache.rs`).
+    pub boolean: crate::boolean_cache::BooleanCache,
     /// Сітки частин, завантажені в GPU, за ідентичністю `Arc` меша. Клон `Arc` тримає
     /// адресу зайнятою, тож ключ не може перейти до іншого меша.
     pub gpu_meshes: std::collections::HashMap<u64, (std::sync::Arc<project::IndexedMesh>, glam::DVec3)>,
@@ -484,7 +485,7 @@ impl Workspace {
             tab_cursor: 0,
             volume_bounds_cache: Default::default(),
             instance_bounds_cache: Default::default(),
-            boolean_mesh: None,
+            boolean: Default::default(),
             window_handle: window.window_handle(),
             gpu_meshes: Default::default(),
             local_box_cache: Default::default(),
