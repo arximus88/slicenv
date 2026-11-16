@@ -394,6 +394,12 @@ pub fn list_item(id: impl Into<ElementId>, depth: usize, selected: bool) -> Stat
         }))
 }
 
+/// Поле стрілки в рядку дерева (14 px). Його має кожен рядок, і без стрілки теж: тоді іконки
+/// рядків одного рівня стоять одна під одною, а дочірні — правіше від батьківської.
+pub fn tree_slot() -> gpui::Div {
+    div().flex().flex_none().items_center().justify_center().size(px(14.))
+}
+
 /// Смуга вкладок Zed: вкладки зліва, порожнє місце з нижньою межею, дії справа.
 pub fn tab_bar(tabs: Vec<AnyElement>, trailing: Vec<AnyElement>) -> gpui::Div {
     let z = zed();

@@ -1055,9 +1055,7 @@ pub fn panel(
                 .text_color(if active { z.text } else { z.text_muted })
                 // Пластина не згортається — крапка замість стрілки, у тому ж полі 14 px.
                 .child(
-                    div().flex().flex_none().items_center().justify_center().size(px(14.)).child(
-                        div().size(px(4.)).rounded_full().bg(z.text_placeholder),
-                    ),
+                    ui::tree_slot().child(div().size(px(4.)).rounded_full().bg(z.text_placeholder)),
                 )
                 .child(
                     ui::icon(if plate.number > 0 {
@@ -1168,25 +1166,34 @@ pub fn panel(
                         cx.notify();
                     }
                 }))
-                .when(has_children, |d| {
-                    d.child(
-                        ui::icon_button(
-                            SharedString::from(format!("expand-{}-{}", key.object, key.instance)),
-                            if collapsed {
-                                IconName::ChevronRight
-                            } else {
-                                IconName::ChevronDown
-                            },
-                            "Частини та діапазони",
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.collapsed_objects.remove(&key) {
-                                this.collapsed_objects.insert(key);
-                            }
-                            cx.stop_propagation();
-                            cx.notify();
-                        })),
-                    )
+                .child({
+                    // Стрілка лише в об’єкта з частинами; поле лишається й без неї.
+                    let slot = ui::tree_slot()
+                        .id(SharedString::from(format!("expand-{}-{}", key.object, key.instance)));
+                    if has_children {
+                        let tip: SharedString = crate::i18n::tr("Частини та діапазони").into();
+                        slot.rounded(px(3.))
+                            .text_color(z.text_muted)
+                            .hover(|s| s.bg(z.element_hover).text_color(z.text))
+                            .child(
+                                ui::icon(if collapsed {
+                                    IconName::ChevronRight
+                                } else {
+                                    IconName::ChevronDown
+                                })
+                                .size(px(12.)),
+                            )
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.collapsed_objects.remove(&key) {
+                                    this.collapsed_objects.insert(key);
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
+                    } else {
+                        slot
+                    }
                 })
                 .child(
                     ui::icon(if has_children {
@@ -1256,6 +1263,7 @@ pub fn panel(
                                 2,
                                 part_selected,
                             )
+                            .child(ui::tree_slot())
                             .child(
                                 ui::icon(if volume.kind == project::VolumeKind::Part {
                                     IconName::Box
@@ -1309,6 +1317,7 @@ pub fn panel(
                             2,
                             false,
                         )
+                        .child(ui::tree_slot())
                         .child(ui::icon(IconName::Layers).text_color(z.accent))
                         .child(div().flex_1().child(label))
                         .child(div().text_xs().text_color(z.text_muted).child(height))
