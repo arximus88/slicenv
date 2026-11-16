@@ -1,6 +1,6 @@
-// Режим «Фото»: валики з матеріалом (спрощений principled BSDF), IBL зі студії, тінь від
-// ключового світла, контактна тінь на підлозі, ACES. Спереду дописуються env.wgsl і
-// bead.wgsl (див. photo.rs).
+// Режим «Фото»: валики з матеріалом (спрощений principled BSDF), IBL зі студії, ключове
+// світло-софтбокс із тінню, контактна тінь на підлозі, тонмапінг Khronos PBR Neutral.
+// Спереду дописуються env.wgsl і bead.wgsl (див. photo.rs).
 //
 // Тонмапінг — у кожному фрагменті, до розв’язання MSAA: ціль та сама sRGB, що й у
 // звичайного Preview, без окремого HDR-буфера (менше VRAM, без зайвого проходу), і краї
@@ -116,30 +116,6 @@ fn speckle(q: vec3<f32>, density: f32, r_lo: f32, r_hi: f32, fw: f32) -> f32 {
 
 // ---- BRDF ----
 
-fn d_ggx(nh: f32, a: f32) -> f32 {
-    let a2 = a * a;
-    let f = nh * nh * (a2 - 1.0) + 1.0;
-    return a2 / (PI * f * f);
-}
-
-fn d_ggx_aniso(nh: f32, th: f32, bh: f32, at: f32, ab: f32) -> f32 {
-    let d = th * th / (at * at) + bh * bh / (ab * ab) + nh * nh;
-    return 1.0 / (PI * at * ab * d * d);
-}
-
-fn v_smith(nv: f32, nl: f32, a: f32) -> f32 {
-    let a2 = a * a;
-    let gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
-    let gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
-    return 0.5 / max(gv + gl, 1e-5);
-}
-
-fn v_smith_aniso(at: f32, ab: f32, tv: f32, bv: f32, nv: f32, tl: f32, bl: f32, nl: f32) -> f32 {
-    let lv = nl * length(vec3<f32>(at * tv, ab * bv, nv));
-    let ll = nv * length(vec3<f32>(at * tl, ab * bl, nl));
-    return 0.5 / max(lv + ll, 1e-5);
-}
-
 fn f_schlick(f0: vec3<f32>, c: f32) -> vec3<f32> {
     let k = pow(1.0 - c, 5.0);
     return f0 + (vec3<f32>(1.0) - f0) * k;
@@ -170,26 +146,26 @@ fn env_brdf(f0: vec3<f32>, nv: f32, roughness: f32) -> vec3<f32> {
     return f0 * ab.x + vec3<f32>(ab.y);
 }
 
-fn aces(x: vec3<f32>) -> vec3<f32> {
-    // ACES fitted (Stephen Hill): sRGB → AP1 → RRT+ODT → sRGB.
-    let m1 = mat3x3<f32>(
-        vec3<f32>(0.59719, 0.07600, 0.02840),
-        vec3<f32>(0.35458, 0.90834, 0.13383),
-        vec3<f32>(0.04823, 0.01566, 0.83777),
-    );
-    let m2 = mat3x3<f32>(
-        vec3<f32>(1.60475, -0.10208, -0.00327),
-        vec3<f32>(-0.53108, 1.10813, -0.07276),
-        vec3<f32>(-0.07367, -0.00605, 1.07602),
-    );
-    let v = m1 * x;
-    let a = v * (v + 0.0245786) - 0.000090537;
-    let b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return clamp(m2 * (a / b), vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
-fn tonemap(c: vec3<f32>) -> vec3<f32> {
-    return aces(c * globals.params.x);
+// Плече Khronos PBR Neutral (2024): до 0.76 колір не змінюється — альбедо під білим
+// світлом показується як є, — вище стискається лише найбільший канал (відтінок той самий) і
+// трохи білішає дуже яскраве. Без «носка» Neutral (−0.04 у темних): він гасив утричі
+// м’який відблиск чорного пластику (0.07 → 0.03), і чорний Basic ставав ямою без форми.
+// ACES тут не годився: він зсуває відтінок і знебарвлює вже помірно яскраве (освітлений
+// насичений синій ставав пастельно-блакитним), а плече кривої стискало різницю між гранями,
+// освітленими по-різному, — пластик виглядав пласким, а відблиск переходив у біле.
+fn tonemap(c_in: vec3<f32>) -> vec3<f32> {
+    let start = 0.76;
+    let desaturation = 0.15;
+    var c = max(c_in * globals.params.x, vec3<f32>(0.0));
+    let peak = max(c.r, max(c.g, c.b));
+    if peak < start {
+        return c;
+    }
+    let d = 1.0 - start;
+    let new_peak = 1.0 - d * d / (peak + d - start);
+    c *= new_peak / peak;
+    let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+    return mix(c, vec3<f32>(new_peak), g);
 }
 
 // ---- тіні ----
@@ -265,7 +241,104 @@ fn contact_ao(world: vec3<f32>) -> f32 {
     return clamp(1.0 - 0.9 * occluded / total, 0.0, 1.0);
 }
 
+// Затінення від форми для розсіяного світла: складки, місце під підборіддям і тулубом, між
+// лапами, ніші. Точка на 0.6–5 мм від поверхні вздовж нормалі: якщо над такою точкою є
+// модель (карта висот згори вища за неї), небо й верхні софтбокси звідти закриті. Опукла
+// поверхня (верх, зовнішня стінка) так не затінюється: точка вздовж нормалі — над моделлю чи
+// поза її рамкою. Ключове світло затінює тіньова карта, тут — лише оточення. Без цього в
+// розсіяному світлі складки світилися так само, як відкриті місця, і форма читалась лише з
+// боку ключового світла.
+fn shape_ao(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(occupancy_map));
+    // Одна точка вздовж нормалі; її відстань (0.6–5.1 мм, частіше ближче — дрібні ніші)
+    // змінюється від кадру до кадру накопичення (номер кадру — params2.w), тож готове
+    // зображення усереднює весь діапазон, а кадр руху (номер 0) бере 2.2 мм. Зі сталими
+    // відстанями межа затінення на кулі ставала смугою; три точки на кадр коштували ~1 мс
+    // на 780M.
+    let t = fract(globals.params2.w * 0.618034 + 0.6);
+    let d = 0.6 + 4.5 * t * t;
+    let q = world + n * d;
+    let p = globals.occupancy * vec4<f32>(q, 1.0);
+    if any(p.xy < vec2<f32>(0.0)) || any(p.xy >= vec2<f32>(1.0)) {
+        return 1.0;
+    }
+    let h = globals.params.w - textureLoad(occupancy_map, vec2<i32>(p.xy * size), 0) * globals.params2.x;
+    return 1.0 - 0.7 * smoothstep(0.2, 2.0, h - q.z);
+}
+
+// Нормаль огинальної поверхні стінки з карти висот згори. Здалеку шари дрібніші за піксель,
+// і стінка — це сходинки (вертикальні боки валиків і заокруглені верхи), середня нормаль яких
+// — нахил самої поверхні: на кулі, спині фігурки, похилій стінці 30–60° до столу. Профіль
+// валика знає лише свій бік (±19° від вертикалі), тож без цього крива поверхня здалеку
+// затінювалась як вертикальна стінка: ні градієнта світлоти від нахилу, ні смуги відблиску
+// вздовж вигину — пласка пляма кольору. Карта висот бачить верхню огинальну (те, що видно
+// згори), тож нормаль надійна лише там, де точка на ній (`w`): не під нависанням і не на
+// вертикальній стінці, над якою вища частина моделі.
+struct Envelope {
+    n: vec3<f32>,
+    w: f32,
+}
+
+fn envelope_height(texel: vec2<i32>, size: vec2<i32>) -> f32 {
+    let t = clamp(texel, vec2<i32>(0), size - 1);
+    return globals.params.w - textureLoad(occupancy_map, t, 0) * globals.params2.x;
+}
+
+fn envelope(world: vec3<f32>, layer: f32) -> Envelope {
+    var out: Envelope;
+    out.n = vec3<f32>(0.0, 0.0, 1.0);
+    out.w = 0.0;
+    let p = globals.occupancy * vec4<f32>(world, 1.0);
+    if any(p.xy < vec2<f32>(0.0)) || any(p.xy >= vec2<f32>(1.0)) {
+        return out;
+    }
+    let size = vec2<i32>(textureDimensions(occupancy_map));
+    // Тексель карти (≈ 0.2 мм) зсувається на субтексель від кадру до кадру накопичення: без
+    // цього межа, де точка сходить з огинальної, ставала драбинкою текселів.
+    let f = globals.params2.w;
+    let jitter = fract(vec2<f32>(f * 0.754877, f * 0.569840) + 0.5) - 0.5;
+    let c = vec2<i32>(floor(p.xy * vec2<f32>(size) + jitter));
+    // Модель над точкою не вища за кілька шарів — точка на верхній огинальній. Допуск із
+    // запасом на неглибокі борозни рельєфу (хутро фігурки, ~0.3–0.5 мм): там вага плавно
+    // спадає, а не обривається чорнильною рискою.
+    let above = envelope_height(c, size) - world.z;
+    out.w = 1.0 - smoothstep(3.0 * layer + 0.25, 6.0 * layer + 1.0, above);
+    if out.w <= 0.0 {
+        return out;
+    }
+    // Центральні різниці через ±2 текселі (≈ 0.4 мм на фігурці 60 мм): сходинки шарів
+    // згладжуються, форма лишається. Рядки текстури йдуть від +Y світу до −Y.
+    let mm = globals.params2.yz / vec2<f32>(size);
+    let r = 2;
+    let gx = (envelope_height(c + vec2<i32>(r, 0), size) - envelope_height(c - vec2<i32>(r, 0), size)) / (2.0 * f32(r) * mm.x);
+    let gy = -(envelope_height(c + vec2<i32>(0, r), size) - envelope_height(c - vec2<i32>(0, r), size)) / (2.0 * f32(r) * mm.y);
+    let g = vec2<f32>(gx, gy);
+    // Сусід за краєм моделі (згори видно підлогу) дає стрибок, а не нахил: понад ~80° —
+    // стінка, її затінює профіль валика.
+    out.w *= 1.0 - smoothstep(3.0, 6.0, length(g));
+    out.n = normalize(vec3<f32>(-g, 1.0));
+    return out;
+}
+
 // ---- освітлення поверхні ----
+
+// Ключове світло — софтбокс (env.wgsl, `key_box`): дифуз від нього рахується тут, з тінню,
+// а відблиск — відбиття того самого софтбокса в кубічній карті (обмежене його яскравістю,
+// розмите шорсткістю, анізотропне для Silk). Точкового піку відблиску немає: з α 0.09
+// (Basic) він був ~6× яскравіший за відбиття самого софтбокса й переходив у біле.
+// Синус кутового піврозміру софтбокса: термінатор м’який на ±13°.
+const KEY_HORIZON: f32 = 0.22;
+
+// Косинус для дифузу від джерела кутового радіуса asin(KEY_HORIZON): біля термінатора
+// опромінення спадає плавно (сферичне джерело, наближення горизонту), далі — як у точки.
+fn area_nl(nl: f32) -> f32 {
+    let k = KEY_HORIZON;
+    if nl >= k {
+        return nl;
+    }
+    let t = max(nl + k, 0.0);
+    return t * t / (4.0 * k);
+}
 
 struct Surface {
     base: vec3<f32>,
@@ -316,45 +389,30 @@ fn shade(n_in: vec3<f32>, v: vec3<f32>, s: Surface) -> vec3<f32> {
     let nl_raw = dot(n, l);
     let nl = clamp(nl_raw, 0.0, 1.0);
     let nh = clamp(dot(n, h), 0.0, 1.0);
-    let vh = clamp(dot(v, h), 0.0, 1.0);
     let rough = clamp(s.roughness, 0.03, 1.0);
     let a = rough * rough;
     let f0 = mix(vec3<f32>(0.08 * s.specular), s.base, s.metallic);
     let diffuse_color = s.base * (1.0 - s.metallic);
     let light = globals.light_color.rgb * globals.light.w;
 
-    // Анізотропія: дотична — уздовж валика (волокна Silk), бідотична — поперек. Відблиск
-    // волокнистої поверхні тягнеться поперек волокон, тож ширша частка — уздовж бідотичної
-    // (той самий напрямок, що й зігнута нормаль оточення нижче).
+    // Анізотропія: дотична — уздовж валика (волокна Silk). Відблиск волокнистої поверхні
+    // тягнеться поперек волокон (зігнута нормаль оточення нижче).
     let t = normalize(s.tangent - n * dot(n, s.tangent));
-    let b = cross(n, t);
 
-    // --- пряме ключове світло ---
-    var spec_d: f32;
-    if s.anisotropy > 0.01 {
-        let at = max(a * (1.0 - s.anisotropy), 0.002);
-        let ab = max(a * (1.0 + s.anisotropy), 0.002);
-        spec_d = d_ggx_aniso(nh, dot(t, h), dot(b, h), at, ab)
-            * v_smith_aniso(at, ab, dot(t, v), dot(b, v), nv, dot(t, l), dot(b, l), nl);
-    } else {
-        spec_d = d_ggx(nh, a) * v_smith(nv, nl, a);
-    }
-    let f = f_schlick(f0, vh);
+    // --- пряме ключове світло: лише дифуз (м’який термінатор софтбокса) і тканинний
+    // відблиск; дзеркальний відблиск — відбиття софтбокса з оточення нижче ---
+    let f = f_schlick(f0, nl);
     // Напівпрозорість: обгорнутий дифуз (світло заходить за термінатор) і просвіт ззаду.
     let wrap = s.translucency * 0.5;
-    let nl_wrap = clamp((nl_raw + wrap) / ((1.0 + wrap) * (1.0 + wrap)), 0.0, 1.0);
-    var direct = (diffuse_color * (vec3<f32>(1.0) - f) / PI) * nl_wrap + f * spec_d * nl;
+    let nl_wrap = max(area_nl(nl_raw), clamp((nl_raw + wrap) / ((1.0 + wrap) * (1.0 + wrap)), 0.0, 1.0));
+    var direct = (diffuse_color * (vec3<f32>(1.0) - f) / PI) * nl_wrap;
     let back = pow(clamp(dot(v, -l), 0.0, 1.0), 4.0) * s.translucency * 0.35;
     direct += diffuse_color * back;
     // Тканинний відблиск (матові, TPU).
     let sheen_color = mix(vec3<f32>(1.0), s.base, 0.5) * s.sheen;
     direct += sheen_color * d_charlie(rough, nh) * v_neubelt(nv, nl) * nl;
-    // Лак.
-    let ca = max(s.clearcoat_roughness * s.clearcoat_roughness, 0.002);
-    let fc = f_schlick1(0.04, vh) * s.clearcoat;
-    let coat = d_ggx(nh, ca) * (0.25 / max(vh * vh, 1e-3)) * fc;
-    direct = direct * (1.0 - fc) + vec3<f32>(coat * nl);
-    direct *= light * s.shadow * s.tint;
+    // Лак пропускає до основи те, що не відбив (його відблиск — з оточення).
+    direct *= (1.0 - f_schlick1(0.04, nl) * s.clearcoat) * light * s.shadow * s.tint;
 
     // --- оточення ---
     var bent = n;
@@ -374,8 +432,12 @@ fn shade(n_in: vec3<f32>, v: vec3<f32>, s: Surface) -> vec3<f32> {
     let fr = env_brdf(f0, nv, rough);
     // Закривання відблиску (Lagarde): у западинах між шарами відблиск теж гасне.
     let spec_ao = clamp(pow(nv + s.ao, exp2(-16.0 * a - 1.0)) - 1.0 + s.ao, 0.0, 1.0);
-    // Тінь ключового світла трохи гасить і оточення: софтбокс — частина того ж оточення.
-    let env_shadow = mix(0.55, 1.0, s.shadow * (s.tint.r + s.tint.g + s.tint.b) / 3.0);
+    // Тінь ключового світла гасить його відбиття — там, де відбитий промінь дивиться на
+    // софтбокс (≈ 15–25° навколо), — а відбиття решти студії лише трохи (тінь — ще й ознака
+    // закритого місця). Шорстке відбиття ширше, тож і зона тіні ширша.
+    let lit = s.shadow * (s.tint.r + s.tint.g + s.tint.b) / 3.0;
+    let key_align = smoothstep(0.9 - 0.5 * a, 0.97 - 0.3 * a, dot(r, l));
+    let env_shadow = mix(mix(0.8, 1.0, lit), lit, key_align);
     var ambient = diffuse_color * irr * s.ao + prefiltered * fr * spec_ao * env_shadow;
     ambient += sheen_color * irr * 0.25 * s.ao;
     let fc_env = f_schlick1(0.04, nv) * s.clearcoat;
@@ -671,7 +733,18 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let up_sign = select(-1.0, 1.0, across.z >= 0.0);
     let from_above = smoothstep(0.45, 0.85, abs(dot(v, across)));
     let cap_near = smoothstep(0.72, 0.95, u * up_sign);
-    let top_cap = mix(0.8, cap_near, lod) * from_above * select(0.0, 1.0, wall && !seam);
+    // Огинальна з карти висот (`envelope`) — замість сталого нахилу, де вона відома.
+    // Лише з боку, куди дивиться огинальна (зовнішній бік периметра): протилежний бік борозни
+    // лишається на сталому нахилі, інакше він чорнів рискою.
+    // Потрібна лише здалеку (lod < 1) і лише стінці: зблизька й на заповненні не читається.
+    var env: Envelope;
+    env.n = vec3<f32>(0.0, 0.0, 1.0);
+    env.w = 0.0;
+    if lod < 1.0 && wall && !seam {
+        env = envelope(hit.pos, 2.0 * hh_layer);
+    }
+    let env_w = env.w * smoothstep(-0.1, 0.3, dot(o, env.n));
+    let top_cap = mix(0.8 * (1.0 - env_w), cap_near, lod) * from_above * select(0.0, 1.0, wall && !seam);
     let cap_n = normalize(mix(normalize(o * 0.45 + across * up_sign), n_ellipse, lod));
     n = normalize(mix(n, cap_n, top_cap));
     // Неперервна нормаль уздовж полілінії (`bead_smooth_turn`): усе затінення нижче — відблиск,
@@ -679,6 +752,9 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let seg_len = length(in.b - in.a);
     let turn = bead_smooth_turn(in.side, in.cut_a, in.cut_b, dot(hit.axis - in.a, fwd) / max(seg_len, 1e-6));
     n = turn_z(n, turn);
+    // Здалеку (шари дрібніші за кілька пікселів) стінка на верхній огинальній — нахил
+    // поверхні, а не бік валика.
+    n = normalize(mix(n, env.n, (1.0 - lod) * env_w));
     // Спекулярне згладжування (Tokuyoshi–Kaplanyan): дисперсія нормалі в пікселі → шорсткість.
     let dndx = dpdx(n);
     let dndy = dpdy(n);
@@ -702,7 +778,7 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     // Аналітичне затінення канавки: лише біля стику й пропорційно її глибині.
     let groove = 1.0 - 0.9 * depth * lod * smoothstep(0.55, 1.0, abs(u)) * (1.0 - top_cap);
     let near_floor = mix(0.7, 1.0, clamp((hit.pos.z - globals.floor.z) / 4.0, 0.0, 1.0));
-    s.ao = groove * near_floor;
+    s.ao = groove * near_floor * shape_ao(hit.pos, n);
 
     let shadow = shadow_at(hit.pos, n);
     s.shadow = shadow;

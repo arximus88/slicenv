@@ -31,6 +31,14 @@ pub use material::{MaterialTable, Pattern, PhotoMaterial, Preset};
 pub const MAX_MATERIALS: usize = 32;
 /// Напрямок до ключового світла (`KEY_DIR` у env.wgsl).
 pub const KEY_LIGHT: Vec3 = Vec3::new(-0.699_126_6, -0.299_625_7, 0.649_189);
+/// Опромінення від ключового світла на грані, повернутій до нього (одиниці студії). Ключове
+/// світло — єдине з тінню; заповнювальне, контрове й стельове — у кубічній карті.
+/// Разом із [`ENV_INTENSITY`] підібрано на стенді матеріалів (docs/PHOTO-MODE.md, «Освітлення»):
+/// білий матовий пластик на грані до світла ≈ 0.85 лінійно (до плеча тонмапінгу), грань від
+/// світла темніша в ~4 рази лінійно (≈ 2 у sRGB, як на фото з жорстким світлом).
+pub const KEY_INTENSITY: f32 = 2.6;
+/// Множник оточення (фон, заповнювальне, контрове, стельове світло).
+pub const ENV_INTENSITY: f32 = 0.87;
 
 const ENV_SIZE: u32 = 256;
 const ENV_MIPS: u32 = 9;
@@ -1404,8 +1412,8 @@ impl Photo {
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             shadow: rig.shadow.to_cols_array_2d(),
             occupancy: rig.occupancy.to_cols_array_2d(),
-            light: [KEY_LIGHT.x, KEY_LIGHT.y, KEY_LIGHT.z, 3.2],
-            light_color: [1.0, 0.97, 0.92, 1.0],
+            light: [KEY_LIGHT.x, KEY_LIGHT.y, KEY_LIGHT.z, KEY_INTENSITY],
+            light_color: [1.0, 0.97, 0.92, ENV_INTENSITY],
             view,
             floor,
             params: [self.settings.exposure, 1.0 / SHADOW_SIZE as f32, rig.texel_mm, rig.occupancy_top],
@@ -1915,15 +1923,16 @@ mod tests {
             let i = ((y * w + x) * 4) as usize;
             u32::from(px[i]) + u32::from(px[i + 1]) + u32::from(px[i + 2])
         };
-        // Темне — темніше за 0.4 медіани рівної стінки: там це лише дно канавок.
+        // Темне — темніше за 0.6 медіани рівної стінки: там це лише дно канавок (у розсіяному
+        // світлі студії канавка ≈ 0.5 медіани).
         let column = |x0: u32| (30..190).flat_map(move |y| (x0..x0 + 40).map(move |x| (x, y)));
         let mut wall: Vec<u32> = column(20).map(|(x, y)| lum(x, y)).collect();
         wall.sort_unstable();
         let median = wall[wall.len() / 2];
-        let dark = |x0: u32| column(x0).filter(|&(x, y)| lum(x, y) * 10 < median * 4).count();
+        let dark = |x0: u32| column(x0).filter(|&(x, y)| lum(x, y) * 10 < median * 6).count();
         let (seam, plain) = (dark(80), dark(20));
         assert!(median > 150 && plain > 30, "стінка не в кадрі: медіана {median}, канавок {plain}");
-        // Зі справжньою нормаллю еліпсоїда — ~600 зайвих темних пікселів, тепер ~110.
+        // Зі справжньою нормаллю еліпсоїда — ~600 зайвих темних пікселів, тепер ~90.
         assert!(seam < plain + 300, "чорна риска під горбиком шва: {seam} темних проти {plain} на стінці");
 
         // Те саме прозорим: горбик майже збігається зі стінкою, і обидва малювались як

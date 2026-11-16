@@ -54,6 +54,8 @@ bash tools/material-stand/sheets.sh dist/prototypes/material-stand before
 - `--refs` — пари «справжнє фото — рендер» найкращих референсів Basic і Matte;
 - `--owner` — два ракурси капібари власника (стіл, Basic і Matte, #5498E8);
 - `--set roughness=0.4,clearcoat=0` — правка параметрів пресета на прогін (для підбору);
+- `--color #RRGGBB` — один колір для всіх плиток сітки (замість типового кольору пресета),
+  `--no-grid` — без сітки тіл (лише `--refs`, `--owner`, `--colors`);
 - `metrics-<tag>.tsv` — рядок на плитку, `summary-<tag>.tsv` — середнє на пресет;
 - `sheets.sh` — аркуші в `sheets/`: `<tag>-<пресет>-grid.png` (тіла × ракурси),
   `-colors.png`, `<tag>-refs.png`, `<tag>-owner.png`, `<tag>-summary.png`.

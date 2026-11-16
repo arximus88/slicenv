@@ -7,7 +7,7 @@
 //!     [--presets all|basic,matte] [--tag before] [--size 480x360]
 //!     [--bodies sphere-020,cube-020] [--views top,side,three,close,grazing,back]
 //!     [--refs <material-refs>] [--owner] [--colors] [--set roughness=0.4,clearcoat=0]
-//!     [--exposure 1.0]
+//!     [--exposure 1.0] [--color #RRGGBB]
 //! ```
 //! Пише плитки `<tag>/<пресет>/<тіло>-<ракурс>.png`, `metrics-<tag>.tsv` (рядок на плитку) і
 //! `summary-<tag>.tsv` (ключові відношення на пресет). Аркуші з плиток складає
@@ -448,6 +448,7 @@ fn main() -> Result<()> {
     let (mut refs, mut owner, mut colors, mut grid) = (None::<PathBuf>, false, false, true);
     let mut tweak = Vec::new();
     let mut exposure = 1.0f32;
+    let mut color_override: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--size" => {
@@ -466,6 +467,7 @@ fn main() -> Result<()> {
             "--owner" => owner = true,
             "--colors" => colors = true,
             "--no-grid" => grid = false,
+            "--color" => color_override = Some(args.next().context("--color #RRGGBB")?),
             "--exposure" => exposure = args.next().context("--exposure")?.parse()?,
             "--set" => {
                 for kv in args.next().context("--set k=v,…")?.split(',') {
@@ -494,7 +496,7 @@ fn main() -> Result<()> {
                 let cam = view(vname, lo, hi);
                 let mask = stand.mask(Stage::Floor, &cam)?;
                 for preset in &presets {
-                    let color = preset_color(preset);
+                    let color = color_override.as_deref().unwrap_or(preset_color(preset));
                     let img = stand.shot(stand.material(preset, hex(color))?, Stage::Floor, &cam)?;
                     let dir = tdir.join(preset);
                     std::fs::create_dir_all(&dir)?;
