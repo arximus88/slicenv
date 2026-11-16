@@ -297,6 +297,26 @@ pub fn mesh_image(mesh: &Mesh, size: u32, color: Option<[f32; 3]>) -> Option<Vec
     png
 }
 
+/// PNG `size`×`size` пластини зі столом `bed` (мм) — MCP `render_plate`. `None` — немає
+/// wgpu-адаптера або рендер не вдався. Той самий фоновий рендерер, що й для мініатюр.
+pub fn plate_snapshot(
+    mesh: &Mesh,
+    bed: ([f32; 2], [f32; 2]),
+    size: u32,
+    top: bool,
+    color: Option<[f32; 3]>,
+) -> Option<Vec<u8>> {
+    let mut lock = THUMBNAIL_RENDERER.lock().ok()?;
+    if lock.is_none() {
+        *lock = Some(crate::Renderer::new().ok()?);
+    }
+    let renderer = lock.as_mut()?;
+    renderer.set_model_color(color.unwrap_or([0.0, 0.682, 0.259]));
+    let png = renderer.render_plate_view(mesh, bed.0, bed.1, size, top);
+    renderer.set_model_color([0.0, 0.682, 0.259]);
+    png
+}
+
 /// Проєкт → пластини для показу: по одній на пластину, плюс «Поза пластинами», якщо є такі
 /// об’єкти. Геометрію тут не будуємо: сцена малює кожну частину окремою GPU-сіткою
 /// (`app::Workspace::sync_scene_items`), тож пластина — лише номер і назва.

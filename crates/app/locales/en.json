@@ -1900,5 +1900,20 @@
   "Проєкт приніс значення, що відрізняються від вибраних профілів, — натисни, щоб переглянути": "The project brought values that differ from the selected profiles — click to review",
   "Відмінностей від вибраних профілів не лишилось.": "No differences from the selected profiles are left.",
   "Параметр": "Setting",
-  "У сцені: Ctrl+клік вибирає частину": "In the scene: Ctrl+click selects a part"
+  "У сцені: Ctrl+клік вибирає частину": "In the scene: Ctrl+click selects a part",
+  "Або виберіть профіль": "Or pick a profile",
+  "Ваш принтер": "Your printer",
+  "Виберемо профіль вашої моделі — або визначимо його за принтером у мережі.": "We pick the profile for your model — or detect it from a printer on your network.",
+  "Вибрано: {name}": "Selected: {name}",
+  "Не бачите свого сопла? Профіль 0.4 мм підходить для стандартного сопла; змінити можна будь-коли в «Підготовці».": "Don't see your nozzle? The 0.4 mm profile fits the standard nozzle; you can change it any time in Prepare.",
+  "Показано перші 200 — уточніть пошук.": "Showing the first 200 — refine the search.",
+  "Пошук моделі: A1, P1S, X1…": "Search model: A1, P1S, X1…",
+  "Профіль моделі задає стіл, сопло й типові налаштування друку.": "The model profile defines the bed, nozzle and default print settings.",
+  "У рушії немає профілю для цієї моделі — виберіть профіль зі списку": "The engine has no profile for this model — pick a profile from the list",
+  "get_overrides / set_overrides — перевизначення налаштувань процесу, об’єкта, пластини": "get_overrides / set_overrides — process, object and plate setting overrides",
+  "профілі ще не завантажено": "profiles are not loaded yet",
+  "профілі ще завантажуються: повтори за кілька секунд": "profiles are still loading: retry in a few seconds",
+  "render_plate — знімок пластини (PNG), щоб агент бачив розкладку": "render_plate — plate snapshot (PNG) so the agent can see the layout",
+  "не вдалося відрендерити пластину: немає wgpu-адаптера": "could not render the plate: no wgpu adapter",
+  "list_faces / lay_on_face — покласти об’єкт гранню на стіл": "list_faces / lay_on_face — lay an object on the bed by a face"
 }

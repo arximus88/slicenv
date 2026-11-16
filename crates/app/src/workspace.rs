@@ -1090,6 +1090,18 @@ impl Workspace {
     }
 
     /// Нарізати пластину `plate` (не обов’язково показану); `false` — не запустилась.
+    /// Незбережені правки поверх вибраних профілів — те, що йде в нарізку.
+    pub(crate) fn preset_overrides(&self) -> slicer::Overrides {
+        let of = |editor: &Option<crate::preset_editor::PresetEditor>| {
+            editor.as_ref().map(|e| e.overrides()).unwrap_or_default()
+        };
+        slicer::Overrides {
+            machine: of(&self.machine_editor),
+            process: of(&self.process_editor),
+            filament: of(&self.filament_editor),
+        }
+    }
+
     pub(crate) fn start_plate_slice(&mut self, plate: u32, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         let _span = paths::profile::Span::new("slice::ui_snapshot");
         let Some(store) = self.presets.clone() else {
@@ -1121,23 +1133,7 @@ impl Workspace {
             path: self.path.clone(),
             settings_schema: self.settings_schema,
         };
-        let overrides = slicer::Overrides {
-            machine: self
-                .machine_editor
-                .as_ref()
-                .map(|e| e.overrides())
-                .unwrap_or_default(),
-            process: self
-                .process_editor
-                .as_ref()
-                .map(|e| e.overrides())
-                .unwrap_or_default(),
-            filament: self
-                .filament_editor
-                .as_ref()
-                .map(|e| e.overrides())
-                .unwrap_or_default(),
-        };
+        let overrides = self.preset_overrides();
         let cross_product =
             engine.kind == slicer::EngineKind::Orca && self.project_from_bambu_studio();
         let mut request = SliceRequest {

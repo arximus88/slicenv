@@ -19,7 +19,12 @@ Workspace. Інструменти використовують короткож�
 повертаються через `Workspace::checkpoint` та `project_changed`: сітки, Preview і viewport оновлюються,
 Ctrl+Z і MCP undo/redo використовують спільну історію.
 `open_project` завершується через спільний з UI `install_open_project`: скидає історію, вибір, камеру та застосовує профілі нового файлу. Невдала зміна не застосовується.
-`slice_plate` забирає знімок із GUI, готує й запускає нарізку в робочому потоці.
+`slice_plate` забирає знімок із GUI, готує й запускає нарізку в робочому потоці. Знімок несе рушій, каталог,
+вибір профілів і правки вікна: агент нарізає те, що людина бачить на панелі «Друк» (раніше — профілі, збережені у файлі).
+`render_plate` на UI-потоці бере лише знімок проєкту, стіл принтера й колір філаменту; сітку й офскрін-рендер
+(`viewer::plate_snapshot`, той самий фоновий рендерер, що й мініатюри) робить потік HTTP. Крейт `mcp` не залежить
+від wgpu/GPUI (CI перевіряє `cargo tree`), тож у `slicenv-mcp` рендерера немає, а проксі до вікна — теж: інструмент є
+в `tools/list` обох серверів, але stdio повертає помилку з порадою підключитися до застосунку по HTTP.
 
 Нативний cloud-плагін у stdio-процесі не пише в протокольний stdout: `main.rs` використовує приватну
 копію fd 1 і перенаправляє вивід плагіна до `/dev/null`.
@@ -50,17 +55,68 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | розгорнутий (`inherits` розкритий) профіль; фільтр за ключами |
 | `explain_setting` | `key` | назва, опис (en/uk), тип, межі, типове, enum, `documentation_url`; для опечатки — схожі ключі |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | шари, час, філамент (г/м/см³), межі, довжина екструзії за ролями |
-| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf` |
+| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf`; нарізає з перевизначеннями `set_overrides`; з `progressToken` — `notifications/progress`, `notifications/cancelled` зупиняє рушій ([нижче](#прогрес-і-скасування-slice_plate)) |
+| `list_faces` | `object`, `instance?`, `limit?` (8, ≤ 50) | `{total, faces: [{face, normal, area_mm2, center, on_bed}]}` — плоскі грані опуклого корпуса (`Project::convex_hull_planes`, режим «Опуклий корпус»), від найбільшої; номери — для поточної орієнтації |
+| `get_overrides` | `scope?`, `object?`, `plate?` | без `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (лише непорожні); з `scope` — одна область |
 | `printer_status` | `printer?` | стан, прогрес, температури, шари (потрібна сесія Bambu Studio) |
+| `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | лише застосунок: PNG пластини зі столом (`image`-контент) + JSON `{plate, size_px, view, bed_mm, objects}` (об’єкти — як у `project_summary`); `slicenv-mcp` відповідає помилкою «лише в застосунку» |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?` (5) | об’єкти пластини після розкладання (стіл — з профілю принтера) |
 | `orient_plate` ✎ | `plate` | об’єкти пластини після автоорієнтації (`project::orient`, алгоритм Orca); заблоковану пластину відхиляє |
+| `lay_on_face` ✎ | `object`, `instance?`, `face?` (номер з `list_faces`) \| `normal?[3]` | оновлений об’єкт + `laid_on`; поворот навколо центру рамки й опускання на стіл (`Project::lay_on_normal`, як «покласти на грань» у застосунку); заблоковану пластину відхиляє |
+| `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {ключ: значення\|null}`; `clear?` | чинні значення області й `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
 | `save_project` ✎ | `path` (`.3mf`) | `{saved}` |
 
 ✎ — лише з `--allow-edit`. JSON-схеми аргументів віддає `tools/list` (генеруються з Rust-структур у `session.rs`).
 `orient_plate` використовує той самий `Project::orient_instance`, що й кнопка Q в апці; на Phone Stand дає 95.23 × 80.75 × 98 мм — як `orca-slicer --orient 1`.
+
+### Покласти на грань (`list_faces` → `lay_on_face`)
+
+Агент не бачить сітку, тож грань вибирається зі списку кандидатів: `list_faces` повертає плоскі грані опуклого корпуса
+(дрібні грані заокруглень відкинуто, як у застосунку) з площею, зовнішньою нормаллю й центром у координатах пластини;
+`on_bed: true` — грань, що вже лежить на столі. `lay_on_face {face: N}` кладе на N-ту з цього списку (порядок — за площею,
+тож номер стабільний, доки орієнтація не змінилась), `lay_on_face {normal: [x, y, z]}` — на грань із такою зовнішньою
+нормаллю (`[0, 0, 1]` — догори дном; не мусить бути одиничною). У застосунку обчислення корпусу йде фоновою задачею, як
+`orient_plate`. Наживо (Phone Stand, застосунок): `list_faces` → 6 граней, найбільша 5954.7 мм² з нормаллю
+`[0, −0.99, 0.16]`; `lay_on_face {face: 0}` → 95.23 × 80.75 × 98 мм — той самий результат, що `orient_plate`.
+
+### Перевизначення налаштувань (`set_overrides`)
+
+| `scope` | Де живе | Undo | Нарізка |
+|---|---|---|---|
+| `process` / `filament` / `machine` | поверх вибраних профілів; у застосунку — ті самі правки, що в «Налаштуваннях» (видно людині, позначка «змінено»). `save_project` пише їх у `project_settings.config` | ні (як і ручні правки профілів) | `--load-settings` / `--load-filaments` |
+| `object` (+ `object`) | налаштування об’єкта в 3MF (`model_settings.config`) | так | рушій бере з 3MF |
+| `plate` (+ `plate`) | `curr_bed_type` (= тип столу пластини), `print_sequence` | так | рушій бере з 3MF |
+
+* Ключ перевіряється за `settings::Schema` рушія (Bambu Studio чи OrcaSlicer): невідомий ключ — помилка зі схожими
+  ключами; значення не того типу, поза межами чи переліком — помилка з типом, межами й допустимими значеннями; ключ іншого
+  профілю (`nozzle_temperature` у `process`) — підказка `scope: filament`; для `object` — лише ключі, які схема дозволяє
+  перевизначати для об’єкта. Помилка в одному ключі не змінює нічого.
+* Значення: рядки Bambu (`"0.2"`, `"15%"`), числа (`40` для відсотка стає `"40%"`), `true`/`false` (→ `"1"`/`"0"`);
+  векторний ключ — масив або одне значення (`205` → `["205"]`). `null` скидає ключ, `clear: true` — усю область
+  (призначення філаменту `extruder` в об’єкта лишається).
+* `spiral_mode` пластини не підтримується: OrcaSlicer 2.4.2 CLI записане в 3MF значення ігнорує — став `spiral_mode` у `process`.
+* Наживо (OrcaSlicer 2.4.2, Phone Stand, A1 / `0.20mm Standard @BBL A1`): без правок 50.59 г; `process`
+  `sparse_infill_density: 60` → 71.08 г; `object` `wall_loops: 6` → 88.99 г; `plate` `print_sequence: by object`,
+  `curr_bed_type: High Temp Plate` → у конфігу G-code `print_sequence = by object`, `curr_bed_type = High Temp Plate`.
+
+### Прогрес і скасування `slice_plate`
+
+* Якщо клієнт передав `_meta.progressToken`, сервер кожні 250 мс читає лог рушія (`--debug 4`, `crates/slicer/src/cli.rs`)
+  і надсилає `notifications/progress`: `progress` — відсоток рушія, `total: 100`, `message` — етап рушія англійською
+  (`Generating perimeters`, `Generating G-code: layer 305`; до першого рядка логу — «запуск рушія»). Протокол вимагає,
+  щоб `progress` зростав: новий етап без нового відсотка додає 0.01 (80 → 80.01 → 80.02), сумісний режим, що
+  перезапускає рушій, відсоток назад не повертає. Без `progressToken` сповіщень немає.
+* `notifications/cancelled` зупиняє процес рушія (`Child::kill` за PID через `slicer::SliceCancellation`, без `pkill`),
+  робоча тека нарізки видаляється. Відповіді на скасований запит за специфікацією MCP немає — rmcp її відкидає; клієнт
+  може одразу робити наступні виклики. Рушій зупиняється й тоді, коли обробник кидається без `cancelled` (обрив
+  HTTP-сесії, зупинка сервера). У застосунку той самий токен скасування в черзі фонових задач: нарізка людиною чи
+  правка проєкту, як і раніше, зупиняють MCP-нарізку.
+* Наживо (OrcaSlicer 2.4.2, Phone Stand): `0 «запуск рушія»` → `80 «Generating G-code: layer 74»` → `80.01 «… layer 305»`
+  → `80.02 «… layer 382»` → результат за 2 с; скасування на 1.2 с (layer 74) — відповіді немає, процесу рушія немає,
+  тека нарізки видалена, сервер далі відповідає.
 
 ## Підключення до відкритого вікна
 
@@ -113,24 +169,35 @@ Claude: Об'єкт «Iphone Stand v3.stl» мав розмір 95.23 × 106.64 
 ## Тести
 
 `cargo test -p mcp`: `tests/tools.rs` — шар інструментів на 3MF із двох кубів (зміни, undo/redo, атомарність,
-розкладання, збереження, профілі з фейкового каталогу, G-code); `tests/stdio.rs` — справжній процес:
+розкладання, збереження, профілі з фейкового каталогу, G-code, перевірка й скидання `set_overrides`, `list_faces` / `lay_on_face` з undo);
+`tests/slice_mock.rs` — `slice_plate` із фіктивним рушієм: правки `set_overrides` доходять до `process.json`,
+`filament.json` і 3MF, який нарізає рушій; `tests/stdio.rs` — справжній процес:
 initialize → tools/list → tools/call (у т.ч. відсутність інструментів зміни без `--allow-edit`, чистота stdout, реальний
-`~/Downloads/Phone+Stand+v3.3mf`, якщо є).
+`~/Downloads/Phone+Stand+v3.3mf`, якщо є; на Linux — `notifications/progress` від фіктивного керованого OrcaSlicer, що пише
+лог як `--debug 4`, і `notifications/cancelled`, після якого процесу рушія немає).
 
-`tests/http.rs` перевіряє host-інтерфейс і справжній HTTP на випадковому порту: initialize → tools/list → project_summary, 401 без токена і 403 для зовнішнього Origin. Unit-тест HTTP перевіряє регенерацію токена й права 0600.
+`tests/http.rs` перевіряє host-інтерфейс і справжній HTTP на випадковому порту: initialize → tools/list → project_summary, 401 без токена і 403 для зовнішнього Origin; `render_plate` — `image/png` від GUI-хоста й помилка від stdio-хоста.
+`crates/viewer/tests/plate_snapshot.rs` (GPU, без адаптера — SKIP) — розмір PNG, модель у центрі кадру згори, непрозоре тло зі столом. Unit-тест HTTP перевіряє регенерацію токена й права 0600.
 
 ## Далі (за пріоритетом)
 
-2. **`lay_on_face`** як інструмент (автоорієнтація вже є: `orient_plate`).
-3. **Редагування налаштувань:** `set_overrides` (per-object/per-plate/процес) з валідацією через `settings::Schema`, undo і передача в `slice_plate`.
-4. **Ресурси MCP:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — клієнт може прикріпити їх без виклику інструмента.
-5. **Обмеження шляхів** (`--root DIR`) і підтвердження запису поза коренем; журнал викликів.
-6. **Прогрес і скасування `slice_plate`** (`notifications/progress`, `notifications/cancelled`) — нарізка може тривати хвилини.
-7. **Принтер:** кеш клієнта `cloud` між викликами (зараз кожен `printer_status` вантажить плагін), потім — керування, але лише за
+1. **Ресурси MCP:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — клієнт може прикріпити їх без виклику інструмента.
+2. **Обмеження шляхів** (`--root DIR`) і підтвердження запису поза коренем; журнал викликів.
+3. **Принтер:** кеш клієнта `cloud` між викликами (зараз кожен `printer_status` вантажить плагін), потім — керування, але лише за
    окремим прапорцем і з підтвердженням (elicitation) на кожну дію.
-8. Знімок в’юпорта як `image`-контент (`render_plate`) — агент «бачить» розкладку.
 
 ## Перевірка GUI на Xvfb
+
+### `set_overrides`, `render_plate`, прогрес (2026-11-16)
+
+Застосунок на Xvfb з тимчасовим HOME (керований OrcaSlicer 2.4.2 через `engines.json`), Phone Stand, HTTP:
+`render_plate {plate:1}` → PNG 768×768 (ізометрія: модель на сітці столу), `{view:"top", size:512}` → розкладка згори;
+`plate:7` і `size:5000` — зрозумілі помилки. `set_overrides process sparse_infill_density 60` — біля «Процес» з’являється
+позначка зміни, `get_overrides` показує правку; `object wall_loops 6` → `undo` її знімає (спільна історія), правка процесу
+лишається. `slice_plate` з `progressToken` надсилає прогрес; у свіжому HOME вікно вибрало A1 / BETA ABS / Cool Plate, і
+рушій відмовив (−61, ABS на Cool Plate) — так само, як відмовив би кнопці «Нарізати»; з явними профілями X1C — 70.77 г.
+
+### HTTP, авторизація й спільний undo
 
 В ізольованому `XDG_CONFIG_HOME` (лише копія `engines.json`, `SLICENV_CLOUD_OFF=1`), дисплей `:94`:
 

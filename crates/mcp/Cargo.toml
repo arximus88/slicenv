@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 paths.workspace = true
 anyhow.workspace = true
+base64 = "0.22"
 glam.workspace = true
 libc.workspace = true
 serde.workspace = true
@@ -26,7 +27,7 @@ gcode.workspace = true
 cloud.workspace = true
 rmcp = { version = "3.8", features = ["server", "macros", "transport-async-rw", "transport-streamable-http-server"] }
 schemars = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "fs", "net", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "fs", "net", "sync", "time"] }
 
 axum = "0.8"
 tokio-util = "0.7"

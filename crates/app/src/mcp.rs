@@ -1,6 +1,6 @@
 //! GPUI owns the project. HTTP workers only send jobs and await replies.
 //!
-//! Легкі інструменти виконуються на UI-потоці. Важкі (`orient_plate`, `arrange_plate`,
+//! Легкі інструменти виконуються на UI-потоці. Важкі (`orient_plate`, `arrange_plate`, `lay_on_face`,
 //! `slice_plate`) — фоновими задачами реєстру [`crate::jobs`]: на UI-потоці лише знімок
 //! і застосування з тією ж перевіркою застарілості, що й у GUI; відповідь чекає завершення.
 use crate::{
@@ -11,7 +11,7 @@ use anyhow::{Result, bail, ensure};
 use gpui::{Context, Window};
 use mcp::{
     host::{Host, Operation},
-    session::{Session, SliceArgs, SliceJob},
+    session::{RenderArgs, RenderView, Session, SliceArgs, SliceJob},
 };
 use serde_json::Value;
 use std::sync::{Arc, mpsc};
@@ -20,12 +20,19 @@ enum Job {
     Call(&'static str, Operation, mpsc::Sender<Result<Value>>),
     /// Редагування над знімком у фоні.
     Background(&'static str, Operation, mpsc::Sender<Result<Value>>),
-    Slice(SliceArgs, mpsc::Sender<Result<Value>>),
+    Slice(SliceArgs, slicer::SliceCancellation, mpsc::Sender<Result<Value>>),
     Snapshot(mpsc::Sender<Result<Session>>),
+    /// Знімок для `render_plate`: проєкт, стіл (мм) і колір моделі.
+    Render(mpsc::Sender<Result<RenderInput>>),
     UiState(mpsc::Sender<Value>),
 }
+struct RenderInput {
+    session: Session,
+    bed: ([f32; 2], [f32; 2]),
+    color: [f32; 3],
+}
 /// Редагувальні інструменти, що рахують усю пластину: не блокують UI.
-const BACKGROUND_TOOLS: &[&str] = &["orient_plate", "arrange_plate"];
+const BACKGROUND_TOOLS: &[&str] = &["orient_plate", "arrange_plate", "lay_on_face"];
 
 /// Відповідь UI-потоку. Закритий канал — задачу скасовано, замінено або її результат
 /// застарів (проєкт змінився під час роботи) і не застосовувався.
@@ -63,6 +70,8 @@ impl Host for Bridge {
             "explain_setting",
             "gcode_stats",
             "printer_status",
+            "get_overrides",
+            "list_faces",
         ]
         .contains(&name)
         {
@@ -81,9 +90,33 @@ impl Host for Bridge {
         })?;
         wait(rx)
     }
-    fn slice(&self, args: SliceArgs) -> Result<Value> {
+    /// На UI-потоці лише знімок (меші спільні через `Arc`); сітка й рендер — у потоці HTTP.
+    fn render_plate(&self, args: RenderArgs) -> Result<(Vec<u8>, Value)> {
+        let size = args.size_px()?;
+        let view = args.view.unwrap_or_default();
         let (tx, rx) = mpsc::channel();
-        self.send(Job::Slice(args, tx))?;
+        self.send(Job::Render(tx))?;
+        let input = rx.recv().map_err(|_| anyhow::anyhow!("MCP зупинено"))??;
+        let objects = input.session.plate_objects(args.plate)?;
+        let project = input.session.project().ok_or_else(|| anyhow::anyhow!("проєкт не відкрито"))?;
+        let soup = project.plate_mesh(Some(args.plate))?;
+        let mesh = viewer::Mesh {
+            positions: soup.positions,
+            normals: soup.normals,
+        };
+        let png = viewer::plate_snapshot(&mesh, input.bed, size, view == RenderView::Top, Some(input.color))
+            .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину: немає wgpu-адаптера"))?;
+        let (lo, hi) = input.bed;
+        let meta = serde_json::json!({
+            "plate": args.plate, "size_px": size,
+            "view": if view == RenderView::Top { "top" } else { "iso" },
+            "bed_mm": {"min": lo, "max": hi}, "objects": objects,
+        });
+        Ok((png, meta))
+    }
+    fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Job::Slice(args, cancellation, tx))?;
         wait(rx)
     }
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob> {
@@ -142,9 +175,22 @@ impl Workspace {
                             let _ = reply.send(ws.mcp_call(name, op, window, cx));
                         }
                         Job::Background(name, op, reply) => ws.mcp_background(name, op, reply, cx),
-                        Job::Slice(args, reply) => ws.mcp_slice(args, reply, cx),
+                        Job::Slice(args, cancellation, reply) => {
+                            ws.mcp_slice(args, cancellation, reply, cx)
+                        }
                         Job::Snapshot(reply) => {
                             let _ = reply.send(ws.mcp_snapshot());
+                        }
+                        Job::Render(reply) => {
+                            let input = ws.mcp_snapshot().map(|session| {
+                                let (lo, hi) = ws.bed_bounds();
+                                RenderInput {
+                                    session,
+                                    bed: (lo.map(|v| v as f32), hi.map(|v| v as f32)),
+                                    color: ws.model_color(),
+                                }
+                            });
+                            let _ = reply.send(input);
                         }
                         Job::UiState(reply) => {
                             let _ = reply.send(ws.ui_state(cx));
@@ -159,15 +205,57 @@ impl Workspace {
         cx.notify();
     }
     fn mcp_snapshot(&self) -> Result<Session> {
-        let Some(project) = self.project.clone() else {
-            return Ok(Session::new(self.preferences.mcp_allow_edit));
+        let session = match self.project.clone() {
+            Some(project) => Session::from_project(
+                project,
+                self.path.clone().unwrap_or_default(),
+                self.edited,
+                self.preferences.mcp_allow_edit,
+            ),
+            None => Session::new(self.preferences.mcp_allow_edit),
         };
-        Ok(Session::from_project(
-            project,
-            self.path.clone().unwrap_or_default(),
-            self.edited,
-            self.preferences.mcp_allow_edit,
-        ))
+        Ok(self.mcp_settings(session))
+    }
+
+    /// Схема, профілі й правки вікна: агент бачить і нарізає те саме, що людина.
+    fn mcp_settings(&self, mut session: Session) -> Session {
+        if let (Some(store), Some(engine)) = (
+            self.presets.clone(),
+            self.engine.clone().filter(|_| !self.engine_loading),
+        ) {
+            session = session.with_presets(Some(engine), store);
+        }
+        let selection = self.presets.is_some().then(|| self.selection.clone());
+        session.with_settings(self.settings_schema, selection, self.preset_overrides())
+    }
+
+    /// Правки агента поверх профілів — у редактори «Налаштувань», як ручні.
+    fn apply_mcp_overrides(&mut self, overrides: slicer::Overrides, cx: &mut Context<Self>) -> Result<()> {
+        if overrides == self.preset_overrides() {
+            return Ok(());
+        }
+        for (editor, values) in [
+            (&mut self.machine_editor, overrides.machine),
+            (&mut self.process_editor, overrides.process),
+            (&mut self.filament_editor, overrides.filament),
+        ] {
+            let Some(editor) = editor.as_mut() else {
+                ensure!(values.is_empty(), "профілі ще не завантажено");
+                continue;
+            };
+            if editor.overrides() == values {
+                continue;
+            }
+            editor.preset.reset_all();
+            for (key, value) in values {
+                editor.preset.set(&key, value).map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            editor.clear_controls();
+        }
+        self.edited = true;
+        self.cancel_slice();
+        cx.notify();
+        Ok(())
     }
     /// Чи можна зараз виконати інструмент `name` (для редагувальних — без жестів у сцені).
     fn mcp_check(&self, name: &str) -> Result<bool> {
@@ -240,9 +328,12 @@ impl Workspace {
     }
 
     /// MCP slice_plate: та сама черга, що й GUI-нарізка (скасування правкою, kill рушія).
+    /// `cancellation` — від MCP-сервера: `notifications/cancelled` клієнта зупиняє рушій, а сервер
+    /// читає з нього прогрес для `notifications/progress`.
     fn mcp_slice(
         &mut self,
         args: SliceArgs,
+        cancellation: slicer::SliceCancellation,
         reply: mpsc::Sender<Result<Value>>,
         cx: &mut Context<Self>,
     ) {
@@ -253,7 +344,6 @@ impl Workspace {
                 return;
             }
         };
-        let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
         let job = self.spawn_job(
             JobKind::McpSlice,
@@ -315,7 +405,14 @@ impl Workspace {
                 self.preferences.mcp_allow_edit,
             );
         }
+        if name == "set_overrides" {
+            ensure!(
+                self.presets.is_some() && !self.engine_loading,
+                "профілі ще завантажуються: повтори за кілька секунд"
+            );
+        }
         let mut result = op(&mut session)?;
+        let overrides = (name == "set_overrides").then(|| session.preset_overrides().clone());
         if edit && let Some((project, path, dirty)) = session.into_project() {
             if name == "open_project" {
                 let plates = crate::objects::plates_of(&project)?;
@@ -344,6 +441,9 @@ impl Workspace {
             }
             self.edited = dirty;
             cx.notify();
+        }
+        if let Some(overrides) = overrides {
+            self.apply_mcp_overrides(overrides, cx)?;
         }
         if name == "project_summary" {
             result["can_undo"] = serde_json::json!(self.history.undo_label());

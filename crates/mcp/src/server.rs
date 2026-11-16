@@ -6,7 +6,12 @@ use anyhow::Result;
 use rmcp::{
     ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig},
+    RoleServer,
+    model::{
+        CallToolResult, Implementation, ProgressNotificationParam, ServerCapabilities,
+        ServerConfig,
+    },
+    service::RequestContext,
     tool, tool_handler, tool_router,
 };
 use serde_json::Value;
@@ -17,6 +22,49 @@ use crate::session::*;
 pub struct Server {
     host: Arc<dyn crate::host::Host>,
     tool_router: ToolRouter<Self>,
+}
+
+/// Як часто `slice_plate` перевіряє лог рушія для `notifications/progress`.
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Прогрес нарізки для `notifications/progress`: відсоток і етап з логу рушія (`--debug 4`).
+/// Значення за протоколом мусить зростати, тож новий етап без нового відсотка додає 0.01,
+/// а сумісний режим, що починає рушій спочатку, не повертає відсоток назад.
+#[derive(Default)]
+struct SliceProgress {
+    sent: Option<(f64, String)>,
+}
+
+impl SliceProgress {
+    fn next(&mut self, cancellation: &slicer::SliceCancellation) -> Option<(f64, String)> {
+        let message = match (cancellation.stage(), cancellation.layer()) {
+            (Some(stage), Some(layer)) => format!("{stage}: layer {layer}"),
+            (Some(stage), None) => stage,
+            (None, _) => "запуск рушія".into(),
+        };
+        let percent = f64::from(cancellation.progress().unwrap_or(0));
+        let value = match &self.sent {
+            None => percent,
+            Some((last, _)) if percent > *last => percent,
+            Some((last, text)) if *text != message && *last < 99.9 => r2(last + 0.01),
+            Some(_) => return None,
+        };
+        self.sent = Some((value, message.clone()));
+        Some((value, message))
+    }
+}
+
+struct CancelOnDrop(slicer::SliceCancellation);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        // Нарізка вже завершилась — скасування нічого не зупиняє.
+        self.0.cancel();
+    }
+}
+
+fn r2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
 }
 
 /// Помилка інструмента — це результат із `isError`, а не збій протоколу: агент її бачить і виправляє.
@@ -108,14 +156,53 @@ impl Server {
 
     /// Slice one plate of the current (even unsaved) project with the installed slicer engine.
     /// Writes only to the app cache; takes seconds to minutes. Returns time, filament, layers, warnings.
+    /// Pass a progressToken to get notifications/progress (percent + engine stage); a
+    /// notifications/cancelled stops the engine process.
     #[tool(annotations(read_only_hint = true))]
-    async fn slice_plate(&self, Parameters(a): Parameters<SliceArgs>) -> CallToolResult {
+    async fn slice_plate(
+        &self,
+        Parameters(a): Parameters<SliceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         let host = self.host.clone();
-        reply(
-            tokio::task::spawn_blocking(move || host.slice(a))
-                .await
-                .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
-        )
+        let cancellation = slicer::SliceCancellation::default();
+        let token = cancellation.clone();
+        let mut job = tokio::task::spawn_blocking(move || host.slice(a, token));
+        // Обробник можуть кинути й без notifications/cancelled (обрив HTTP-сесії, зупинка
+        // сервера): тоді рушій теж зупиняється, а не доробляє нарізку, яку ніхто не чекає.
+        let _guard = CancelOnDrop(cancellation.clone());
+        let progress_token = context.meta.get_progress_token();
+        let mut progress = SliceProgress::default();
+        let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+        let mut cancelled = false;
+        let result = loop {
+            tokio::select! {
+                result = &mut job => break result,
+                // Рушій зупиняється одразу (kill за PID дочірнього процесу); відповідь — коли
+                // робочий потік побачить скасування.
+                _ = context.ct.cancelled(), if !cancelled => {
+                    cancelled = true;
+                    cancellation.cancel();
+                }
+                _ = tick.tick(), if progress_token.is_some() && !cancelled => {
+                    if let Some((value, message)) = progress.next(&cancellation) {
+                        let param = ProgressNotificationParam::new(
+                            progress_token.clone().expect("перевірено вище"),
+                            value,
+                        )
+                        .with_total(100.0)
+                        .with_message(message);
+                        let _ = context.peer.notify_progress(param).await;
+                    }
+                }
+            }
+        };
+        if cancelled {
+            return reply(Err(anyhow::anyhow!(
+                "нарізку скасовано клієнтом (notifications/cancelled): процес рушія зупинено, результату немає"
+            )));
+        }
+        reply(result.unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))))
     }
 
     /// Read-only snapshot of a Bambu printer via the cloud (needs a Bambu Studio login on this machine).
@@ -144,6 +231,38 @@ impl Server {
         self.run("orient_plate", move |s| s.orient_plate(a)).await
     }
 
+    /// Flat faces of an object's convex hull it can rest on, largest first: index, outward
+    /// normal (plate coordinates), area, center, on_bed. Indices are for the current orientation.
+    #[tool(annotations(read_only_hint = true))]
+    async fn list_faces(&self, Parameters(a): Parameters<FacesArgs>) -> CallToolResult {
+        self.run("list_faces", move |s| s.list_faces(a)).await
+    }
+
+    /// Lay an object instance on the bed by a face: `face` index from list_faces, or `normal`
+    /// (outward normal of the face to put down, plate coordinates; [0,0,1] flips it upside down).
+    /// Rotates around the bounding box center, then drops to the bed. Undoable.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
+    async fn lay_on_face(&self, Parameters(a): Parameters<LayOnFaceArgs>) -> CallToolResult {
+        self.run("lay_on_face", move |s| s.lay_on_face(a)).await
+    }
+
+    /// Current setting overrides: on top of the selected profiles (process/filament/machine),
+    /// per object and per plate. Filter with `scope` (+ `object` / `plate`).
+    #[tool(annotations(read_only_hint = true))]
+    async fn get_overrides(&self, Parameters(a): Parameters<GetOverridesArgs>) -> CallToolResult {
+        self.run("get_overrides", move |s| s.get_overrides(a)).await
+    }
+
+    /// Change or reset setting overrides used by slice_plate. scope: process/filament/machine
+    /// (on top of the selected profiles, like edits in the app Settings; not undoable), object
+    /// (one object's settings in the 3MF) or plate (curr_bed_type, print_sequence);
+    /// object/plate are undoable. Keys and values are validated against the slicer schema;
+    /// `null` resets a key, `clear: true` resets the whole scope first.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = true))]
+    async fn set_overrides(&self, Parameters(a): Parameters<SetOverridesArgs>) -> CallToolResult {
+        self.run("set_overrides", move |s| s.set_overrides(a)).await
+    }
+
     /// Undo the last project change in the host history.
     #[tool(annotations(destructive_hint = false))]
     async fn undo(&self) -> CallToolResult {
@@ -166,6 +285,30 @@ impl Server {
                 .await
                 .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
         )
+    }
+
+    /// PNG snapshot of a plate with the bed, so the agent can see the layout (image content plus
+    /// a JSON description of the frame and the plate objects). `view`: iso (default) or top.
+    /// Desktop app only: slicenv-mcp (stdio) has no renderer and returns an error.
+    #[tool(annotations(read_only_hint = true))]
+    async fn render_plate(&self, Parameters(a): Parameters<RenderArgs>) -> CallToolResult {
+        let host = self.host.clone();
+        let result = tokio::task::spawn_blocking(move || host.render_plate(a))
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
+        match result {
+            Ok((png, meta)) => {
+                use base64::Engine as _;
+                let data = base64::engine::general_purpose::STANDARD.encode(png);
+                let mut out = CallToolResult::success(vec![
+                    rmcp::model::ContentBlock::image(data, "image/png"),
+                    rmcp::model::ContentBlock::text(meta.to_string()),
+                ]);
+                out.structured_content = Some(meta);
+                out
+            }
+            Err(err) => reply(Err(err)),
+        }
     }
 
     /// Save the current project to a new .3mf path (writes a file).

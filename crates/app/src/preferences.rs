@@ -816,9 +816,12 @@ impl Workspace {
             "explain_setting — опис параметра",
             "gcode_stats — статистика G-code",
             "slice_plate — нарізати поточний стан без друку",
+            "render_plate — знімок пластини (PNG), щоб агент бачив розкладку",
             "printer_status — лише читання стану принтера",
             "transform_object — масштаб, поворот, переміщення",
             "arrange_plate / orient_plate — розкладка й орієнтація",
+            "list_faces / lay_on_face — покласти об’єкт гранню на стіл",
+            "get_overrides / set_overrides — перевизначення налаштувань процесу, об’єкта, пластини",
             "undo / redo — спільна історія змін",
             "save_project — зберегти 3MF",
         ] {

@@ -6,7 +6,7 @@ use rmcp::ServiceExt as _;
 
 const HELP: &str = "slicenv-mcp [--allow-edit]\n\n\
 Сервер MCP (stdio) для проєктів і слайсера Slicenv.\n\
-  --allow-edit  дозволити зміну проєкту (transform_object, arrange_plate, orient_plate, undo/redo, save_project)\n\
+  --allow-edit  дозволити зміну проєкту (transform_object, arrange_plate, orient_plate, lay_on_face, set_overrides, undo/redo, save_project)\n\
   --version     показати версію і вийти\n\
 Без прапорця сервер лише читає.";
 

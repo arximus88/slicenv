@@ -1,5 +1,5 @@
 //! Transport-independent execution boundary. GUI hosts marshal these jobs to GPUI.
-use crate::session::{Session, SliceArgs, SliceJob};
+use crate::session::{RenderArgs, Session, SliceArgs, SliceJob};
 use anyhow::Result;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -16,12 +16,22 @@ pub trait Host: Send + Sync + 'static {
     fn ui_state(&self) -> Result<Value> {
         anyhow::bail!("ui_state доступний лише в застосунку Slicenv")
     }
+    /// PNG пластини й опис кадру (`render_plate`). Рендерер є лише в застосунку: крейт `mcp`
+    /// не залежить від wgpu/GPUI, тож stdio-хост відповідає зрозумілою помилкою.
+    fn render_plate(&self, _args: RenderArgs) -> Result<(Vec<u8>, Value)> {
+        anyhow::bail!(
+            "render_plate доступний лише в застосунку Slicenv: увімкни MCP у Налаштуваннях → MCP і підключись по HTTP. \
+             slicenv-mcp (stdio) не має 3D-рендерера; розкладку описують project_summary і transform_object"
+        )
+    }
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value>;
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob>;
-    /// Нарізка цілком (блокує викликача до завершення). GUI-хост запускає її у
-    /// власному реєстрі фонових задач, щоб скасування й застарілість були спільні.
-    fn slice(&self, args: SliceArgs) -> Result<Value> {
-        self.prepare_slice(args)?.run()
+    /// Нарізка цілком (блокує викликача до завершення). `cancellation` — від сервера:
+    /// `notifications/cancelled` зупиняє рушій, з нього ж читається прогрес. GUI-хост
+    /// запускає нарізку у власному реєстрі фонових задач, щоб скасування й застарілість
+    /// були спільні.
+    fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
+        self.prepare_slice(args)?.run_cancellable(&cancellation)
     }
 }
 impl Host for Mutex<Session> {
