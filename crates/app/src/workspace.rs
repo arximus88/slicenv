@@ -476,7 +476,7 @@ impl Workspace {
             selected_volume: None,
             selected_instances: Vec::new(),
             collapsed_objects: Default::default(),
-            show_modifiers: false,
+            show_modifiers: true,
             boolean_preview: true,
             geometry_revision: 0,
             project_epoch: 0,
