@@ -45,7 +45,7 @@ impl Tool {
 
     pub fn icon(self) -> IconName {
         match self {
-            Tool::Move => IconName::Move3d,
+            Tool::Move => IconName::Move,
             Tool::Rotate => IconName::Rotate3d,
             Tool::Scale => IconName::Scale3d,
             Tool::LayOnFace => IconName::ArrowDownToLine,
@@ -709,7 +709,7 @@ impl GizmoDrag {
 /// інструменти вибраного об’єкта (переміщення, поворот, масштаб, на грань, налаштування, дублікат).
 pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
     let z = zed();
-    let separator = || div().w(px(1.)).h(px(22.)).mx(px(3.)).bg(z.border);
+    let separator = || div().w(px(1.)).h(px(ui::TOOL_BUTTON - 4.)).mx(px(3.)).bg(z.border);
     let mut bar = ui::scene_control("prepare-floating-tools")
         .flex()
         .flex_wrap()
@@ -727,7 +727,7 @@ pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
         .child(crate::history::buttons(ws, cx))
         .child(separator())
         .child(
-            ui::icon_button("tool-open", IconName::FolderOpen, "Додати STL до проєкту")
+            ui::tool_button("tool-open", IconName::FolderOpen, "Додати STL до проєкту")
             .on_click(cx.listener(|this, _, window, cx| this.prompt_import(window, cx))),
         );
     bar = if ws.selected.is_some() {
@@ -767,7 +767,7 @@ pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
 }
 
 fn orient_button(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
-    ui::icon_button("tool-auto-orient", IconName::Rotate3d, "Автоорієнтація (Q)")
+    ui::tool_button("tool-auto-orient", IconName::WandSparkles, "Автоорієнтація (Q)")
     .inert(ws.jobs.is_running(crate::jobs::JobKind::Orient))
     .on_click(cx.listener(|this, _, _, cx| this.orient_selection(cx)))
 }
@@ -782,11 +782,11 @@ fn scene_tools(
     bar.child(separator())
         .child(orient_button(ws, cx))
         .child(
-            ui::icon_button("tool-arrange", IconName::LayoutGrid, "Розкласти пластину")
+            ui::tool_button("tool-arrange", IconName::LayoutGrid, "Розкласти пластину")
             .on_click(cx.listener(|this, _, window, cx| this.arrange_plate(window, cx))),
         )
         .child(
-            ui::icon_button(
+            ui::tool_button(
                 "tool-modifiers",
                 IconName::Layers,
                 "Показати негативні частини й модифікатори",
@@ -800,7 +800,7 @@ fn scene_tools(
             })),
         )
         .child(
-            ui::icon_button(
+            ui::tool_button(
                 "tool-boolean",
                 IconName::ScissorsLineDashed,
                 "Віднімання негативних частин перед нарізкою",
@@ -814,7 +814,7 @@ fn scene_tools(
             })),
         )
         .child(
-            ui::icon_button("tool-section", IconName::Scissors, "Переріз перед нарізкою")
+            ui::tool_button("tool-section", IconName::Scissors, "Переріз перед нарізкою")
                 .toggled(ws.cut_enabled)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.cut_enabled = !this.cut_enabled;
@@ -844,7 +844,7 @@ fn object_tools(
                     .child(crate::tr_format!("{} об’єкти", ws.selected_instances.len())),
             )
             .child(
-                ui::icon_button(
+                ui::tool_button(
                     "tool-merge",
                     IconName::Combine,
                     "Об’єднати в збірку (Ctrl+G; Ctrl/Shift — вибір)",
@@ -861,7 +861,7 @@ fn object_tools(
                     })
                     .map(|tool| {
                         let allowed = ws.tool_allowed(tool);
-                        ui::icon_button(
+                        ui::tool_button(
                             SharedString::from(format!("tool-{}", tool.key())),
                             tool.icon(),
                             tool.name(),
@@ -877,7 +877,7 @@ fn object_tools(
             )
             .child(separator())
             .child(
-                ui::icon_button(
+                ui::tool_button(
                     "tool-scope",
                     IconName::SlidersHorizontal,
                     "Налаштування вибраного об’єкта / частини",
@@ -887,12 +887,12 @@ fn object_tools(
                 ),
             );
         bar = bar.child(
-            ui::icon_button("support-fins", IconName::Package, "Support Fins…")
+            ui::tool_button("support-fins", IconName::Package, "Support Fins…")
                 .on_click(cx.listener(|this, _, window, cx| this.open_support_fins(window, cx))),
         );
         if ws.selected_volume.is_some() {
             bar = bar.child(
-                ui::icon_button(
+                ui::tool_button(
                     "tool-kind",
                     IconName::SquareDashed,
                     "Роль частини: деталь, віднімання, модифікатор",
@@ -902,13 +902,13 @@ fn object_tools(
         } else {
             bar = bar
                 .child(
-                    ui::icon_button("tool-duplicate", IconName::Copy, "Дублювати (Ctrl+D)")
+                    ui::tool_button("tool-duplicate", IconName::Copy, "Дублювати (Ctrl+D)")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.duplicate_selected(window, cx)),
                         ),
                 )
                 .child(
-                    ui::danger_icon_button("tool-delete", IconName::Trash, "Видалити (Delete)")
+                    ui::danger_tool_button("tool-delete", IconName::Trash, "Видалити (Delete)")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.delete_selected(window, cx)),
                         ),
@@ -917,7 +917,7 @@ fn object_tools(
     }
     if ws.can_split_selection() {
         bar = bar.child(
-            ui::icon_button(
+            ui::tool_button(
                 "tool-split",
                 IconName::Split,
                 "Розділити збірку на об’єкти (Ctrl+Shift+G)",

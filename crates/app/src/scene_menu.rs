@@ -1223,7 +1223,7 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
         ),
         guard(
             Item::new("Автоорієнтація")
-                .icon(IconName::RotateCw)
+                .icon(IconName::WandSparkles)
                 .shortcut("Q")
                 .on(|ws, _, cx| ws.orient_selection(cx)),
         ),

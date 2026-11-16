@@ -46,6 +46,18 @@ fn icon_button_content(
     content: impl IntoElement,
     tooltip: impl Into<SharedString>,
 ) -> Stateful<gpui::Div> {
+    square_button(id, content, tooltip, 24., false)
+}
+
+/// Квадратна кнопка без фону. `hover`/`active` у GPUI задаються лише раз (повторний
+/// виклик — паніка), тому вигляд руйнівної дії обирається тут, а не поверх готової кнопки.
+fn square_button(
+    id: impl Into<ElementId>,
+    content: impl IntoElement,
+    tooltip: impl Into<SharedString>,
+    size: f32,
+    danger: bool,
+) -> Stateful<gpui::Div> {
     let z = zed();
     let tooltip: SharedString = translated(tooltip).into();
     div()
@@ -54,12 +66,19 @@ fn icon_button_content(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(24.))
+        .size(px(size))
         .rounded(crate::theme::radius())
         .cursor_pointer()
         .text_color(z.text_muted)
-        .hover(|s| s.bg(z.element_hover).text_color(z.text))
-        .active(|s| s.bg(z.element_selected))
+        .map(|d| {
+            if danger {
+                d.hover(|s| s.bg(z.error.opacity(0.12)).text_color(z.error))
+                    .active(|s| s.bg(z.error.opacity(0.2)))
+            } else {
+                d.hover(|s| s.bg(z.element_hover).text_color(z.text))
+                    .active(|s| s.bg(z.element_selected))
+            }
+        })
         .child(content)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
@@ -86,6 +105,30 @@ pub fn danger_icon_button(
         .active(|s| s.bg(z.error.opacity(0.2)))
         .child(icon(name))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+}
+
+/// Іконка плаваючого тулбара під 3D-сценою: більша за звичайну, бо тулбар лежить
+/// поверх моделі й потребує більшої цілі для миші.
+pub const TOOL_ICON: f32 = 16.;
+/// Кнопка плаваючого тулбара (перемикачі — через [`Toggle::toggled`]).
+pub const TOOL_BUTTON: f32 = 26.;
+
+/// Кнопка-іконка плаваючого тулбара сцени: 26 px з іконкою 16 px.
+pub fn tool_button(
+    id: impl Into<ElementId>,
+    name: IconName,
+    tooltip: impl Into<SharedString>,
+) -> Stateful<gpui::Div> {
+    square_button(id, icon(name).size(px(TOOL_ICON)), tooltip, TOOL_BUTTON, false)
+}
+
+/// Руйнівна дія в плаваючому тулбарі сцени, розміром як [`tool_button`].
+pub fn danger_tool_button(
+    id: impl Into<ElementId>,
+    name: IconName,
+    tooltip: impl Into<SharedString>,
+) -> Stateful<gpui::Div> {
+    square_button(id, icon(name).size(px(TOOL_ICON)), tooltip, TOOL_BUTTON, true)
 }
 
 /// Кнопка руйнівної дії з підписом (зупинити друк).
