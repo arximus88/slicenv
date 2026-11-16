@@ -166,7 +166,9 @@ impl From<&PhotoMaterial> for GpuMaterial {
             p2: [m.pattern.id() as f32, m.pattern_scale, m.pattern_strength, m.transmission],
             p3: [pr, pg, pb, scatter],
             p4: [ar, ag, ab, m.absorption_distance],
-            p5: [m.clarity, 0.0, 0.0, 0.0],
+            // relief зі знаком «−» для анізотропних: шейдер бере обидва з одного числа
+            // (`bead_shading`, ціна другого завантаження — ~5 % кадру).
+            p5: [m.clarity, if m.anisotropy > 0.01 { -m.relief } else { m.relief }, m.pattern_density, m.pattern_stretch],
         }
     }
 }
@@ -2086,8 +2088,13 @@ mod tests {
         let floor = material::color_rule("silk").black * (1.0 - 0.214) * (1.0 - 0.214);
         assert!((GpuMaterial::from(&dark).base[1] - (0.214 + floor * (1.0 - 0.214))).abs() < 1e-3);
         assert_eq!(gpu.p1[2], silk.anisotropy);
+        // relief і «анізотропний» — одне число (знак), шейдер бере їх одним завантаженням.
+        assert_eq!(gpu.p5[1], -silk.relief);
         let marble = table.resolve(table.index_of("marble").unwrap(), [1.0; 3]);
-        assert_eq!(GpuMaterial::from(&marble).p2[0], Pattern::Marble.id() as f32);
+        let gm = GpuMaterial::from(&marble);
+        assert_eq!(gm.p2[0], Pattern::Marble.id() as f32);
+        assert_eq!(gm.p5[1..], [marble.relief, marble.pattern_density, marble.pattern_stretch]);
+        assert!(gm.p5[1] > 0.0 && gm.p5[3] > 3.0);
     }
 
     #[test]

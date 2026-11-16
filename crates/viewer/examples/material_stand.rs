@@ -41,7 +41,8 @@ fn preset_color(id: &str) -> &'static str {
         "silk" => "#E5B03D",
         "translucent" => "#61B0FF",
         "marble" => "#AD4E38",
-        "sparkle" => "#3F5443",
+        "sparkle" => "#792B36",
+        "galaxy" => "#594177",
         "glow" => "#F17B8F",
         "wood" => "#995F11",
         "metal" => "#39699E",
@@ -95,6 +96,13 @@ fn view(name: &str, lo: Vec3, hi: Vec3) -> Camera {
         "close" => {
             c.set_angles(-160.0, 12.0);
             c.target = Vec3::new(lo.x, center.y, center.z.min(lo.z + 8.0));
+            c.distance = 18.0;
+        }
+        // Макро згори: верх тіла в центрі, 30 px/мм — як фото зразків FilamentColors
+        // (colors/img, зразок 75 мм ≈ 2245 px): блискітки й вкраплення порівнюються в пікселях.
+        "macro" => {
+            c.set_angles(-90.0, 89.5);
+            c.target = Vec3::new(center.x, center.y, hi.z);
             c.distance = 18.0;
         }
         // Ковзний кут уздовж тієї самої стінки (~80° до нормалі).
@@ -230,6 +238,153 @@ fn patch(img: &RgbaImage, mask: &[bool], cam: &Camera, p: Vec3, r: i32) -> Optio
     Some(v[v.len() / 2])
 }
 
+/// Середнє вікна (2r+1)² навколо кожного пікселя (інтегральне зображення, край — повтор).
+fn box_mean(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let (pw, ph) = (w + 1, h + 1);
+    let mut s = vec![0.0f64; pw * ph];
+    for y in 0..h {
+        let mut row = 0.0f64;
+        for x in 0..w {
+            row += v[y * w + x] as f64;
+            s[(y + 1) * pw + x + 1] = s[y * pw + x + 1] + row;
+        }
+    }
+    let mut out = vec![0.0; w * h];
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
+        for x in 0..w {
+            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
+            let sum = s[y1 * pw + x1] - s[y0 * pw + x1] - s[y1 * pw + x0] + s[y0 * pw + x0];
+            out[y * w + x] = (sum / ((y1 - y0) * (x1 - x0)) as f64) as f32;
+        }
+    }
+    out
+}
+
+/// Плями на поверхні: блискітки (`dark` = false — світліші за локальний фон у 1.35 раза й
+/// на 20 рівнів) чи вкраплення (`dark` — темніші за фон і далі за 25 рівнів RGB від його
+/// кольору). Той самий розбір, що й для фото (`/tmp` скрипт звіту: вирізка 700×500 по центру
+/// зразка, 30 px/мм). Повертає частку площі, плям ≥ 2 px на 10⁴ px, медіанний діаметр
+/// (px, рівновеликий круг), медіанну видовженість (√ відношення власних чисел, плями ≥ 4 px)
+/// і середній колір плям.
+fn blobs(img: &RgbaImage, mask: &[bool], dark: bool) -> Option<[f32; 7]> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let chan = |c: usize| img.pixels().map(|p| p[c] as f32).collect::<Vec<f32>>();
+    let (r, g, b) = (chan(0), chan(1), chan(2));
+    let l: Vec<f32> = (0..w * h).map(|i| 0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i]).collect();
+    let (br, bg_, bb, bl) = (box_mean(&r, w, h, 15), box_mean(&g, w, h, 15), box_mean(&b, w, h, 15), box_mean(&l, w, h, 15));
+    let on: Vec<bool> = (0..w * h)
+        .map(|i| {
+            mask[i]
+                && if dark {
+                    let d = ((r[i] - br[i]).powi(2) + (g[i] - bg_[i]).powi(2) + (b[i] - bb[i]).powi(2)).sqrt();
+                    d > 25.0 && l[i] < bl[i]
+                } else {
+                    l[i] > bl[i] * 1.35 && l[i] > bl[i] + 20.0
+                }
+        })
+        .collect();
+    let inside = mask.iter().filter(|&&m| m).count();
+    if inside < 2000 {
+        return None;
+    }
+    let mut seen = vec![false; w * h];
+    let (mut sizes, mut elong, mut col, mut ncol) = (Vec::new(), Vec::new(), [0.0f32; 3], 0.0f32);
+    for start in 0..w * h {
+        if !on[start] || seen[start] {
+            continue;
+        }
+        let mut stack = vec![start];
+        seen[start] = true;
+        let mut pts = Vec::new();
+        while let Some(i) = stack.pop() {
+            pts.push(i);
+            let (x, y) = (i % w, i / w);
+            for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                    let j = ny as usize * w + nx as usize;
+                    if on[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        for &i in &pts {
+            col[0] += r[i];
+            col[1] += g[i];
+            col[2] += b[i];
+            ncol += 1.0;
+        }
+        if pts.len() < 2 {
+            continue;
+        }
+        sizes.push(pts.len() as f32);
+        if pts.len() >= 4 {
+            let n = pts.len() as f32;
+            let (mx, my) = pts.iter().fold((0.0, 0.0), |(a, b), &i| (a + (i % w) as f32 / n, b + (i / w) as f32 / n));
+            let (mut sxx, mut syy, mut sxy) = (0.0f32, 0.0f32, 0.0f32);
+            for &i in &pts {
+                let (dx, dy) = ((i % w) as f32 - mx, (i / w) as f32 - my);
+                sxx += dx * dx / n;
+                syy += dy * dy / n;
+                sxy += dx * dy / n;
+            }
+            let tr = 0.5 * (sxx + syy);
+            let det = (0.25 * (sxx - syy).powi(2) + sxy * sxy).sqrt();
+            elong.push(((tr + det).max(1e-3) / (tr - det).max(1.0 / 12.0)).sqrt());
+        }
+    }
+    let med = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        if v.is_empty() { 0.0 } else { v[v.len() / 2] }
+    };
+    let area = on.iter().filter(|&&o| o).count() as f32 / inside as f32;
+    let count = sizes.len() as f32 / inside as f32 * 1e4;
+    let diam = (4.0 * med(sizes) / std::f32::consts::PI).sqrt();
+    let c = col.map(|v| v / ncol.max(1.0));
+    Some([area, count, diam, med(elong), c[0], c[1], c[2]])
+}
+
+/// Форма відблиску: пікселі, світліші за медіану + 0.5 (p99.9 − медіана); середня довжина
+/// їхніх суцільних пробігів уздовж X кадру проти Y. На ракурсах `side` і `three` шари стінки
+/// йдуть приблизно по X, тож > 1 — відблиск витягнутий уздовж шарів (смуги Silk), < 1 —
+/// поперек («колона» на циліндрі), ≈ 1 — кругла пляма.
+fn highlight_shape(img: &RgbaImage, mask: &[bool]) -> Option<f32> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let l: Vec<f32> = img.pixels().map(luma).collect();
+    let mut v: Vec<f32> = l.iter().zip(mask).filter(|(_, m)| **m).map(|(x, _)| *x).collect();
+    if v.len() < 2000 {
+        return None;
+    }
+    v.sort_by(f32::total_cmp);
+    let (p50, top) = (percentile(&v, 0.5), percentile(&v, 0.999));
+    if top < p50 * 1.15 {
+        return None;
+    }
+    let cut = p50 + 0.5 * (top - p50);
+    let on = |x: usize, y: usize| mask[y * w + x] && l[y * w + x] >= cut;
+    let mean_run = |outer: usize, inner: usize, at: &dyn Fn(usize, usize) -> bool| {
+        let (mut runs, mut total, mut cur) = (0usize, 0usize, 0usize);
+        for o in 0..outer {
+            for i in 0..=inner {
+                if i < inner && at(o, i) {
+                    cur += 1;
+                } else if cur > 0 {
+                    runs += 1;
+                    total += cur;
+                    cur = 0;
+                }
+            }
+        }
+        (runs > 0).then(|| total as f32 / runs as f32)
+    };
+    let rx = mean_run(h, w, &|y, x| on(x, y))?;
+    let ry = mean_run(w, h, &|x, y| on(x, y))?;
+    Some(rx / ry)
+}
+
 /// Відношення за відомою геометрією тіла (рамка `lo..hi`).
 fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Camera, lo: Vec3, hi: Vec3) -> Vec<(String, f32)> {
     let c = (lo + hi) * 0.5;
@@ -290,6 +445,23 @@ fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Ca
         }
         _ => {}
     }
+    // Плями (блискітки, вкраплення) — зблизька, де їх видно поштучно (30 px/мм).
+    if view_name == "close" || view_name == "macro" {
+        for (dark, k) in [(false, "fl"), (true, "sp")] {
+            if let Some([area, count, diam, elong, ..]) = blobs(img, mask, dark) {
+                out.push((format!("{k}_area"), area));
+                out.push((format!("{k}_n"), count));
+                out.push((format!("{k}_d"), diam));
+                out.push((format!("{k}_el"), elong));
+            }
+        }
+    }
+    // Форма відблиску на кривих: витягнутий уздовж шарів (> 1) чи поперек (< 1).
+    if matches!(base, "sphere" | "vase" | "cylinder") && matches!(view_name, "side" | "three") {
+        if let Some(ratio) = highlight_shape(img, mask) {
+            out.push(("hl x/y".into(), ratio));
+        }
+    }
     out
 }
 
@@ -300,10 +472,13 @@ struct Stand {
     h: u32,
     exposure: f32,
     tweak: Vec<(String, f32)>,
+    alias: BTreeMap<String, String>,
 }
 
 impl Stand {
     fn material(&self, id: &str, color: [f32; 3]) -> Result<PhotoMaterial> {
+        // Пресет, якого ще немає в таблиці (стенд «до»), — через `--alias новий=наявний`.
+        let id = if self.table.index_of(id).is_some() { id } else { self.alias.get(id).map_or(id, String::as_str) };
         let i = self.table.index_of(id).with_context(|| format!("немає пресету {id}"))?;
         let mut m = self.table.resolve(i, color);
         for (k, v) in &self.tweak {
@@ -320,6 +495,12 @@ impl Stand {
                 "clarity" => m.clarity = *v,
                 "transmission" => m.transmission = *v,
                 "absorption_distance" => m.absorption_distance = *v,
+                "relief" => m.relief = *v,
+                "pattern_density" => m.pattern_density = *v,
+                "pattern_scale" => m.pattern_scale = *v,
+                "pattern_strength" => m.pattern_strength = *v,
+                "pattern_stretch" => m.pattern_stretch = *v,
+                "emission" => m.emission = *v,
                 other => anyhow::bail!("--set: невідомий параметр {other}"),
             }
         }
@@ -440,29 +621,64 @@ struct RefPair {
     pitch: f32,
     zoom: f32,
     note: &'static str,
+    /// Вирізка фото (x0, y0, x1, y1 у пікселях оригіналу), 0 — усе фото.
+    crop: [u32; 4],
+    /// Ракурс стенда замість yaw/pitch (`macro` — 30 px/мм згори, як вирізка зразка).
+    view: &'static str,
 }
 
+/// Типові поля пари: усе фото, камера з yaw/pitch.
+const R: RefPair = RefPair { photo: "", gcode: "", preset: "", color: "", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "", crop: [0; 4], view: "" };
+/// Вирізка 700×500 по центру фото зразка FilamentColors 2740×2056 (≈ 30 px/мм).
+const SWATCH_CROP: [u32; 4] = [1020, 778, 1720, 1278];
+
 const REFS: &[RefPair] = &[
-    RefPair { photo: "pla/img/pla-basic-prusa-gloss-vs-matte.jpg", gcode: "tower-020", preset: "basic", color: "#C12E1F", yaw: -105.0, pitch: 8.0, zoom: 1.0, note: "basic: жорстке світло, червоний" },
-    RefPair { photo: "pla/img/pla-basic-models-multi-1.jpg", gcode: "sphere-020", preset: "basic", color: "#000000", yaw: -95.0, pitch: 15.0, zoom: 1.0, note: "basic: чорний на кривій" },
-    RefPair { photo: "pla/img/pla-basic-swatch-black-front.jpg", gcode: "swatch-020", preset: "basic", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "basic: зразок чорний згори" },
-    RefPair { photo: "pla/img/pla-basic-model-blue.jpg", gcode: "vase-020", preset: "basic", color: "#0A2989", yaw: -100.0, pitch: 5.0, zoom: 1.0, note: "basic: ваза синя" },
-    RefPair { photo: "pla/img/pla-matte-swatch-charcoal-front.jpg", gcode: "swatch-020", preset: "matte", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "matte: зразок Charcoal згори" },
-    RefPair { photo: "pla/img/pla-matte-model-mo03.jpg", gcode: "cube-020", preset: "matte", color: "#0078BF", yaw: -60.0, pitch: 35.0, zoom: 1.0, note: "matte: м’яке світло, синій" },
-    RefPair { photo: "pla/img/pla-matte-model-mo02.jpg", gcode: "tower-020", preset: "matte", color: "#0078BF", yaw: -100.0, pitch: 12.0, zoom: 1.0, note: "matte: архітектура" },
+    RefPair { photo: "pla/img/pla-basic-prusa-gloss-vs-matte.jpg", gcode: "tower-020", preset: "basic", color: "#C12E1F", yaw: -105.0, pitch: 8.0, zoom: 1.0, note: "basic: жорстке світло, червоний", ..R },
+    RefPair { photo: "pla/img/pla-basic-models-multi-1.jpg", gcode: "sphere-020", preset: "basic", color: "#000000", yaw: -95.0, pitch: 15.0, zoom: 1.0, note: "basic: чорний на кривій", ..R },
+    RefPair { photo: "pla/img/pla-basic-swatch-black-front.jpg", gcode: "swatch-020", preset: "basic", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "basic: зразок чорний згори", ..R },
+    RefPair { photo: "pla/img/pla-basic-model-blue.jpg", gcode: "vase-020", preset: "basic", color: "#0A2989", yaw: -100.0, pitch: 5.0, zoom: 1.0, note: "basic: ваза синя", ..R },
+    RefPair { photo: "pla/img/pla-matte-swatch-charcoal-front.jpg", gcode: "swatch-020", preset: "matte", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "matte: зразок Charcoal згори", ..R },
+    RefPair { photo: "pla/img/pla-matte-model-mo03.jpg", gcode: "cube-020", preset: "matte", color: "#0078BF", yaw: -60.0, pitch: 35.0, zoom: 1.0, note: "matte: м’яке світло, синій", ..R },
+    RefPair { photo: "pla/img/pla-matte-model-mo02.jpg", gcode: "tower-020", preset: "matte", color: "#0078BF", yaw: -100.0, pitch: 12.0, zoom: 1.0, note: "matte: архітектура", ..R },
     // Прозорі й PETG (clear/SEEN.md, colors/SEEN.md — «Найкращі референси»). `synth:` —
     // синтетична сцена `--clear` зі своєю камерою.
-    RefPair { photo: "clear/img/petg-translucent-lightblue-fc-swatch.jpg", gcode: "swatch-020", preset: "translucent", color: "#61B0FF", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "translucent: PETG Light Blue, зразок згори" },
-    RefPair { photo: "clear/img/petg-translucent-orange-fc-swatch.jpg", gcode: "swatch-020", preset: "translucent", color: "#FF911A", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "translucent: PETG Orange, зразок згори" },
-    RefPair { photo: "clear/img/petg-translucent-contact-vs-gap.jpg", gcode: "synth:plate-2l-gap0", preset: "translucent", color: "#FFFFFF", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent: безбарвна пластина впритул до візерунка" },
-    RefPair { photo: "clear/img/petg-clear-cnckitchen-snes-controller.webp", gcode: "synth:box-w2-gap0", preset: "translucent", color: "#FFF6E0", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent: те, що в коробці й за нею" },
-    RefPair { photo: "pla/img/pla-translucent-mo04.jpg", gcode: "synth:loops", preset: "translucent", color: "#0047BB", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): Blue, 1–4 стінки" },
-    RefPair { photo: "pla/img/pla-translucent-mo04.jpg", gcode: "synth:loops", preset: "translucent", color: "#B8CDE9", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): Ice Blue, 1–4 стінки" },
-    RefPair { photo: "clear/img/pla-translucent-thickness-1-2-3mm.png", gcode: "synth:slabs", preset: "translucent", color: "#B8ACD6", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): 1 / 2 / 3 мм над візерунком" },
-    RefPair { photo: "colors/img/bambu_petg_hf_red.jpg", gcode: "swatch-020", preset: "petg", color: "#EB3A3A", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "petg: HF Red, зразок згори" },
-    RefPair { photo: "colors/img/bambu_petg_hf_black.jpg", gcode: "swatch-020", preset: "petg", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "petg: HF Black, зразок згори" },
-    RefPair { photo: "clear/img/petg-basic-vs-matte-benchy-1.jpg", gcode: "cylinder-020", preset: "petg", color: "#7F7E83", yaw: -100.0, pitch: 10.0, zoom: 1.0, note: "petg: смуга блиску на кривій (фото ЧБ)" },
-    RefPair { photo: "colors/img/bambu_tpu_95a_hf_black.jpg", gcode: "swatch-020", preset: "tpu", color: "#101820", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "tpu: 95A HF Black, зразок згори" },
+    RefPair { photo: "clear/img/petg-translucent-lightblue-fc-swatch.jpg", gcode: "swatch-020", preset: "translucent", color: "#61B0FF", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "translucent: PETG Light Blue, зразок згори", ..R },
+    RefPair { photo: "clear/img/petg-translucent-orange-fc-swatch.jpg", gcode: "swatch-020", preset: "translucent", color: "#FF911A", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "translucent: PETG Orange, зразок згори", ..R },
+    RefPair { photo: "clear/img/petg-translucent-contact-vs-gap.jpg", gcode: "synth:plate-2l-gap0", preset: "translucent", color: "#FFFFFF", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent: безбарвна пластина впритул до візерунка", ..R },
+    RefPair { photo: "clear/img/petg-clear-cnckitchen-snes-controller.webp", gcode: "synth:box-w2-gap0", preset: "translucent", color: "#FFF6E0", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent: те, що в коробці й за нею", ..R },
+    RefPair { photo: "pla/img/pla-translucent-mo04.jpg", gcode: "synth:loops", preset: "translucent", color: "#0047BB", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): Blue, 1–4 стінки", ..R },
+    RefPair { photo: "pla/img/pla-translucent-mo04.jpg", gcode: "synth:loops", preset: "translucent", color: "#B8CDE9", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): Ice Blue, 1–4 стінки", ..R },
+    RefPair { photo: "clear/img/pla-translucent-thickness-1-2-3mm.png", gcode: "synth:slabs", preset: "translucent", color: "#B8ACD6", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): 1 / 2 / 3 мм над візерунком", ..R },
+    RefPair { photo: "colors/img/bambu_petg_hf_red.jpg", gcode: "swatch-020", preset: "petg", color: "#EB3A3A", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "petg: HF Red, зразок згори", ..R },
+    RefPair { photo: "colors/img/bambu_petg_hf_black.jpg", gcode: "swatch-020", preset: "petg", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "petg: HF Black, зразок згори", ..R },
+    RefPair { photo: "clear/img/petg-basic-vs-matte-benchy-1.jpg", gcode: "cylinder-020", preset: "petg", color: "#7F7E83", yaw: -100.0, pitch: 10.0, zoom: 1.0, note: "petg: смуга блиску на кривій (фото ЧБ)", ..R },
+    RefPair { photo: "colors/img/bambu_tpu_95a_hf_black.jpg", gcode: "swatch-020", preset: "tpu", color: "#101820", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "tpu: 95A HF Black, зразок згори", ..R },
+    // Ефектні PLA (pla/SEEN.md, pla/SEEN-rest.md, colors/SEEN.md — «Найкращі референси»).
+    // Колір — каталожний hex профілю (той, що прийде в G-code), не оцінка з фото.
+    RefPair { photo: "pla/img/pla-silk-multi-dragon.png", gcode: "owner-capybara-020", preset: "silk", color: "#0047BB", yaw: -100.0, pitch: 10.0, zoom: 2.0, note: "silk: дракон, тонкі смуги вздовж шарів і контурів", ..R },
+    RefPair { photo: "pla/img/pla-silk-model-2.jpg", gcode: "vase-020", preset: "silk", color: "#F4A925", yaw: -100.0, pitch: 12.0, note: "silk: Silk+ Gold, візор", ..R },
+    RefPair { photo: "pla/img/pla-silk-multi-gradient-1.jpg", gcode: "vase-020", preset: "silk", color: "#AA6443", yaw: -60.0, pitch: 25.0, note: "silk: мідь, шовкові смуги", ..R },
+    RefPair { photo: "colors/img/bambu_pla_silk_copper.jpg", gcode: "swatch-020", preset: "silk", color: "#5E4B3C", yaw: -90.0, pitch: 89.0, note: "silk: Copper (каталожний #5E4B3C), зразок згори", ..R },
+    RefPair { photo: "colors/img/bambu_pla_silk_gold.jpg", gcode: "swatch-020", preset: "silk", color: "#E5B03D", yaw: -90.0, pitch: 89.0, note: "silk: Gold, зразок згори", ..R },
+    RefPair { photo: "colors/img/bambu_pla_metal_cobalt_blue.jpg", gcode: "swatch-020", preset: "metal", color: "#39699E", yaw: -90.0, pitch: 89.0, note: "metal: Cobalt Blue, зразок згори", ..R },
+    RefPair { photo: "pla/img/pla-metal-swatch-irongray-front.jpg", gcode: "swatch-020", preset: "metal", color: "#43403D", yaw: -90.0, pitch: 89.0, note: "metal: Iron Gray, зразок згори", ..R },
+    RefPair { photo: "pla/img/pla-metal-model-1.jpg", gcode: "vase-020", preset: "metal", color: "#B39B84", yaw: -100.0, pitch: 15.0, note: "metal: Iridium Gold, сатин на кривій", ..R },
+    RefPair { photo: "colors/img/bambu_pla_sparkle_alpine_green.jpg", gcode: "swatch-020", preset: "sparkle", color: "#3F5443", yaw: -90.0, pitch: 89.0, note: "sparkle: Alpine Green, зразок згори", ..R },
+    RefPair { photo: "colors/img/bambu_pla_sparkle_alpine_green.jpg", gcode: "swatch-020", preset: "sparkle", color: "#3F5443", note: "sparkle: Alpine Green, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "colors/img/bambu_pla_sparkle_crimson_red.jpg", gcode: "swatch-020", preset: "sparkle", color: "#792B36", note: "sparkle: Crimson Red, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "pla/img/pla-sparkle-models-1.jpg", gcode: "owner-capybara-020", preset: "sparkle", color: "#483D8B", yaw: -100.0, pitch: 10.0, zoom: 2.0, note: "sparkle: Royal Purple, фігурка", ..R },
+    RefPair { photo: "colors/img/bambu_pla_galaxy_purple.jpg", gcode: "swatch-020", preset: "galaxy", color: "#594177", yaw: -90.0, pitch: 89.0, note: "galaxy: Purple, зразок згори", ..R },
+    RefPair { photo: "colors/img/bambu_pla_galaxy_purple.jpg", gcode: "swatch-020", preset: "galaxy", color: "#594177", note: "galaxy: Purple, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "colors/img/bambu_pla_galaxy_nebulae.jpg", gcode: "swatch-020", preset: "galaxy", color: "#424379", note: "galaxy: Nebulae, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "pla/img/pla-galaxy-rhino.jpg", gcode: "owner-capybara-020", preset: "galaxy", color: "#3B665E", yaw: -100.0, pitch: 10.0, zoom: 2.0, note: "galaxy: фігурки, шимер", ..R },
+    RefPair { photo: "colors/img/bambu_pla_marble_white.jpg", gcode: "swatch-020", preset: "marble", color: "#F7F3F0", note: "marble: White, макро 30 px/мм (штрихи)", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "colors/img/bambu_pla_marble_red.jpg", gcode: "swatch-020", preset: "marble", color: "#AD4E38", note: "marble: Red Granite, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "colors/img/bambu_pla_marble_red.jpg", gcode: "swatch-020", preset: "marble", color: "#AD4E38", yaw: -90.0, pitch: 89.0, note: "marble: Red Granite, зразок згори", ..R },
+    RefPair { photo: "colors/img/bambu_pla_wood_rosewood.jpg", gcode: "swatch-020", preset: "wood", color: "#4C241C", yaw: -90.0, pitch: 89.0, note: "wood: Rosewood, зразок згори", ..R },
+    RefPair { photo: "colors/img/bambu_pla_wood_rosewood.jpg", gcode: "swatch-020", preset: "wood", color: "#4C241C", note: "wood: Rosewood, макро 30 px/мм", crop: SWATCH_CROP, view: "macro", ..R },
+    RefPair { photo: "pla/img/pla-wood-prusa-groot.jpg", gcode: "cube-020", preset: "wood", color: "#D6CCA3", yaw: -60.0, pitch: 30.0, note: "wood: матова фігурка (Prusa)", ..R },
+    RefPair { photo: "colors/img/bambu_pla_glow_pink.jpg", gcode: "swatch-020", preset: "glow", color: "#F17B8F", yaw: -90.0, pitch: 89.0, note: "glow: Pink удень, зразок згори", ..R },
+    RefPair { photo: "pla/img/pla-glow-esun-green-front.jpg", gcode: "swatch-020", preset: "glow", color: "#A1FFAC", yaw: -90.0, pitch: 89.0, note: "glow: Green удень (eSUN), зразок згори", ..R },
 ];
 
 /// Синтетична сцена за ім’ям (`--clear`, `synth:` у парах фото — рендер).
@@ -994,7 +1210,7 @@ fn main() -> Result<()> {
     let presets = presets.unwrap_or_else(|| table.presets.iter().map(|p| p.id.clone()).collect());
     let renderer = viewer::Renderer::new()?;
     eprintln!("{}", renderer.adapter_summary());
-    let mut stand = Stand { renderer, table, w, h, exposure, tweak };
+    let mut stand = Stand { renderer, table, w, h, exposure, tweak, alias: alias.clone() };
     let tdir = out.join(&tag);
     std::fs::create_dir_all(&tdir)?;
     let mut metrics = String::from(HEADER);
@@ -1062,19 +1278,35 @@ fn main() -> Result<()> {
                 let img = stand.shot_slots(vec![material, white, black], Stage::Floor, &scene.cam)?;
                 (scene.cam, img, vec![true; (w * h) as usize])
             } else {
-                let (lo, hi) = stand.load(&gdir.join(format!("{}.gcode", r.gcode)))?;
-                let mut cam = Camera::default();
-                cam.set_angles(r.yaw, r.pitch);
-                cam.frame_tight(lo, hi);
-                cam.distance /= r.zoom;
+                let path = gdir.join(format!("{}.gcode", r.gcode));
+                if !path.exists() {
+                    eprintln!("ref{i}: немає {}", path.display());
+                    continue;
+                }
+                let (lo, hi) = stand.load(&path)?;
+                let cam = if r.view.is_empty() {
+                    let mut cam = Camera::default();
+                    cam.set_angles(r.yaw, r.pitch);
+                    cam.frame_tight(lo, hi);
+                    cam.distance /= r.zoom;
+                    cam
+                } else {
+                    view(r.view, lo, hi)
+                };
                 let mask = stand.mask(Stage::Floor, &cam)?;
                 let img = stand.shot(material, Stage::Floor, &cam)?;
                 (cam, img, mask)
             };
-            let _ = &cam;
-            let s = stats(&img, &mask);
+            let mut s = stats(&img, &mask);
+            if !r.view.is_empty() {
+                s.special = special(r.gcode, r.view, &img, &mask, &cam, Vec3::ZERO, Vec3::ZERO);
+            }
             row(&mut metrics, &tag, r.preset, r.color, r.gcode, &format!("ref{i}"), &s);
-            let photo = open_photo(&refs.join(r.photo)).with_context(|| r.photo.to_string())?;
+            let mut photo = open_photo(&refs.join(r.photo)).with_context(|| r.photo.to_string())?;
+            if r.crop[2] > 0 {
+                let [x0, y0, x1, y1] = r.crop;
+                photo = image::imageops::crop_imm(&photo, x0, y0, x1 - x0, y1 - y0).to_image();
+            }
             let photo = fit_height(&photo, h);
             let mut pair = RgbaImage::from_pixel(photo.width() + w + 8, h, Rgba([255, 255, 255, 255]));
             image::imageops::overlay(&mut pair, &photo, 0, 0);
@@ -1101,14 +1333,40 @@ fn main() -> Result<()> {
             let (sw, sh) = (stand.w, stand.h);
             (stand.w, stand.h) = (ow, oh);
             let mask = stand.mask(Stage::Bed, &cam)?;
-            for preset in presets.iter().filter(|p| ["basic", "matte"].contains(&p.as_str())) {
-                let img = stand.shot(stand.material(preset, hex("#5498E8"))?, Stage::Bed, &cam)?;
+            // Basic і Matte — синім, як на знімку власника; решта непрозорих — своїм кольором.
+            for preset in presets.iter().filter(|p| p.as_str() != "translucent") {
+                let color = if ["basic", "matte"].contains(&preset.as_str()) { "#5498E8" } else { color_override.as_deref().unwrap_or(preset_color(preset)) };
+                let img = stand.shot(stand.material(preset, hex(color))?, Stage::Bed, &cam)?;
                 img.save(dir.join(format!("{name}-{preset}.png")))?;
                 let s = stats(&img, &mask);
-                row(&mut metrics, &tag, preset, "#5498E8", "owner-capybara-008", name, &s);
+                row(&mut metrics, &tag, preset, color, "owner-capybara-008", name, &s);
                 summary.entry(format!("{preset} (капібара)")).or_default().push(s);
             }
             (stand.w, stand.h) = (sw, sh);
+        }
+        // Квітка власника (шари 0.06 мм, A1 0.2) — непрозорі пресети, крім Basic/Matte: тонкі
+        // шари й гострі ребра пелюсток для блискіток, вкраплень і смуг Silk.
+        let flower = gdir.join("owner-fourcm-006.gcode");
+        let others: Vec<&String> = presets.iter().filter(|p| !["basic", "matte", "translucent"].contains(&p.as_str())).collect();
+        if flower.exists() && !others.is_empty() {
+            let (lo, hi) = stand.load(&flower)?;
+            for (name, yaw, pitch, zoom) in [("flower-side", -125.0f32, 14.0f32, 1.0f32), ("flower-close", -125.0, 20.0, 2.5)] {
+                let mut cam = Camera::default();
+                cam.set_angles(yaw, pitch);
+                cam.frame_tight(lo, hi);
+                cam.distance /= zoom;
+                let (sw, sh) = (stand.w, stand.h);
+                (stand.w, stand.h) = (w * 2, h * 2);
+                let mask = stand.mask(Stage::Bed, &cam)?;
+                for preset in &others {
+                    let color = color_override.as_deref().unwrap_or(preset_color(preset));
+                    let img = stand.shot(stand.material(preset, hex(color))?, Stage::Bed, &cam)?;
+                    img.save(dir.join(format!("{name}-{preset}.png")))?;
+                    let s = stats(&img, &mask);
+                    row(&mut metrics, &tag, preset, color, "owner-fourcm-006", name, &s);
+                }
+                (stand.w, stand.h) = (sw, sh);
+            }
         }
         // Прозорий: капібара й тонкостінна квітка власника (#FF8040 — колір із її 3MF)
         // пресетом «Напівпрозорий» — згори, збоку й у контровому світлі.

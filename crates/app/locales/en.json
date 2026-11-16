@@ -1506,7 +1506,7 @@
   "Шовк (Silk)": "Silk",
   "Напівпрозорий": "Translucent",
   "Мармур (Marble)": "Marble",
-  "Блискітки (Sparkle, Galaxy)": "Sparkle, Galaxy",
+  "Блискітки (Sparkle)": "Sparkle",
   "Світлонакопичувальний (Glow)": "Glow in the dark",
   "Дерево (Wood)": "Wood",
   "Металізований (Metal)": "Metal",
@@ -1930,5 +1930,6 @@
   "Нарізано пластин: {total}, з попередженнями: {warned}": "Plates sliced: {total}, with warnings: {warned}",
   "Нарізано пластин: {done} з {total}, з попередженнями: {warned}": "Plates sliced: {done} of {total}, with warnings: {warned}",
   "{done} · попереджень: {n}": "{done} · warnings: {n}",
-  "Прозорість": "Clarity"
+  "Прозорість": "Clarity",
+  "Галактика (Galaxy)": "Galaxy"
 }
