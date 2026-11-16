@@ -2,7 +2,8 @@
 // photo.wgsl (див. photo.rs). Порядок у кадрі «Фото» з прозорими:
 //   1. `vs_thick`/`fs_thick` — товщина прозорого пластику вздовж кожного променя ока:
 //      сума шляхів крізь усі прозорі валики на промені (зовнішні й внутрішні стінки,
-//      заповнення), адитивно в R16F на півроздільності;
+//      заповнення), адитивно в R16F на півроздільності; за ним `fs_thick_blur` розмиває
+//      її («матове скло», радіус від прозорості);
 //   2. попередні проходи (photo.wgsl, `fs_bead_prepass`): трасована глибина найближчих
 //      непрозорих і найближчих прозорих валиків на півроздільності;
 //   3. непрозорі валики, стіл і фон — як завжди (`vs_bead_opaque`, справжня глибина);
@@ -12,7 +13,7 @@
 //      (dual-source: колір + множник на канал; без нього — сірий множник і поправка відтінку).
 //      Товщина — середнє 2×2 текселів (ціль на півроздільності), не менше власного валика.
 // Внутрішні периметри й заповнення додають товщини, тож просвічують темнішими й густішими
-// смугами — без сортування й без окремої геометрії.
+// м’якими зонами (розмита товщина) — без сортування й без окремої геометрії.
 
 @group(2) @binding(0) var thickness_map: texture_2d<f32>;
 
@@ -50,6 +51,55 @@ fn fs_thick(in: BeadOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.chord * THICK_GAIN * mix(1.0, hit.facing * 1.2732395, 0.6) * hit.coverage, 0.0, 0.0, 0.0);
 }
 
+// Друкований прозорий пластик — «матове скло»: кожен валик — окрема лінза, межі
+// валик–повітря між шарами й лініями заломлюють і розсіюють світло, тож те, що за першою
+// стінкою (внутрішні стінки, заповнення, дальня стінка), видно лише м’якими плямами.
+// `vs_screen`/`fs_thick_blur` розмивають карту товщини диском `globals.screen.w` мм (від
+// прозорості, photo.rs) на півроздільності, раз на тексель; `clear_shade` бере розмиту
+// товщину, але не меншу за першу стінку під пікселем.
+const BLUR_TAPS: i32 = 12;
+// Товщина однієї стінки (два периметри 0.42 мм), мм: перша стінка — власний валик і
+// сусідній периметр, далі — те, що видно крізь неї; і згасання чіткого зображення за кожною.
+const WALL_MM: f32 = 0.85;
+const NEAR_CHORDS: f32 = 2.0;
+
+@group(2) @binding(3) var thickness_blur_map: texture_2d<f32>;
+
+// Вибірки — спіраль із золотим кутом, повернута на шум текселя й номер кадру накопичення:
+// за кадри згладжування шум сходиться в гладке розмиття. Лише вибірки на прозорому пластику
+// (порожнеча довкола силуету товщину не зменшує). Радіус — від відстані до найближчої
+// прозорої поверхні (попередній прохід прозорих, той самий тексель).
+@fragment
+fn fs_thick_blur(in: ScreenOut) -> @location(0) vec4<f32> {
+    let px = in.clip.xy;
+    let size = vec2<f32>(textureDimensions(thickness_map));
+    let c = vec2<i32>(px);
+    let t0 = textureLoad(thickness_map, c, 0).r;
+    let z = textureLoad(clear_prepass_depth, c, 0);
+    if t0 <= 0.0 || z <= 0.0 {
+        return vec4<f32>(t0, 0.0, 0.0, 0.0);
+    }
+    let ndc = vec2<f32>(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0);
+    let h = globals.inv_view_proj * vec4<f32>(ndc, z, 1.0);
+    let dist = max(distance(globals.eye.xyz, h.xyz / h.w), 1.0);
+    // screen.z — пікселі кадру на мм на відстані 1 мм; ціль — на півроздільності.
+    let radius = min(globals.screen.w * globals.screen.z / dist * 0.5, 48.0);
+    let noise = fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715))));
+    let turn = (noise + globals.params2.w * 0.618034) * 6.2831853;
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var i = 0; i < BLUR_TAPS; i++) {
+        let f = (f32(i) + 0.5) / f32(BLUR_TAPS);
+        let a = turn + f32(i) * 2.3999632;
+        let uv = (px + vec2<f32>(cos(a), sin(a)) * (sqrt(f) * radius)) / size;
+        let t = textureSampleLevel(thickness_map, cube_sampler, uv, 0.0).r;
+        let w = clamp(t * 4.0, 0.0, 1.0);
+        sum += t * w;
+        weight += w;
+    }
+    return vec4<f32>(sum / max(weight, 1e-3), 0.0, 0.0, 0.0);
+}
+
 // Шлях крізь валик (`bead_chord`) з неперервним уздовж полілінії боком — для нижньої межі
 // товщини найближчого валика в `clear_shade`: зі сталим боком сегмента вона під ковзним
 // кутом стрибала б на стиках.
@@ -80,7 +130,19 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     // шлях крізь сам цей валик.
     let uv = in.clip.xy * globals.screen.xy;
     let quad = textureGather(0, thickness_map, cube_sampler, uv);
-    let d = max(max(dot(quad, vec4<f32>(0.25)), smooth_chord(in, b.turn, -b.v)), 0.05);
+    let own = smooth_chord(in, b.turn, -b.v);
+    let sharp = max(max(dot(quad, vec4<f32>(0.25)), own), 0.05);
+    // Перша стінка (власний валик і сусідній периметр) — різко, як є: силует і товщина на
+    // краях. Решта товщини — розмита: d = max(розмита, перша стінка). Окремого каналу «за
+    // першою стінкою» немає — він подвоював би запис адитивного проходу товщини.
+    let clarity = m.p5.x;
+    let near = min(sharp, max(own * NEAR_CHORDS, WALL_MM));
+    var d = sharp;
+    if globals.screen.w > 0.0 {
+        d = max(textureSampleLevel(thickness_blur_map, cube_sampler, uv, 0.0).r, near);
+    }
+    // Те, що за першою стінкою.
+    let deep = max(d - near, 0.0);
 
     var s = b.s;
     // Кольорова тінь — з точки, зсунутої вздовж (згладженої) нормалі на 1.5 півширини, як
@@ -116,9 +178,16 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     // Непрозора частка — звичайний дифуз кольором пластику.
     let diffuse = inside * s.base;
 
+    // Чітке зображення того, що за деталлю, проходить лише в частці `clarity` на кожній
+    // стінці (перша й ті, що за нею, — за товщиною), решта світла розсіюється межами
+    // валиків уперед: доходить до ока тим самим кольором, але без форми — як розмитий фон.
+    let through_all = enter * transmission * exp(-(sigma_a + sigma_s) * d);
+    let image = exp(log(max(clarity, 1e-3)) * (1.0 + deep / WALL_MM));
+    let diffused = through_all * (1.0 - image) * backdrop(-b.v) * globals.light_color.w;
+
     var out: ClearShaded;
-    out.color = reflection + enter * (transmission * (scattered + through) + (1.0 - transmission) * diffuse);
-    out.transmit = enter * transmission * exp(-(sigma_a + sigma_s) * d);
+    out.color = reflection + diffused + enter * (transmission * (scattered + through) + (1.0 - transmission) * diffuse);
+    out.transmit = through_all * image;
     if (in.material.y & FLAG_SUPPORT) != 0u && globals.view.x == 1u {
         // Приглушені підтримки: світліші й прозоріші.
         out.color = mix(out.color, vec3<f32>(0.6) * globals.light_color.w, 0.4) * b.alpha;

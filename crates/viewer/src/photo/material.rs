@@ -63,6 +63,11 @@ pub struct Preset {
     /// Товщина (мм), на якій пластик має колір профілю.
     #[serde(default = "absorption_distance")]
     pub absorption_distance: f32,
+    /// Прозорість друку: частка світла, що проходить крізь стінку без розсіювання на межах
+    /// валиків (чітке зображення). 1 — скло, менше — «матове скло»: те, що за стінкою,
+    /// розмите й бліде.
+    #[serde(default = "clarity")]
+    pub clarity: f32,
     #[serde(default)]
     pub emission: f32,
     #[serde(default)]
@@ -91,9 +96,15 @@ fn one() -> f32 {
 fn absorption_distance() -> f32 {
     ABSORPTION_DISTANCE
 }
+fn clarity() -> f32 {
+    CLARITY
+}
 
 /// Типова товщина (мм), на якій прозорий пластик має колір профілю: стінка з 2–4 ліній.
 pub const ABSORPTION_DISTANCE: f32 = 1.5;
+/// Типова прозорість друку (див. [`Preset::clarity`]): FDM-друк напівпрозорим PETG — матове
+/// скло, за однією стінкою видно м’які плями, за двома-трьома — лише світіння кольору.
+pub const CLARITY: f32 = 0.3;
 /// Найменша хроматична оптична густина кольору прозорого на `absorption_distance`: світліший
 /// (пастельний) колір підсилюється до неї, інакше «Translucent Blue» виглядає сіро-блакитним.
 pub const MIN_CHROMA_DENSITY: f32 = 1.2;
@@ -208,6 +219,7 @@ impl MaterialTable {
                 ("translucency", p.translucency),
                 ("transmission", p.transmission),
                 ("haze", p.haze),
+                ("clarity", p.clarity),
                 ("emission", p.emission),
                 ("pattern_strength", p.pattern_strength),
                 ("tint_amount", p.tint_amount),
@@ -304,6 +316,8 @@ pub struct PhotoMaterial {
     pub haze: f32,
     /// мм, див. [`absorption`].
     pub absorption_distance: f32,
+    /// Див. [`Preset::clarity`].
+    pub clarity: f32,
     pub emission: f32,
     pub pattern: Pattern,
     pub pattern_scale: f32,
@@ -371,6 +385,7 @@ impl MaterialTable {
             transmission: p.transmission,
             haze: p.haze,
             absorption_distance: p.absorption_distance,
+            clarity: p.clarity,
             emission: p.emission,
             pattern: p.pattern,
             pattern_scale: p.pattern_scale,
@@ -413,6 +428,10 @@ mod tests {
             assert_eq!(preset.transmission > 0.0, preset.id == "translucent", "{}", preset.id);
         }
         assert!(p("translucent").roughness <= p("petg").roughness);
+        // Друк прозорим — матове скло, не лите: крізь стінку чітко проходить менша частина
+        // світла (внутрішні стінки — м’які плями, не різкі лінії).
+        assert!(p("translucent").clarity > 0.1 && p("translucent").clarity < 0.5);
+        assert_eq!(p("translucent").clarity, CLARITY);
     }
 
     #[test]
@@ -489,6 +508,7 @@ mod tests {
         assert_eq!(t.presets[0].roughness, 0.5);
         assert_eq!(t.presets[0].specular, 0.5);
         assert_eq!(t.presets[0].pattern, Pattern::None);
+        assert_eq!(t.presets[0].clarity, CLARITY);
         assert_eq!(t.select("PLA", "x"), 0);
         for bad in [
             "default = \"b\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\n",
@@ -500,6 +520,7 @@ mod tests {
             "default = \"a\"\npreset = []\n",
             "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\nabsorption_distance = 0.0\n",
             "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\ntransmission = 2.0\n",
+            "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\nclarity = -0.1\n",
         ] {
             assert!(MaterialTable::parse(bad).is_err(), "{bad}");
         }

@@ -35,6 +35,8 @@ struct Material {
     p3: vec4<f32>,
     // rgb — поглинання σa (1/мм, лінійне), a — absorption_distance (мм)
     p4: vec4<f32>,
+    // x — прозорість (частка чіткого зображення крізь стінку прозорого), yzw — запас
+    p5: vec4<f32>,
 }
 
 const MAX_MATERIALS: u32 = 32u;

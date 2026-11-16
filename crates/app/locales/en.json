@@ -1929,5 +1929,6 @@
   "У нарізку пішли найближчі допустимі або типові значення рушія; проєкт не змінено.": "The slice used the nearest allowed or the engine’s default values; the project is unchanged.",
   "Нарізано пластин: {total}, з попередженнями: {warned}": "Plates sliced: {total}, with warnings: {warned}",
   "Нарізано пластин: {done} з {total}, з попередженнями: {warned}": "Plates sliced: {done} of {total}, with warnings: {warned}",
-  "{done} · попереджень: {n}": "{done} · warnings: {n}"
+  "{done} · попереджень: {n}": "{done} · warnings: {n}",
+  "Прозорість": "Clarity"
 }

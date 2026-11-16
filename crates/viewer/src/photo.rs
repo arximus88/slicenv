@@ -46,6 +46,9 @@ const TRANSMIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const TRANSMIT_NEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 /// Товщина прозорого вздовж променя ока (мм), на півроздільності кадру.
 const THICKNESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+/// Найбільший радіус розмиття того, що видно крізь стінку прозорого (прозорість 0), мм;
+/// радіус — `(1 − clarity)` від нього (clear.wgsl, `fs_thick_blur`).
+const CLEAR_BLUR_MM: f32 = 2.5;
 /// Розсіяння σs = `haze` · це / `absorption_distance` (1/мм).
 const HAZE_SCALE: f32 = 2.0;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -122,6 +125,7 @@ struct GpuMaterial {
     p2: [f32; 4],
     p3: [f32; 4],
     p4: [f32; 4],
+    p5: [f32; 4],
 }
 
 impl From<&PhotoMaterial> for GpuMaterial {
@@ -139,6 +143,7 @@ impl From<&PhotoMaterial> for GpuMaterial {
             p2: [m.pattern.id() as f32, m.pattern_scale, m.pattern_strength, m.transmission],
             p3: [pr, pg, pb, scatter],
             p4: [ar, ag, ab, m.absorption_distance],
+            p5: [m.clarity, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -185,7 +190,11 @@ struct FrameTargets {
     /// Найближчі прозорі й товщина — лише з прозорими.
     clear_prepass: Option<wgpu::TextureView>,
     thickness: Option<wgpu::TextureView>,
+    /// Розмита товщина (clear.wgsl, `fs_thick_blur`) — лише з прозорими.
+    thickness_blur: Option<wgpu::TextureView>,
     bind: wgpu::BindGroup,
+    /// Група 2 проходу розмиття: товщина (0) і глибина найближчих прозорих (2).
+    blur_bind: wgpu::BindGroup,
 }
 
 #[repr(C)]
@@ -350,6 +359,8 @@ pub(crate) struct Photo {
     /// Те саме для найближчих прозорих.
     clear_prepass_pipeline: wgpu::RenderPipeline,
     frame_layout: wgpu::BindGroupLayout,
+    blur_frame_layout: wgpu::BindGroupLayout,
+    thickness_blur_pipeline: wgpu::RenderPipeline,
     frame: Option<FrameTargets>,
     transmit_pipeline: wgpu::RenderPipeline,
     transmit_pass: wgpu::Buffer,
@@ -749,12 +760,21 @@ impl Photo {
             ],
         );
         // Група 2 валиків: товщина прозорого (0), глибина попередніх проходів непрозорих (1)
-        // і прозорих (2).
+        // і прозорих (2), розмита товщина (3).
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("photo_frame"),
             entries: &[
                 texture_entry(0, wgpu::TextureViewDimension::D2, float),
                 texture_entry(1, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth),
+                texture_entry(2, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth),
+                texture_entry(3, wgpu::TextureViewDimension::D2, float),
+            ],
+        });
+        // Прохід розмиття товщини пише власну ціль, тож читає лише товщину й глибину.
+        let blur_frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("photo_thickness_blur"),
+            entries: &[
+                texture_entry(0, wgpu::TextureViewDimension::D2, float),
                 texture_entry(2, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth),
             ],
         });
@@ -1065,6 +1085,36 @@ impl Photo {
             depth: None,
             samples: 1,
         });
+        let blur_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("photo_thickness_blur"),
+            bind_group_layouts: &[Some(&layout), None, Some(&blur_frame_layout)],
+            ..Default::default()
+        });
+        let thickness_blur_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("photo_thickness_blur"),
+            layout: Some(&blur_layout),
+            vertex: wgpu::VertexState {
+                module: &clear_shader,
+                entry_point: Some("vs_screen"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &clear_shader,
+                entry_point: Some("fs_thick_blur"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: THICKNESS_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::RED,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         // Лише найближча прозора поверхня: попередній прохід відкидає дальні валики, а
         // запис глибини — дальній, що лишився в межах допуску (канавка) й прийшов пізніше.
         let clear_blend = if dual_source {
@@ -1127,6 +1177,8 @@ impl Photo {
             prepass_pipeline,
             clear_prepass_pipeline,
             frame_layout,
+            blur_frame_layout,
+            thickness_blur_pipeline,
             frame: None,
             transmit_pipeline,
             transmit_pass,
@@ -1164,8 +1216,8 @@ impl Photo {
         self.bytes
             + self.frame.as_ref().map_or(0, |f| {
                 let pixels = u64::from(f.size.0) * u64::from(f.size.1);
-                // Усі на півроздільності: глибини по 4 байти, товщина — f16.
-                pixels * 4 + if f.thickness.is_some() { pixels * 6 } else { 0 }
+                // Усі на півроздільності: глибини по 4 байти, товщина й розмита — f16.
+                pixels * 4 + if f.thickness.is_some() { pixels * 8 } else { 0 }
             })
             + self.bed_mesh.as_ref().map_or(0, |m| m.0.size())
             + self.floor_mesh.as_ref().map_or(0, |m| m.0.size())
@@ -1219,6 +1271,7 @@ impl Photo {
         let clear_prepass = transparent.then(|| depth("photo_clear_prepass", size));
         // Товщина — теж на півроздільності, як і раніше.
         let thickness = transparent.then(|| color_texture(device, "photo_thickness", size, THICKNESS_FORMAT));
+        let thickness_blur = transparent.then(|| color_texture(device, "photo_thickness_blur", size, THICKNESS_FORMAT));
         let placeholder = color_texture(device, "photo_thickness_none", (1, 1), THICKNESS_FORMAT);
         let placeholder_depth = depth("photo_clear_prepass_none", (1, 1));
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1234,9 +1287,27 @@ impl Photo {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(clear_prepass.as_ref().unwrap_or(&placeholder_depth)),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(thickness_blur.as_ref().unwrap_or(&placeholder)),
+                },
             ],
         });
-        self.frame = Some(FrameTargets { size, prepass, clear_prepass, thickness, bind });
+        let blur_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photo_thickness_blur"),
+            layout: &self.blur_frame_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(thickness.as_ref().unwrap_or(&placeholder)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(clear_prepass.as_ref().unwrap_or(&placeholder_depth)),
+                },
+            ],
+        });
+        self.frame = Some(FrameTargets { size, prepass, clear_prepass, thickness, thickness_blur, bind, blur_bind });
     }
 
     fn write_materials(&self, queue: &wgpu::Queue) {
@@ -1341,7 +1412,12 @@ impl Photo {
             params2: [rig.occupancy_depth, rig.occupancy_mm[0], rig.occupancy_mm[1], 0.0],
             bed_color: [0.05, 0.05, 0.056, 0.55],
             clear: [mask, 0, 0, 0],
-            screen: [1.0 / frame.width.max(1) as f32, 1.0 / frame.height.max(1) as f32, 0.0, 0.0],
+            screen: [
+                1.0 / frame.width.max(1) as f32,
+                1.0 / frame.height.max(1) as f32,
+                frame.height as f32 * 0.5 / (crate::camera::FOV_Y_DEG.to_radians() * 0.5).tan(),
+                self.clear_blur_mm(),
+            ],
         };
         let mut decal = DecalGlobals {
             view_proj: (view_proj * Mat4::from_translation(-frame.bed_shift)).to_cols_array_2d(),
@@ -1367,6 +1443,9 @@ impl Photo {
             },
             frame.frames,
         );
+        // Номер кадру накопичення — поворот вибірок розмиття прозорих (clear.wgsl); поза
+        // ключем накопичення, як і зсув.
+        globals.params2[3] = sample.index as f32;
         if sample.index > 0 {
             // Зсув у пікселях → NDC; той самий для валиків, попереднього проходу, фону й написів.
             let [jx, jy] = sample.jitter;
@@ -1505,9 +1584,24 @@ impl Photo {
         }
     }
 
-    /// Товщина прозорого вздовж променів ока (перед основним проходом, щокадру).
+    /// Радіус розмиття того, що видно крізь стінку прозорого, мм: від прозорості першого
+    /// прозорого слота (кілька прозорих слотів з різною прозорістю ділять один радіус;
+    /// частка чіткого зображення — своя в кожного).
+    fn clear_blur_mm(&self) -> f32 {
+        self.settings
+            .materials
+            .iter()
+            .find(|m| m.is_transparent())
+            .map_or(0.0, |m| CLEAR_BLUR_MM * (1.0 - m.clarity.clamp(0.0, 1.0)))
+    }
+
+    /// Товщина прозорого вздовж променів ока (перед основним проходом, щокадру; після
+    /// попередніх проходів — розмиття бере відстань із глибини найближчих прозорих).
     pub(super) fn encode_thickness(&self, encoder: &mut wgpu::CommandEncoder, draws: &BeadDraws<'_>) {
-        let Some(view) = self.frame.as_ref().and_then(|f| f.thickness.as_ref()) else {
+        let Some(frame) = self.frame.as_ref() else {
+            return;
+        };
+        let Some(view) = frame.thickness.as_ref() else {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1526,6 +1620,24 @@ impl Photo {
             pass.set_bind_group(1, *chunk, &[]);
             pass.draw(range.clone(), 0..1);
         }
+        drop(pass);
+        let Some(blurred) = frame.thickness_blur.as_ref().filter(|_| self.clear_blur_mm() > 0.0) else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("photo_thickness_blur"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: blurred,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.thickness_blur_pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(2, &frame.blur_bind, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     /// Основний прохід у вже відкритий render pass рендерера.
@@ -1624,7 +1736,7 @@ mod tests {
 
     #[test]
     fn gpu_material_is_linear_and_packed_for_wgsl() {
-        assert_eq!(size_of::<GpuMaterial>(), 96);
+        assert_eq!(size_of::<GpuMaterial>(), 112);
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(size_of::<ShadowPass>(), 112);
         let table = MaterialTable::builtin();

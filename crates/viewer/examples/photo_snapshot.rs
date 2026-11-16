@@ -4,11 +4,11 @@
 //! cargo run --release -p viewer --example photo_snapshot -- plate_1.gcode /tmp/photo.png \
 //!     [--preset silk] [--color #C0392B] [--floor] [--size 1600x1000] [--yaw -60 --pitch 25]
 //!     [--zoom 1.0] [--layers 0.5] [--supports shown|dimmed|hidden] [--slot 1]
-//!     [--shift 10,-5,0] [--target x,y,z --distance 6]
+//!     [--shift 10,-5,0] [--target x,y,z --distance 6] [--clarity 0.3]
 //! ```
 //! Матеріал — з конфігу G-code (`filament_type`, `filament_settings_id`, `filament_colour`),
 //! `--preset`/`--color` замінюють його для всіх слотів або лише для `--slot N` (з нуля, як
-//! правка слота в панелі «Матеріал»).
+//! правка слота в панелі «Матеріал»). `--clarity` — повзунок «Прозорість» прозорого пресету.
 
 use anyhow::{Context as _, Result};
 use viewer::{Camera, MaterialTable, PhotoSettings, Stage, SupportView, ToolpathGpuExt as _};
@@ -24,6 +24,7 @@ fn main() -> Result<()> {
     let mut only: Option<usize> = None;
     let mut shift = glam::Vec3::ZERO;
     let (mut target, mut distance) = (None, None);
+    let mut clarity: Option<f32> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--preset" => preset = args.next(),
@@ -41,6 +42,7 @@ fn main() -> Result<()> {
                 anyhow::ensure!(v.len() == 3, "--target x,y,z (мм)");
                 target = Some(glam::Vec3::new(v[0], v[1], v[2]));
             }
+            "--clarity" => clarity = Some(args.next().context("--clarity")?.parse()?),
             "--distance" => distance = Some(args.next().context("--distance")?.parse::<f32>()?),
             "--slot" => only = Some(args.next().context("--slot N")?.parse()?),
             "--size" => {
@@ -81,7 +83,11 @@ fn main() -> Result<()> {
                 .and_then(|p| table.index_of(p))
                 .unwrap_or_else(|| table.select(&slot.kind, &slot.name));
             eprintln!("слот {i}: {} «{}» → {}", slot.kind, slot.name, table.presets[index].id);
-            table.resolve(index, color.or(slot.colour).unwrap_or([0.8; 3]))
+            let mut m = table.resolve(index, color.or(slot.colour).unwrap_or([0.8; 3]));
+            if let Some(c) = clarity.filter(|_| edited) {
+                m.clarity = c;
+            }
+            m
         })
         .collect();
     let started = std::time::Instant::now();
