@@ -23,6 +23,7 @@ mod migration;
 mod my_filaments;
 mod my_printers;
 mod navigation;
+mod group_drag;
 mod objects;
 mod open_plugin;
 mod orient;

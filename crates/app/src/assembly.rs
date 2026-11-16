@@ -780,6 +780,8 @@ impl Workspace {
             }
         }
         self.moving = None;
+        self.moving_group.clear();
+        self.click_collapse = None;
         self.gizmo_drag = None;
         self.drag_from = None;
         self.drag_moved = false;

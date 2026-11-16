@@ -644,6 +644,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.click_collapse = None;
+        self.moving_group.clear();
         let Some(key) = self.hit_test(position) else {
             if let Some(index) = self.plate_at(position) {
                 self.show_plate(index);
@@ -664,14 +666,38 @@ impl Workspace {
         let inner = (modifiers.control || click_count >= 2)
             .then(|| self.volume_at(key, position))
             .flatten();
+        // Натискання на об’єкт множинного вибору не скидає вибір: потягнули — рухається
+        // вся група, простий клік згортає вибір до цього об’єкта на відпусканні (`end_drag`).
+        let group = inner.is_none() && crate::group_drag::keeps_group(&self.selected_instances, key);
         if let Some(index) = inner {
             if self.selected_volume != Some(index) || self.selected != Some(key) {
                 self.choose_volume(key, index, window, cx);
             }
+        } else if group {
+            self.click_collapse = Some(key);
         } else if self.selected != Some(key) {
             self.select_instance(Some(key), window, cx);
         }
         self.drag_from = Some(position);
+        if group {
+            // Об’єкти заблокованих пластин лишаються на місці, решта групи рухається.
+            self.moving_group = self
+                .project
+                .as_ref()
+                .map(|p| crate::group_drag::movable(p, &self.selected_instances))
+                .unwrap_or_default();
+            self.moving = if self.preferences.left_drag_moves && !self.moving_group.is_empty() {
+                self.bed_point(position).map(|p| (key, p))
+            } else {
+                None
+            };
+            if self.moving.is_some() {
+                self.checkpoint("Переміщення");
+            } else {
+                self.moving_group.clear();
+            }
+            return self.moving.is_some();
+        }
         // Площина різання рухається незалежно від об’єкта.
         // Об’єкти заблокованої пластини лише вибираються, як у Bambu Studio.
         let locked = self.project.as_ref().is_some_and(|p| {
@@ -699,6 +725,9 @@ impl Workspace {
         let (Some((key, from)), Some(to)) = (self.moving, self.bed_point(position)) else {
             return;
         };
+        if !self.moving_group.is_empty() {
+            return self.drag_group(key, to - from, to);
+        }
         self.ensure_live_drag(key);
         let Some(project) = self.project.as_mut() else {
             return;
@@ -726,6 +755,50 @@ impl Workspace {
         self.moving = Some((key, to));
         self.edited = true;
         self.live_drag_moved(key);
+    }
+
+    /// Груповий рух: той самий зсув усім рухомим об’єктам вибору. Кожен інстанс — окремий
+    /// елемент сцени з матрицею, тож оновлюються лише матриці й рамки, без перебудови пластини.
+    fn drag_group(&mut self, key: project::InstanceRef, delta: glam::Vec3, to: glam::Vec3) {
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
+        let shift = DVec3::new(f64::from(delta.x), f64::from(delta.y), 0.0);
+        crate::group_drag::translate_all(project, &self.moving_group, shift);
+        // Привиди негативних частин і модифікаторів їдуть разом, якщо їх показано.
+        let ghosts = self.show_modifiers
+            && self.moving_group.iter().any(|k| {
+                project
+                    .object(k.object)
+                    .is_ok_and(|o| o.volumes.iter().any(|v| v.kind != project::VolumeKind::Part))
+            });
+        self.moving = Some((key, to));
+        self.edited = true;
+        self.sync_scene_items();
+        if ghosts {
+            self.refresh_modifiers();
+        }
+        // Рамки з кешу без зсуву інстанса: перенесення їх не перераховує.
+        self.update_highlight();
+        self.cancel_slice();
+        self.preview = None;
+        self.invalidate_geometry_live();
+        self.dirty = true;
+    }
+
+    /// Розкладка пластин сцени для перенесення об’єктів між ними (`group_drag::settle`).
+    fn plate_layout(&self) -> crate::group_drag::Layout {
+        let (lo, hi) = self.bed_bounds();
+        crate::group_drag::Layout {
+            plates: self
+                .plates
+                .iter()
+                .filter(|p| p.number > 0)
+                .map(|p| (p.number, self.plate_offset(p.number)))
+                .collect(),
+            lo,
+            hi,
+        }
     }
 
     /// Перед першою зміною перетягування: рухомий інстанс — окрема GPU-сітка,
@@ -864,51 +937,56 @@ impl Workspace {
 
     pub fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_live_drag();
-        let Some((key, _)) = self.moving.take() else {
-            return;
-        };
+        let collapse = self.click_collapse.take();
+        let group = std::mem::take(&mut self.moving_group);
+        let moving = self.moving.take();
         if !self.drag_moved {
-            self.finish_checkpoint();
+            if moving.is_some() {
+                self.finish_checkpoint();
+            }
+            // Простий клік по члену множинного вибору згортає вибір до нього.
+            if let Some(key) = collapse {
+                let next = crate::group_drag::after_release(&self.selected_instances, Some(key), false);
+                self.select_instance(next.first().copied(), window, cx);
+            }
             return;
         }
-        {
-            // Preserve the world position when changing the local plate coordinate system.
-            if self.selected_volume.is_none() {
-                let source = self.instance_offset(key);
-                let center = self
-                    .project
-                    .as_ref()
-                    .and_then(|p| p.instance_bounds(key).ok().flatten())
-                    .map(|b| b.center().as_vec3() + source);
-                if let Some(center) = center {
-                    let (lo, hi) = self.bed_bounds();
-                    let target = self.plates.iter().filter(|p| p.number > 0).find_map(|p| {
-                        let q = center - self.plate_offset(p.number);
-                        (q.x >= lo[0] as f32
-                            && q.x <= hi[0] as f32
-                            && q.y >= lo[1] as f32
-                            && q.y <= hi[1] as f32)
-                            .then_some(p.number)
-                    });
-                    let offset = target.map_or(glam::Vec3::ZERO, |n| self.plate_offset(n));
-                    if let Some(project) = &mut self.project {
-                        let current = project.instance(key).ok().and_then(|i| i.plate);
-                        let locked = target.is_some_and(|n| project.plate_locked(n));
-                        if current != target
-                            && !locked
-                            && project.move_to_plate(key, target).is_ok()
-                        {
-                            let _ = project.translate(key, (source - offset).as_dvec3());
-                        }
-                    }
+        let Some((key, _)) = moving else {
+            return;
+        };
+        let layout = self.plate_layout();
+        if !group.is_empty() {
+            // Кожен об’єкт групи — на пластину під своїм центром, за тим самим правилом.
+            if let Some(project) = &mut self.project {
+                for key in &group {
+                    crate::group_drag::settle(project, *key, &layout);
                 }
             }
+            // Вибір лишається (`project_changed` звіряє його); показуємо пластину схопленого.
             self.project_changed(window, cx);
-            // Тягнули частину — вона й лишається вибраною (`project_changed` уже звірив вибір).
-            // Цілий об’єкт міг перейти на іншу пластину: `select_instance` показує її.
-            if self.selected_volume.is_none() {
-                self.select_instance(Some(key), window, cx);
+            let number = self
+                .project
+                .as_ref()
+                .and_then(|p| p.instance(key).ok())
+                .map(|i| i.plate.unwrap_or(0));
+            if let Some(index) = self.plates.iter().position(|p| Some(p.number) == number) {
+                self.show_plate(index);
             }
+            self.sync_selection(window, cx);
+            cx.notify();
+            return;
+        }
+        // Preserve the world position when changing the local plate coordinate system.
+        if self.selected_volume.is_none()
+            && let Some(project) = &mut self.project
+        {
+            crate::group_drag::settle(project, key, &layout);
+        }
+        self.project_changed(window, cx);
+        // Тягнули частину — вона й лишається вибраною (`project_changed` уже звірив вибір).
+        // Цілий об’єкт міг перейти на іншу пластину: `select_instance` показує її.
+        if self.selected_volume.is_none() {
+            self.select_instance(Some(key), window, cx);
         }
     }
 }

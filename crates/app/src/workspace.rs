@@ -248,6 +248,10 @@ pub struct Workspace {
     pub drag_moved: bool,
     /// Перетягування об’єкта мишею: інстанс і остання точка на площині столу.
     pub moving: Option<(project::InstanceRef, glam::Vec3)>,
+    /// Груповий рух: усі рухомі об’єкти множинного вибору (порожньо — рухається лише `moving`).
+    pub moving_group: Vec<project::InstanceRef>,
+    /// Натиснули на член множинного вибору: простий клік без руху згорне вибір до нього.
+    pub click_collapse: Option<project::InstanceRef>,
     pub panning: Option<Point<Pixels>>,
     /// Точка сцени, схоплена на початку панорамування: вона лишається під курсором.
     pub pan_grab: Option<glam::Vec3>,
@@ -509,6 +513,8 @@ impl Workspace {
             viewport_bounds: None,
             drag_moved: false,
             moving: None,
+            moving_group: Vec::new(),
+            click_collapse: None,
             panning: None,
             pan_grab: None,
             focus: cx.focus_handle(),
