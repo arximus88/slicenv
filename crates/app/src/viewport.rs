@@ -75,7 +75,11 @@ impl Workspace {
             }
             if !self.viewport_failed
                 && !self.renderer.has_pending_frame()
-                && (self.dirty || self.frame.is_none() || self.frame_size != (width, height))
+                && (self.dirty
+                    || self.frame.is_none()
+                    || self.frame_size != (width, height)
+                    // «Фото» доводить нерухомий кадр (накопичення зі зсувом, згладжування).
+                    || self.renderer.photo_refining())
             {
                 if self.page == crate::workspace::Page::Prepare {
                     let _s = settings::profile::Span::new("viewport::refresh_overlay");
@@ -116,7 +120,10 @@ impl Workspace {
                     }
                 }
             }
-            if self.renderer.has_pending_frame() {
+            // Кадр ще на GPU — чекаємо його; «Фото» ще згладжується — наступний кадр того
+            // самого ракурсу в наступний тік, без вводу (`photo_refining` скидається сам
+            // після `LIVE_FRAMES` кадрів, тож вікно не крутиться вхолосту).
+            if self.renderer.has_pending_frame() || (!self.viewport_failed && self.renderer.photo_refining()) {
                 self.await_gpu_frame(cx);
             }
         }
@@ -135,7 +142,8 @@ impl Workspace {
         }
     }
 
-    /// Кадр GPU ще читається: чекаємо його у фоновому потоці й будимо лише в’юпорт.
+    /// Кадр GPU ще читається: чекаємо його у фоновому потоці й будимо лише в’юпорт. Без кадру
+    /// в дорозі (доведення «Фото») — просто будимо в’юпорт у наступний тік.
     /// Раніше тут був `request_animation_frame`, і поки readback не готовий, вікно
     /// перемальовувалось ціле на кожен тік (сотні кадрів на секунду без нових пікселів).
     fn await_gpu_frame(&mut self, cx: &mut Context<Self>) {
