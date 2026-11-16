@@ -1751,7 +1751,9 @@ mod tests {
         let silk = table.resolve(table.index_of("silk").unwrap(), [1.0, 0.5, 0.0]);
         let gpu = GpuMaterial::from(&silk);
         assert_eq!(gpu.base[0], 1.0);
-        assert!((gpu.base[1] - 0.214).abs() < 1e-3, "sRGB 0.5 → лінійне 0.214");
+        // sRGB 0.5 → лінійне 0.214, плюс чорна підлога надрукованого кольору (`printed_color`).
+        let floor = material::color_rule("silk").black;
+        assert!((gpu.base[1] - (0.214 + floor * (1.0 - 0.214))).abs() < 1e-3, "{}", gpu.base[1]);
         assert_eq!(gpu.p1[2], silk.anisotropy);
         let marble = table.resolve(table.index_of("marble").unwrap(), [1.0; 3]);
         assert_eq!(GpuMaterial::from(&marble).p2[0], Pattern::Marble.id() as f32);

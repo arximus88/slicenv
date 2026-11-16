@@ -109,6 +109,52 @@ pub const CLARITY: f32 = 0.3;
 /// (пастельний) колір підсилюється до неї, інакше «Translucent Blue» виглядає сіро-блакитним.
 pub const MIN_CHROMA_DENSITY: f32 = 1.2;
 
+/// Як каталожний колір філаменту (`filament_colour`) стає кольором надрукованого непрозорого
+/// пластику — дифузним альбедо для шейдера. Каталожні `#000000` і `#FFFFFF` — ідеалізовані:
+/// на фото й у вимірах друкований чорний — темно-сірий, білий — не чисто білий
+/// (`dist/prototypes/material-refs/colors/SEEN.md`, `REPORT.md`, розділ 4). Насичені кольори
+/// на фото не бліднуть, тож правило не чіпає хроматичну частину, лише краї світлоти.
+///
+/// Числа — лінійне альбедо (Y), без відблиску: колориметр (SCI) міряє разом із дзеркальною
+/// часткою ~0.04, а шейдер малює відблиск окремо.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorRule {
+    /// Найтемніше альбедо каналу: каталожний чорний стає таким сірим.
+    pub black: f32,
+    /// Найсвітліше альбедо білого: якщо всі канали світліші (майже білий), колір темнішає
+    /// рівно, відтінок той самий.
+    pub white: f32,
+}
+
+/// Правило кольору для сімейства (id пресету з `photo-materials.toml`). Сюди додаються
+/// правила інших сімейств (CF — графіт і менша насиченість, Silk — світліший чорний тощо);
+/// прозорі мають свою модель кольору ([`absorption`]).
+///
+/// - `basic` (і решта, поки немає свого правила): Basic Black на фото ≈ sRGB 25–37 при
+///   білому папері ≥ 250, у вимірі L* 25.7 разом із відблиском; без відблиску ≈ L* 15–17 →
+///   альбедо 0.02. Білий Jade White L* 92.6 (SCI) → ≈ 0.80 без відблиску.
+/// - `matte`: Matte Charcoal світліший за Basic Black у тому самому світлі в 1.5 раза (sRGB
+///   49–53 проти 25–37), L* 28.4 майже без відблиску → 0.045; Ivory White L* 92.9 → 0.82.
+pub fn color_rule(preset: &str) -> ColorRule {
+    match preset {
+        "matte" => ColorRule { black: 0.045, white: 0.82 },
+        _ => ColorRule { black: 0.02, white: 0.80 },
+    }
+}
+
+/// Колір надрукованого пластику (sRGB) з каталожного `color` (sRGB) за правилом `rule`:
+/// кожен канал піднімається з нуля до `rule.black` (лінійно, решта шкали стискається
+/// пропорційно), і якщо найменший канал — «білизна» кольору — світліший за `rule.white`,
+/// увесь колір рівно темнішає до неї. Насичений колір із нульовим каналом лишається
+/// насиченим (червоний `#FF0000` → лінійні 1, 0.02, 0.02), пастельні й сірі не змінюються,
+/// доки не підходять до білого.
+pub fn printed_color(color: [f32; 3], rule: ColorRule) -> [f32; 3] {
+    let lin = color.map(|c| rule.black + srgb_to_linear(c.clamp(0.0, 1.0)) * (1.0 - rule.black));
+    let whiteness = lin.iter().copied().fold(f32::INFINITY, f32::min);
+    let k = if whiteness > rule.white { rule.white / whiteness } else { 1.0 };
+    lin.map(|c| linear_to_srgb(c * k))
+}
+
 /// Колір вкраплень мармуру (sRGB): на світлому філаменті — майже чорний з теплим відтінком,
 /// на темному — сірий. Межа — відносна яскравість ~0.3.
 pub fn marble_speck(color: [f32; 3]) -> [f32; 3] {
@@ -324,6 +370,8 @@ pub struct PhotoMaterial {
     pub pattern_strength: f32,
     /// sRGB.
     pub pattern_color: [f32; 3],
+    /// Каталожний колір → колір надрукованого непрозорого пластику ([`color_rule`]).
+    pub color_rule: ColorRule,
 }
 
 impl PhotoMaterial {
@@ -341,12 +389,13 @@ impl PhotoMaterial {
     }
 
     /// Колір, яким шейдер фарбує поверхню (sRGB): для прозорих — пропускання шару
-    /// `absorption_distance` після компенсації пастельних кольорів, інакше колір як є.
+    /// `absorption_distance` після компенсації пастельних кольорів, для непрозорих — колір
+    /// надрукованого пластику ([`printed_color`]: чорний не чорний, білий не білий).
     pub fn shading_color(&self) -> [f32; 3] {
         if self.is_transparent() {
             transmitted_color(self.absorption(), self.absorption_distance)
         } else {
-            self.color
+            printed_color(self.color, self.color_rule)
         }
     }
 }
@@ -391,6 +440,7 @@ impl MaterialTable {
             pattern_scale: p.pattern_scale,
             pattern_strength: p.pattern_strength,
             pattern_color,
+            color_rule: color_rule(&p.id),
         }
     }
 }
@@ -460,7 +510,7 @@ mod tests {
         // Непрозорий матеріал: колір як у профілі, поглинання немає.
         let t = MaterialTable::builtin();
         let basic = t.resolve(t.default, ice);
-        assert_eq!((basic.shading_color(), basic.absorption()), (ice, [0.0; 3]));
+        assert_eq!((basic.shading_color(), basic.absorption()), (printed_color(ice, basic.color_rule), [0.0; 3]));
         let clear = t.resolve(t.index_of("translucent").unwrap(), ice);
         assert!(clear.is_transparent() && close(clear.shading_color(), shown));
     }
@@ -499,6 +549,44 @@ mod tests {
         assert_eq!(id(&t, "", "Space Abstract"), "basic");
         // Довге ключове слово — і як префікс слова.
         assert_eq!(id(&t, "", "Sparkles Red"), "sparkle");
+    }
+
+    #[test]
+    fn printed_colour_is_never_pure_black_or_white_but_keeps_saturation() {
+        let lin = |c: [f32; 3]| c.map(srgb_to_linear);
+        let close = |a: f32, b: f32| (a - b).abs() < 2e-3;
+        let basic = color_rule("basic");
+        let matte = color_rule("matte");
+        // Чорний — темно-сірий; Matte Charcoal світліший за Basic Black (фото: ×1.5 у sRGB).
+        let black = lin(printed_color([0.0; 3], basic));
+        assert!(black.iter().all(|&c| close(c, basic.black)), "{black:?}");
+        let charcoal = printed_color([0.0; 3], matte)[0] / printed_color([0.0; 3], basic)[0];
+        assert!((1.3..1.7).contains(&charcoal), "{charcoal}");
+        // Білий — не 1, сірий того самого відтінку.
+        let white = lin(printed_color([1.0; 3], basic));
+        assert!(white.iter().all(|&c| close(c, basic.white)), "{white:?}");
+        // Насичені кольори не бліднуть: найбільший канал майже той самий, нульові — чорна
+        // підлога, відтінок той самий. Темні насичені трохи сіріють, як на фото: Basic Blue
+        // #0A2989 на фото студії — #183D9E (червоний 10 → 24, як у чорного).
+        for hex in ["#C12E1F", "#0A2989", "#F4EE2A", "#00AE42", "#5498E8"] {
+            let c = parse_hex(hex).unwrap();
+            let p = printed_color(c, basic);
+            let (a, b) = (lin(c), lin(p));
+            let max = |v: [f32; 3]| v.iter().copied().fold(0.0, f32::max);
+            assert!(max(b) >= max(a) * 0.98 && max(b) <= max(a) + basic.black, "{hex}: {p:?}");
+            let sat = |v: [f32; 3]| (max(v) - v.iter().copied().fold(1.0, f32::min)) / max(v);
+            assert!(sat(b) > sat(a) - 0.1, "{hex}: насиченість {} → {}", sat(a), sat(b));
+        }
+        // Пастельний беж (#F7E6DE, найменший канал 0.73) — без змін світлоти; монотонно.
+        let beige = parse_hex("#F7E6DE").unwrap();
+        let b = printed_color(beige, basic);
+        assert!(b.iter().zip(beige).all(|(x, y)| (x - y).abs() < 0.01), "{b:?}");
+        let mut prev = -1.0;
+        for i in 0..=20 {
+            let v = printed_color([i as f32 / 20.0; 3], basic)[0];
+            assert!(v >= prev, "немонотонно на {i}");
+            prev = v;
+        }
     }
 
     #[test]
