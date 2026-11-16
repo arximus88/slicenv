@@ -266,7 +266,10 @@ CONFIG_BLOCK однаковий, шари, Z і філамент однаков�
 
 ## CI
 
-`.github/workflows/ci.yml` (ubuntu-latest, кеш `Swatinem/rust-cache`):
+`.github/workflows/ci.yml` (ubuntu-latest, кеш `Swatinem/rust-cache`). **На push у `main` не
+запускається** — хвилини Actions рахуються в місячний ліміт акаунта (≈ 26 хв на запуск), а ті самі
+перевірки проганяє локально `bash .claude/skills/verify/verify.sh`. Запуск — вручну раз перед
+релізом (`gh workflow run ci.yml --ref <тег>`), як контроль чистої збірки, і на pull request.
 
 | Job | Кроки |
 |---|---|

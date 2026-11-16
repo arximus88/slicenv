@@ -19,10 +19,10 @@
 | `paths` | каталоги XDG / ОС, міграція `bambu-lab → slicenv`, змінні середовища |
 | `perf` | бюджети продуктивності без вікна (`cargo run --release -p perf`) |
 
-`paths project settings slicer gcode geometry mcp cloud lan moonraker` не залежать від wgpu/GPUI — CI це перевіряє (`cargo tree`). Не тягни туди GUI.
+`paths project settings slicer gcode geometry mcp cloud lan moonraker` не залежать від wgpu/GPUI — `verify` і CI це перевіряють (`cargo tree`). Не тягни туди GUI.
 
 ## Перевірка
-Перед комітом — skill `verify` (`bash .claude/skills/verify/verify.sh`): переклади, clippy, тести, підсумок passed/failed. Окремо:
+Перед комітом — skill `verify` (`bash .claude/skills/verify/verify.sh`): переклади, гігієна крейтів, clippy, тести, підсумок passed/failed. CI на push у `main` вимкнено (ліміт хвилин Actions): `ci.yml` — лише вручну перед релізом і на pull request, тож локальна перевірка — єдина. Окремо:
 
 ```bash
 # Переклади

@@ -2,9 +2,12 @@
 # Що й чому пропущено — docs/TESTING.md, розділ «CI».
 name: CI
 
+# На push у main не запускається: те саме (переклади, гігієна крейтів, clippy, тести) проганяє
+# локально `bash .claude/skills/verify/verify.sh` перед кожним комітом і злиттям, а хвилини Actions
+# рахуються в місячний ліміт акаунта (≈ 26 хв на запуск, ≈ 800 хв за листопад 2026).
+# Запуск: вручну (`gh workflow run ci.yml --ref <тег чи гілка>`) — раз перед релізом, як контроль
+# чистої збірки, — і на pull request.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 

@@ -204,7 +204,9 @@ AUR вимагає, щоб у репозиторії пакета були ли�
    **першим** у `<releases>` з коротким описом змін (англійською й українською).
 2. Нові скриншоти, якщо інтерфейс помітно змінився: `tools/screenshots/capture.py`
    (див. `packaging/screenshots/README.md`); URL у metainfo — на новий тег.
-3. Тег `vX.Y.Z` → CI → реліз (крок 2).
+3. Тег `vX.Y.Z` → CI → реліз (крок 2). `ci.yml` на push не запускається (ліміт хвилин Actions):
+   раз на реліз запустити вручну `gh workflow run ci.yml --ref vX.Y.Z` і дочекатись зеленого.
+   Реліз у звичному вигляді — близько 150–175 хвилин Actions; повторних запусків уникати.
 4. AUR `slicenv-bin`: `pkgver=X.Y.Z`, `pkgrel=1`, новий `sha256sums_x86_64`,
    `tools/package.sh srcinfo`, push. Зміна лише PKGBUILD без нової версії — `pkgrel+1`.
    `slicenv-git` оновлювати лише при зміні залежностей чи кроків збірки.

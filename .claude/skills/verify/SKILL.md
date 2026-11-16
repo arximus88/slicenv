@@ -15,11 +15,13 @@ description: Повна перевірка Slicenv перед комітом, з
    | Крок | Що |
    |---|---|
    | `translations` | `python3 -I crates/app/tools/check_translations.py` |
+   | `hygiene` | крейти без GUI не тягнуть wgpu/GPUI (`cargo tree`), як job `headless` у CI |
    | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` + `-A` для кожного `clippy::…` з `.github/workflows/ci.yml` |
    | `tests` | `cargo test --workspace` з тимчасовими `HOME`, `XDG_{CONFIG,DATA,CACHE,STATE}_HOME`; `RUSTUP_HOME`/`CARGO_HOME` зі справжнього HOME |
 3. Останні рядки — підсумок по кроках, кількість тестів (`passed N, failed M`) і `VERIFY: passed` або `VERIFY: failed`. Вихід 0/1.
 4. Упало:
    - `translations` — skill `add-ui-string`;
+   - `hygiene` — прибрати залежність від wgpu/GPUI з названого крейта;
    - `clippy` — виправити код; не додавати лінт у `CLIPPY_ALLOW`, не запускати `cargo fmt --all`;
    - `tests` — `rg -n "panicked|FAILED" /tmp/slicenv-verify.*/tests.log`.
 5. Попередження про версію rustc ≠ `rust-toolchain.toml` означає, що clippy може розходитися з CI.

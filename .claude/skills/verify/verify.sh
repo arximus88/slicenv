@@ -44,6 +44,18 @@ esac
 
 step translations python3 -I crates/app/tools/check_translations.py
 
+# Гігієна крейтів, як job headless у CI: крейти без GUI не тягнуть wgpu/GPUI.
+hygiene() {
+  local crate bad=0
+  for crate in paths project settings slicer gcode geometry mcp cloud lan moonraker; do
+    if cargo tree -p "$crate" -e normal --prefix none | grep -Eq '^(wgpu|gpui-pre|gpui-component) '; then
+      echo "$crate тягне wgpu/GPUI"; bad=1
+    fi
+  done
+  return $bad
+}
+step hygiene hygiene
+
 if [ $run_clippy = 1 ]; then
   # Той самий список дозволів, що й CLIPPY_ALLOW у CI.
   allow=()
@@ -66,7 +78,7 @@ fi
 
 echo
 echo "Підсумок:"
-for name in translations clippy tests; do
+for name in translations hygiene clippy tests; do
   [ -n "${result[$name]:-}" ] && printf '  %-12s %s\n' "$name" "${result[$name]}"
 done
 if [ $status = 0 ]; then echo "VERIFY: passed"; else echo "VERIFY: failed (логи: $LOG)"; fi
