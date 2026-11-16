@@ -138,6 +138,9 @@ struct Stats {
     /// Середній колір найяскравіших 0.1 % і медіанний колір.
     peak_rgb: [f32; 3],
     median_rgb: [f32; 3],
+    /// Освітлена частина без відблисків: середній колір пікселів між 80-м і 95-м перцентилем
+    /// яскравості (на фото — «світло ≈ #…» у colors/SEEN.md).
+    lit_rgb: [f32; 3],
     /// Окремі відношення для тіл зі знайомою геометрією (див. `special`).
     special: Vec<(String, f32)>,
 }
@@ -180,6 +183,13 @@ fn stats(img: &RgbaImage, mask: &[bool]) -> Stats {
         }
     }
     let mid = by_luma[n / 2].1;
+    let mut lit = [0.0f32; 3];
+    let band = &by_luma[n * 80 / 100..(n * 95 / 100).max(n * 80 / 100 + 1)];
+    for (_, p) in band {
+        for c in 0..3 {
+            lit[c] += p[c] as f32 / band.len() as f32;
+        }
+    }
     Stats {
         pixels: n,
         p5: percentile(&sorted, 0.05),
@@ -191,6 +201,7 @@ fn stats(img: &RgbaImage, mask: &[bool]) -> Stats {
         bright: ls.iter().filter(|&&l| l > 1.5 * p50).count() as f32 / n as f32,
         peak_rgb: peak.map(|c| c / k.max(1.0)),
         median_rgb: [mid[0] as f32, mid[1] as f32, mid[2] as f32],
+        lit_rgb: lit,
         special: Vec::new(),
     }
 }
@@ -233,6 +244,11 @@ fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Ca
             let away = patch(img, mask, cam, Vec3::new(hi.x, c.y, lo.z + (hi.z - lo.z) * 0.4), 6);
             ratio("top/away", top, away);
             ratio("front/away", front, away);
+            for (name, v) in [("top", top), ("front", front), ("away", away)] {
+                if let Some(v) = v {
+                    out.push((name.to_string(), v));
+                }
+            }
         }
         // Вежа: перекриття поверху проти дна ніші вікна на фронтальній грані (−Y).
         ("tower", "three") | ("tower", "side") => {
@@ -364,7 +380,7 @@ fn row(out: &mut String, tag: &str, preset: &str, color: &str, body: &str, view:
     let special = s.special.iter().map(|(k, v)| format!("{k}={v:.2}")).collect::<Vec<_>>().join(" ");
     let _ = writeln!(
         out,
-        "{tag}\t{preset}\t{color}\t{body}\t{view}\t{}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.3}\t{:.3}\t{:.0},{:.0},{:.0}\t{:.0},{:.0},{:.0}\t{special}",
+        "{tag}\t{preset}\t{color}\t{body}\t{view}\t{}\t{:.0}\t{:.0}\t{:.0}\t{:.0}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.3}\t{:.3}\t{:.0},{:.0},{:.0}\t{:.0},{:.0},{:.0}\t{:.0},{:.0},{:.0}\t{special}",
         s.pixels,
         s.p5,
         s.p50,
@@ -384,10 +400,13 @@ fn row(out: &mut String, tag: &str, preset: &str, color: &str, body: &str, view:
         s.median_rgb[0],
         s.median_rgb[1],
         s.median_rgb[2],
+        s.lit_rgb[0],
+        s.lit_rgb[1],
+        s.lit_rgb[2],
     );
 }
 
-const HEADER: &str = "tag\tpreset\tcolor\tbody\tview\tpixels\tp5\tp50\tp95\tp99.9\tpeak/p50\tp95/p50\tp95/p5\tbright>1.5×\tsat_peak\tsat_med\twhite>200\tclip≥250\tpeak_rgb\tmedian_rgb\tspecial\n";
+const HEADER: &str = "tag\tpreset\tcolor\tbody\tview\tpixels\tp5\tp50\tp95\tp99.9\tpeak/p50\tp95/p50\tp95/p5\tbright>1.5×\tsat_peak\tsat_med\twhite>200\tclip≥250\tpeak_rgb\tmedian_rgb\tlit_rgb\tspecial\n";
 
 /// Пара «справжнє фото — рендер» для найкращих референсів (SEEN-basic-matte.md, розділ 5).
 struct RefPair {

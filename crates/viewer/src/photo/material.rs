@@ -131,25 +131,35 @@ pub struct ColorRule {
 /// прозорі мають свою модель кольору ([`absorption`]).
 ///
 /// - `basic` (і решта, поки немає свого правила): Basic Black на фото ≈ sRGB 25–37 при
-///   білому папері ≥ 250, у вимірі L* 25.7 разом із відблиском; без відблиску ≈ L* 15–17 →
-///   альбедо 0.02. Білий Jade White L* 92.6 (SCI) → ≈ 0.80 без відблиску.
+///   білому папері ≥ 250 — разом із відблиском; підібрано на стенді (зразок згори в
+///   освітленні «Фото»: медіана ≈ 46 — там і відбиття стельової панелі, куля ≈ 26) →
+///   альбедо 0.009. Білий Jade White L* 92.6 (SCI) → ≈ 0.80 без відблиску.
 /// - `matte`: Matte Charcoal світліший за Basic Black у тому самому світлі в 1.5 раза (sRGB
-///   49–53 проти 25–37), L* 28.4 майже без відблиску → 0.045; Ivory White L* 92.9 → 0.82.
+///   49–53 проти 25–37) → 0.027: у альбедо різниця більша (×1.8 у sRGB), бо поверх Basic
+///   лежить ще й його відбиття. Ivory White L* 92.9 → 0.82.
+///
+/// Числа чорного залежать від експозиції студії: з яскравішим ключовим світлом (docs/
+/// PHOTO-MODE.md, «Освітлення») колишні 0.02 / 0.045 давали чорний зразок 60 замість 25–37.
 pub fn color_rule(preset: &str) -> ColorRule {
     match preset {
-        "matte" => ColorRule { black: 0.045, white: 0.82 },
-        _ => ColorRule { black: 0.02, white: 0.80 },
+        "matte" => ColorRule { black: 0.027, white: 0.82 },
+        _ => ColorRule { black: 0.009, white: 0.80 },
     }
 }
 
 /// Колір надрукованого пластику (sRGB) з каталожного `color` (sRGB) за правилом `rule`:
-/// кожен канал піднімається з нуля до `rule.black` (лінійно, решта шкали стискається
+/// кожен канал піднімається з нуля на «підлогу» (лінійно, решта шкали стискається
 /// пропорційно), і якщо найменший канал — «білизна» кольору — світліший за `rule.white`,
-/// увесь колір рівно темнішає до неї. Насичений колір із нульовим каналом лишається
-/// насиченим (червоний `#FF0000` → лінійні 1, 0.02, 0.02), пастельні й сірі не змінюються,
-/// доки не підходять до білого.
+/// увесь колір рівно темнішає до неї. Підлога — `rule.black` для чорного й темних кольорів
+/// і спадає як (1 − найбільший канал)² для світлих і насичених: чорний не діра, а червоний
+/// `#C12E1F` чи синій `#0A2989` не сіріють (на фото виробів вони яскраві й густі; підлога
+/// 0.02 на всіх каналах удвічі піднімала зелений канал червоного). Пастельні й сірі не
+/// змінюються, доки не підходять до білого.
 pub fn printed_color(color: [f32; 3], rule: ColorRule) -> [f32; 3] {
-    let lin = color.map(|c| rule.black + srgb_to_linear(c.clamp(0.0, 1.0)) * (1.0 - rule.black));
+    let lin = color.map(|c| srgb_to_linear(c.clamp(0.0, 1.0)));
+    let max = lin.iter().copied().fold(0.0, f32::max);
+    let lift = rule.black * (1.0 - max) * (1.0 - max);
+    let lin = lin.map(|c| lift + c * (1.0 - lift));
     let whiteness = lin.iter().copied().fold(f32::INFINITY, f32::min);
     let k = if whiteness > rule.white { rule.white / whiteness } else { 1.0 };
     lin.map(|c| linear_to_srgb(c * k))
@@ -557,17 +567,17 @@ mod tests {
         let close = |a: f32, b: f32| (a - b).abs() < 2e-3;
         let basic = color_rule("basic");
         let matte = color_rule("matte");
-        // Чорний — темно-сірий; Matte Charcoal світліший за Basic Black (фото: ×1.5 у sRGB).
+        // Чорний — темно-сірий; Matte Charcoal світліший за Basic Black (фото: ×1.5 у sRGB
+        // разом із відбиттям, якого в Basic більше, тож в альбедо різниця більша).
         let black = lin(printed_color([0.0; 3], basic));
         assert!(black.iter().all(|&c| close(c, basic.black)), "{black:?}");
         let charcoal = printed_color([0.0; 3], matte)[0] / printed_color([0.0; 3], basic)[0];
-        assert!((1.3..1.7).contains(&charcoal), "{charcoal}");
+        assert!((1.5..2.0).contains(&charcoal), "{charcoal}");
         // Білий — не 1, сірий того самого відтінку.
         let white = lin(printed_color([1.0; 3], basic));
         assert!(white.iter().all(|&c| close(c, basic.white)), "{white:?}");
         // Насичені кольори не бліднуть: найбільший канал майже той самий, нульові — чорна
-        // підлога, відтінок той самий. Темні насичені трохи сіріють, як на фото: Basic Blue
-        // #0A2989 на фото студії — #183D9E (червоний 10 → 24, як у чорного).
+        // підлога, що спадає з найбільшим каналом, відтінок той самий.
         for hex in ["#C12E1F", "#0A2989", "#F4EE2A", "#00AE42", "#5498E8"] {
             let c = parse_hex(hex).unwrap();
             let p = printed_color(c, basic);
@@ -575,8 +585,12 @@ mod tests {
             let max = |v: [f32; 3]| v.iter().copied().fold(0.0, f32::max);
             assert!(max(b) >= max(a) * 0.98 && max(b) <= max(a) + basic.black, "{hex}: {p:?}");
             let sat = |v: [f32; 3]| (max(v) - v.iter().copied().fold(1.0, f32::min)) / max(v);
-            assert!(sat(b) > sat(a) - 0.1, "{hex}: насиченість {} → {}", sat(a), sat(b));
+            assert!(sat(b) > sat(a) - 0.06, "{hex}: насиченість {} → {}", sat(a), sat(b));
         }
+        // Червоний Basic: зелений канал (лінійно 0.027) підлога піднімає не більше ніж на 20 %
+        // (колишня стала 0.02 — удвічі).
+        let red = lin(printed_color(parse_hex("#C12E1F").unwrap(), basic));
+        assert!(red[1] < 0.027 * 1.2, "{red:?}");
         // Пастельний беж (#F7E6DE, найменший канал 0.73) — без змін світлоти; монотонно.
         let beige = parse_hex("#F7E6DE").unwrap();
         let b = printed_color(beige, basic);

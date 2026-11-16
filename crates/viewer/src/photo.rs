@@ -30,15 +30,22 @@ pub use material::{MaterialTable, Pattern, PhotoMaterial, Preset};
 /// Слотів філаменту в уніформі матеріалів (`MAX_MATERIALS` у photo.wgsl).
 pub const MAX_MATERIALS: usize = 32;
 /// Напрямок до ключового світла (`KEY_DIR` у env.wgsl).
-pub const KEY_LIGHT: Vec3 = Vec3::new(-0.699_126_6, -0.299_625_7, 0.649_189);
+///
+/// Азимут −150°, висота 35°: між гранню −X і типовим ракурсом камери (азимут −100°), тож
+/// сторона, на яку дивиться камера, освітлена не ковзно (див. docs/PHOTO-MODE.md, «Освітлення»).
+pub const KEY_LIGHT: Vec3 = Vec3::new(-0.709_406_5, -0.409_576, 0.573_576_4);
 /// Опромінення від ключового світла на грані, повернутій до нього (одиниці студії). Ключове
-/// світло — єдине з тінню; заповнювальне, контрове й стельове — у кубічній карті.
-/// Разом із [`ENV_INTENSITY`] підібрано на стенді матеріалів (docs/PHOTO-MODE.md, «Освітлення»):
-/// білий матовий пластик на грані до світла ≈ 0.85 лінійно (до плеча тонмапінгу), грань від
-/// світла темніша в ~4 рази лінійно (≈ 2 у sRGB, як на фото з жорстким світлом).
-pub const KEY_INTENSITY: f32 = 2.6;
+/// світло — єдине з тінню; заповнювальне, контрове й стельове — у кубічній карті, плюс
+/// заповнювальне від камери (`cam_fill` у photo.wgsl). Разом із [`ENV_INTENSITY`] підібрано
+/// на стенді матеріалів (docs/PHOTO-MODE.md, «Освітлення»): освітлена сторона непрозорого
+/// пластику — його каталожний колір (опромінення / π ≈ 1), грань від світла темніша в ~2
+/// рази в sRGB (≈ 4.5 лінійно), як на фото з жорстким світлом.
+pub const KEY_INTENSITY: f32 = 3.5;
 /// Множник оточення (фон, заповнювальне, контрове, стельове світло).
-pub const ENV_INTENSITY: f32 = 0.87;
+pub const ENV_INTENSITY: f32 = 0.8;
+/// Колір ключового світла й оточення: майже нейтральний — фотограф ставить баланс білого за
+/// ключовим світлом (з 1, 0.97, 0.92 синій канал синіх філаментів втрачав 8 %).
+const KEY_COLOR: [f32; 3] = [1.0, 0.985, 0.96];
 
 const ENV_SIZE: u32 = 256;
 const ENV_MIPS: u32 = 9;
@@ -1413,7 +1420,7 @@ impl Photo {
             shadow: rig.shadow.to_cols_array_2d(),
             occupancy: rig.occupancy.to_cols_array_2d(),
             light: [KEY_LIGHT.x, KEY_LIGHT.y, KEY_LIGHT.z, KEY_INTENSITY],
-            light_color: [1.0, 0.97, 0.92, ENV_INTENSITY],
+            light_color: [KEY_COLOR[0], KEY_COLOR[1], KEY_COLOR[2], ENV_INTENSITY],
             view,
             floor,
             params: [self.settings.exposure, 1.0 / SHADOW_SIZE as f32, rig.texel_mm, rig.occupancy_top],
@@ -1751,9 +1758,12 @@ mod tests {
         let silk = table.resolve(table.index_of("silk").unwrap(), [1.0, 0.5, 0.0]);
         let gpu = GpuMaterial::from(&silk);
         assert_eq!(gpu.base[0], 1.0);
-        // sRGB 0.5 → лінійне 0.214, плюс чорна підлога надрукованого кольору (`printed_color`).
-        let floor = material::color_rule("silk").black;
-        assert!((gpu.base[1] - (0.214 + floor * (1.0 - 0.214))).abs() < 1e-3, "{}", gpu.base[1]);
+        // sRGB 0.5 → лінійне 0.214: чорна підлога надрукованого кольору (`printed_color`) у
+        // кольору з каналом 1 нульова — насичений колір не сіріє.
+        assert!((gpu.base[1] - 0.214).abs() < 1e-3, "{}", gpu.base[1]);
+        let dark = table.resolve(table.index_of("silk").unwrap(), [0.0, 0.5, 0.0]);
+        let floor = material::color_rule("silk").black * (1.0 - 0.214) * (1.0 - 0.214);
+        assert!((GpuMaterial::from(&dark).base[1] - (0.214 + floor * (1.0 - 0.214))).abs() < 1e-3);
         assert_eq!(gpu.p1[2], silk.anisotropy);
         let marble = table.resolve(table.index_of("marble").unwrap(), [1.0; 3]);
         assert_eq!(GpuMaterial::from(&marble).p2[0], Pattern::Marble.id() as f32);

@@ -167,7 +167,8 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     let irr = 0.5 * (textureSampleLevel(irr_cube, cube_sampler, b.n, 0.0).rgb
         + textureSampleLevel(irr_cube, cube_sampler, -b.n, 0.0).rgb);
     let key = globals.light_color.rgb * globals.light.w * s.shadow * s.tint;
-    let inside = irr * globals.light_color.w * s.ao + key * (0.3 + 0.7 * clamp(dot(b.n, l) * 0.5 + 0.5, 0.0, 1.0)) / PI;
+    let inside = irr * globals.light_color.w * s.ao + key * (0.3 + 0.7 * clamp(dot(b.n, l) * 0.5 + 0.5, 0.0, 1.0)) / PI
+        + globals.light_color.rgb * cam_fill(b.n, b.v) * s.ao;
     // Розсіяне в об’ємі світло пройшло в середньому пів товщини туди й назад: колір густішає
     // з товщиною. Кількість розсіяного — 1 − e^(−σs·d) (каламутність).
     // Розсіяне здебільшого біля поверхні, звідки світло й виходить: шлях — чверть товщини.
