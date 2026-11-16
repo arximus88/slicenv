@@ -35,7 +35,10 @@ const THICK_GAIN: f32 = 1.12;
 fn fs_thick(in: BeadOut) -> @location(0) vec4<f32> {
     // Та сама трасована капсула, що й у кольорі: лише пікселі, які вона закриває.
     let hit = bead_hit(in);
-    if hit.coverage <= 0.0 {
+    // Кожна точка перекриття — один раз. Горбик шва майже весь у стінці (виступає на 3 %
+    // півширини) і давав подвійну товщину на кожному шві; спільні заокруглені стики — див.
+    // `bead_shared`. Колір вони малюють як завжди.
+    if hit.coverage <= 0.0 || (in.material.y & FLAG_SEAM) != 0u || bead_shared(hit, in.a, in.b, in.dims, in.cut_b, in.joint) {
         discard;
     }
     // Гладкий профіль поперек валика (середнє 1, як у прямокутника): сусідні валики на
@@ -120,6 +123,19 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
         // Приглушені підтримки: світліші й прозоріші.
         out.color = mix(out.color, vec3<f32>(0.6) * globals.light_color.w, 0.4) * b.alpha;
         out.transmit = mix(vec3<f32>(1.0), out.transmit, b.alpha);
+    }
+    if (in.material.y & FLAG_SEAM) != 0u {
+        // Горбик шва виступає зі стінки лише на 3 % півширини: у допуску «найближчого» тут
+        // малювалась і стінка під ним, колір додавався двічі — уздовж шва йшла насичена
+        // смуга. Тіло (розсіяння, пропускання) дає стінка, горбик — лише відбиття (наплив
+        // видно у відблисках). Його глибина відсунута на пів півширини назад, щоб стінку,
+        // намальовану після нього, не відкидав запис глибини (сірі риски замість стінки);
+        // у попередньому проході прозорих горбика немає (`vs_bead_clear_prepass`).
+        out.color = reflection;
+        out.transmit = vec3<f32>(1.0);
+        out.v = b.v;
+        out.depth = bead_depth(globals.view_proj, b.pos - b.v * (in.dims.x * 0.5));
+        return out;
     }
     out.v = b.v;
     out.depth = b.depth;

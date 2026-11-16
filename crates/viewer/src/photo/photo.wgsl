@@ -401,6 +401,8 @@ struct BeadOut {
     @location(6) @interpolate(flat) material: vec3<u32>,
     // Шлях променя крізь цей валик, мм (clear.wgsl).
     @location(7) @interpolate(flat) chord: f32,
+    // Спільний заокруглений стик (`Bead::joint`), для товщини прозорих.
+    @location(10) @interpolate(flat) joint: vec4<f32>,
 }
 
 fn bead_out(vertex: u32, pick: u32) -> BeadOut {
@@ -417,6 +419,7 @@ fn bead_out(vertex: u32, pick: u32) -> BeadOut {
     out.cut_b = b.cut_b;
     out.material = b.material;
     out.chord = b.chord;
+    out.joint = b.joint;
     return out;
 }
 
@@ -469,6 +472,7 @@ fn prepass_out(vertex: u32, pick: u32) -> BeadOut {
     out.cut_b = b.cut_b;
     out.material = b.material;
     out.chord = b.chord;
+    out.joint = b.joint;
     return out;
 }
 
@@ -479,7 +483,13 @@ fn vs_bead_prepass(@builtin(vertex_index) vertex: u32) -> BeadOut {
 
 @vertex
 fn vs_bead_clear_prepass(@builtin(vertex_index) vertex: u32) -> BeadOut {
-    return prepass_out(vertex, BEADS_CLEAR);
+    var out = prepass_out(vertex, BEADS_CLEAR);
+    // Горбик шва на прозорому — лише відблиск поверх стінки (`clear_shade`): найближча
+    // прозора поверхня тут — стінка, інакше її відкидав би допуск.
+    if (out.material.y & FLAG_SEAM) != 0u {
+        out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    }
+    return out;
 }
 
 // Попередній прохід: лише трасована глибина в центрі пікселя.
@@ -586,6 +596,12 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         || (clear && hidden_in(clear_prepass_depth, in.clip.xy, own_depth, tol_clear)) {
         discard;
     }
+    // Прозорі змішуються, тож смугу допуску біля площини косого стику (її не відкидає
+    // жоден із сусідів, `bead_trace`) малює лише наступний валик — інакше колір у ній
+    // змішувався двічі й на кожному стику світилась тонка насичена лінія.
+    if clear && in.cut_b.w > 0.5 && dot(hit.pos - in.b, in.cut_b.xyz) > -in.dims.x * 0.02 {
+        discard;
+    }
     // Розмір пікселя біля валика: прямокутник — площина, тож похідні гладкі й на краях.
     let world_fw = length(fwidth(in.world));
     let v = normalize(globals.eye.xyz - hit.pos);
@@ -603,7 +619,20 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         // Бік стінки — той, з якого піксель (зовнішня чи внутрішня половина валика).
         o = in.side * select(-1.0, 1.0, hit.local.y >= 0.0);
     }
-    let across = normalize(cross(o, fwd));
+    var across = normalize(cross(o, fwd));
+    // Стінка з горизонтальною віссю — і на заокругленому кінці: бік `o` — горизонтальна
+    // частина нормалі еліпса (на циліндрі це ±side, як вище; на кінці вона плавно
+    // обертається довкола торця), поперек — вертикаль, тож профіль шару той самий, що на
+    // стінці поруч. Раніше кінець брав справжню нормаль еліпса: її низ у смузі шару
+    // дивиться вниз круто (переріз у 1.35 раза вищий за шар), а стінка поруч — лише до
+    // ~19°, і на кожному гострому куті ребра (там і шов) під торцем лягала чорна риска.
+    let seam = (in.material.y & FLAG_SEAM) != 0u;
+    let level = vec3<f32>(n_ellipse.xy, 0.0);
+    let ring = wall && in.up.z > 0.9 && dot(level, level) > 1e-6;
+    if ring {
+        o = level * inverseSqrt(dot(level, level));
+        across = vec3<f32>(0.0, 0.0, 1.0);
+    }
     // Положення поперек валика: −1…1 від стику до стику (стінка — у півшарах від осі).
     let extent = select(hw, hh_layer, wall);
     let u = clamp(dot(hit.pos - hit.axis, across) / extent, -1.0, 1.0);
@@ -615,16 +644,19 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let lod = relief_lod(2.0 * extent * foreshort / max(world_fw, 1e-5));
     let phi = profile_angle(u, depth) * lod;
     // Заокруглений кінець валика (обрив лінії) — теж рельєф: здалеку зливається з поверхнею.
-    let a_f = clamp(dot(n_ellipse, fwd), -1.0, 1.0) * lod;
+    let a_f = select(clamp(dot(n_ellipse, fwd), -1.0, 1.0) * lod, 0.0, ring);
     var n = normalize(fwd * a_f + (o * cos(phi) + across * sin(phi)) * sqrt(1.0 - a_f * a_f));
     // Стінка поза смугою свого шару (верх чи низ еліпса, видно на сходинках похилої стінки й
     // на силуеті): профіль злитих валиків тут не діє, бік `o` перекидається через верх
     // валика. Тут — справжня нормаль еліпса, з плавним переходом.
-    // Так само на заокругленому кінці (обрив лінії, шов): бік `o` за знаком зміщення
-    // перекидався посередині півкулі — жорстка межа світлого й темного на кожному шарі.
+    // Так само на заокругленому кінці лінії, що не стінка (заповнення, верх): бік `o` за
+    // знаком зміщення перекидався посередині півкулі — жорстка межа світлого й темного.
+    // Стінка тут обходиться без цього (`ring` вище).
     let cap = smoothstep(0.0, 0.35, abs(hit.local.x) / hw);
-    var exact = cap;
-    if wall {
+    var exact = select(cap, 0.0, ring);
+    // Горбик шва (еліпсоїд без осі, `photo::bead`) — наплив, вплавлений у стінку: лише
+    // профіль. Його низ звисає в канавку шару нижче, і справжній еліпс там чорнів.
+    if wall && !seam {
         // Лише за межею шару: дно видимої канавки (≤ 1.0) лишається на профілі, інакше
         // смуга еліпса, вужча за піксель, спалахувала б рискою на окремих шарах.
         exact = max(exact, smoothstep(1.0, 1.3, abs(hit.local.z) / hh_layer));
@@ -638,7 +670,7 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let up_sign = select(-1.0, 1.0, across.z >= 0.0);
     let from_above = smoothstep(0.45, 0.85, abs(dot(v, across)));
     let cap_near = smoothstep(0.72, 0.95, u * up_sign);
-    let top_cap = mix(0.8, cap_near, lod) * from_above * select(0.0, 1.0, wall);
+    let top_cap = mix(0.8, cap_near, lod) * from_above * select(0.0, 1.0, wall && !seam);
     let cap_n = normalize(mix(normalize(o * 0.45 + across * up_sign), n_ellipse, lod));
     n = normalize(mix(n, cap_n, top_cap));
     // Неперервна нормаль уздовж полілінії (`bead_smooth_turn`): усе затінення нижче — відблиск,

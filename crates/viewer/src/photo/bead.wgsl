@@ -72,6 +72,10 @@ struct Bead {
     // осі), w = 1 — стик є (циліндр обрізано площиною), 0 — вільний кінець (півкуля).
     cut_a: vec4<f32>,
     cut_b: vec4<f32>,
+    // Пара заокруглених торців в одній точці (`photo::bead::mark_round_joints`): xy —
+    // напрямок попередньої лінії, z — на яку глибину за початком вона ще є, мм (0 — початок
+    // не спільний), w = 1 — кінець спільний з початком наступної. Див. `bead_shared`.
+    joint: vec4<f32>,
     // Середній шлях променя ока крізь злитий переріз валика, мм (товщина прозорого).
     chord: f32,
     // x — слот філаменту, y — прапорці (`FLAG_*`, зокрема `FLAG_WALL`), z — довжина нитки до
@@ -133,7 +137,17 @@ fn bead_vertex(vertex: u32, view_proj: mat4x4<f32>, eye: vec4<f32>, view: vec4<u
     let joined_b = (caps & 2u) == 0u && len > 1e-5;
     out.cut_a = vec4<f32>(miter_normal(side_from, fwd), select(0.0, 1.0, joined_a));
     out.cut_b = vec4<f32>(miter_normal(side_to, fwd), select(0.0, 1.0, joined_b));
-    let tan_a = sqrt(max(dot(side_from, side_from) - 1.0, 0.0));
+    // Спільний заокруглений початок: у `side_from` — бік попередньої лінії (див. `joint`).
+    let joint_a = (caps & 16u) != 0u && !joined_a;
+    let side_len = length(side_from);
+    let prev_side = side_from / max(side_len, 1e-6);
+    out.joint = vec4<f32>(
+        -prev_side.y,
+        prev_side.x,
+        select(0.0, max(side_len - 1.0, 0.0) * 4.0 * hw, joint_a),
+        select(0.0, 1.0, (caps & 32u) != 0u && !joined_b),
+    );
+    let tan_a = select(sqrt(max(dot(side_from, side_from) - 1.0, 0.0)), 0.0, joint_a);
     let tan_b = sqrt(max(dot(side_to, side_to) - 1.0, 0.0));
 
     // Прямокутник у площині, перпендикулярній до напрямку погляду на середину валика, на
@@ -385,6 +399,35 @@ fn bead_trace(ro: vec3<f32>, rd: vec3<f32>, a: vec3<f32>, b: vec3<f32>, side: ve
     out.pos = a + fwd * ps.x + side * lside + up * lup;
     out.normal = normalize(fwd * n.x + side * n.y + up * (n.z * k));
     return out;
+}
+
+// Чи точку `hit` уже рахує сусідній валик спільного заокругленого стику (`joint` у `Bead`).
+// Лише для проходів, що сумують шлях крізь усі прозорі валики на промені (товщина й карта
+// пропускання): там перекриття двох капсул дало б подвійну товщину — темну цятку на кожному
+// такому стику. Півкуля за кінцем — у кулі наступного валика; початок наступного, що лежить
+// у циліндрі попереднього (не далі за його довжину), рахує попередній. Межа — 0.98 півширини:
+// тонкий шар на самій поверхні краще порахувати двічі, ніж пропустити (щілина світліша).
+// Косий стик: смугу допуску ±2 % півширини біля площини (`bead_trace` не відкидає її з
+// обох боків, щоб не було щілини) рахує лише наступний валик — інакше на кожному стику
+// світилась тонка насичена лінія.
+fn bead_shared(hit: BeadHit, a: vec3<f32>, b: vec3<f32>, dims: vec3<f32>, cut_b: vec4<f32>, joint: vec4<f32>) -> bool {
+    if joint.w > 0.5 && hit.local.x > 0.0 {
+        return true;
+    }
+    if cut_b.w > 0.5 && dot(hit.pos - b, cut_b.xyz) > -dims.x * 0.02 {
+        return true;
+    }
+    if joint.z > 0.0 {
+        let rel = hit.pos - a;
+        let ax = dot(rel.xy, joint.xy);
+        if ax <= 0.0 && ax >= -joint.z {
+            let across = rel.x * joint.y - rel.y * joint.x;
+            let lift = rel.z * dims.x / dims.y;
+            let r = dims.x * 0.98;
+            return across * across + lift * lift < r * r;
+        }
+    }
+    return false;
 }
 
 // Глибина точки для буфера глибини (clip.z / clip.w).

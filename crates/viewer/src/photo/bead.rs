@@ -157,7 +157,60 @@ pub fn instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
     }
     // Косі зрізи, що перетинаються всередині короткого сегмента, — назад на торці.
     ToolpathInstance::unjoin_crossing(&mut out.instances, &closed);
+    // Пари заокруглених торців в одній точці — для проходів, що сумують товщину прозорого.
+    mark_round_joints(&mut out.instances, &closed);
     out
+}
+
+/// Стики, де обидва кінці заокруглені й лежать в одній точці (поворот понад 60°, косий
+/// стик, знятий [`ToolpathInstance::unjoin_crossing`], замкнута петля з різким кутом):
+/// позначає їх [`ToolpathInstance::JOINT_END`] / [`ToolpathInstance::JOINT_START`].
+///
+/// Півкулі обох валиків там збігаються, а початок наступного ще й заходить у циліндр
+/// попереднього. Колір це не псує (малюється найближча поверхня), але проходи, що сумують
+/// шлях крізь усі прозорі валики на промені (`fs_thick`, `fs_transmit`), рахували перекриття
+/// двічі — на прозорому кожен такий стик ставав темною цяткою. Тепер точку перекриття
+/// рахує один валик: попередній — без півкулі за кінцем (її містить куля наступного),
+/// наступний — без того, що лежить у циліндрі попереднього. Для цього в `side_from`
+/// наступного — бік попередньої лінії довжиною 1 + довжина / 4 півширини (у межах
+/// 0.25…1): напрямок і на яку глибину за стиком попередня лінія (чи ланцюжок перед нею) ще
+/// є; власний бік на заокругленому кінці шейдеру не потрібен — він рахується з осі.
+pub fn mark_round_joints(instances: &mut [ToolpathInstance], wraps: &[(usize, usize)]) {
+    let mark = |instances: &mut [ToolpathInstance], a: usize, b: usize| {
+        let (ia, ib) = (instances[a], instances[b]);
+        let (a_from, a_to, b_from) = (Vec3::from(ia.from), Vec3::from(ia.to), Vec3::from(ib.from));
+        let len_a = a_from.distance(a_to);
+        if ia.caps & ToolpathInstance::CAP_END == 0
+            || ib.caps & ToolpathInstance::CAP_START == 0
+            || (ia.caps | ib.caps) & ToolpathInstance::DOT != 0
+            || a_to.distance_squared(b_from) >= 1e-6
+            || len_a < 1e-5
+            || b_from.distance_squared(Vec3::from(ib.to)) < 1e-10
+            || (a_to.z - a_from.z).abs() > 1e-4
+            || !same_bead(&ia, &ib)
+        {
+            return;
+        }
+        let side = glam::Vec2::from(side_of_xy(a_from, a_to));
+        // Глибина — щонайменше півширини: за дуже коротким сегментом (0.005–0.05 мм біля
+        // кутів і швів) кулю наступного валика містить уже лінія перед ним.
+        let reach = (len_a / (2.0 * ia.width.max(0.02))).clamp(0.25, 1.0);
+        instances[a].caps |= ToolpathInstance::JOINT_END;
+        instances[b].caps |= ToolpathInstance::JOINT_START;
+        instances[b].side_from = (side * (1.0 + reach)).to_array();
+    };
+    for i in 1..instances.len() {
+        mark(instances, i - 1, i);
+    }
+    for &(last, first) in wraps {
+        mark(instances, last, first);
+    }
+}
+
+/// Горизонтальний бік лінії (як `side_of` у toolpath.rs, але завжди одиничний у XY).
+fn side_of_xy(from: Vec3, to: Vec3) -> [f32; 2] {
+    let d = (to - from).truncate().normalize_or_zero();
+    [d.y, -d.x]
 }
 
 /// У скільки разів горбик шва ширший за стінку.
@@ -502,6 +555,49 @@ mod tests {
         }
         // Плавні стики довгих сегментів лишились косими.
         assert_eq!(walls[3].caps & ToolpathInstance::CAP_START, 0);
+    }
+
+    #[test]
+    fn round_joints_are_marked_for_single_thickness() {
+        // Кут 90° (поворот понад 60°) — пара заокруглених торців в одній точці; кут 10° —
+        // косий стик; шов — окремий еліпсоїд, не стик.
+        let t = parse(concat!(
+            "M83\n; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.2\nG1 Z0.2\n",
+            "; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\n",
+            "G0 X0 Y0\nG1 X4 E1\nG1 Y4 E1\nG1 X4.7 Y7.97 E1\n",
+        ));
+        let built = instances(&t);
+        let walls: Vec<_> = built.instances.iter().filter(|i| decode(i.color).1 == 0).collect();
+        assert_eq!(walls.len(), 3);
+        let (a, b, c) = (walls[0], walls[1], walls[2]);
+        assert!(a.caps & ToolpathInstance::JOINT_END != 0 && a.caps & ToolpathInstance::CAP_END != 0);
+        assert!(b.caps & ToolpathInstance::JOINT_START != 0 && b.caps & ToolpathInstance::CAP_START != 0);
+        // У `side_from` — бік попередньої лінії (уздовж +X: бік −Y), подовжений на частку її
+        // довжини: 4 мм ≥ 4 півширини — до 2, і він проходить пакування snorm16.
+        assert!((glam::Vec2::from(b.side_from) - glam::Vec2::new(0.0, -2.0)).length() < 1e-5, "{:?}", b.side_from);
+        let packed = crate::toolpath::GpuInstance::pack(b);
+        let snorm = |v: u32| (v as u16 as i16) as f32 / 32767.0 * crate::toolpath::GpuInstance::SIDE_SCALE;
+        assert!((snorm(packed.side_from >> 16) + 2.0).abs() < 1e-4);
+        assert_eq!(packed.caps & ToolpathInstance::JOINT_START, ToolpathInstance::JOINT_START);
+        // Косий стик і вільні кінці не позначені.
+        assert_eq!(b.caps & ToolpathInstance::JOINT_END, 0);
+        assert_eq!(c.caps & (ToolpathInstance::JOINT_START | ToolpathInstance::JOINT_END), 0);
+        assert_eq!(a.caps & ToolpathInstance::JOINT_START, 0);
+
+        // Дуже короткий попередній сегмент: глибина щонайменше пів ширини (сюди ще сягає
+        // лінія перед ним), тож |side_from| ≥ 1.25.
+        let t = parse(concat!(
+            "M83\n; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.2\nG1 Z0.2\n",
+            "; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\n",
+            "G0 X0 Y0\nG1 X4 E1\nG1 X4.01 E1\nG1 X4.01 Y4 E1\n",
+        ));
+        let walls: Vec<_> = instances(&t).instances.into_iter().filter(|i| decode(i.color).1 == 0).collect();
+        assert!(walls[2].caps & ToolpathInstance::JOINT_START != 0);
+        assert!((glam::Vec2::from(walls[2].side_from).length() - 1.25).abs() < 1e-4, "{:?}", walls[2].side_from);
+        // Горбик шва (якщо є) стиком не вважається.
+        for s in instances(&t).instances.iter().filter(|i| decode(i.color).1 == FLAG_SEAM) {
+            assert_eq!(s.caps & (ToolpathInstance::JOINT_START | ToolpathInstance::JOINT_END), 0);
+        }
     }
 
     #[test]

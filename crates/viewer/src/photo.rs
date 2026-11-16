@@ -1721,6 +1721,121 @@ mod tests {
         assert!(dark < 150, "дірки на косому стику: {dark} темних пікселів із {}", lum.len());
     }
 
+    /// Прозора стінка з кутом 90°: поворот понад 60° — пара заокруглених торців в одній
+    /// точці. Прохід товщини сумує шлях крізь усі прозорі валики на промені, і перекриття
+    /// торців рахувалось двічі: кут густішав (насиченіший червоний) — на квітці власника
+    /// так виглядали темно-червоні цятки на кожному такому стику. Тепер кут як стінка поруч.
+    #[test]
+    fn photo_clear_round_joint_is_not_twice_as_thick() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_round_joint") else {
+            return;
+        };
+        let mut g = String::from("M83\n");
+        for layer in 0..8 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            let _ = writeln!(g, "G0 X100 Y100\nG1 X104 Y100 E0.1\nG1 X104 Y104 E0.1");
+        }
+        let t = gcode::parse(&g).unwrap();
+        let built = t.build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let red = crate::photo::material::parse_hex("#C0392B").unwrap();
+        let clear = table.resolve(table.index_of("translucent").unwrap(), red);
+        r.set_photo(Some(PhotoSettings { materials: vec![clear], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.set_angles(-45.0, 15.0);
+        camera.target = glam::Vec3::new(104.0, 100.0, 0.8);
+        camera.distance = 3.0;
+        let (w, h) = (200u32, 200u32);
+        let px = r.render(w, h, &camera);
+        // Насиченість (R − G) у смузі: кут посередині кадру, стінка — ліворуч від нього.
+        let saturation = |x0: u32, x1: u32| {
+            let mut sum = 0.0;
+            for y in 60..140 {
+                for x in x0..x1 {
+                    let i = ((y * w + x) * 4) as usize;
+                    sum += f64::from(px[i + 2]) - f64::from(px[i + 1]);
+                }
+            }
+            sum / f64::from((x1 - x0) * 80)
+        };
+        let (corner, wall) = (saturation(95, 105), saturation(40, 60));
+        assert!(wall > 30.0, "стінка не в кадрі: R − G {wall:.1}");
+        // З подвійною товщиною кут був на ~24 насиченіший за стінку, тепер ~8.
+        assert!(corner - wall < 14.0, "кут густіший за стінку: R − G {corner:.1} проти {wall:.1}");
+    }
+
+    /// Горбик шва посеред прямої стінки, матовий, зблизька спереду. Еліпсоїд горбика вищий
+    /// за шар (як усі валики) і звисає в канавку шару нижче; зі справжньою нормаллю
+    /// еліпсоїда його низ дивився вниз і під кожним горбиком лягала чорна риска. Тепер у
+    /// колонці шва темних пікселів майже стільки ж, скільки в канавках рівної стінки.
+    #[test]
+    fn photo_seam_bump_has_no_dark_rim() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_seam_bump") else {
+            return;
+        };
+        let mut g = String::from("M83\n");
+        for layer in 0..10 {
+            let z = 0.1 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.1\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            let _ = writeln!(g, "G0 X102 Y100\nG1 X104 Y100 E0.1\nG1 X104 Y104 E0.1\nG1 X100 Y104 E0.1\nG1 X100 Y100 E0.1\nG1 X101.94 Y100 E0.1\nG0 X101 Y102");
+        }
+        let t = gcode::parse(&g).unwrap();
+        assert_eq!(t.markers.iter().filter(|m| m.kind == gcode::Role::Seam).count(), 10);
+        let built = t.build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let orange = crate::photo::material::parse_hex("#E07A3A").unwrap();
+        let matte = table.resolve(table.index_of("matte").unwrap(), orange);
+        r.set_photo(Some(PhotoSettings { materials: vec![matte], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.set_angles(-90.0, 10.0);
+        camera.target = glam::Vec3::new(102.0, 100.0, 0.5);
+        camera.distance = 2.0;
+        let (w, h) = (200u32, 200u32);
+        let px = r.render(w, h, &camera);
+        let lum = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            u32::from(px[i]) + u32::from(px[i + 1]) + u32::from(px[i + 2])
+        };
+        // Темне — темніше за 0.4 медіани рівної стінки: там це лише дно канавок.
+        let column = |x0: u32| (30..190).flat_map(move |y| (x0..x0 + 40).map(move |x| (x, y)));
+        let mut wall: Vec<u32> = column(20).map(|(x, y)| lum(x, y)).collect();
+        wall.sort_unstable();
+        let median = wall[wall.len() / 2];
+        let dark = |x0: u32| column(x0).filter(|&(x, y)| lum(x, y) * 10 < median * 4).count();
+        let (seam, plain) = (dark(80), dark(20));
+        assert!(median > 150 && plain > 30, "стінка не в кадрі: медіана {median}, канавок {plain}");
+        // Зі справжньою нормаллю еліпсоїда — ~600 зайвих темних пікселів, тепер ~110.
+        assert!(seam < plain + 300, "чорна риска під горбиком шва: {seam} темних проти {plain} на стінці");
+
+        // Те саме прозорим: горбик майже збігається зі стінкою, і обидва малювались як
+        // «найближчі» — уздовж шва йшла насичена смуга; на косому стику замкнутої петлі
+        // смугу допуску малювали обидва сусіди — тонка лінія. Тепер колонка шва як стінка.
+        let clear = table.resolve(table.index_of("translucent").unwrap(), orange);
+        r.set_photo(Some(PhotoSettings { materials: vec![clear], ..Default::default() }));
+        let px = r.render(w, h, &camera);
+        let saturation = |x0: u32, x1: u32| {
+            let mut sum = 0.0;
+            for y in 30..190 {
+                for x in x0..x1 {
+                    let i = ((y * w + x) * 4) as usize;
+                    sum += f64::from(px[i + 2]) - f64::from(px[i + 1]);
+                }
+            }
+            sum / f64::from((x1 - x0) * 160)
+        };
+        let (seam, plain) = (saturation(97, 103), saturation(20, 60));
+        assert!(plain > 20.0, "прозора стінка не в кадрі: R − G {plain:.1}");
+        // Зі смугою й лінією — на 25 насиченіше за стінку (лише лінія — на 5).
+        assert!((seam - plain).abs() < 3.0, "шов на прозорому видно смугою: R − G {seam:.1} проти {plain:.1}");
+    }
+
     #[test]
     fn photo_frame_shades_material_hides_supports_and_frees_resources() {
         use crate::ToolpathGpuExt as _;
