@@ -652,16 +652,16 @@ impl Workspace {
             }
             return false;
         };
-        // Ctrl/Shift+клік додає чи прибирає об’єкт із вибору, не починаючи перетягування.
-        if modifiers.control || modifiers.shift {
+        // Shift+клік додає чи прибирає об’єкт із вибору, не починаючи перетягування.
+        if modifiers.shift {
             self.toggle_instance(key, window, cx);
             self.drag_from = Some(position);
             self.moving = None;
             return false;
         }
-        // Подвійний клік «заходить усередину», як вибір вкладеного шару у Figma: частина під
-        // курсором, і далі перетягування рухає саме її. Ctrl/Shift уже зайняті множинним вибором.
-        let inner = (click_count >= 2)
+        // Ctrl+клік або подвійний клік «заходить усередину», як вибір вкладеного шару у Figma:
+        // частина під курсором, і далі перетягування рухає саме її.
+        let inner = (modifiers.control || click_count >= 2)
             .then(|| self.volume_at(key, position))
             .flatten();
         if let Some(index) = inner {
@@ -1245,7 +1245,7 @@ pub fn panel(
                             "{} · {}\n{}",
                             volume.name,
                             crate::i18n::tr(crate::assembly::role_name(volume.kind)),
-                            crate::i18n::tr("Подвійний клік по об’єкту в сцені вибирає частину під курсором"),
+                            crate::i18n::tr("Ctrl+клік або подвійний клік по об’єкту в сцені вибирає частину під курсором"),
                         );
                         rows.push(
                             ui::list_item(
