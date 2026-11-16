@@ -1135,12 +1135,8 @@ pub fn panel(
             })
             .collect();
         rows.push(
-            ui::list_item(("plate-row", plate_index), 0, false)
+            ui::tree_row(("plate-row", plate_index), 0, false, active)
                 .text_color(if active { z.text } else { z.text_muted })
-                // Пластина не згортається — крапка замість стрілки, у тому ж полі 14 px.
-                .child(
-                    ui::tree_slot().child(div().size(px(4.)).rounded_full().bg(z.text_placeholder)),
-                )
                 .child(
                     ui::icon(if plate.number > 0 {
                         IconName::Layers2
@@ -1232,10 +1228,11 @@ pub fn panel(
             let hovered = ws.hovered == Some(key);
             let on_active = plate_index == ws.active_plate;
             rows.push(
-                ui::list_item(
+                ui::tree_row(
                     SharedString::from(format!("obj-{}-{}", key.object, key.instance)),
-                    1,
+                    0,
                     selected,
+                    on_active,
                 )
                 .when(hovered, |d| d.bg(z.element_hover))
                 .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
@@ -1342,13 +1339,14 @@ pub fn panel(
                         let gesture: SharedString =
                             crate::i18n::tr("У сцені: Ctrl+клік вибирає частину").into();
                         rows.push(
-                            ui::list_item(
+                            ui::tree_row(
                                 SharedString::from(format!(
                                     "part-{}-{}-{index}",
                                     key.object, key.instance
                                 )),
-                                2,
+                                1,
                                 part_selected,
+                                on_active,
                             )
                             .child(ui::tree_slot())
                             .child(
@@ -1410,10 +1408,11 @@ pub fn panel(
                         .map(|s| format!("h {s}"))
                         .unwrap_or_default();
                     rows.push(
-                        ui::list_item(
+                        ui::tree_row(
                             SharedString::from(format!("range-{}-{index}", key.object)),
-                            2,
+                            1,
                             false,
+                            on_active,
                         )
                         .child(ui::tree_slot())
                         .child(ui::icon(IconName::Layers).text_color(z.accent))

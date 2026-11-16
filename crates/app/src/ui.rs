@@ -394,6 +394,51 @@ pub fn list_item(id: impl Into<ElementId>, depth: usize, selected: bool) -> Stat
         }))
 }
 
+/// Рядок дерева об’єктів: без напрямних ліній; `marked` — смужка кольору виділення на лівій
+/// грані (рядки активної пластини утворюють суцільну смугу).
+pub fn tree_row(
+    id: impl Into<ElementId>,
+    depth: usize,
+    selected: bool,
+    marked: bool,
+) -> Stateful<gpui::Div> {
+    let z = zed();
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(ROW_HEIGHT))
+        .pl(px(10. + depth as f32 * INDENT))
+        .pr(px(8.))
+        .text_sm()
+        .cursor_pointer()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .map(|d| {
+            if selected {
+                d.bg(z.element_selected).border_color(z.border_focused)
+            } else {
+                d
+            }
+        })
+        .hover(|s| s.bg(z.element_hover))
+        .when(marked, |d| {
+            // Поверх рамки рядка (−1 px), щоб сусідні рядки зливались в одну смугу.
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .bottom(px(-1.))
+                    .left(px(-1.))
+                    .w(px(2.))
+                    .bg(z.accent),
+            )
+        })
+}
+
 /// Поле стрілки в рядку дерева (14 px). Його має кожен рядок, і без стрілки теж: тоді іконки
 /// рядків одного рівня стоять одна під одною, а дочірні — правіше від батьківської.
 pub fn tree_slot() -> gpui::Div {
