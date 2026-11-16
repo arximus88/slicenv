@@ -556,6 +556,8 @@ struct BeadShading {
     // Точка поверхні й її глибина (`frag_depth`).
     pos: vec3<f32>,
     depth: f32,
+    // Поворот згладженого боку в точці (`bead_smooth_turn`), для товщини прозорих.
+    turn: vec2<f32>,
 }
 
 // `clear` — прохід прозорих: лише найближчий прозорий валик у пікселі.
@@ -639,6 +641,11 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let top_cap = mix(0.8, cap_near, lod) * from_above * select(0.0, 1.0, wall);
     let cap_n = normalize(mix(normalize(o * 0.45 + across * up_sign), n_ellipse, lod));
     n = normalize(mix(n, cap_n, top_cap));
+    // Неперервна нормаль уздовж полілінії (`bead_smooth_turn`): усе затінення нижче — відблиск,
+    // тінь, прозорість — бачить уже повернуту нормаль; геометрія й візерунки не змінюються.
+    let seg_len = length(in.b - in.a);
+    let turn = bead_smooth_turn(in.side, in.cut_a, in.cut_b, dot(hit.axis - in.a, fwd) / max(seg_len, 1e-6));
+    n = turn_z(n, turn);
     // Спекулярне згладжування (Tokuyoshi–Kaplanyan): дисперсія нормалі в пікселі → шорсткість.
     let dndx = dpdx(n);
     let dndy = dpdy(n);
@@ -656,7 +663,7 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     s.anisotropy = m.p1.z;
     s.emission = m.p1.w;
     s.translucency = m.base.a;
-    s.tangent = fwd;
+    s.tangent = turn_z(fwd, turn);
 
     s.roughness = sqrt(min(s.roughness * s.roughness + kernel + relief_var, 1.0));
     // Аналітичне затінення канавки: лише біля стику й пропорційно її глибині.
@@ -754,6 +761,7 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     out.alpha = alpha * hit.coverage;
     out.pos = hit.pos;
     out.depth = own_depth;
+    out.turn = turn;
     return out;
 }
 

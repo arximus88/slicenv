@@ -187,12 +187,59 @@ fn bead_vertex(vertex: u32, view_proj: mat4x4<f32>, eye: vec4<f32>, view: vec4<u
     // площа / ширина проєкції, у 3D — поділений ще на частку напрямку в площині перерізу,
     // тож компоненти беруться ненормованими. Уздовж осі — не довше за сам валик. Товщина —
     // від шару, не від перекритого перерізу (злиті валики не товщають).
-    let across_side = abs(dot(d, side));
-    let across_up = abs(dot(d, up));
-    out.chord = min(2.0 * hw * hh_layer / max(hw * across_up + hh_layer * across_side, 1e-4), len + 2.0 * hw);
+    out.chord = bead_chord(d, side, up, hw, hh_layer, len);
     out.clip = view_proj * vec4<f32>(pos, 1.0);
     out.world = pos;
     return out;
+}
+
+// Паралельні промені `d` крізь прямокутник 2hw × 2hh_layer: середній шлях, мм (див. `chord`).
+fn bead_chord(d: vec3<f32>, side: vec3<f32>, up: vec3<f32>, hw: f32, hh_layer: f32, len: f32) -> f32 {
+    let across_side = abs(dot(d, side));
+    let across_up = abs(dot(d, up));
+    return min(2.0 * hw * hh_layer / max(hw * across_up + hh_layer * across_side, 1e-4), len + 2.0 * hw);
+}
+
+// Згладжування нормалі вздовж полілінії (затінення Фонга): G-code апроксимує криву прямими
+// хордами, і стала бічна нормаль сегмента стрибала на стику на ±5–15° — на глянці кожен
+// сегмент блищав окремою пласкою гранню. Тепер на стику бік — спільна бісектриса (бічний
+// вектор косого стику), між стиками — поворот довкола вертикалі за положенням уздовж осі.
+// Злам від SMOOTH_SHARP_LO (половина повороту 15°, злам 30°) до SMOOTH_SHARP_HI (20°, злам 40°)
+// плавно перестає згладжуватись: справжній кут деталі лишається гострим. Вільний кінець
+// (півкуля) — власний бік сегмента.
+const SMOOTH_SHARP_LO: f32 = 0.9659258; // cos 15°
+const SMOOTH_SHARP_HI: f32 = 0.9396926; // cos 20°
+
+// Бік на стику: бісектриса з площини косого стику (нормаль площини × вертикаль), або власний.
+fn join_side(cut: vec4<f32>, side: vec3<f32>) -> vec3<f32> {
+    if cut.w < 0.5 {
+        return side;
+    }
+    let m = vec3<f32>(cut.y, -cut.x, 0.0);
+    let l2 = dot(m, m);
+    if l2 < 1e-8 {
+        return side;
+    }
+    let s = m * inverseSqrt(l2);
+    let w = smoothstep(SMOOTH_SHARP_HI, SMOOTH_SHARP_LO, dot(s, side));
+    return normalize(mix(side, s, w));
+}
+
+// Поворот довкола вертикалі, що переводить власний бік сегмента в згладжений, у точці осі
+// на частці `t` (0 — початок, 1 — кінець): xy — (cos, sin), (1, 0) — без повороту.
+// Рахується у фрагменті, лише для затінених пікселів (не в усіх проходах валиків).
+fn bead_smooth_turn(side: vec3<f32>, cut_a: vec4<f32>, cut_b: vec4<f32>, t: f32) -> vec2<f32> {
+    let s = mix(join_side(cut_a, side).xy, join_side(cut_b, side).xy, clamp(t, 0.0, 1.0));
+    let l = length(s);
+    if l < 1e-6 {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let sn = s / l;
+    return vec2<f32>(dot(side.xy, sn), side.x * sn.y - side.y * sn.x);
+}
+
+fn turn_z(v: vec3<f32>, r: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(r.x * v.x - r.y * v.y, r.y * v.x + r.x * v.y, v.z);
 }
 
 // Нормаль площини косого стику (горизонтальний бічний вектор стику × вертикаль), повернута

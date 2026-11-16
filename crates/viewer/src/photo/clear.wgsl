@@ -41,7 +41,17 @@ fn fs_thick(in: BeadOut) -> @location(0) vec4<f32> {
     // Гладкий профіль поперек валика (середнє 1, як у прямокутника): сусідні валики на
     // екрані перекриваються, і «коробки» давали б на півроздільності смугасту решітку.
     // `facing` — частка хорди кругового перерізу на цій відстані від осі.
+    // Хорда тут — стала для валика (`in.chord`): прохід адитивний, без тесту глибини, тож
+    // фрагментів дуже багато, а згладжена хорда (`smooth_chord`) видимих сходинок не
+    // прибирала (світлі «ромби» давала кольорова тінь, див. `clear_shade`).
     return vec4<f32>(in.chord * THICK_GAIN * mix(1.0, hit.facing * 1.2732395, 0.6) * hit.coverage, 0.0, 0.0, 0.0);
+}
+
+// Шлях крізь валик (`bead_chord`) з неперервним уздовж полілінії боком — для нижньої межі
+// товщини найближчого валика в `clear_shade`: зі сталим боком сегмента вона під ковзним
+// кутом стрибала б на стиках.
+fn smooth_chord(in: BeadOut, turn: vec2<f32>, rd: vec3<f32>) -> f32 {
+    return bead_chord(rd, turn_z(in.side, turn), in.up, in.dims.x, in.dims.z, length(in.b - in.a));
 }
 
 struct ClearShaded {
@@ -67,10 +77,14 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     // шлях крізь сам цей валик.
     let uv = in.clip.xy * globals.screen.xy;
     let quad = textureGather(0, thickness_map, cube_sampler, uv);
-    let d = max(max(dot(quad, vec4<f32>(0.25)), in.chord), 0.05);
+    let d = max(max(dot(quad, vec4<f32>(0.25)), smooth_chord(in, b.turn, -b.v)), 0.05);
 
     var s = b.s;
-    s.tint = transmit_at(b.pos);
+    // Кольорова тінь — з точки, зсунутої вздовж (згладженої) нормалі на 1.5 півширини, як
+    // зсув у `shadow_at`: карта пропускання бачить ті самі прямі сегменти з боку світла, і без
+    // зсуву точка поверхні опинялась то перед, то за найближчою глибиною свого ж валика —
+    // світлі «ромби» на кожному сегменті з різкими краями.
+    s.tint = transmit_at(b.pos + b.n * (in.dims.x * 1.5));
     // Відбиття (пряме й оточення, лак) — той самий BSDF без дифузу.
     var mirror = s;
     mirror.base = vec3<f32>(0.0);
