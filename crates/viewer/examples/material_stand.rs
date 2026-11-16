@@ -67,7 +67,11 @@ const PALETTE: &[(&str, &str)] = &[
 ];
 
 fn hex(s: &str) -> [f32; 3] {
-    viewer::photo::material::parse_hex(s).expect("hex")
+    parse_hex(s).expect("hex")
+}
+
+fn parse_hex(s: &str) -> Option<[f32; 3]> {
+    viewer::photo::material::parse_hex(s)
 }
 
 /// Камера ракурсу для тіла з рамкою `lo..hi`. Ключове світло — ліворуч спереду згори
@@ -312,6 +316,10 @@ impl Stand {
                 "translucency" => m.translucency = *v,
                 "metallic" => m.metallic = *v,
                 "anisotropy" => m.anisotropy = *v,
+                "haze" => m.haze = *v,
+                "clarity" => m.clarity = *v,
+                "transmission" => m.transmission = *v,
+                "absorption_distance" => m.absorption_distance = *v,
                 other => anyhow::bail!("--set: невідомий параметр {other}"),
             }
         }
@@ -326,9 +334,23 @@ impl Stand {
         toolpath.bounds().context("траєкторія без екструзії")
     }
 
+    /// Траєкторія з тексту G-code (синтетичні сцени прозорих).
+    fn load_text(&mut self, text: &str) -> Result<(Vec3, Vec3)> {
+        let toolpath = gcode::parse(text)?;
+        let built = toolpath.build_photo(self.renderer.device());
+        self.renderer.set_toolpath(&built.gpu);
+        self.renderer.set_all_layers_visible();
+        toolpath.bounds().context("траєкторія без екструзії")
+    }
+
     fn shot(&mut self, material: PhotoMaterial, stage: Stage, cam: &Camera) -> Result<RgbaImage> {
+        self.shot_slots(vec![material], stage, cam)
+    }
+
+    /// Знімок з матеріалом на кожен слот (`Segment::tool`).
+    fn shot_slots(&mut self, materials: Vec<PhotoMaterial>, stage: Stage, cam: &Camera) -> Result<RgbaImage> {
         self.renderer.set_photo(Some(PhotoSettings {
-            materials: vec![material],
+            materials,
             stage,
             supports: SupportView::Dimmed,
             exposure: self.exposure,
@@ -428,7 +450,37 @@ const REFS: &[RefPair] = &[
     RefPair { photo: "pla/img/pla-matte-swatch-charcoal-front.jpg", gcode: "swatch-020", preset: "matte", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "matte: зразок Charcoal згори" },
     RefPair { photo: "pla/img/pla-matte-model-mo03.jpg", gcode: "cube-020", preset: "matte", color: "#0078BF", yaw: -60.0, pitch: 35.0, zoom: 1.0, note: "matte: м’яке світло, синій" },
     RefPair { photo: "pla/img/pla-matte-model-mo02.jpg", gcode: "tower-020", preset: "matte", color: "#0078BF", yaw: -100.0, pitch: 12.0, zoom: 1.0, note: "matte: архітектура" },
+    // Прозорі й PETG (clear/SEEN.md, colors/SEEN.md — «Найкращі референси»). `synth:` —
+    // синтетична сцена `--clear` зі своєю камерою.
+    RefPair { photo: "clear/img/petg-translucent-lightblue-fc-swatch.jpg", gcode: "swatch-020", preset: "translucent", color: "#61B0FF", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "translucent: PETG Light Blue, зразок згори" },
+    RefPair { photo: "clear/img/petg-translucent-orange-fc-swatch.jpg", gcode: "swatch-020", preset: "translucent", color: "#FF911A", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "translucent: PETG Orange, зразок згори" },
+    RefPair { photo: "clear/img/petg-translucent-contact-vs-gap.jpg", gcode: "synth:plate-2l-gap0", preset: "translucent", color: "#FFFFFF", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent: безбарвна пластина впритул до візерунка" },
+    RefPair { photo: "clear/img/petg-clear-cnckitchen-snes-controller.webp", gcode: "synth:box-w2-gap0", preset: "translucent", color: "#FFF6E0", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent: те, що в коробці й за нею" },
+    RefPair { photo: "pla/img/pla-translucent-mo04.jpg", gcode: "synth:loops", preset: "translucent", color: "#0047BB", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): Blue, 1–4 стінки" },
+    RefPair { photo: "pla/img/pla-translucent-mo04.jpg", gcode: "synth:loops", preset: "translucent", color: "#B8CDE9", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): Ice Blue, 1–4 стінки" },
+    RefPair { photo: "clear/img/pla-translucent-thickness-1-2-3mm.png", gcode: "synth:slabs", preset: "translucent", color: "#B8ACD6", yaw: 0.0, pitch: 0.0, zoom: 1.0, note: "translucent (PLA): 1 / 2 / 3 мм над візерунком" },
+    RefPair { photo: "colors/img/bambu_petg_hf_red.jpg", gcode: "swatch-020", preset: "petg", color: "#EB3A3A", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "petg: HF Red, зразок згори" },
+    RefPair { photo: "colors/img/bambu_petg_hf_black.jpg", gcode: "swatch-020", preset: "petg", color: "#000000", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "petg: HF Black, зразок згори" },
+    RefPair { photo: "clear/img/petg-basic-vs-matte-benchy-1.jpg", gcode: "cylinder-020", preset: "petg", color: "#7F7E83", yaw: -100.0, pitch: 10.0, zoom: 1.0, note: "petg: смуга блиску на кривій (фото ЧБ)" },
+    RefPair { photo: "colors/img/bambu_tpu_95a_hf_black.jpg", gcode: "swatch-020", preset: "tpu", color: "#101820", yaw: -90.0, pitch: 89.0, zoom: 1.0, note: "tpu: 95A HF Black, зразок згори" },
 ];
+
+/// Синтетична сцена за ім’ям (`--clear`, `synth:` у парах фото — рендер).
+fn synth_scene(gdir: &Path, name: &str) -> Result<ClearScene> {
+    Ok(match name {
+        "loops" => loops_scene(),
+        "slabs" => slabs_scene(),
+        n if n.starts_with("plate-") => {
+            let (lines, gap) = n["plate-".len()..].split_once("l-gap").context("plate-<n>l-gap<мм>")?;
+            plate_scene(lines.parse()?, gap.parse()?)
+        }
+        n if n.starts_with("box-w") => {
+            let (walls, gap) = n["box-w".len()..].split_once("-gap").context("box-w<n>-gap<мм>")?;
+            box_scene(gdir, walls.parse()?, gap.parse()?)?
+        }
+        other => anyhow::bail!("невідома синтетична сцена {other}"),
+    })
+}
 
 /// Ракурси власника на капібарі (знімки з чату, шар 0.08, Basic #5498E8, стіл).
 const OWNER: &[(&str, f32, f32, f32, &str)] = &[
@@ -450,6 +502,439 @@ fn open_photo(path: &Path) -> Result<RgbaImage> {
     Ok(image::load_from_memory(&out.stdout)?.to_rgba8())
 }
 
+/// Синтетичний G-code сцен прозорих (`--clear`): прямі лінії шару з ролями й слотами (`T`)
+/// без рушія — щоб за прозорим стояли предмети на відомій відстані. Слоти: 0 — пресет, що
+/// перевіряється, 1 — білий матовий, 2 — чорний матовий (картата картка).
+struct Synth {
+    s: String,
+    tool: Option<u8>,
+}
+
+const LINE_W: f32 = 0.42;
+const LAYER_H: f32 = 0.2;
+/// Клітинка картатої картки, мм.
+const CELL: f32 = 2.0;
+
+impl Synth {
+    fn new() -> Self {
+        Self { s: String::from("G90\nM83\n"), tool: None }
+    }
+
+    fn layer(&mut self, z: f32) {
+        let _ = write!(self.s, ";LAYER_CHANGE\n;Z_HEIGHT: {z:.3}\n;LAYER_HEIGHT: {LAYER_H}\nG1 Z{z:.3} F3000\n");
+    }
+
+    /// Ламана одним слотом. «Inner wall», а не «Outer wall»: без маркерів шва на кожному
+    /// відрізку.
+    fn path(&mut self, tool: u8, role: &str, z: f32, pts: &[(f32, f32)]) {
+        if pts.len() < 2 {
+            return;
+        }
+        if self.tool != Some(tool) {
+            let _ = writeln!(self.s, "T{tool}");
+            self.tool = Some(tool);
+        }
+        let _ = write!(self.s, "; FEATURE: {role}\n;LINE_WIDTH: {LINE_W}\nG1 X{:.3} Y{:.3} Z{z:.3} F12000\n", pts[0].0, pts[0].1);
+        for w in pts.windows(2) {
+            let len = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+            let _ = writeln!(self.s, "G1 X{:.3} Y{:.3} E{:.5} F3000", w[1].0, w[1].1, len * 0.035);
+        }
+    }
+
+    /// Лінія вздовж осі `along` (0 — X, 1 — Y) від `a` до `b` на сталій другій координаті
+    /// `at`, картата: клітинки `CELL` уздовж лінії й за `cross` (номер рядка клітинок).
+    fn checker_line(&mut self, along: usize, at: f32, a: f32, b: f32, cross: i32, z: f32) {
+        let pt = |u: f32| if along == 0 { (u, at) } else { (at, u) };
+        let (lo, hi) = (a.min(b), a.max(b));
+        let mut cuts = vec![lo];
+        let mut c = (lo / CELL).floor() * CELL + CELL;
+        while c < hi {
+            cuts.push(c);
+            c += CELL;
+        }
+        cuts.push(hi);
+        if a > b {
+            cuts.reverse();
+        }
+        for w in cuts.windows(2) {
+            let cell = ((w[0] + w[1]) * 0.5 / CELL).floor() as i32 + cross;
+            self.path(if cell.rem_euclid(2) == 0 { 1 } else { 2 }, "Inner wall", z, &[pt(w[0]), pt(w[1])]);
+        }
+    }
+
+    /// Вертикальна картата картка в площині XZ: `lines` ліній від `y0` углиб (+Y),
+    /// x0…x1, висотою `height`.
+    fn card_xz(&mut self, x0: f32, x1: f32, y0: f32, lines: usize, z: f32) {
+        let row = (z / CELL).floor() as i32;
+        for i in 0..lines {
+            let y = y0 + LINE_W * (i as f32 + 0.5);
+            let (a, b) = if i % 2 == 0 { (x0, x1) } else { (x1, x0) };
+            self.checker_line(0, y, a, b, row, z);
+        }
+    }
+}
+
+/// Прямокутник кадру (пікселі) — проєкція рамки `lo..hi`.
+fn screen_rect(cam: &Camera, w: u32, h: u32, lo: Vec3, hi: Vec3) -> (u32, u32, u32, u32) {
+    let vp = cam.view_proj(w as f32 / h as f32);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for i in 0..8 {
+        let p = Vec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z },
+        );
+        let ndc = vp.project_point3(p);
+        let (x, y) = ((ndc.x + 1.0) * 0.5 * w as f32, (1.0 - ndc.y) * 0.5 * h as f32);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let c = |v: f32, m: u32| v.clamp(0.0, (m - 1) as f32) as u32;
+    (c(x0, w), c(y0, h), c(x1, w), c(y1, h))
+}
+
+/// Контраст Майкельсона (p95 − p5) / (p95 + p5) яскравості у прямокутнику кадру.
+fn michelson(img: &RgbaImage, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> f32 {
+    let mut v = Vec::new();
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            v.push(luma(img.get_pixel(x, y)));
+        }
+    }
+    v.sort_by(f32::total_cmp);
+    let (a, b) = (percentile(&v, 0.05), percentile(&v, 0.95));
+    (b - a) / (b + a).max(1.0)
+}
+
+/// Медіанний колір (sRGB) у колі `r` px навколо проєкції точки.
+fn patch_rgb(img: &RgbaImage, cam: &Camera, p: Vec3, r: i32) -> [u8; 3] {
+    let (w, h) = img.dimensions();
+    let ndc = cam.view_proj(w as f32 / h as f32).project_point3(p);
+    let (cx, cy) = (((ndc.x + 1.0) * 0.5 * w as f32) as i32, ((1.0 - ndc.y) * 0.5 * h as f32) as i32);
+    let mut ch: [Vec<u8>; 3] = Default::default();
+    for y in (cy - r).max(0)..(cy + r + 1).min(h as i32) {
+        for x in (cx - r).max(0)..(cx + r + 1).min(w as i32) {
+            if (x - cx).pow(2) + (y - cy).pow(2) <= r * r {
+                let p = img.get_pixel(x as u32, y as u32);
+                for c in 0..3 {
+                    ch[c].push(p[c]);
+                }
+            }
+        }
+    }
+    ch.map(|mut v| {
+        v.sort_unstable();
+        v.get(v.len() / 2).copied().unwrap_or(0)
+    })
+}
+
+/// Вікна вимірювання сцени: «крізь прозоре» проти «картка напряму» (рамки в мм).
+struct Window {
+    name: String,
+    through: (Vec3, Vec3),
+    direct: (Vec3, Vec3),
+}
+
+/// Сцена прозорих: G-code, камера й вікна вимірювання.
+struct ClearScene {
+    name: String,
+    gcode: String,
+    cam: Camera,
+    windows: Vec<Window>,
+    /// Точки, колір яких пишеться в числа (циліндри «Wall Loops»).
+    probes: Vec<(String, Vec3)>,
+}
+
+const CX: f32 = 128.0;
+const CY: f32 = 128.0;
+
+/// Вертикальна прозора пластина з `lines` ліній (18 × 18 мм, площина XZ) перед картатою
+/// карткою на відстані `gap` мм позаду. Камера дивиться крізь пластину на картку.
+fn plate_scene(lines: usize, gap: f32) -> ClearScene {
+    let mut g = Synth::new();
+    let (x0, x1, y0) = (CX - 9.0, CX + 9.0, CY - 4.0);
+    let back = y0 + LINE_W * lines as f32;
+    let (h, ch) = (18.0, 22.0);
+    let mut z = LAYER_H;
+    while z <= ch + 1e-3 {
+        g.layer(z);
+        if z <= h + 1e-3 {
+            for i in 0..lines {
+                let y = y0 + LINE_W * (i as f32 + 0.5);
+                let (a, b) = if i % 2 == 0 { (x0, x1) } else { (x1, x0) };
+                g.path(0, "Inner wall", z, &[(a, y), (b, y)]);
+            }
+        }
+        g.card_xz(CX - 24.0, CX + 24.0, back + gap, 3, z);
+        z += LAYER_H;
+    }
+    let mut cam = Camera::default();
+    cam.set_angles(-90.0, 6.0);
+    cam.target = Vec3::new(CX + 6.0, CY, 10.0);
+    cam.distance = 75.0 + gap;
+    let zc = (5.0, 13.0);
+    let window = Window {
+        name: format!("{lines}л · {gap:.0} мм"),
+        through: (Vec3::new(CX - 5.0, y0, zc.0), Vec3::new(CX + 5.0, y0, zc.1)),
+        direct: (Vec3::new(CX + 12.0, back + gap, zc.0), Vec3::new(CX + 20.0, back + gap, zc.1)),
+    };
+    ClearScene { name: format!("plate-{lines}l-gap{gap:.0}"), gcode: g.s, cam, windows: vec![window], probes: Vec::new() }
+}
+
+/// Коробка стенда (`box-020-w<n>`, справжня нарізка) із картатою карткою позаду на відстані
+/// `gap`; камера спереду (−Y), трохи згори.
+fn box_scene(gdir: &Path, walls: u32, gap: f32) -> Result<ClearScene> {
+    let path = gdir.join(format!("box-020-w{walls}.gcode"));
+    let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let (lo, hi) = gcode::parse(&text)?.bounds().context("коробка без екструзії")?;
+    let mut g = Synth::new();
+    g.s = format!("{text}\nT0\nG90\nM83\n");
+    let back = hi.y + gap;
+    let mut z = LAYER_H;
+    while z <= hi.z + 4.0 + 1e-3 {
+        g.layer(z);
+        g.card_xz(lo.x - 14.0, hi.x + 14.0, back, 3, z);
+        z += LAYER_H;
+    }
+    let c = (lo + hi) * 0.5;
+    let mut cam = Camera::default();
+    cam.set_angles(-90.0, 8.0);
+    cam.target = Vec3::new(c.x + 5.0, c.y, c.z + 1.0);
+    cam.distance = 80.0 + gap;
+    let window = Window {
+        name: format!("коробка {walls}с · {gap:.0} мм"),
+        through: (Vec3::new(c.x - 4.0, lo.y, c.z - 4.0), Vec3::new(c.x + 4.0, lo.y, c.z + 4.0)),
+        direct: (Vec3::new(hi.x + 5.0, back, c.z - 4.0), Vec3::new(hi.x + 12.0, back, c.z + 4.0)),
+    };
+    Ok(ClearScene { name: format!("box-w{walls}-gap{gap:.0}"), gcode: g.s, cam, windows: vec![window], probes: Vec::new() })
+}
+
+/// Як графік Bambu «Wall Loops» (pla/img/pla-translucent-mo04.jpg): чотири порожні циліндри
+/// r 7 мм з 1 / 2 / 3 / 4 стінками без заповнення, збоку; промінь крізь середину циліндра
+/// проходить дві стінки.
+fn loops_scene() -> ClearScene {
+    let mut g = Synth::new();
+    let centers: Vec<f32> = (0..4).map(|i| CX + (i as f32 - 1.5) * 18.0).collect();
+    let mut z = LAYER_H;
+    while z <= 14.0 + 1e-3 {
+        g.layer(z);
+        for (i, &x) in centers.iter().enumerate() {
+            for k in 0..=i {
+                let r = 7.0 - LINE_W * (k as f32 + 0.5);
+                let pts: Vec<(f32, f32)> = (0..=96)
+                    .map(|j| {
+                        let a = j as f32 / 96.0 * std::f32::consts::TAU;
+                        (x + r * a.cos(), CY + r * a.sin())
+                    })
+                    .collect();
+                g.path(0, "Inner wall", z, &pts);
+            }
+        }
+        // Біле тло, як на графіку: матова картка за циліндрами.
+        if z <= 22.0 {
+            for i in 0..3 {
+                let y = CY + 20.0 + LINE_W * (i as f32 + 0.5);
+                g.path(1, "Inner wall", z, &[(CX - 45.0, y), (CX + 45.0, y)]);
+            }
+        }
+        z += LAYER_H;
+    }
+    let mut cam = Camera::default();
+    cam.set_angles(-90.0, 4.0);
+    cam.target = Vec3::new(CX, CY, 7.0);
+    cam.distance = 105.0;
+    let mut probes: Vec<(String, Vec3)> =
+        centers.iter().enumerate().map(|(i, &x)| (format!("{} ст.", i + 1), Vec3::new(x, CY, 7.0))).collect();
+    // Тло між другим і третім циліндром — для нормування, як фон #F8F8F8 графіка.
+    probes.push(("тло".into(), Vec3::new(CX, CY + 20.0, 7.0)));
+    ClearScene { name: "loops-1234".into(), gcode: g.s, cam, windows: Vec::new(), probes }
+}
+
+/// Як фото Bambu PLA Translucent 1 / 2 / 3 мм над написом (clear/img/
+/// pla-translucent-thickness-1-2-3mm.png): три суцільні пластини 16 × 16 мм на картатій
+/// картці, згори.
+fn slabs_scene() -> ClearScene {
+    let mut g = Synth::new();
+    let (cy0, cy1) = (CY - 18.0, CY + 18.0);
+    let xs = [CX - 26.0, CX - 8.0, CX + 10.0];
+    let card_top = 2.0 * LAYER_H;
+    let mut z = LAYER_H;
+    let mut k = 0;
+    while z <= card_top + 3.0 + 1e-3 {
+        g.layer(z);
+        if z <= card_top + 1e-3 {
+            let mut y = cy0 + LINE_W * 0.5;
+            let mut i = 0;
+            while y < cy1 {
+                let (a, b) = if i % 2 == 0 { (CX - 30.0, CX + 30.0) } else { (CX + 30.0, CX - 30.0) };
+                g.checker_line(0, y, a, b, (y / CELL).floor() as i32, z);
+                y += LINE_W;
+                i += 1;
+            }
+        } else {
+            for (t, &x) in xs.iter().enumerate() {
+                let top = card_top + (t + 1) as f32;
+                if z > top + 1e-3 {
+                    continue;
+                }
+                let role = if z + LAYER_H > top + 1e-3 { "Top surface" } else if k == 0 { "Bottom surface" } else { "Internal solid infill" };
+                // Суцільні шари — по черзі вздовж X і Y, як справжнє суцільне заповнення.
+                let (y0, y1) = (CY - 8.0, CY + 8.0);
+                let mut u = LINE_W * 0.5;
+                let mut i = 0;
+                while u < 16.0 {
+                    let pts = if k % 2 == 0 {
+                        let y = y0 + u;
+                        if i % 2 == 0 { [(x, y), (x + 16.0, y)] } else { [(x + 16.0, y), (x, y)] }
+                    } else {
+                        let xx = x + u;
+                        if i % 2 == 0 { [(xx, y0), (xx, y1)] } else { [(xx, y1), (xx, y0)] }
+                    };
+                    g.path(0, role, z, &pts);
+                    u += LINE_W;
+                    i += 1;
+                }
+            }
+            k += 1;
+        }
+        z += LAYER_H;
+    }
+    let mut cam = Camera::default();
+    cam.set_angles(-90.0, 80.0);
+    cam.target = Vec3::new(CX - 2.0, CY, 1.0);
+    cam.distance = 85.0;
+    let windows = xs
+        .iter()
+        .enumerate()
+        .map(|(t, &x)| {
+            let top = card_top + (t + 1) as f32;
+            Window {
+                name: format!("{} мм", t + 1),
+                through: (Vec3::new(x + 4.0, CY - 4.0, top), Vec3::new(x + 12.0, CY + 4.0, top)),
+                direct: (Vec3::new(x + 4.0, CY + 10.0, card_top), Vec3::new(x + 12.0, CY + 16.0, card_top)),
+            }
+        })
+        .collect();
+    ClearScene { name: "slabs-123".into(), gcode: g.s, cam, windows, probes: Vec::new() }
+}
+
+/// Білий і чорний матові для картки (слоти 1 і 2).
+fn card_materials(table: &MaterialTable) -> [PhotoMaterial; 2] {
+    let matte = table.index_of("matte").expect("matte");
+    [table.resolve(matte, hex("#F2F2F2")), table.resolve(matte, hex("#141414"))]
+}
+
+/// Графік Bambu «Wall Loops» (PLA Translucent): колір посередині циліндра з 1 / 2 / 3 / 4
+/// стінками, виміряно з pla/img/pla-translucent-mo04.jpg (медіана 12×12 px, фон #F8F8F8).
+/// Каталожний hex збігається з 4 стінками.
+const WALL_LOOPS: &[(&str, &str, [&str; 4])] = &[
+    ("blue", "#0047BB", ["#9AD6FC", "#3196F7", "#1665EE", "#1240D1"]),
+    ("iceblue", "#B8CDE9", ["#F4F6F9", "#E3E9EF", "#D3E0EB", "#B7CEE2"]),
+    ("orange", "#F74E02", ["#FED29D", "#FF8F2D", "#FE6303", "#F64901"]),
+    ("teal", "#009FA1", ["#B6F0F2", "#50DADF", "#1DC4D0", "#05A5B8"]),
+];
+
+/// Сцени прозорих (`--clear`) для кожного прозорого пресета: плитки
+/// `<tag>/clear/<пресет>/<сцена>.png` і `clear-<tag>.tsv` — контраст картки крізь прозоре
+/// проти картки напряму (1 — видно як без нічого, 0 — не видно) і кольори циліндрів.
+#[allow(clippy::too_many_arguments)]
+fn clear_scenes(
+    stand: &mut Stand,
+    gdir: &Path,
+    tdir: &Path,
+    tag: &str,
+    presets: &[String],
+    alias: &BTreeMap<String, String>,
+    color_override: Option<&str>,
+    out: &Path,
+) -> Result<()> {
+    let resolve = |id: &str| if stand.table.index_of(id).is_some() { id.to_string() } else { alias.get(id).cloned().unwrap_or_else(|| id.to_string()) };
+    let list: Vec<(String, String)> = presets
+        .iter()
+        .map(|p| (p.clone(), resolve(p)))
+        .filter(|(_, r)| stand.table.index_of(r).is_some_and(|i| stand.table.presets[i].transmission > 0.0))
+        .collect();
+    if list.is_empty() {
+        return Ok(());
+    }
+    let [white, black] = card_materials(&stand.table);
+    let mut rows = String::from("tag\tpreset\tcolor\tscene\twindow\tthrough\tdirect\tratio\n");
+    let mut scenes = Vec::new();
+    for gap in [0.0, 25.0] {
+        for lines in [1, 2, 4] {
+            scenes.push(plate_scene(lines, gap));
+        }
+        for walls in [1, 2, 4] {
+            scenes.push(box_scene(gdir, walls, gap)?);
+        }
+    }
+    scenes.push(slabs_scene());
+    for scene in &scenes {
+        stand.load_text(&scene.gcode)?;
+        for (name, preset) in &list {
+            let color = color_override.unwrap_or(if scene.name == "slabs-123" { "#B8ACD6" } else { preset_color(preset) });
+            let m = stand.material(preset, hex(color))?;
+            let img = stand.shot_slots(vec![m, white, black], Stage::Floor, &scene.cam)?;
+            let dir = tdir.join("clear").join(name);
+            std::fs::create_dir_all(&dir)?;
+            img.save(dir.join(format!("{}.png", scene.name)))?;
+            for win in &scene.windows {
+                let ra = screen_rect(&scene.cam, stand.w, stand.h, win.through.0, win.through.1);
+                let rb = screen_rect(&scene.cam, stand.w, stand.h, win.direct.0, win.direct.1);
+                let (a, b) = (michelson(&img, ra), michelson(&img, rb));
+                let _ = writeln!(rows, "{tag}\t{name}\t{color}\t{}\t{}\t{a:.3}\t{b:.3}\t{:.3}\t{ra:?} {rb:?}", scene.name, win.name, a / b.max(1e-3));
+            }
+        }
+        eprintln!("{}: готово", scene.name);
+    }
+    // Контрове світло: коробки без картки, камера навпроти ключового світла.
+    for walls in [1, 2, 4] {
+        let (lo, hi) = stand.load(&gdir.join(format!("box-020-w{walls}.gcode")))?;
+        let cam = view("back", lo, hi);
+        for (name, preset) in &list {
+            let color = color_override.unwrap_or(preset_color(preset));
+            let img = stand.shot(stand.material(preset, hex(color))?, Stage::Floor, &cam)?;
+            img.save(tdir.join("clear").join(name).join(format!("box-w{walls}-backlit.png")))?;
+        }
+    }
+    // «Wall Loops»: кольори посередині циліндрів проти графіка Bambu.
+    let scene = loops_scene();
+    stand.load_text(&scene.gcode)?;
+    for (name, preset) in &list {
+        for (cname, color, chart) in WALL_LOOPS {
+            let img = stand.shot_slots(vec![stand.material(preset, hex(color))?, white, black], Stage::Floor, &scene.cam)?;
+            img.save(tdir.join("clear").join(name).join(format!("loops-{cname}.png")))?;
+            // Пропускання відносно тла (лінійно, на канал) — у hex «як на білому»: так само
+            // нормовано й графік (фон #F8F8F8).
+            let lin = |c: u8| {
+                let c = c as f32 / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            let srgb = |c: f32| {
+                let c = c.clamp(0.0, 1.0);
+                ((if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
+            };
+            let norm = |rgb: [u8; 3], bg: [u8; 3]| -> String {
+                let v: Vec<u8> = (0..3).map(|c| srgb(lin(rgb[c]) / lin(bg[c]).max(1e-3))).collect();
+                format!("#{:02X}{:02X}{:02X}", v[0], v[1], v[2])
+            };
+            let bg = patch_rgb(&img, &scene.cam, scene.probes[4].1, 4);
+            for ((probe, p), want) in scene.probes.iter().zip(chart) {
+                let rgb = patch_rgb(&img, &scene.cam, *p, 4);
+                let want = parse_hex(want).map(|c| c.map(|v| (v * 255.0).round() as u8)).unwrap_or_default();
+                let _ = writeln!(
+                    rows,
+                    "{tag}\t{name}\t{color}\tloops-{cname}\t{probe}\t{}\t{}\t",
+                    norm(rgb, bg),
+                    norm(want, [0xF8; 3])
+                );
+            }
+        }
+    }
+    std::fs::write(out.join(format!("clear-{tag}.tsv")), &rows)?;
+    print!("{rows}");
+    Ok(())
+}
+
 fn fit_height(img: &RgbaImage, h: u32) -> RgbaImage {
     let w = (img.width() as f32 * h as f32 / img.height() as f32).round() as u32;
     image::imageops::resize(img, w.max(1), h, image::imageops::FilterType::Triangle)
@@ -468,6 +953,8 @@ fn main() -> Result<()> {
     let mut tweak = Vec::new();
     let mut exposure = 1.0f32;
     let mut color_override: Option<String> = None;
+    let mut clear = false;
+    let mut alias: BTreeMap<String, String> = BTreeMap::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--size" => {
@@ -486,6 +973,12 @@ fn main() -> Result<()> {
             "--owner" => owner = true,
             "--colors" => colors = true,
             "--no-grid" => grid = false,
+            "--clear" => clear = true,
+            "--alias" => {
+                let s = args.next().context("--alias новий=наявний")?;
+                let (a, b) = s.split_once('=').context("--alias новий=наявний")?;
+                alias.insert(a.to_string(), b.to_string());
+            }
             "--color" => color_override = Some(args.next().context("--color #RRGGBB")?),
             "--exposure" => exposure = args.next().context("--exposure")?.parse()?,
             "--set" => {
@@ -548,20 +1041,37 @@ fn main() -> Result<()> {
         }
     }
 
+    if clear {
+        clear_scenes(&mut stand, &gdir, &tdir, &tag, &presets, &alias, color_override.as_deref(), &out)?;
+    }
+
     if let Some(refs) = &refs {
         let dir = tdir.join("refs");
         std::fs::create_dir_all(&dir)?;
         for (i, r) in REFS.iter().enumerate() {
-            if presets.iter().all(|p| p != r.preset) {
+            // Пресет, якого ще немає в таблиці (стенд «до»), — через `--alias`.
+            let preset = if stand.table.index_of(r.preset).is_some() { r.preset } else { alias.get(r.preset).map_or(r.preset, String::as_str) };
+            if presets.iter().all(|p| p != r.preset && p != preset) {
                 continue;
             }
-            let (lo, hi) = stand.load(&gdir.join(format!("{}.gcode", r.gcode)))?;
-            let mut cam = Camera::default();
-            cam.set_angles(r.yaw, r.pitch);
-            cam.frame_tight(lo, hi);
-            cam.distance /= r.zoom;
-            let mask = stand.mask(Stage::Floor, &cam)?;
-            let img = stand.shot(stand.material(r.preset, hex(r.color))?, Stage::Floor, &cam)?;
+            let material = stand.material(preset, hex(r.color))?;
+            let (cam, img, mask) = if let Some(name) = r.gcode.strip_prefix("synth:") {
+                let scene = synth_scene(&gdir, name)?;
+                stand.load_text(&scene.gcode)?;
+                let [white, black] = card_materials(&stand.table);
+                let img = stand.shot_slots(vec![material, white, black], Stage::Floor, &scene.cam)?;
+                (scene.cam, img, vec![true; (w * h) as usize])
+            } else {
+                let (lo, hi) = stand.load(&gdir.join(format!("{}.gcode", r.gcode)))?;
+                let mut cam = Camera::default();
+                cam.set_angles(r.yaw, r.pitch);
+                cam.frame_tight(lo, hi);
+                cam.distance /= r.zoom;
+                let mask = stand.mask(Stage::Floor, &cam)?;
+                let img = stand.shot(material, Stage::Floor, &cam)?;
+                (cam, img, mask)
+            };
+            let _ = &cam;
             let s = stats(&img, &mask);
             row(&mut metrics, &tag, r.preset, r.color, r.gcode, &format!("ref{i}"), &s);
             let photo = open_photo(&refs.join(r.photo)).with_context(|| r.photo.to_string())?;
@@ -599,6 +1109,30 @@ fn main() -> Result<()> {
                 summary.entry(format!("{preset} (капібара)")).or_default().push(s);
             }
             (stand.w, stand.h) = (sw, sh);
+        }
+        // Прозорий: капібара й тонкостінна квітка власника (#FF8040 — колір із її 3MF)
+        // пресетом «Напівпрозорий» — згори, збоку й у контровому світлі.
+        if presets.iter().any(|p| p == "translucent") {
+            for (gcode, color) in [("owner-capybara-008", "#5498E8"), ("owner-fourcm-006", "#FF8040")] {
+                let path = gdir.join(format!("{gcode}.gcode"));
+                if !path.exists() {
+                    continue;
+                }
+                let (lo, hi) = stand.load(&path)?;
+                for (name, yaw, pitch) in [("top", -140.0, 55.0), ("side", -125.0, 14.0), ("back", 40.0, 20.0)] {
+                    let mut cam = Camera::default();
+                    cam.set_angles(yaw, pitch);
+                    cam.frame_tight(lo, hi);
+                    let (sw, sh) = (stand.w, stand.h);
+                    (stand.w, stand.h) = (w * 2, h * 2);
+                    let mask = stand.mask(Stage::Bed, &cam)?;
+                    let img = stand.shot(stand.material("translucent", hex(color))?, Stage::Bed, &cam)?;
+                    img.save(dir.join(format!("{gcode}-{name}-translucent.png")))?;
+                    let s = stats(&img, &mask);
+                    row(&mut metrics, &tag, "translucent", color, gcode, name, &s);
+                    (stand.w, stand.h) = (sw, sh);
+                }
+            }
         }
     }
 

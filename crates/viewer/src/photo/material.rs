@@ -60,7 +60,7 @@ pub struct Preset {
     /// Каламутність прозорого (розсіяння в об’ємі): 0 — скло.
     #[serde(default)]
     pub haze: f32,
-    /// Товщина (мм), на якій пластик має колір профілю.
+    /// Шлях світла (мм), на якому пластик має колір профілю (див. [`absorption`]).
     #[serde(default = "absorption_distance")]
     pub absorption_distance: f32,
     /// Прозорість друку: частка світла, що проходить крізь стінку без розсіювання на межах
@@ -100,14 +100,31 @@ fn clarity() -> f32 {
     CLARITY
 }
 
-/// Типова товщина (мм), на якій прозорий пластик має колір профілю: стінка з 2–4 ліній.
-pub const ABSORPTION_DISTANCE: f32 = 1.5;
-/// Типова прозорість друку (див. [`Preset::clarity`]): FDM-друк напівпрозорим PETG — матове
-/// скло, за однією стінкою видно м’які плями, за двома-трьома — лише світіння кольору.
-pub const CLARITY: f32 = 0.3;
-/// Найменша хроматична оптична густина кольору прозорого на `absorption_distance`: світліший
-/// (пастельний) колір підсилюється до неї, інакше «Translucent Blue» виглядає сіро-блакитним.
-pub const MIN_CHROMA_DENSITY: f32 = 1.2;
+/// Типовий шлях світла крізь прозорий пластик (мм), на якому він має колір профілю: чотири
+/// стінки з обох боків порожнього циліндра (8 ліній ≈ 3.4 мм). Так зняті каталожні кольори
+/// Bambu: на графіку «Wall Loops» PLA Translucent (`material-refs/pla/img/pla-translucent-mo04.jpg`)
+/// циліндр із 4 стінками має рівно каталожний hex (Blue `#0047BB` — `#1240D1`, Ice Blue
+/// `#B8CDE9` — `#B7CEE2`, Orange `#F74E02` — `#F64901`).
+pub const ABSORPTION_DISTANCE: f32 = 3.4;
+/// Товщина однієї стінки (два периметри по 0.42 мм), мм: масштаб закону [`effective_path`].
+pub const WALL_MM: f32 = 0.85;
+/// Типова прозорість друку (див. [`Preset::clarity`]): FDM-друк напівпрозорим PETG чи PLA —
+/// матове скло: те, що притулене до стінки, видно м’яко (контраст ≈ 0.45 від прямого, як на
+/// фото кришки на клавіатурі й пластин PLA Translucent 1–3 мм), за 25 мм — лише пляма.
+pub const CLARITY: f32 = 0.35;
+
+/// Ефективний поглинальний шлях (мм) для шляху `d` крізь друкований прозорий пластик:
+/// `d² / (d + WALL_MM)`. Тонке — непропорційно світліше: на фото зразка FilamentColors PETG
+/// Translucent Light Blue оптична густина червоного кишень 0.6 / 1.0 / 1.6 мм (шлях удвічі
+/// довший — світло вертається від паперу) — 0.84 / 2.1 / 3.6, тобто σ = 1.2 / 1.5 / 1.4 на
+/// мм ефективного шляху проти 0.7 / 1.05 / 1.1 на мм звичайного; на графіку «Wall Loops»
+/// одна стінка має 0.12 густини чотирьох (цей закон — 0.16, лінійний — 0.25). Товсте —
+/// майже лінійно (d − 0.85 мм). Причина — розсіювання на межах валиків: у тонкій стінці
+/// світло, що вийшло до ока, пройшло коротшим шляхом.
+pub fn effective_path(d: f32) -> f32 {
+    let d = d.max(0.0);
+    d * d / (d + WALL_MM)
+}
 
 /// Як каталожний колір філаменту (`filament_colour`) стає кольором надрукованого непрозорого
 /// пластику — дифузним альбедо для шейдера. Каталожні `#000000` і `#FFFFFF` — ідеалізовані:
@@ -137,12 +154,21 @@ pub struct ColorRule {
 /// - `matte`: Matte Charcoal світліший за Basic Black у тому самому світлі в 1.5 раза (sRGB
 ///   49–53 проти 25–37) → 0.027: у альбедо різниця більша (×1.8 у sRGB), бо поверх Basic
 ///   лежить ще й його відбиття. Ivory White L* 92.9 → 0.82.
+/// - `petg`: PETG HF Black на фото темніший за PLA Basic Black (sRGB ≈ 28 проти 33 у тому
+///   самому світлі FilamentColors), хоча блищить сильніше: відблиск кладе на верх зразка
+///   більше відбиття панелі, тож альбедо нижче — 0.004 (зразок згори на стенді ≈ 53 проти 46
+///   у Basic). Білий — як у Basic.
+/// - `tpu`: TPU 95A HF Black на фото ≈ 29–39, як Basic Black, — правило Basic.
+///
+/// Насичені кольори правило не приглушує в жодному сімействі: підлога спадає як
+/// (1 − найбільший канал)².
 ///
 /// Числа чорного залежать від експозиції студії: з яскравішим ключовим світлом (docs/
 /// PHOTO-MODE.md, «Освітлення») колишні 0.02 / 0.045 давали чорний зразок 60 замість 25–37.
 pub fn color_rule(preset: &str) -> ColorRule {
     match preset {
         "matte" => ColorRule { black: 0.027, white: 0.82 },
+        "petg" => ColorRule { black: 0.004, white: 0.80 },
         _ => ColorRule { black: 0.009, white: 0.80 },
     }
 }
@@ -194,27 +220,24 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
-/// Коефіцієнт поглинання σₐ (1/мм, лінійні RGB) прозорого пластику кольору `color` (sRGB).
+/// Коефіцієнт поглинання σₐ (1/мм ефективного шляху, лінійні RGB) прозорого пластику
+/// кольору `color` (sRGB).
 ///
-/// Колір профілю — пропускання шару товщиною `distance`: σₐ = −ln(колір) / distance
-/// (Бугер–Ламберт, T = e^(−σₐ·d)). Оптична густина D = −ln(колір) розкладається на сіру частину
-/// (найменша з каналів) і хроматичну (решта). Якщо найбільша хроматична густина менша за
-/// [`MIN_CHROMA_DENSITY`] (світлий, пастельний колір), хроматична частина множиться до неї:
-/// колір стає насиченішим і трохи темнішим, а відтінок (співвідношення каналів) не змінюється.
-/// Білий і сірі кольори лишаються як є (прозорий безбарвний, димчастий).
+/// Колір профілю — пропускання шляху `distance` (мм): σₐ = −ln(колір) / [`effective_path`]
+/// (distance); пропускання шляху d — e^(−σₐ·effective_path(d)). Тонка стінка — майже біла
+/// (Light Blue `#61B0FF`: одна стінка ≈ `#C8E4FF`, на фото найтонша кишеня `#B0DDFF`…
+/// `#D6F0FD`), товща — густішає. Пастельні кольори не підсилюються: на графіку «Wall Loops»
+/// Ice Blue з 4 стінками — той самий пастельний `#B8CDE9`.
 pub fn absorption(color: [f32; 3], distance: f32) -> [f32; 3] {
-    let density = color.map(|c| -srgb_to_linear(c).clamp(0.005, 1.0).ln());
-    let gray = density.iter().copied().fold(f32::INFINITY, f32::min);
-    let chroma = density.map(|d| d - gray);
-    let peak = chroma.iter().copied().fold(0.0, f32::max);
-    let boost = if peak > 0.02 { (MIN_CHROMA_DENSITY / peak).max(1.0) } else { 1.0 };
-    std::array::from_fn(|i| (gray + chroma[i] * boost) / distance.max(0.05))
+    let path = effective_path(distance.max(0.05));
+    color.map(|c| -srgb_to_linear(c).clamp(0.005, 1.0).ln() / path)
 }
 
-/// Колір (sRGB) пластику товщиною `distance` з поглинанням `sigma` — те, що бачить шейдер як
+/// Колір (sRGB) пластику на шляху `distance` з поглинанням `sigma` — те, що бачить шейдер як
 /// «колір» прозорого (дифуз, розсіяння).
 pub fn transmitted_color(sigma: [f32; 3], distance: f32) -> [f32; 3] {
-    sigma.map(|s| linear_to_srgb((-s * distance).exp()))
+    let path = effective_path(distance);
+    sigma.map(|s| linear_to_srgb((-s * path).exp()))
 }
 
 fn hex_opt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f32; 3]>, D::Error> {
@@ -398,8 +421,8 @@ impl PhotoMaterial {
         }
     }
 
-    /// Колір, яким шейдер фарбує поверхню (sRGB): для прозорих — пропускання шару
-    /// `absorption_distance` після компенсації пастельних кольорів, для непрозорих — колір
+    /// Колір, яким шейдер фарбує поверхню (sRGB): для прозорих — пропускання шляху
+    /// `absorption_distance` (колір профілю), для непрозорих — колір
     /// надрукованого пластику ([`printed_color`]: чорний не чорний, білий не білий).
     pub fn shading_color(&self) -> [f32; 3] {
         if self.is_transparent() {
@@ -475,19 +498,21 @@ mod tests {
         assert_eq!(t.presets[t.default].id, "basic");
         assert_eq!(t.presets[t.index_of("marble").unwrap()].pattern, Pattern::Marble);
         assert_eq!(t.presets[t.index_of("marble").unwrap()].pattern_color, None);
-        // Розведені за референсами: PETG глянцевий, Basic — легкий глянець, CF і Matte
-        // матові; Silk — анізотропний блиск.
+        // Розведені за референсами: PETG глянцевіший за Basic, але сатин без лаку; Basic —
+        // легкий глянець, TPU — напівмат, CF і Matte матові; Silk — анізотропний блиск.
         let p = |id: &str| &t.presets[t.index_of(id).unwrap()];
         assert!(p("petg").roughness < p("basic").roughness);
         assert!(p("basic").roughness + 0.4 < p("cf").roughness);
         assert!(p("cf").roughness < p("matte").roughness);
-        assert!(p("petg").clearcoat > p("basic").clearcoat);
+        assert!(p("petg").specular >= p("basic").specular && p("petg").clearcoat == 0.0);
+        assert!(p("basic").roughness < p("tpu").roughness && p("tpu").roughness < p("cf").roughness);
         assert!(p("silk").anisotropy >= 0.7);
         // Прозорий — лише «Напівпрозорий»: решта малюються як і раніше, непрозорими.
         for preset in &t.presets {
             assert_eq!(preset.transmission > 0.0, preset.id == "translucent", "{}", preset.id);
         }
-        assert!(p("translucent").roughness <= p("petg").roughness);
+        // Друк прозорим — сатин зі смужками вздовж шарів, не мокрий: шорсткіший за PETG.
+        assert!(p("petg").roughness < p("translucent").roughness && p("translucent").clearcoat == 0.0);
         // Друк прозорим — матове скло, не лите: крізь стінку чітко проходить менша частина
         // світла (внутрішні стінки — м’які плями, не різкі лінії).
         assert!(p("translucent").clarity > 0.1 && p("translucent").clarity < 0.5);
@@ -495,34 +520,49 @@ mod tests {
     }
 
     #[test]
-    fn absorption_follows_profile_colour_and_boosts_pastels() {
-        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-3);
-        // Насичений колір (Bambu PETG Translucent Light Blue #61B0FF) — без змін: на 1.5 мм
-        // пропускання дорівнює кольору профілю.
+    fn absorption_follows_profile_colour_thin_walls_are_pale() {
+        let close = |a: [f32; 3], b: [f32; 3], tol: f32| a.iter().zip(b).all(|(x, y)| (x - y).abs() < tol);
+        let byte = |c: [f32; 3]| c.map(|v| (v * 255.0).round() as i32);
+        // Колір профілю — пропускання шляху `absorption_distance` (4 стінки з обох боків).
         let blue = parse_hex("#61B0FF").unwrap();
-        let sigma = absorption(blue, 1.5);
-        assert!(close(transmitted_color(sigma, 1.5), blue), "{:?}", transmitted_color(sigma, 1.5));
+        let sigma = absorption(blue, ABSORPTION_DISTANCE);
+        assert!(close(transmitted_color(sigma, ABSORPTION_DISTANCE), blue, 2e-3));
         assert_eq!(sigma[2], 0.0);
-        // Товще — темніше й насиченіше (Бугер–Ламберт).
-        let thick = transmitted_color(sigma, 4.0);
-        assert!(thick[0] < blue[0] * 0.5 && thick[1] < blue[1] && thick[2] > 0.999);
-        // Пастельний (Ice Blue #B8CDE9) підсилюється: відтінок той самий, синій — синіший.
+        // Зразок FilamentColors PETG Translucent Light Blue згори на папері (шлях — дві
+        // товщини): кишеня 0.6 мм на фото #B0DDFF, 1.6 мм — #2EB2FD. Каталожний hex
+        // світліший за пластик у червоному, тож червоний трохи світліший за фото, зелений —
+        // як на фото.
+        let pocket = byte(transmitted_color(sigma, 1.2));
+        assert!((pocket[0] - 0xB0).abs() < 32 && (pocket[1] - 0xDD).abs() < 12 && pocket[2] == 255, "{pocket:?}");
+        let thick = byte(transmitted_color(sigma, 3.2));
+        assert!(thick[0] < 120 && (thick[1] - 0xB2).abs() < 12, "{thick:?}");
+        // Одна стінка (0.85 мм) — майже біла, як на фото й у SEEN (#D6F0FD…#E7F1FD).
+        let one = byte(transmitted_color(sigma, WALL_MM));
+        assert!(one.iter().all(|&c| c >= 0xD0), "{one:?}");
+        // Тонке непропорційно світліше: густина на одній стінці — 0.16 густини чотирьох (лінійно
+        // було б 0.25; графік «Wall Loops» — 0.12).
+        let ratio = effective_path(2.0 * WALL_MM * 0.5) / effective_path(8.0 * 0.42);
+        assert!((0.12..0.18).contains(&ratio), "{ratio}");
+        assert!((effective_path(20.0) - (20.0 - WALL_MM)).abs() < 0.05);
+        // Графік «Wall Loops»: Blue з 1 стінкою (два проходи по 0.42) — світло-блакитний
+        // (на графіку #9EDCFF), з 2 — насичений (#339AFE).
+        let b = absorption(parse_hex("#0047BB").unwrap(), ABSORPTION_DISTANCE);
+        let w1 = byte(transmitted_color(b, 0.84));
+        let w2 = byte(transmitted_color(b, 1.68));
+        assert!(w1[0] > 0x80 && w1[1] > 0xC0 && w2[0] < 0x80 && w2[1] < 0xB0, "{w1:?} {w2:?}");
+        // Пастельний (Ice Blue) лишається пастельним: на 4 стінках — каталожний.
         let ice = parse_hex("#B8CDE9").unwrap();
-        let s = absorption(ice, 1.5);
-        let shown = transmitted_color(s, 1.5);
-        assert!(shown[0] < ice[0] - 0.1 && shown[2] > shown[1] && shown[1] > shown[0], "{shown:?}");
-        let peak = (s[0] - s[2]) * 1.5;
-        assert!((peak - MIN_CHROMA_DENSITY).abs() < 1e-3, "{peak}");
+        assert!(close(transmitted_color(absorption(ice, ABSORPTION_DISTANCE), ABSORPTION_DISTANCE), ice, 2e-3));
         // Білий (Clear) — безбарвний і майже без поглинання; сірий — лише сірий.
-        assert!(absorption([1.0; 3], 1.5).iter().all(|&a| a < 1e-6));
-        let gray = absorption(parse_hex("#8E8E8E").unwrap(), 1.5);
-        assert!((gray[0] - gray[2]).abs() < 1e-6 && gray[0] > 0.5);
+        assert!(absorption([1.0; 3], ABSORPTION_DISTANCE).iter().all(|&a| a < 1e-6));
+        let gray = absorption(parse_hex("#8E8E8E").unwrap(), ABSORPTION_DISTANCE);
+        assert!((gray[0] - gray[2]).abs() < 1e-6 && gray[0] > 0.2);
         // Непрозорий матеріал: колір як у профілі, поглинання немає.
         let t = MaterialTable::builtin();
         let basic = t.resolve(t.default, ice);
         assert_eq!((basic.shading_color(), basic.absorption()), (printed_color(ice, basic.color_rule), [0.0; 3]));
         let clear = t.resolve(t.index_of("translucent").unwrap(), ice);
-        assert!(clear.is_transparent() && close(clear.shading_color(), shown));
+        assert!(clear.is_transparent() && close(clear.shading_color(), ice, 2e-3));
     }
 
     #[test]
@@ -532,6 +572,13 @@ mod tests {
         assert_eq!(id(&t, "PLA", "Bambu PLA Matte @BBL X1C"), "matte");
         assert_eq!(id(&t, "PLA", "Bambu PLA Silk+ @BBL A1"), "silk");
         assert_eq!(id(&t, "PETG", "Bambu PETG HF @BBL A1"), "petg");
+        // «Basic» у назві PETG не робить його PLA Basic.
+        assert_eq!(id(&t, "PETG", "Bambu PETG Basic @BBL X1C"), "petg");
+        assert_eq!(id(&t, "PCTG", "Bambu PCTG @BBL X1C"), "petg");
+        assert_eq!(id(&t, "PLA", "Bambu PLA Translucent @BBL A1"), "translucent");
+        assert_eq!(id(&t, "PC", "Bambu PC @BBL X1C"), "abs");
+        assert_eq!(id(&t, "PC", "Generic PC Transparent"), "translucent");
+        assert_eq!(id(&t, "TPU-AMS", "Bambu TPU for AMS @BBL X1C"), "tpu");
         // Ключове слово сильніше за тип: прозорий PETG — не звичайний PETG.
         assert_eq!(id(&t, "PETG", "Bambu PETG Translucent @BBL X1C"), "translucent");
         assert_eq!(id(&t, "PLA", "Bambu PLA Marble @BBL A1"), "marble");
@@ -600,6 +647,21 @@ mod tests {
             let v = printed_color([i as f32 / 20.0; 3], basic)[0];
             assert!(v >= prev, "немонотонно на {i}");
             prev = v;
+        }
+        // PETG і TPU: чорний — як на фото (PETG HF Black темніший за PLA Basic, TPU — як
+        // Basic), насичені кольори правило не приглушує й тут.
+        let (petg, tpu) = (color_rule("petg"), color_rule("tpu"));
+        assert!(petg.black < basic.black && petg.white == basic.white);
+        assert_eq!(tpu, basic);
+        for hex in ["#EB3A3A", "#0A2989", "#00AE42"] {
+            let c = parse_hex(hex).unwrap();
+            let p = printed_color(c, petg);
+            let sat = |v: [f32; 3]| {
+                let v = lin(v);
+                let max = v.iter().copied().fold(0.0, f32::max);
+                (max - v.iter().copied().fold(1.0, f32::min)) / max
+            };
+            assert!(sat(p) > sat(c) - 0.03 && p.iter().zip(c).all(|(x, y)| (x - y).abs() < 0.05), "{hex}: {p:?}");
         }
     }
 

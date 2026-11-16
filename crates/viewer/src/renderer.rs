@@ -1978,29 +1978,46 @@ impl Renderer {
             decals: &self.decals,
         };
         let resolve_view = t.resolve.create_view(&Default::default());
+        // З прозорими — два проходи: непрозоре зберігається (MSAA і глибина), його розв’язана
+        // копія зменшується в mip-рівні (те, що за прозорим, розмите), і другий прохід
+        // домальовує прозорі поверх (docs/PHOTO-MODE.md, «Матове скло»).
+        let split = photo.split_pass();
+        let first = |load_color, load_depth, keep: bool| {
+            let store = if keep { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
+            (
+                [Some(wgpu::RenderPassColorAttachment {
+                    view: &t.msaa,
+                    depth_slice: None,
+                    resolve_target: Some(&resolve_view),
+                    ops: wgpu::Operations { load: load_color, store },
+                })],
+                Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.depth,
+                    depth_ops: Some(wgpu::Operations { load: load_depth, store }),
+                    stencil_ops: None,
+                }),
+            )
+        };
+        let (color, depth) = first(wgpu::LoadOp::Clear(wgpu::Color::BLACK), wgpu::LoadOp::Clear(0.0), split);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("photo"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &t.msaa,
-                depth_slice: None,
-                resolve_target: Some(&resolve_view),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Discard,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &t.depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: None,
-            }),
+            color_attachments: &color,
+            depth_stencil_attachment: depth,
             ..Default::default()
         });
         photo.draw(&mut pass, &frame);
         drop(pass);
+        if split {
+            photo.encode_behind(&self.device, encoder, &resolve_view);
+            let (color, depth) = first(wgpu::LoadOp::Load, wgpu::LoadOp::Load, false);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photo_clear"),
+                color_attachments: &color,
+                depth_stencil_attachment: depth,
+                ..Default::default()
+            });
+            photo.draw_clear(&mut pass, &frame);
+        }
         if let Some(accum) = &t.accum {
             photo.encode_accumulate(&self.device, encoder, &resolve_view, accum, plan);
         }

@@ -59,13 +59,21 @@ const OCCUPANCY_SIZE: u32 = 512;
 const TRANSMIT_SIZE: u32 = 1024;
 const TRANSMIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const TRANSMIT_NEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
-/// Товщина прозорого вздовж променя ока (мм), на півроздільності кадру.
-const THICKNESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
-/// Найбільший радіус розмиття того, що видно крізь стінку прозорого (прозорість 0), мм;
-/// радіус — `(1 − clarity)` від нього (clear.wgsl, `fs_thick_blur`).
-const CLEAR_BLUR_MM: f32 = 2.5;
-/// Розсіяння σs = `haze` · це / `absorption_distance` (1/мм).
-const HAZE_SCALE: f32 = 2.0;
+/// Товщина прозорого вздовж променя ока (мм, r) і та сама товщина × відстань за найближчою
+/// прозорою поверхнею (g): середня глибина того, що видно крізь стінку. На півроздільності.
+const THICKNESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+/// Розмита товщина (clear.wgsl, `fs_thick_blur`).
+const THICKNESS_BLUR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+/// Розмиття «матового скла» (прозорість 0): радіус плями — стільки мм на мм відстані від
+/// стінки до того, що за нею; радіус — `(1 − clarity)` від цього (clear.wgsl). З типовою
+/// прозорістю 0.35 — ≈ 0.3 мм на мм: притулене впритул видно м’яко, за 25 мм — пляма 8 мм.
+const BLUR_SLOPE: f32 = 0.3;
+/// Розсіяння σs = `haze` · це (1/мм).
+const HAZE_SCALE: f32 = 1.33;
+/// Копія непрозорого кадру з mip-рівнями (півроздільність і далі вдвічі): те, що за прозорим,
+/// розмите на потрібний радіус (clear.wgsl, `behind_blur`).
+const BEHIND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const BEHIND_LEVELS: u32 = 7;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -150,7 +158,7 @@ impl From<&PhotoMaterial> for GpuMaterial {
         let [r, g, b] = lin(m.shading_color());
         let [pr, pg, pb] = lin(m.pattern_color);
         let [ar, ag, ab] = m.absorption();
-        let scatter = if m.is_transparent() { m.haze * HAZE_SCALE / m.absorption_distance } else { 0.0 };
+        let scatter = if m.is_transparent() { m.haze * HAZE_SCALE } else { 0.0 };
         Self {
             base: [r, g, b, m.translucency],
             p0: [m.roughness, m.metallic, m.specular, m.clearcoat],
@@ -197,8 +205,8 @@ const BEADS_ALL: u32 = 0;
 const BEADS_OPAQUE: u32 = 1;
 const BEADS_CLEAR: u32 = 2;
 
-/// Цілі кадру під поточний розмір, обидві на півроздільності: глибина попереднього
-/// проходу валиків і товщина прозорого (без прозорих — заглушка 1×1). У групі 2 валиків.
+/// Цілі кадру під поточний розмір, усі на півроздільності: глибина попереднього проходу
+/// валиків і товщина прозорого (без прозорих — заглушка 1×1). У групі 2 валиків.
 struct FrameTargets {
     size: (u32, u32),
     prepass: wgpu::TextureView,
@@ -207,9 +215,27 @@ struct FrameTargets {
     thickness: Option<wgpu::TextureView>,
     /// Розмита товщина (clear.wgsl, `fs_thick_blur`) — лише з прозорими.
     thickness_blur: Option<wgpu::TextureView>,
+    /// Копія непрозорого кадру з mip-рівнями — лише з прозорими.
+    behind: Option<Behind>,
+    /// Те, що за прозорим, розмите (clear.wgsl, `fs_behind`): rgb і частка різкого — лише з
+    /// прозорими.
+    behind_blur: Option<wgpu::TextureView>,
+    /// Група 2 проходу `fs_behind`: глибини попередніх проходів (1, 2) і копія кадру (4).
+    behind_bind: Option<wgpu::BindGroup>,
     bind: wgpu::BindGroup,
     /// Група 2 проходу розмиття: товщина (0) і глибина найближчих прозорих (2).
     blur_bind: wgpu::BindGroup,
+    /// Група 2 проходу товщини: глибина найближчих прозорих (2).
+    thick_bind: wgpu::BindGroup,
+}
+
+/// Копія непрозорого кадру (фон, стіл, непрозорі валики) з mip-рівнями: рівень 0 —
+/// півроздільність. Прозорі беруть з неї те, що за ними, розмите на радіус «матового скла».
+struct Behind {
+    /// Рівні окремо (ціль проходу зменшення) і прив’язки читання попереднього рівня
+    /// (`binds[i]` читає рівень i, пише i + 1).
+    levels: Vec<wgpu::TextureView>,
+    binds: Vec<wgpu::BindGroup>,
 }
 
 #[repr(C)]
@@ -375,7 +401,14 @@ pub(crate) struct Photo {
     clear_prepass_pipeline: wgpu::RenderPipeline,
     frame_layout: wgpu::BindGroupLayout,
     blur_frame_layout: wgpu::BindGroupLayout,
+    thick_frame_layout: wgpu::BindGroupLayout,
     thickness_blur_pipeline: wgpu::RenderPipeline,
+    /// Зменшення копії непрозорого кадру на рівень (`DOWNSAMPLE_WGSL`).
+    down_layout: wgpu::BindGroupLayout,
+    behind_frame_layout: wgpu::BindGroupLayout,
+    behind_pipeline: wgpu::RenderPipeline,
+    down_pipeline: wgpu::RenderPipeline,
+    down_sampler: wgpu::Sampler,
     frame: Option<FrameTargets>,
     transmit_pipeline: wgpu::RenderPipeline,
     transmit_pass: wgpu::Buffer,
@@ -416,10 +449,41 @@ struct ClearOut {
 fn fs_clear(in: BeadOut) -> ClearOut {
     let c = clear_shade(in);
     var out: ClearOut;
-    out.color = vec4<f32>(tonemap(c.color), 1.0);
+    out.color = vec4<f32>(tonemap(c.color) + c.behind, 1.0);
     out.transmit = vec4<f32>(c.transmit, 0.0);
     out.depth = c.depth;
     return out;
+}
+";
+
+/// Зменшення вдвічі: чотири білінійні вибірки на ±1 тексель джерела (намет 4×4 текселі) —
+/// на дрібних рівнях без «драбинки» блоків. Кадр — після тонмапінгу (лінійний, як у цілі).
+const DOWNSAMPLE_WGSL: &str = "
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+
+struct DownOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_down(@builtin(vertex_index) vertex: u32) -> DownOut {
+    let uv = vec2<f32>(f32((vertex << 1u) & 2u), f32(vertex & 2u));
+    var out: DownOut;
+    out.clip = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2<f32>(uv.x, 1.0 - uv.y);
+    return out;
+}
+
+@fragment
+fn fs_down(in: DownOut) -> @location(0) vec4<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(src));
+    var c = textureSampleLevel(src, smp, in.uv + vec2<f32>(-t.x, -t.y), 0.0);
+    c += textureSampleLevel(src, smp, in.uv + vec2<f32>(t.x, -t.y), 0.0);
+    c += textureSampleLevel(src, smp, in.uv + vec2<f32>(-t.x, t.y), 0.0);
+    c += textureSampleLevel(src, smp, in.uv + vec2<f32>(t.x, t.y), 0.0);
+    return vec4<f32>(c.rgb * 0.25, 1.0);
 }
 ";
 
@@ -775,7 +839,7 @@ impl Photo {
             ],
         );
         // Група 2 валиків: товщина прозорого (0), глибина попередніх проходів непрозорих (1)
-        // і прозорих (2), розмита товщина (3).
+        // і прозорих (2), розмита товщина (3), копія непрозорого кадру з mip-рівнями (4).
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("photo_frame"),
             entries: &[
@@ -783,7 +847,24 @@ impl Photo {
                 texture_entry(1, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth),
                 texture_entry(2, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth),
                 texture_entry(3, wgpu::TextureViewDimension::D2, float),
+                texture_entry(4, wgpu::TextureViewDimension::D2, float),
+                texture_entry(5, wgpu::TextureViewDimension::D2, float),
             ],
+        });
+        // Розмиття того, що за прозорим (`fs_behind`): глибини обох попередніх проходів і
+        // копія непрозорого кадру.
+        let behind_frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("photo_behind_blur"),
+            entries: &[
+                texture_entry(1, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth),
+                texture_entry(2, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth),
+                texture_entry(4, wgpu::TextureViewDimension::D2, float),
+            ],
+        });
+        // Прохід товщини читає глибину найближчих прозорих: відстань кожного валика за нею.
+        let thick_frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("photo_thickness"),
+            entries: &[texture_entry(2, wgpu::TextureViewDimension::D2, wgpu::TextureSampleType::Depth)],
         });
         // Прохід розмиття товщини пише власну ціль, тож читає лише товщину й глибину.
         let blur_frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1087,15 +1168,20 @@ impl Photo {
             })
         };
         let frame_target = |blend, write_mask| wgpu::ColorTargetState { format: COLOR_FORMAT, blend, write_mask };
+        let thick_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("photo_thickness"),
+            bind_group_layouts: &[Some(&layout), Some(toolpath_layout), Some(&thick_frame_layout)],
+            ..Default::default()
+        });
         let thickness_pipeline = clear_pipeline_of(Clear {
             label: "photo_thickness",
-            layout: &bead_plain_layout,
+            layout: &thick_layout,
             vs: "vs_thick",
             fs: "fs_thick",
             target: wgpu::ColorTargetState {
                 format: THICKNESS_FORMAT,
                 blend: Some(wgpu::BlendState { color: add, alpha: add }),
-                write_mask: wgpu::ColorWrites::RED,
+                write_mask: wgpu::ColorWrites::RED | wgpu::ColorWrites::GREEN,
             },
             depth: None,
             samples: 1,
@@ -1119,7 +1205,7 @@ impl Photo {
                 entry_point: Some("fs_thick_blur"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: THICKNESS_FORMAT,
+                    format: THICKNESS_BLUR_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::RED,
                 })],
@@ -1130,6 +1216,83 @@ impl Photo {
             multiview_mask: None,
             cache: None,
         });
+        // Зменшення копії непрозорого кадру (mip-рівні того, що за прозорим).
+        let down_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("photo_behind"),
+            entries: &[
+                texture_entry(0, wgpu::TextureViewDimension::D2, float),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let down_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("photo_behind"),
+            source: wgpu::ShaderSource::Wgsl(DOWNSAMPLE_WGSL.into()),
+        });
+        let down_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("photo_behind"),
+            bind_group_layouts: &[Some(&down_layout)],
+            ..Default::default()
+        });
+        let down_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("photo_behind"),
+            layout: Some(&down_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &down_shader,
+                entry_point: Some("vs_down"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &down_shader,
+                entry_point: Some("fs_down"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: BEHIND_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let down_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("photo_behind"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let behind_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("photo_behind_blur"),
+            bind_group_layouts: &[Some(&layout), None, Some(&behind_frame_layout)],
+            ..Default::default()
+        });
+        let behind_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("photo_behind_blur"),
+            layout: Some(&behind_layout),
+            vertex: wgpu::VertexState {
+                module: &clear_shader,
+                entry_point: Some("vs_screen"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &clear_shader,
+                entry_point: Some("fs_behind"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: BEHIND_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         // Лише найближча прозора поверхня: попередній прохід відкидає дальні валики, а
         // запис глибини — дальній, що лишився в межах допуску (канавка) й прийшов пізніше.
         let clear_blend = if dual_source {
@@ -1193,7 +1356,13 @@ impl Photo {
             clear_prepass_pipeline,
             frame_layout,
             blur_frame_layout,
+            thick_frame_layout,
             thickness_blur_pipeline,
+            down_layout,
+            behind_frame_layout,
+            behind_pipeline,
+            down_pipeline,
+            down_sampler,
             frame: None,
             transmit_pipeline,
             transmit_pass,
@@ -1231,8 +1400,9 @@ impl Photo {
         self.bytes
             + self.frame.as_ref().map_or(0, |f| {
                 let pixels = u64::from(f.size.0) * u64::from(f.size.1);
-                // Усі на півроздільності: глибини по 4 байти, товщина й розмита — f16.
-                pixels * 4 + if f.thickness.is_some() { pixels * 8 } else { 0 }
+                // Усі на півроздільності: глибини по 4 байти, товщина (2 × f16), розмита (f16),
+                // копія кадру (4 × f16) з mip-рівнями (+1/3) і розмите за прозорим (4 × f16).
+                pixels * 4 + if f.thickness.is_some() { pixels * (4 + 4 + 2 + 8 * 4 / 3 + 8) } else { 0 }
             })
             + self.bed_mesh.as_ref().map_or(0, |m| m.0.size())
             + self.floor_mesh.as_ref().map_or(0, |m| m.0.size())
@@ -1286,8 +1456,43 @@ impl Photo {
         let clear_prepass = transparent.then(|| depth("photo_clear_prepass", size));
         // Товщина — теж на півроздільності, як і раніше.
         let thickness = transparent.then(|| color_texture(device, "photo_thickness", size, THICKNESS_FORMAT));
-        let thickness_blur = transparent.then(|| color_texture(device, "photo_thickness_blur", size, THICKNESS_FORMAT));
+        let thickness_blur = transparent.then(|| color_texture(device, "photo_thickness_blur", size, THICKNESS_BLUR_FORMAT));
         let placeholder = color_texture(device, "photo_thickness_none", (1, 1), THICKNESS_FORMAT);
+        let behind_texture = transparent.then(|| {
+            let levels = BEHIND_LEVELS.min(32 - size.0.min(size.1).max(1).leading_zeros());
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("photo_behind"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: levels,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: BEHIND_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        });
+        let behind_all = behind_texture.as_ref().map(|t| t.create_view(&Default::default()));
+        let behind_blur = transparent.then(|| color_texture(device, "photo_behind_blur", size, BEHIND_FORMAT));
+        let behind_placeholder = color_texture(device, "photo_behind_none", (1, 1), BEHIND_FORMAT);
+        let behind = behind_texture.as_ref().map(|t| {
+            let levels: Vec<wgpu::TextureView> = (0..t.mip_level_count())
+                .map(|mip| mip_view(t, mip, wgpu::TextureViewDimension::D2))
+                .collect();
+            let binds = levels[..levels.len() - 1]
+                .iter()
+                .map(|view| {
+                    device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("photo_behind"),
+                        layout: &self.down_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
+                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.down_sampler) },
+                        ],
+                    })
+                })
+                .collect();
+            Behind { levels, binds }
+        });
         let placeholder_depth = depth("photo_clear_prepass_none", (1, 1));
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("photo_frame"),
@@ -1306,7 +1511,26 @@ impl Photo {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(thickness_blur.as_ref().unwrap_or(&placeholder)),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(behind_all.as_ref().unwrap_or(&behind_placeholder)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(behind_blur.as_ref().unwrap_or(&behind_placeholder)),
+                },
             ],
+        });
+        let behind_bind = behind_all.as_ref().zip(clear_prepass.as_ref()).map(|(all, clear)| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("photo_behind_blur"),
+                layout: &self.behind_frame_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&prepass) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(clear) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(all) },
+                ],
+            })
         });
         let blur_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("photo_thickness_blur"),
@@ -1322,7 +1546,27 @@ impl Photo {
                 },
             ],
         });
-        self.frame = Some(FrameTargets { size, prepass, clear_prepass, thickness, thickness_blur, bind, blur_bind });
+        let thick_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photo_thickness"),
+            layout: &self.thick_frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(clear_prepass.as_ref().unwrap_or(&placeholder_depth)),
+            }],
+        });
+        self.frame = Some(FrameTargets {
+            size,
+            prepass,
+            clear_prepass,
+            thickness,
+            thickness_blur,
+            behind,
+            behind_blur,
+            behind_bind,
+            bind,
+            blur_bind,
+            thick_bind,
+        });
     }
 
     fn write_materials(&self, queue: &wgpu::Queue) {
@@ -1431,7 +1675,7 @@ impl Photo {
                 1.0 / frame.width.max(1) as f32,
                 1.0 / frame.height.max(1) as f32,
                 frame.height as f32 * 0.5 / (crate::camera::FOV_Y_DEG.to_radians() * 0.5).tan(),
-                self.clear_blur_mm(),
+                self.clear_blur_slope(),
             ],
         };
         let mut decal = DecalGlobals {
@@ -1489,9 +1733,12 @@ impl Photo {
             pick: [beads, mask, 0, 0],
         };
         // З прозорими тіньова карта — лише від непрозорих; прозорі дають карту пропускання.
+        // Карта висот (контактна тінь, затінення формою) — теж: прозоре небо майже не закриває,
+        // і картка під прозорою пластиною 1 мм лишалась у «тіні» до −70 % розсіяного світла
+        // (контраст візерунка крізь неї — 0.16 від прямого проти 0.47 на фото).
         let shadow_beads = if mask == 0 { BEADS_ALL } else { BEADS_OPAQUE };
         queue.write_buffer(&self.shadow_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, KEY_LIGHT, shadow_beads)));
-        queue.write_buffer(&self.occupancy_pass, 0, bytemuck::bytes_of(&pass(occupancy_vp, Vec3::Z, BEADS_ALL)));
+        queue.write_buffer(&self.occupancy_pass, 0, bytemuck::bytes_of(&pass(occupancy_vp, Vec3::Z, shadow_beads)));
         queue.write_buffer(&self.transmit_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, KEY_LIGHT, BEADS_CLEAR)));
         PhotoPlan { shadows: true, sample }
     }
@@ -1599,15 +1846,15 @@ impl Photo {
         }
     }
 
-    /// Радіус розмиття того, що видно крізь стінку прозорого, мм: від прозорості першого
-    /// прозорого слота (кілька прозорих слотів з різною прозорістю ділять один радіус;
-    /// частка чіткого зображення — своя в кожного).
-    fn clear_blur_mm(&self) -> f32 {
+    /// Розмиття того, що видно крізь стінку прозорого: мм радіуса плями на мм відстані від
+    /// стінки, від прозорості першого прозорого слота (кілька прозорих слотів з різною
+    /// прозорістю ділять одне значення).
+    fn clear_blur_slope(&self) -> f32 {
         self.settings
             .materials
             .iter()
             .find(|m| m.is_transparent())
-            .map_or(0.0, |m| CLEAR_BLUR_MM * (1.0 - m.clarity.clamp(0.0, 1.0)))
+            .map_or(0.0, |m| BLUR_SLOPE * (1.0 - m.clarity.clamp(0.0, 1.0)))
     }
 
     /// Товщина прозорого вздовж променів ока (перед основним проходом, щокадру; після
@@ -1631,12 +1878,13 @@ impl Photo {
         });
         pass.set_pipeline(&self.thickness_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(2, &frame.thick_bind, &[]);
         for (chunk, range) in draws {
             pass.set_bind_group(1, *chunk, &[]);
             pass.draw(range.clone(), 0..1);
         }
         drop(pass);
-        let Some(blurred) = frame.thickness_blur.as_ref().filter(|_| self.clear_blur_mm() > 0.0) else {
+        let Some(blurred) = frame.thickness_blur.as_ref().filter(|_| self.clear_blur_slope() > 0.0) else {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1655,7 +1903,16 @@ impl Photo {
         pass.draw(0..3, 0..1);
     }
 
-    /// Основний прохід у вже відкритий render pass рендерера.
+    /// Чи кадр малюється двома проходами: з прозорими спершу непрозоре (фон, стіл, непрозорі
+    /// валики), потім його копія з mip-рівнями ([`Self::encode_behind`]), потім прозорі
+    /// ([`Self::draw_clear`]) — вони беруть з копії те, що за ними, розмите. Без прозорих —
+    /// один прохід, як і раніше.
+    pub(super) fn split_pass(&self) -> bool {
+        self.has_transparent() && self.frame.as_ref().is_some_and(|f| f.behind.is_some())
+    }
+
+    /// Основний прохід у вже відкритий render pass рендерера; з [`Self::split_pass`] — лише
+    /// непрозора частина.
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &PhotoFrame<'_>) {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_pipeline(&self.background_pipeline);
@@ -1693,6 +1950,20 @@ impl Photo {
                 pass.draw(range.clone(), 0..1);
             }
         }
+        if !self.split_pass() {
+            self.draw_clear(pass, frame);
+        }
+    }
+
+    /// Прозорі валики й переміщення: з [`Self::split_pass`] — у другий прохід, після копії
+    /// непрозорого кадру.
+    pub(super) fn draw_clear(&self, pass: &mut wgpu::RenderPass<'_>, frame: &PhotoFrame<'_>) {
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        let targets = self.frame.as_ref();
+        if let Some(targets) = targets {
+            pass.set_bind_group(2, &targets.bind, &[]);
+        }
+        let clear = targets.filter(|f| f.thickness.is_some() && self.has_transparent());
         if clear.is_some() && !frame.draws.is_empty() {
             // Колір лише найближчих прозорих (попередній прохід): інакше дальній валик,
             // намальований раніше за ближчий, змішався б двічі.
@@ -1710,6 +1981,56 @@ impl Photo {
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(range.clone(), 0..1);
         }
+    }
+
+    /// Копія розв’язаного непрозорого кадру `resolved` у mip-рівні (півроздільність і далі
+    /// вдвічі) і те, що за прозорим, розмите (`fs_behind`): між двома проходами
+    /// [`Self::split_pass`].
+    pub(super) fn encode_behind(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, resolved: &wgpu::TextureView) {
+        let Some(frame) = self.frame.as_ref() else {
+            return;
+        };
+        let (Some(behind), Some(blurred), Some(bind)) = (frame.behind.as_ref(), frame.behind_blur.as_ref(), frame.behind_bind.as_ref()) else {
+            return;
+        };
+        let first = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photo_behind_frame"),
+            layout: &self.down_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(resolved) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.down_sampler) },
+            ],
+        });
+        for (i, target) in behind.levels.iter().enumerate() {
+            let source = if i == 0 { &first } else { &behind.binds[i - 1] };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photo_behind"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.down_pipeline);
+            pass.set_bind_group(0, source, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("photo_behind_blur"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: blurred,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.behind_pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(2, bind, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 
@@ -1895,8 +2216,10 @@ mod tests {
             sum / f64::from((x1 - x0) * 80)
         };
         let (corner, wall) = (saturation(95, 105), saturation(40, 60));
-        assert!(wall > 30.0, "стінка не в кадрі: R − G {wall:.1}");
-        // З подвійною товщиною кут був на ~24 насиченіший за стінку, тепер ~8.
+        // Одна стінка тепер майже безбарвна (тонке непропорційно світліше, `effective_path`):
+        // R − G ≈ 24, було понад 30.
+        assert!(wall > 15.0, "стінка не в кадрі: R − G {wall:.1}");
+        // З подвійною товщиною кут був на ~24 насиченіший за стінку, тепер ~3.
         assert!(corner - wall < 14.0, "кут густіший за стінку: R − G {corner:.1} проти {wall:.1}");
     }
 
@@ -1964,7 +2287,8 @@ mod tests {
             sum / f64::from((x1 - x0) * 160)
         };
         let (seam, plain) = (saturation(97, 103), saturation(20, 60));
-        assert!(plain > 20.0, "прозора стінка не в кадрі: R − G {plain:.1}");
+        // Одна стінка майже безбарвна: R − G ≈ 20.
+        assert!(plain > 12.0, "прозора стінка не в кадрі: R − G {plain:.1}");
         // Зі смугою й лінією — на 25 насиченіше за стінку (лише лінія — на 5).
         assert!((seam - plain).abs() < 3.0, "шов на прозорому видно смугою: R − G {seam:.1} проти {plain:.1}");
     }
