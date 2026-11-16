@@ -414,9 +414,45 @@ pub struct SliceOutput {
     pub filament_grams: f64,
     pub layer_height: f64,
     pub elapsed: Duration,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<SliceWarning>,
     /// Нарізано в сумісному режимі ([`crate::safe_mode`]): тихе повідомлення, не помилка.
     pub compatibility_note: Option<&'static str>,
+}
+
+/// Попередження нарізки: повідомлення рушія окремо від підстановок значень.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SliceWarning {
+    /// Повідомлення рушія: текст (`It seems object … has a floating cantilever`) або код
+    /// (`bed_temperature_too_high_than_filament`, див. [`SliceWarning::engine_code`]).
+    Engine(String),
+    /// Значення параметра замінене перед нарізкою, бо рушій його не приймає.
+    Substitution { key: String, old: String, new: String },
+}
+
+impl SliceWarning {
+    /// Код рушія замість тексту: латиниця в нижньому регістрі, цифри й щонайменше одне `_`.
+    pub fn engine_code(&self) -> Option<&str> {
+        let Self::Engine(text) = self else { return None };
+        let text = text.trim();
+        let is_code = text.contains('_')
+            && text.starts_with(|c: char| c.is_ascii_lowercase())
+            && text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        is_code.then_some(text)
+    }
+
+    pub fn is_substitution(&self) -> bool {
+        matches!(self, Self::Substitution { .. })
+    }
+}
+
+/// Текстом, як раніше було в `Vec<String>`: `ключ: старе → нове` для підстановок (MCP, журнал).
+impl std::fmt::Display for SliceWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Engine(text) => f.write_str(text),
+            Self::Substitution { key, old, new } => write!(f, "{key}: {old} → {new}"),
+        }
+    }
 }
 
 /// Код виходу CLI Bambu/Orca при конфлікті траєкторій (`CLI_GCODE_PATH_CONFLICTS`, -101).
@@ -868,23 +904,19 @@ impl SliceAttempt<'_> {
                 self.package_meta,
             )?;
         }
-        let mut warnings: Vec<String> = conflict_warning.into_iter().collect();
+        let mut messages: Vec<String> = conflict_warning.into_iter().collect();
         if let Some(message) = result_plate
             .and_then(|p| p.get("warning_message").and_then(Value::as_str))
             .filter(|s| !s.trim().is_empty())
         {
-            warnings.push(message.to_owned());
+            messages.push(message.to_owned());
         }
-        warnings.extend(archive_warnings);
-        for name in ["slicer.log", "slicer.err.log", "00000.log"] {
-            if let Ok(log) = fs::read_to_string(work.join(name)) {
-                for message in log.lines().filter_map(log_warning) {
-                    if !warnings.contains(&message) && warnings.len() < 20 {
-                        warnings.push(message);
-                    }
-                }
-            }
-        }
+        messages.extend(archive_warnings);
+        let logs: Vec<String> = ["slicer.log", "slicer.err.log", "00000.log"]
+            .iter()
+            .filter_map(|name| fs::read_to_string(work.join(name)).ok())
+            .collect();
+        let warnings = engine_warnings(messages, logs.iter().flat_map(|log| log.lines()));
 
         Ok(SliceOutput {
             gcode_3mf,
@@ -1145,6 +1177,23 @@ pub fn cache_dir() -> PathBuf {
     paths::cache_dir().join("sliced")
 }
 
+/// Повідомлення рушія без дублів (той самий текст у `result.json` і `slice_info.config`)
+/// плюс до 20 вартих показу рядків журналу.
+fn engine_warnings<'a>(messages: Vec<String>, log: impl Iterator<Item = &'a str>) -> Vec<SliceWarning> {
+    let mut texts: Vec<String> = Vec::new();
+    for message in messages.into_iter().map(|m| m.trim().to_owned()) {
+        if !message.is_empty() && !texts.contains(&message) {
+            texts.push(message);
+        }
+    }
+    for message in log.filter_map(log_warning) {
+        if !texts.contains(&message) && texts.len() < 20 {
+            texts.push(message);
+        }
+    }
+    texts.into_iter().map(SliceWarning::Engine).collect()
+}
+
 /// Рядок журналу рушія, вартий показу як попередження. «No substitutions performed» —
 /// звіт про те, що нічого не замінено, а не попередження.
 fn log_warning(line: &str) -> Option<String> {
@@ -1160,6 +1209,38 @@ fn log_warning(line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn engine_warnings_are_deduplicated_and_codes_recognised() {
+        let warnings = engine_warnings(
+            vec![
+                "bed_temperature_too_high_than_filament".into(),
+                "It seems object A has a floating cantilever.".into(),
+                " bed_temperature_too_high_than_filament ".into(),
+                "".into(),
+            ],
+            ["[info] loading", "Unknown option --foo", "Unknown option --foo"].into_iter(),
+        );
+        assert_eq!(
+            warnings,
+            [
+                SliceWarning::Engine("bed_temperature_too_high_than_filament".into()),
+                SliceWarning::Engine("It seems object A has a floating cantilever.".into()),
+                SliceWarning::Engine("Unknown option --foo".into()),
+            ]
+        );
+        assert_eq!(warnings[0].engine_code(), Some("bed_temperature_too_high_than_filament"));
+        assert_eq!(warnings[1].engine_code(), None);
+        assert_eq!(SliceWarning::Engine("layer".into()).engine_code(), None);
+        assert_eq!(SliceWarning::Engine("G-code_path".into()).engine_code(), None);
+        let substitution = SliceWarning::Substitution {
+            key: "raft_first_layer_expansion".into(),
+            old: "-1".into(),
+            new: "2".into(),
+        };
+        assert!(substitution.is_substitution() && substitution.engine_code().is_none());
+        assert_eq!(substitution.to_string(), "raft_first_layer_expansion: -1 → 2");
+    }
+
     #[test]
     fn log_warning_skips_reports_of_no_substitutions() {
         assert_eq!(log_warning("no substitutions performed from file machine.json"), None);

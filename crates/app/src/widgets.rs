@@ -1110,10 +1110,18 @@ pub enum ToastKind {
     Error,
 }
 
+/// Кнопка в сповіщенні.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ToastAction {
+    /// «Показати»: спливне вікно зауважень із групою «Після нарізки».
+    SliceWarnings,
+}
+
 pub struct Toast {
     pub id: usize,
     pub kind: ToastKind,
     pub text: SharedString,
+    pub action: Option<ToastAction>,
 }
 
 impl crate::workspace::Workspace {
@@ -1124,17 +1132,28 @@ impl crate::workspace::Workspace {
         text: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) {
+        self.push_toast(kind, text.into(), None, cx);
+    }
+
+    /// Сповіщення з кнопкою дії; живе довше, щоб її встигнути натиснути.
+    pub fn toast_with_action(
+        &mut self,
+        kind: ToastKind,
+        text: impl Into<SharedString>,
+        action: ToastAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.push_toast(kind, text.into(), Some(action), cx);
+    }
+
+    fn push_toast(&mut self, kind: ToastKind, text: SharedString, action: Option<ToastAction>, cx: &mut Context<Self>) {
         self.next_toast += 1;
         let id = self.next_toast;
-        self.toasts.push(Toast {
-            id,
-            kind,
-            text: text.into(),
-        });
+        self.toasts.push(Toast { id, kind, text, action });
         if self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
-        let ttl = if kind == ToastKind::Error { 9 } else { 5 };
+        let ttl = if kind == ToastKind::Error || action.is_some() { 9 } else { 5 };
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_secs(ttl))
@@ -1288,6 +1307,13 @@ impl crate::workspace::Workspace {
                     .text_sm()
                     .child(div().pt(px(3.)).child(ui::icon(icon).text_color(color)))
                     .child(div().flex_1().min_w_0().pt(px(1.)).child(t.text.clone()))
+                    .children(t.action.map(|action| match action {
+                        ToastAction::SliceWarnings => ui::ghost_button(("toast-action", id), None, "Показати")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.toasts.retain(|t| t.id != id);
+                                this.show_after_slice_warnings(window, cx);
+                            })),
+                    }))
                     .child(
                         ui::icon_button(("toast-close", id), IconName::X, "Закрити").on_click(
                             cx.listener(move |this, _, _, cx| {

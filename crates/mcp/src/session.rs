@@ -1120,7 +1120,7 @@ impl SliceJob {
             },
             cancellation,
         )?;
-        let mut warnings = out.warnings.clone();
+        let mut warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
         let layers = match gcode_stats_value(&out.gcode_3mf) {
             Ok(stats) => stats["layers"].clone(),
             Err(err) => {

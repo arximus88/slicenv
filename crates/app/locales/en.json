@@ -1915,5 +1915,19 @@
   "профілі ще завантажуються: повтори за кілька секунд": "profiles are still loading: retry in a few seconds",
   "render_plate — знімок пластини (PNG), щоб агент бачив розкладку": "render_plate — plate snapshot (PNG) so the agent can see the layout",
   "не вдалося відрендерити пластину: немає wgpu-адаптера": "could not render the plate: no wgpu adapter",
-  "list_faces / lay_on_face — покласти об’єкт гранню на стіл": "list_faces / lay_on_face — lay an object on the bed by a face"
+  "list_faces / lay_on_face — покласти об’єкт гранню на стіл": "list_faces / lay_on_face — lay an object on the bed by a face",
+  "Температура столу висока для цього філаменту: у закритому принтері сопло може забитись. Відчини дверцята та/або зніми верхнє скло.": "The bed temperature is high for this filament: in a closed printer the nozzle may clog. Open the front door and/or remove the top glass.",
+  "Таймлапс не знімається: порядок друку — «По об’єктах».": "No timelapse: the print sequence is “By object”.",
+  "У режимі вази принтери з кінематикою I3 не знімають таймлапс.": "In spiral vase mode, printers with I3 kinematics do not record a timelapse.",
+  "Плавний таймлапс без башти очищення: на моделі можуть лишитися дефекти.": "Smooth timelapse without a prime tower: the model may have flaws.",
+  "Філамент потребує твердішого сопла, ніж стоїть у принтері: сопло зноситься або пошкодиться. Постав загартоване сопло або інший філамент.": "The filament needs a harder nozzle than the printer has: the nozzle will wear down or get damaged. Install a hardened nozzle or use another filament.",
+  "Філамент не розрахований на вибрану пластину.": "The filament is not meant for the selected plate.",
+  "Зауваження до налаштувань і нарізки ({n}) — натисни, щоб переглянути": "Settings and slicing notes ({n}) — click to review",
+  "Зауваження ({n})": "Notes ({n})",
+  "Після нарізки · пластина {n}": "After slicing · plate {n}",
+  "Значення, які рушій не приймає, замінено: {n}": "Values the engine does not accept were replaced: {n}",
+  "У нарізку пішли найближчі допустимі або типові значення рушія; проєкт не змінено.": "The slice used the nearest allowed or the engine’s default values; the project is unchanged.",
+  "Нарізано пластин: {total}, з попередженнями: {warned}": "Plates sliced: {total}, with warnings: {warned}",
+  "Нарізано пластин: {done} з {total}, з попередженнями: {warned}": "Plates sliced: {done} of {total}, with warnings: {warned}",
+  "{done} · попереджень: {n}": "{done} · warnings: {n}"
 }

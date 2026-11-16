@@ -5,6 +5,10 @@
 //! поверх вмісту — панель під ним не рухається), лічильник на «Нарізати» й позначки біля
 //! самих параметрів у редакторі профілю (`field_mark`, `count_mark`).
 //!
+//! Друга група спливного вікна — «Після нарізки»: попередження рушія з останньої чинної нарізки
+//! показаної пластини (`Workspace::after_slice_warnings`, тексти — `engine_warnings`). Вони
+//! входять у позначки рядка стану, але не в лічильник на «Нарізати» — той про налаштування.
+//!
 //! Перевірка перераховується лише тоді, коли змінився хоч один профіль (`EditablePreset::revision`
 //! — номер редактора й лічильник правок), тип пластини, схема чи рушій; інакше кадр бере
 //! збережений результат. «Виправити» — звичайна правка значення (`commit_json`): помаранчева
@@ -51,6 +55,8 @@ pub(crate) struct GuardState {
     /// Межі позначок у рядку стану й лічильника на «Нарізати» з останнього кадру.
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
     slice_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Розгорнутий список підстановок значень у групі «Після нарізки».
+    pub changes_open: bool,
     /// Рядок редактора, підсвічений «Показати», поки зауваження до нього лишається.
     pub reveal: Option<(PresetType, String)>,
     /// Прокрутити до підсвіченого рядка в наступному кадрі.
@@ -107,15 +113,24 @@ impl Workspace {
             self.commit_json(change.kind, &change.key, change.value.clone(), window, cx);
             self.sync_controls(change.kind, &change.key, window, cx);
         }
-        if self.guard_issues().is_empty() {
+        if self.guard_issues().is_empty() && self.after_slice_warnings().is_none() {
             self.guard.popover = None;
         }
+        cx.notify();
+    }
+
+    /// «Показати» в сповіщенні про нарізку: спливне вікно біля позначок рядка стану.
+    pub(crate) fn show_after_slice_warnings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.guard.changes_open = false;
+        self.guard.popover = Some(PopoverAnchor::Strip);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
     /// Відкриває або закриває спливне вікно зауважень біля `anchor`.
     pub(crate) fn toggle_guard_popover(&mut self, anchor: PopoverAnchor, window: &mut Window, cx: &mut Context<Self>) {
         self.guard.popover = if self.guard.popover == Some(anchor) { None } else { Some(anchor) };
+        self.guard.changes_open = false;
         // Esc (`CloseModal`) іде через фокус робочого простору.
         window.focus(&self.focus, cx);
         cx.notify();
@@ -315,6 +330,10 @@ fn bounds_tracker(cell: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
 /// Позначка рівня в рядку стану: іконка й число, тло й рамка кольором рівня.
 fn severity_chip(severity: Severity, count: usize) -> gpui::Div {
     let (icon, color) = severity_icon(severity);
+    chip(icon, color, count)
+}
+
+fn chip(icon: IconName, color: gpui::Hsla, count: usize) -> gpui::Div {
     div()
         .flex()
         .flex_none()
@@ -339,16 +358,30 @@ fn severity_chip(severity: Severity, count: usize) -> gpui::Div {
 /// Позначки зауважень у рядку стану доку: помилки й попередження окремо. Клік — спливне вікно.
 pub(crate) fn chips(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let issues = ws.guard_issues();
-    if issues.is_empty() {
+    let after = AfterSlice::of(ws);
+    if issues.is_empty() && after.is_none() {
         return None;
     }
     let errors = issues.iter().filter(|i| i.severity == Severity::Error).count();
-    let warnings = issues.len() - errors;
+    let messages = after.as_ref().map_or(0, |a| a.messages.len());
+    let warnings = issues.len() - errors + messages;
+    // Лише підстановки: тиха позначка-«і» з їх числом, щоб список був досяжний.
+    let changes = after.as_ref().map_or(0, |a| a.changes.len());
+    let info = if errors + warnings == 0 { changes } else { 0 };
     let open = ws.guard.popover == Some(PopoverAnchor::Strip);
-    let tip: SharedString = crate::tr_format!(
-        "Зауваження до налаштувань ({n}) — натисни, щоб переглянути й виправити",
-        n = issues.len()
-    )
+    let tip: SharedString = if after.is_none() {
+        crate::tr_format!(
+            "Зауваження до налаштувань ({n}) — натисни, щоб переглянути й виправити",
+            n = issues.len()
+        )
+    } else if issues.len() + messages == 0 {
+        crate::tr_format!("Значення, які рушій не приймає, замінено: {n}", n = changes)
+    } else {
+        crate::tr_format!(
+            "Зауваження до налаштувань і нарізки ({n}) — натисни, щоб переглянути",
+            n = issues.len() + messages
+        )
+    }
     .into();
     Some(
         div()
@@ -365,6 +398,7 @@ pub(crate) fn chips(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyEl
             .when(open, |d| d.bg(zed().element_selected))
             .when(errors > 0, |d| d.child(severity_chip(Severity::Error, errors)))
             .when(warnings > 0, |d| d.child(severity_chip(Severity::Warning, warnings)))
+            .when(info > 0, |d| d.child(chip(IconName::Info, zed().text_muted, info)))
             .child(bounds_tracker(&ws.guard.strip_bounds))
             .role(gpui::Role::Button)
             .aria_label(tip.clone())
@@ -427,7 +461,8 @@ fn issue_row(ws: &Workspace, i: usize, issue: &Issue, cx: &mut Context<Workspace
 pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let anchor = ws.guard.popover?;
     let issues = ws.guard_issues();
-    if issues.is_empty() {
+    let after = AfterSlice::of(ws);
+    if issues.is_empty() && after.is_none() {
         return None;
     }
     let z = zed();
@@ -451,10 +486,35 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
                 .truncate()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .child(crate::tr_format!("Зауваження до налаштувань ({n})", n = issues.len())),
+                .child(match &after {
+                    None => crate::tr_format!("Зауваження до налаштувань ({n})", n = issues.len()),
+                    // Лише «Після нарізки»: заголовок і є підписом групи.
+                    Some(after) if issues.is_empty() => {
+                        crate::tr_format!("Після нарізки · пластина {n}", n = after.plate)
+                    }
+                    Some(after) => crate::tr_format!(
+                        "Зауваження ({n})",
+                        // Як на позначках: підстановки — довідка, не зауваження.
+                        n = issues.len() + after.messages.len()
+                    ),
+                }),
         )
         .child(ui::kbd("Esc"));
-    let rows: Vec<AnyElement> = issues.iter().enumerate().map(|(i, issue)| issue_row(ws, i, issue, cx)).collect();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if let Some(after) = &after {
+        // Дві групи — підписи над кожною; лише «Після нарізки» — підпис у заголовку.
+        if !issues.is_empty() {
+            rows.push(group_label(crate::i18n::tr("Налаштування"), false));
+            rows.extend(issues.iter().enumerate().map(|(i, issue)| issue_row(ws, i, issue, cx)));
+            rows.push(group_label(crate::tr_format!("Після нарізки · пластина {n}", n = after.plate), true));
+        }
+        rows.extend(after.messages.iter().enumerate().map(|(i, text)| message_row(i, text.clone())));
+        if !after.changes.is_empty() {
+            rows.push(changes_row(ws, &after.changes, !after.messages.is_empty(), cx));
+        }
+    } else {
+        rows.extend(issues.iter().enumerate().map(|(i, issue)| issue_row(ws, i, issue, cx)));
+    }
     let (strip, slice) = (ws.guard.strip_bounds.clone(), ws.guard.slice_bounds.clone());
     // Лічильник виступає за кнопку: межі кнопки з запасом під нього.
     let slice_hit = move |p: &gpui::Point<Pixels>| {
@@ -493,6 +553,135 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
         .with_priority(3)
         .into_any_element(),
     )
+}
+
+/// Попередження останньої чинної нарізки показаної пластини, готові до показу.
+struct AfterSlice {
+    plate: u32,
+    messages: Vec<String>,
+    changes: Vec<crate::engine_warnings::Change>,
+}
+
+impl AfterSlice {
+    fn of(ws: &Workspace) -> Option<Self> {
+        let (plate, warnings) = ws.after_slice_warnings()?;
+        Some(Self {
+            plate,
+            messages: crate::engine_warnings::messages(warnings)
+                .map(crate::engine_warnings::message_text)
+                .collect(),
+            changes: crate::engine_warnings::changes(warnings),
+        })
+    }
+}
+
+/// Підпис групи у спливному вікні.
+fn group_label(text: String, divider: bool) -> AnyElement {
+    let z = zed();
+    div()
+        .px(px(10.))
+        .pt(px(8.))
+        .pb(px(2.))
+        .when(divider, |d| d.border_t_1().border_color(z.border_variant))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(z.text_muted)
+        .child(text)
+        .into_any_element()
+}
+
+/// Попередження рушія одним рядком: лише текст, дій немає.
+fn message_row(i: usize, text: String) -> AnyElement {
+    let z = zed();
+    div()
+        .flex()
+        .items_start()
+        .gap(px(6.))
+        .px(px(10.))
+        .py(px(8.))
+        .when(i > 0, |d| d.border_t_1().border_color(z.border_variant))
+        .child(div().pt(px(1.)).flex_none().child(ui::icon(IconName::TriangleAlert).size(px(14.)).text_color(z.warning)))
+        .child(div().flex_1().min_w_0().whitespace_normal().text_xs().text_color(z.text).child(text))
+        .into_any_element()
+}
+
+/// Підстановки значень згорнутим рядком; розгорнутий — «параметр: було → стало».
+fn changes_row(
+    ws: &Workspace,
+    changes: &[crate::engine_warnings::Change],
+    divider: bool,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let z = zed();
+    let open = ws.guard.changes_open;
+    let title = crate::tr_format!("Значення, які рушій не приймає, замінено: {n}", n = changes.len());
+    let toggle = div()
+        .id("guard-changes-toggle")
+        .flex()
+        .items_start()
+        .gap(px(6.))
+        .px(px(10.))
+        .py(px(8.))
+        .cursor_pointer()
+        .hover(|s| s.bg(z.element_hover))
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from(title.clone()))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.guard.changes_open = !this.guard.changes_open;
+            cx.notify();
+        }))
+        .child(div().pt(px(1.)).flex_none().child(ui::icon(IconName::Info).size(px(14.)).text_color(z.text_muted)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .text_xs()
+                .child(div().whitespace_normal().text_color(z.text).child(title))
+                .child(
+                    div()
+                        .whitespace_normal()
+                        .text_color(z.text_muted)
+                        .child(crate::i18n::tr("У нарізку пішли найближчі допустимі або типові значення рушія; проєкт не змінено.")),
+                ),
+        )
+        .child(
+            div()
+                .pt(px(1.))
+                .flex_none()
+                .child(ui::icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(px(14.)).text_color(z.text_muted)),
+        );
+    let list = open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .pl(px(30.))
+            .pr(px(10.))
+            .pb(px(8.))
+            .text_xs()
+            .children(changes.iter().map(|c| {
+                let label = crate::engines::option_label(ws.settings_schema, &c.key);
+                div()
+                    .whitespace_normal()
+                    .child(div().text_color(z.text).child(label))
+                    .child(
+                        div()
+                            .text_color(z.text_muted)
+                            .font_family(crate::theme::MONO_FONT)
+                            .child(format!("{} → {}", c.old, c.new)),
+                    )
+            }))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .when(divider, |d| d.border_t_1().border_color(z.border_variant))
+        .child(toggle)
+        .children(list)
+        .into_any_element()
 }
 
 /// Позначка біля параметра в редакторі: іконка рівня, у підказці — текст зауважень.

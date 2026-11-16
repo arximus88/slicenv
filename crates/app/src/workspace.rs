@@ -1184,25 +1184,28 @@ impl Workspace {
                     if let Some(note) = out.compatibility_note {
                         this.toast(ToastKind::Info, crate::i18n::tr(note), cx);
                     }
-                    if !out.warnings.is_empty() {
-                        this.toast(
-                            ToastKind::Warning,
-                            crate::tr_format!("Попередження рушія: {}", out.warnings.join("; ")),
-                            cx,
-                        );
-                    }
                     let minutes = out.print_time.as_secs() / 60;
+                    // Одне сповіщення: підсумок і число попереджень рушія; самі попередження
+                    // (і підстановки значень) — у зауваженнях, «Показати» їх відкриває.
+                    // Черга «Нарізати всі» підсумовує себе сама наприкінці.
+                    let messages = crate::engine_warnings::messages(&out.warnings).count();
                     if !batch {
-                        this.toast(
-                            ToastKind::Success,
-                            crate::tr_format!(
-                                "Пластина {plate} нарізана: {} год {:02} хв, {:.1} г",
-                                minutes / 60,
-                                minutes % 60,
-                                out.filament_grams
-                            ),
-                            cx,
+                        let done = crate::tr_format!(
+                            "Пластина {plate} нарізана: {} год {:02} хв, {:.1} г",
+                            minutes / 60,
+                            minutes % 60,
+                            out.filament_grams
                         );
+                        if messages == 0 {
+                            this.toast(ToastKind::Success, done, cx);
+                        } else {
+                            let text = crate::tr_format!("{done} · попереджень: {n}", done = done, n = messages);
+                            if active {
+                                this.toast_with_action(ToastKind::Warning, text, crate::widgets::ToastAction::SliceWarnings, cx);
+                            } else {
+                                this.toast(ToastKind::Warning, text, cx);
+                            }
+                        }
                     }
                     let gcode = out.gcode_3mf.with_file_name(format!("plate_{plate}.gcode"));
                     this.record_plate_slice(plate, SliceState::Done(out.clone()), false, stamp);
