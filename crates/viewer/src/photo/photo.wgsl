@@ -251,12 +251,22 @@ fn shadow_at(world: vec3<f32>, n: vec3<f32>) -> f32 {
 // Частина оптичної густини, що лежить між світлом і точкою, оцінюється за положенням точки
 // між найближчою й найдальшою глибиною прозорого вздовж променя світла (пластик між ними
 // вважається рівномірним): освітлений бік деталі — майже без тіні, дальній і стіл — уся.
+const TRANSMIT_SOFT: f32 = 1.5;
+
 fn transmit_at(world: vec3<f32>) -> vec3<f32> {
     let p = globals.shadow * vec4<f32>(world, 1.0);
     if any(p.xy < vec2<f32>(0.0)) || any(p.xy > vec2<f32>(1.0)) {
         return vec3<f32>(1.0);
     }
-    let density = textureSampleLevel(transmit_map, cube_sampler, p.xy, 0.0);
+    // Густина — середнє чотирьох вибірок на TRANSMIT_SOFT мм: світло крізь стінки й
+    // заповнення розсіюється вперед і заломлюється, тож тінь прозорого на фото м’яка, а одна
+    // вибірка давала на столі різку ґратку заповнення (крок заповнення — кілька мм, тож
+    // кілька текселів карти нічого не змінювали). params.y / params.z — UV тіні на мм.
+    let o = TRANSMIT_SOFT * globals.params.y / max(globals.params.z, 1e-4);
+    let density = 0.25 * (textureSampleLevel(transmit_map, cube_sampler, p.xy + vec2<f32>(o, o * 0.4), 0.0)
+        + textureSampleLevel(transmit_map, cube_sampler, p.xy - vec2<f32>(o, o * 0.4), 0.0)
+        + textureSampleLevel(transmit_map, cube_sampler, p.xy + vec2<f32>(-o * 0.4, o), 0.0)
+        + textureSampleLevel(transmit_map, cube_sampler, p.xy + vec2<f32>(o * 0.4, -o), 0.0));
     let near = textureSampleLevel(transmit_near, cube_sampler, p.xy, 0.0).r;
     let bias = globals.params.y * 4.0;
     let part = clamp((p.z - near - bias) / max(density.a - near, 1e-4), 0.0, 1.0);
