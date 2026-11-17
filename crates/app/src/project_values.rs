@@ -251,6 +251,8 @@ impl Workspace {
         self.project_banner.undo.extend(taken);
         self.edited = true;
         self.cancel_slice();
+        // Серед узятих може бути колір філаменту.
+        self.sync_model_color();
         cx.notify();
     }
 
@@ -265,6 +267,7 @@ impl Workspace {
         if restored > 0 {
             self.edited = true;
             self.cancel_slice();
+            self.sync_model_color();
         }
         cx.notify();
     }

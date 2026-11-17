@@ -949,9 +949,13 @@ impl Renderer {
             .map(|(lo, hi)| box_lines(&self.device, "hover", lo, hi, [0.30, 0.33, 0.40, 1.0]));
     }
 
-    /// Колір моделі на «Підготовці» (sRGB, 0..1) — зазвичай колір філаменту.
+    /// Колір моделі на «Підготовці» (sRGB, 0..1) — зазвичай колір філаменту. Майже чорний
+    /// трохи піднято (як `adjust_color_for_rendering` у Bambu Studio): інакше освітлення нічого
+    /// не дає і модель — плаский силует без граней.
     pub fn set_model_color(&mut self, rgb: [f32; 3]) {
-        self.model_color = [rgb[0], rgb[1], rgb[2], 1.0];
+        let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        let lift = (0.16 - luma).max(0.0);
+        self.model_color = [rgb[0] + lift, rgb[1] + lift, rgb[2] + lift, 1.0];
     }
 
     /// Трикутники поверх сцени без перевірки глибини: гізмо, маркер сопла. Кольори лінійні.

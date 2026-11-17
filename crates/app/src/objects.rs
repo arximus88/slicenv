@@ -1809,6 +1809,46 @@ mod settings_save_tests {
         editor.reset("wall_loops");
         assert_eq!(build(&editor), before);
     }
+
+    /// Колір філаменту, вибраний у «Підготовці», зберігається в `project_settings.config` і
+    /// після відкриття знову стоїть у редакторі (як значення проєкту, не як ручна правка).
+    #[test]
+    fn filament_colour_survives_save_and_reopen() {
+        use crate::filament_color::{KEY, chosen, first_hex};
+        let schema = crate::preset_editor::schema();
+        let profile = || {
+            settings::EditablePreset::new(
+                schema,
+                settings::PresetType::Filament,
+                "Bambu PLA Basic @BBL A1",
+                serde_json::from_value(serde_json::json!({KEY: ["#FFFFFF"], "filament_type": ["PLA"]})).unwrap(),
+            )
+        };
+        let mut editor = crate::preset_editor::PresetEditor::from_preset(profile());
+        editor.preset.set(KEY, serde_json::json!(["#FF6A13"])).unwrap();
+        let selection = slicer::Selection {
+            machine: "printer".into(),
+            process: "process".into(),
+            filament: "Bambu PLA Basic @BBL A1".into(),
+            bed_type: "Textured PEI Plate".into(),
+        };
+        let mut project = Project::default();
+        project.add_plate("plate").unwrap();
+        project.config =
+            effective_project_config(Default::default(), &selection, [(&editor.preset, editor.overrides())]);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("colour.3mf");
+        project.save_3mf(&file).unwrap();
+        let loaded = Project::load_3mf(&file).unwrap();
+        assert_eq!(loaded.config[KEY], serde_json::json!(["#FF6A13"]));
+
+        let mut reopened = crate::preset_editor::PresetEditor::from_preset(profile());
+        reopened.apply_project(&loaded.config, &Default::default(), &Default::default());
+        assert_eq!(reopened.preset.effective_value(KEY).and_then(first_hex).as_deref(), Some("#FF6A13"));
+        // Іде в нарізку як перевизначення філаменту.
+        assert_eq!(reopened.overrides().get(KEY), Some(&serde_json::json!(["#FF6A13"])));
+        assert!(chosen(&reopened).is_none());
+    }
 }
 
 /// Immutable UI snapshot. Migration and serialization only run on the worker.

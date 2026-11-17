@@ -539,7 +539,7 @@ pub(crate) fn settings_panel(
                 .child(ui::prop_row("Пластина", ws.bed_select.clone()).pb(px(4.)))
                 .child(ui::divider())
                 .child(filament_title.pr(px(4.)))
-                .child(control(ws.filament_select.clone().into_any_element()))
+                .child(control(filament_row(ws, cx)))
                 .child(ui::divider())
                 .child(process_title)
                 .child(control(ws.process_select.clone().into_any_element()))
@@ -571,6 +571,17 @@ fn status_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElemen
             .children(guard)
             .into_any_element(),
     )
+}
+
+/// Зразок кольору слота й профіль філаменту поруч (`filament_color`).
+fn filament_row(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(crate::filament_color::swatch(ws, 0, cx))
+        .child(div().flex_1().min_w_0().child(ws.filament_select.clone()))
+        .into_any_element()
 }
 
 /// Модель принтера й поруч компактний діаметр сопла, як в OrcaSlicer (`printer_block`).

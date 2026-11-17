@@ -13,6 +13,7 @@ mod engine_manager;
 mod engines;
 mod engine_warnings;
 mod file_menu;
+mod filament_color;
 mod geometry_import;
 mod guard_rails;
 mod history;

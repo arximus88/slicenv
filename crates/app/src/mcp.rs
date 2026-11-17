@@ -254,6 +254,8 @@ impl Workspace {
         }
         self.edited = true;
         self.cancel_slice();
+        // `filament_colour` через `set_overrides` фарбує модель так само, як вибір у панелі.
+        self.sync_model_color();
         cx.notify();
         Ok(())
     }

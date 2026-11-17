@@ -285,8 +285,15 @@ impl Workspace {
         let keep = keep_parked;
         self.process_editor = keep(self.process_editor.take(), &self.selection.process)
             .or_else(|| make(PresetType::Process, &self.selection.process));
+        // Колір, який людина вибрала сама, — властивість слота, а не профілю: новий профіль
+        // філаменту його не затирає (`filament_color::carry_chosen`).
+        let chosen = self.filament_editor.as_ref().and_then(crate::filament_color::chosen);
         self.filament_editor = keep(self.filament_editor.take(), &self.selection.filament)
-            .or_else(|| make(PresetType::Filament, &self.selection.filament));
+            .or_else(|| {
+                let mut editor = make(PresetType::Filament, &self.selection.filament)?;
+                crate::filament_color::carry_chosen(&mut editor, chosen);
+                Some(editor)
+            });
         self.machine_editor = keep(self.machine_editor.take(), &self.selection.machine)
             .or_else(|| make(PresetType::Machine, &self.selection.machine));
         self.sync_model_color();
@@ -299,33 +306,16 @@ impl Workspace {
         self.dirty = true;
     }
 
-    /// Колір моделей: перший філамент проєкту, інакше активного пресета філаменту.
+    /// Колір моделей — слота 1: чинне значення редактора філаменту (вибір людини, значення
+    /// проєкту або профіль — те саме, що піде в нарізку); без редактора — з конфігу проєкту.
     pub(crate) fn model_color(&self) -> [f32; 3] {
-        fn first_hex(value: &serde_json::Value) -> Option<[f32; 3]> {
-            let text = match value {
-                serde_json::Value::Array(items) => items.first()?.as_str()?,
-                serde_json::Value::String(s) => s.split(';').next()?,
-                _ => return None,
-            };
-            let hex = text.trim().trim_start_matches('#');
-            let v = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
-            Some([
-                ((v >> 16) & 0xff) as f32 / 255.0,
-                ((v >> 8) & 0xff) as f32 / 255.0,
-                (v & 0xff) as f32 / 255.0,
-            ])
-        }
         let color = self
-            .project
-            .as_ref()
-            .and_then(|p| p.config.get("filament_colour"))
-            .and_then(first_hex)
+            .filament_slot_colour(0)
             .or_else(|| {
-                self.filament_editor
-                    .as_ref()?
-                    .preset
-                    .effective_value("filament_colour")
-                    .and_then(first_hex)
+                self.project
+                    .as_ref()
+                    .and_then(|p| p.config.get("filament_colour"))
+                    .and_then(crate::filament_color::first_rgb)
             });
         color.unwrap_or([0.0, 0.682, 0.259])
     }
@@ -371,6 +361,9 @@ impl Workspace {
         editor.project.forget(key);
         self.edited = true;
         self.cancel_slice();
+        if crate::filament_color::is_colour_key(kind, key) {
+            self.sync_model_color();
+        }
         cx.notify();
     }
 
@@ -405,7 +398,7 @@ impl Workspace {
         }
     }
 
-    fn reset_value(
+    pub(crate) fn reset_value(
         &mut self,
         kind: PresetType,
         key: &str,
@@ -420,6 +413,9 @@ impl Workspace {
         self.sync_controls(kind, key, window, cx);
         self.edited = true;
         self.cancel_slice();
+        if crate::filament_color::is_colour_key(kind, key) {
+            self.sync_model_color();
+        }
         cx.notify();
     }
 

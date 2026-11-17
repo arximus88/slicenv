@@ -139,6 +139,8 @@ pub struct Workspace {
     /// Профіль принтера, з яким збережено відкритий 3MF: у списку видно завжди.
     /// Банер «Проєкт має власні налаштування» активного документа (`project_values`).
     pub(crate) project_banner: crate::project_values::ProjectBanner,
+    /// Спливне вікно кольору філаменту (`filament_color`).
+    pub(crate) colour_ui: crate::filament_color::ColourUi,
     /// Запобіжники налаштувань у доці «Друк» (`guard_rails`).
     pub(crate) guard: crate::guard_rails::GuardState,
     pub(crate) project_machine: Option<String>,
@@ -439,6 +441,7 @@ impl Workspace {
             printer_catalog: None,
             printer_catalog_for: 0,
             project_banner: Default::default(),
+            colour_ui: Default::default(),
             guard: Default::default(),
             project_machine: None,
             filament_catalog: None,
@@ -973,6 +976,8 @@ impl Workspace {
                     editor.apply_project(&config, &stale, &intended);
                 }
                 self.project_banner.undo.clear();
+                // Колір філаменту з проєкту — у редакторі лише тепер (`model_color`).
+                self.sync_model_color();
             }
         }
         self.edited = edited;
@@ -1849,6 +1854,8 @@ impl Render for Workspace {
                         this.close_modal(cx)
                     } else if this.guard.popover.is_some() {
                         this.close_guard_popover(cx);
+                    } else if this.colour_ui.open.is_some() {
+                        this.close_colour_popover(cx);
                     } else if this.wizard.is_some() {
                         this.close_wizard(window, cx)
                     } else if this.scene_menu.is_some() {
@@ -2009,20 +2016,17 @@ fn attach_thumbnails(
     plate: u32,
     bed_type: &str,
 ) -> anyhow::Result<()> {
-    let color = (|| {
+    // Колір — з налаштувань, з якими нарізано (пакет несе їх цілком, разом із вибраним
+    // кольором філаменту), інакше з вхідного проєкту.
+    let colour_of = |path: &std::path::Path| {
         use std::io::Read as _;
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(input).ok()?).ok()?;
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
         let mut text = String::new();
         zip.by_name("Metadata/project_settings.config").ok()?.read_to_string(&mut text).ok()?;
         let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-        let hex = json["filament_colour"].as_array()?.first()?.as_str()?.trim_start_matches('#');
-        let v = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
-        Some([
-            ((v >> 16) & 0xff) as f32 / 255.0,
-            ((v >> 8) & 0xff) as f32 / 255.0,
-            (v & 0xff) as f32 / 255.0,
-        ])
-    })();
+        crate::filament_color::first_rgb(&json["filament_colour"])
+    };
+    let color = colour_of(archive).or_else(|| colour_of(input));
     let images = viewer::plate_images(input, plate, color)
         .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину {plate}"))?;
     let (lo, hi) = images.bounds;

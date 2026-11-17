@@ -857,6 +857,7 @@ impl Workspace {
         }
         if applied > 0 {
             self.cancel_slice();
+            self.sync_model_color();
         }
         if skipped.is_empty() {
             self.toast(

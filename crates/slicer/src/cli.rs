@@ -577,6 +577,7 @@ pub fn slice_with_engine_cancellable(
             let mut changed = engine.kind == EngineKind::Orca
                 && crate::orca_compat::normalize_orca_config(config);
             changed |= drop_stale_keys(store, selection, &project_settings, config);
+            changed |= sync_filament_colour(&filament, config);
             changed
         };
         match crate::orca_compat::rewrite_project_config(&request.input, &work.join("input"), fix) {
@@ -1143,6 +1144,36 @@ fn project_filament_count(path: &std::path::Path) -> usize {
     count.unwrap_or(1).clamp(1, 32)
 }
 
+/// Колір філаменту, з яким нарізаємо (профіль слота 1 з правками, `filament.json`), — і в
+/// конфіг проєкту 3MF: звідти його беруть `slice_info.config` пакета (`PackageMeta`),
+/// мініатюри й «Фото», а рушій не має двох різних кольорів для одного слота. Решта слотів
+/// лишається як у проєкті. `true` — конфіг змінено.
+pub(crate) fn sync_filament_colour(
+    filament: &serde_json::Map<String, Value>,
+    config: &mut serde_json::Map<String, Value>,
+) -> bool {
+    let Some(colour) = (match filament.get("filament_colour") {
+        Some(Value::Array(items)) => items.first().and_then(Value::as_str),
+        Some(Value::String(s)) => s.split(';').next(),
+        _ => None,
+    })
+    .map(str::to_owned) else {
+        return false;
+    };
+    match config.get_mut("filament_colour") {
+        Some(Value::Array(items)) if !items.is_empty() => {
+            if items[0].as_str() == Some(colour.as_str()) {
+                return false;
+            }
+            items[0] = Value::String(colour);
+        }
+        _ => {
+            config.insert("filament_colour".into(), Value::from(vec![colour]));
+        }
+    }
+    true
+}
+
 /// Кольори філаментів із `Metadata/project_settings.config` вхідного 3MF.
 fn project_colours(input: &std::path::Path) -> Vec<String> {
     use std::io::Read as _;
@@ -1253,6 +1284,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn chosen_filament_colour_reaches_engine_input() {
+        use std::io::Write as _;
+        // Проєкт на два слоти; людина вибрала колір слота 1 — він у `filament.json` (перевизначення).
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("p.3mf");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&input).unwrap());
+        zip.start_file("Metadata/project_settings.config", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br##"{"filament_colour":["#FFFFFF","#00FF00"],"layer_height":"0.2"}"##).unwrap();
+        zip.start_file("3D/3dmodel.model", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"<model/>").unwrap();
+        zip.finish().unwrap();
+        let mut filament = serde_json::Map::new();
+        filament.insert("filament_colour".into(), json!(["#FF6A13"]));
+        let fixed = crate::orca_compat::rewrite_project_config(&input, &dir.path().join("in"), |c| {
+            sync_filament_colour(&filament, c)
+        })
+        .unwrap()
+        .expect("конфіг змінено");
+        // Звідси беруть кольори пакет (`PackageMeta`), мініатюри й «Фото».
+        assert_eq!(project_colours(&fixed), ["#FF6A13", "#00FF00"]);
+        // Той самий колір — копії не треба; проєкт без ключа отримує його.
+        let mut same: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"filament_colour": ["#FF6A13", "#00FF00"]})).unwrap();
+        assert!(!sync_filament_colour(&filament, &mut same));
+        let mut empty = serde_json::Map::new();
+        assert!(sync_filament_colour(&filament, &mut empty));
+        assert_eq!(empty["filament_colour"], json!(["#FF6A13"]));
+        // Без кольору у філаменті — нічого не чіпаємо.
+        assert!(!sync_filament_colour(&serde_json::Map::new(), &mut same));
+    }
 
     #[test]
     fn failures_are_attributed() {
