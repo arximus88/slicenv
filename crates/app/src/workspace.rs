@@ -1406,16 +1406,32 @@ impl Workspace {
                         })),
                 )
                 .when(!gnome, |d| d.child(separator()))
-                // Вкладки відкритих проєктів; без жодного — кнопка «Відкрити модель…».
+                // Вкладки відкритих проєктів; без жодного — «Відкрити модель…» і той самий «+»,
+                // що стоїть за останньою вкладкою: новий проєкт доступний і без вкладок.
                 .child(if self.tabs.is_empty() {
                     let tip: SharedString = crate::i18n::tr("Відкрити 3MF, STL чи G-code (Ctrl+O)").into();
-                    ui::ghost_button("project-name", Some(IconName::FileBox), "Відкрити модель…")
-                        .no_window_drag()
-                        // GNOME: та сама висота й заокруглення, що в кнопок заголовка й вкладок.
-                        .when(gnome, |d| d.h(px(34.)).px(px(10.)).rounded(px(9.)))
-                        .text_color(z.text_muted)
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx)))
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.))
+                        .when(gnome, |d| d.gap(px(4.)))
+                        .child(
+                            ui::ghost_button("project-name", Some(IconName::FileBox), "Відкрити модель…")
+                                .no_window_drag()
+                                // GNOME: та сама висота й заокруглення, що в кнопок заголовка й вкладок.
+                                .when(gnome, |d| d.h(px(34.)).px(px(10.)).rounded(px(9.)))
+                                .text_color(z.text_muted)
+                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                                .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
+                        )
+                        .child(
+                            ui::icon_button("new-tab", IconName::Plus, "Новий проєкт (Ctrl+N)")
+                                .no_window_drag()
+                                .flex_none()
+                                .when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
+                                .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
+                        )
                         .into_any_element()
                 } else {
                     self.tab_strip(cx).into_any_element()
