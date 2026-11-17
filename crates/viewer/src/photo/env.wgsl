@@ -22,6 +22,21 @@ fn backdrop(d: vec3<f32>) -> vec3<f32> {
     return select(down, up, z >= 0.0);
 }
 
+// Те, що видно за виробом (фон кадру й далека підлога). Окремо від `backdrop`, який світить
+// на виріб: тут контрастніше — низ темніший, верх світліший, а за сценою, де стоїть
+// контрове світло, м’яка світла пляма, — і без зміни освітлення матеріалів.
+fn backdrop_view(d: vec3<f32>) -> vec3<f32> {
+    let z = d.z;
+    let top = vec3<f32>(0.40, 0.41, 0.43);
+    let horizon = vec3<f32>(0.21, 0.215, 0.225);
+    let ground = vec3<f32>(0.040, 0.040, 0.041);
+    let up = mix(horizon, top, smoothstep(0.0, 0.8, z));
+    let down = mix(horizon, ground, smoothstep(0.0, -0.4, z));
+    let glow_dir = normalize(vec3<f32>(0.25, 0.9, 0.5));
+    let glow = pow(max(dot(d, glow_dir), 0.0), 3.0) * smoothstep(-0.1, 0.25, z);
+    return select(down, up, z >= 0.0) + vec3<f32>(0.20, 0.205, 0.215) * glow;
+}
+
 // Прямокутний софтбокс: центр `c` (одиничний), осі `t`, `b`, напіврозміри в тангенсах,
 // м’який край `soft`. Гномонічна проєкція: прямокутник на площині, дотичній у центрі.
 fn softbox(d: vec3<f32>, c: vec3<f32>, t: vec3<f32>, b: vec3<f32>, half_size: vec2<f32>, soft: f32) -> f32 {

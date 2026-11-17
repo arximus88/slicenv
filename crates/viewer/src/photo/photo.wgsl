@@ -1205,7 +1205,7 @@ fn fs_bed(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
 fn fs_floor(in: MeshOut) -> @location(0) vec4<f32> {
     let n = vec3<f32>(0.0, 0.0, 1.0);
     let v = normalize(globals.eye.xyz - in.world);
-    var s = default_surface(vec3<f32>(0.42), 0.62);
+    var s = default_surface(vec3<f32>(0.30), 0.62);
     s.specular = 0.35;
     s.shadow = shadow_at(in.world, n);
     if globals.clear.x != 0u {
@@ -1215,7 +1215,7 @@ fn fs_floor(in: MeshOut) -> @location(0) vec4<f32> {
     let lit = shade(n, v, s);
     let dist = length(in.world.xy - globals.floor.xy);
     let fade = smoothstep(globals.floor.w * 0.35, globals.floor.w, dist);
-    let back = backdrop(-v) * globals.light_color.w;
+    let back = backdrop_view(-v) * globals.light_color.w;
     return vec4<f32>(tonemap(mix(lit, back, fade)), 1.0);
 }
 
@@ -1241,7 +1241,7 @@ fn fs_background(in: ScreenOut) -> @location(0) vec4<f32> {
     let near = globals.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let far = globals.inv_view_proj * vec4<f32>(in.ndc, 0.5, 1.0);
     let d = normalize(far.xyz / far.w - near.xyz / near.w);
-    return vec4<f32>(tonemap(backdrop(d) * globals.light_color.w), 1.0);
+    return vec4<f32>(tonemap(backdrop_view(d) * globals.light_color.w), 1.0);
 }
 
 // ---- переміщення ----
