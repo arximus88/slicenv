@@ -43,6 +43,7 @@ Bambu Studio (Bambu Lab) та OrcaSlicer (SoftFever і учасники).
 | `crates/lan/assets/bbl-ca.pem` | публічні кореневі/проміжні CA Bambu Lab з `resources/cert/printer.cer` Bambu Studio | публічні сертифікати (факти для перевірки TLS принтера) |
 | `crates/cloud/assets/slicer_base64.cer` | публічний сертифікат `resources/cert/slicer_base64.cer` Bambu Studio | публічний сертифікат |
 | `crates/app/assets/app/slicenv.svg` | власна іконка Slicenv | AGPL-3.0-or-later |
+| `crates/project/assets/3dbenchy.mesh.zip` | #3DBenchy, Creative Tools (3DBenchy.com): офіційний `Single-part/3DBenchy.stl`, перепакований `crates/project/tools/pack_mesh.py` | суспільне надбання, CC0 1.0 |
 
 Тестові сертифікати й ключі в `crates/lan/tests/fixtures/` згенеровані для тестів і в
 пакети не потрапляють.

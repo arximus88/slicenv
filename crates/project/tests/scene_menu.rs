@@ -373,7 +373,7 @@ fn handy_models_import_like_any_mesh() {
     p.save_3mf(&out).unwrap();
     let back = Project::load_3mf(&out).unwrap();
     fs::remove_file(&out).unwrap();
-    assert_eq!(back.objects.len(), 3);
+    assert_eq!(back.objects.len(), Handy::ALL.len());
 }
 
 #[test]
