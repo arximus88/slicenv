@@ -531,7 +531,7 @@ impl Stand {
                 "pattern_strength" => m.pattern_strength = *v,
                 "pattern_stretch" => m.pattern_stretch = *v,
                 "emission" => m.emission = *v,
-                "pearl" => m.pearl = *v,
+                "lobe" => m.lobe = *v,
                 // Правило кольору (`material::color_rule`): альбедо каталожного чорного й білого.
                 "black" => m.color_rule.black = *v,
                 "white" => m.color_rule.white = *v,

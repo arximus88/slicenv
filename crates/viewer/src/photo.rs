@@ -158,8 +158,8 @@ impl From<&PhotoMaterial> for GpuMaterial {
         let [r, g, b] = lin(m.shading_color());
         let [pr, pg, pb] = lin(m.pattern_color);
         let [ar, ag, ab] = m.absorption();
-        // p3.a: прозорим — розсіяння σs, непрозорим — перламутр (`pearl`).
-        let scatter = if m.is_transparent() { m.haze * HAZE_SCALE } else { m.pearl };
+        // p3.a: прозорим — розсіяння σs, непрозорим — пелюстка ключового світла (`lobe`).
+        let scatter = if m.is_transparent() { m.haze * HAZE_SCALE } else { m.lobe };
         Self {
             base: [r, g, b, m.translucency],
             p0: [m.roughness, m.metallic, m.specular, m.clearcoat],
@@ -2091,10 +2091,10 @@ mod tests {
         assert_eq!(gpu.p1[2], silk.anisotropy);
         // relief і «анізотропний» — одне число (знак), шейдер бере їх одним завантаженням.
         assert_eq!(gpu.p5[1], -silk.relief);
-        // p3.a непрозорого — перламутр (у прозорих там σs).
-        assert!(silk.pearl > 0.0);
-        assert_eq!(gpu.p3[3], silk.pearl);
-        assert_eq!(GpuMaterial::from(&table.resolve(table.default, [0.5; 3])).p3[3], 0.0);
+        // p3.a непрозорого — пелюстка ключового світла (у прозорих там σs).
+        assert!(silk.lobe > 0.0);
+        assert_eq!(gpu.p3[3], silk.lobe);
+        assert_eq!(GpuMaterial::from(&table.resolve(table.index_of("matte").unwrap(), [0.5; 3])).p3[3], 0.0);
         let marble = table.resolve(table.index_of("marble").unwrap(), [1.0; 3]);
         let gm = GpuMaterial::from(&marble);
         assert_eq!(gm.p2[0], Pattern::Marble.id() as f32);
