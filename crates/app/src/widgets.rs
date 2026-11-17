@@ -114,6 +114,8 @@ fn thumb_element(
 /// клавіатура (↑ ↓ Enter Esc).
 pub struct Dropdown {
     items: Vec<SharedString>,
+    /// Коротші підписи пунктів ([`Self::set_presets`]); порожньо — показуються самі `items`.
+    labels: Vec<SharedString>,
     icons: Vec<Option<SharedString>>,
     /// Мініатюри пунктів ([`Self::set_thumbs`]); порожньо — звичайний список.
     thumbs: Vec<Option<Thumb>>,
@@ -147,10 +149,41 @@ struct DropdownFooter {
 
 impl EventEmitter<DropdownEvent> for Dropdown {}
 
+/// Підписи профілів без хвоста `@принтер`. Список уже відібрано під вибраний принтер, тож
+/// хвіст у більшості рядків однаковий («… @BBL A1») і лише повторює назву принтера.
+/// Знімається найчастіший у списку хвіст і службовий `@System`; інший хвіст (чужа модель,
+/// «@BBL A1 - Copy» власного профілю) лишається — він щось каже. Якщо після обрізання дві
+/// назви збіглися б, обидві показуються повністю.
+pub fn short_preset_labels(names: &[SharedString]) -> Vec<SharedString> {
+    let tail = |name: &str| name.split_once('@').map(|(_, t)| t.trim().to_string());
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for t in names.iter().filter_map(|n| tail(n)) {
+        match counts.iter_mut().find(|(k, _)| *k == t) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((t, 1)),
+        }
+    }
+    let top = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
+    let short = |name: &SharedString| -> SharedString {
+        let Some((base, t)) = name.split_once('@') else { return name.clone() };
+        let (base, t) = (base.trim(), t.trim());
+        let common = t == "System" || counts.iter().any(|(k, n)| k == t && *n == top);
+        if common && !base.is_empty() { SharedString::from(base.to_string()) } else { name.clone() }
+    };
+    let labels: Vec<SharedString> = names.iter().map(short).collect();
+    (0..names.len())
+        .map(|i| {
+            let clash = labels.iter().enumerate().any(|(j, l)| j != i && *l == labels[i]);
+            if clash { names[i].clone() } else { labels[i].clone() }
+        })
+        .collect()
+}
+
 impl Dropdown {
     pub fn new(items: Vec<SharedString>, selected: Option<usize>, cx: &mut Context<Self>) -> Self {
         Self {
             items,
+            labels: Vec::new(),
             icons: Vec::new(),
             thumbs: Vec::new(),
             thumb_cache: None,
@@ -235,8 +268,25 @@ impl Dropdown {
         self
     }
 
+    /// Профілі рушія: значення — повна назва, підпис — без спільного хвоста `@принтер`
+    /// ([`short_preset_labels`]). Повна назва — у підказці пункту, пошук шукає по обох.
+    pub fn set_presets(&mut self, items: Vec<SharedString>, cx: &mut Context<Self>) {
+        let labels = short_preset_labels(&items);
+        self.set_items(items, cx);
+        self.labels = labels;
+    }
+
+    /// Підпис пункту: коротший, якщо заданий, інакше перекладене значення.
+    fn label(&self, index: usize) -> SharedString {
+        match self.labels.get(index) {
+            Some(label) => label.clone(),
+            None => crate::i18n::tr(&self.items[index]).into(),
+        }
+    }
+
     pub fn set_items(&mut self, items: Vec<SharedString>, cx: &mut Context<Self>) {
         self.items = items;
+        self.labels.clear();
         self.selected = self.selected.filter(|i| *i < self.items.len());
         cx.notify();
     }
@@ -271,6 +321,7 @@ impl Dropdown {
                     || crate::i18n::tr(&self.items[i])
                         .to_lowercase()
                         .contains(&query)
+                    || self.labels.get(i).is_some_and(|l| l.to_lowercase().contains(&query))
             })
             .collect()
     }
@@ -364,8 +415,8 @@ impl Render for Dropdown {
         let z = zed();
         let label = self
             .selected
-            .and_then(|i| self.items.get(i))
-            .cloned()
+            .filter(|i| *i < self.items.len())
+            .map(|i| self.label(i))
             .unwrap_or_else(|| "—".into());
         let bounds = self.trigger_bounds.clone();
         let disabled = self.disabled;
@@ -491,7 +542,11 @@ impl Render for Dropdown {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(crate::i18n::tr(&self.items[index])),
+                            .child(self.label(index)),
+                    )
+                    .when_some(
+                        self.labels.get(index).filter(|l| **l != self.items[index]).map(|_| self.items[index].clone()),
+                        |d, full| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)),
                     )
                     .when(selected, |d| {
                         d.child(ui::icon(IconName::Check).text_color(z.accent))
@@ -1344,5 +1399,45 @@ impl crate::workspace::Workspace {
             );
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod preset_label_tests {
+    use super::*;
+
+    fn labels(names: &[&str]) -> Vec<String> {
+        let names: Vec<SharedString> = names.iter().map(|n| SharedString::from(n.to_string())).collect();
+        short_preset_labels(&names).iter().map(|l| l.to_string()).collect()
+    }
+
+    #[test]
+    fn common_printer_tail_is_dropped() {
+        assert_eq!(
+            labels(&["Bambu PLA Basic @BBL A1", "SUNLU Silk PLA+ @BBL A1", "Generic PLA @System", "Мій PETG"]),
+            ["Bambu PLA Basic", "SUNLU Silk PLA+", "Generic PLA", "Мій PETG"]
+        );
+    }
+
+    #[test]
+    fn other_tail_and_clashes_stay_full() {
+        assert_eq!(
+            labels(&[
+                "Bambu PLA Basic @BBL A1",
+                "Bambu PETG HF @BBL A1",
+                "Bambu PETG HF @BBL X1C",
+                "Bambu PLA Basic @BBL A1 - Copy",
+                "Generic PLA @BBL A1",
+                "Generic PLA @System",
+            ]),
+            [
+                "Bambu PLA Basic",
+                "Bambu PETG HF",
+                "Bambu PETG HF @BBL X1C",
+                "Bambu PLA Basic @BBL A1 - Copy",
+                "Generic PLA @BBL A1",
+                "Generic PLA @System",
+            ]
+        );
     }
 }

@@ -517,7 +517,7 @@ impl Workspace {
         let current = self.selection.filament.clone();
         let index = items.iter().position(|n| n.as_ref() == current).unwrap_or(0);
         self.filament_select.update(cx, |state, cx| {
-            state.set_items(items, cx);
+            state.set_presets(items, cx);
             state.set_selected_index(Some(index), cx);
         });
     }
