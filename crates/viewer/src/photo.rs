@@ -395,6 +395,12 @@ pub(crate) struct Photo {
     shadow_pipeline: wgpu::RenderPipeline,
     /// Непрозорі валики, коли є й прозорі.
     bead_opaque_pipeline: wgpu::RenderPipeline,
+    /// Варіанти конвеєрів валиків з іскрами блискіток здалеку (`GLINTS` у photo.wgsl):
+    /// звичайний і для кадру з прозорими. Будуються, лише коли в налаштуваннях з’являється
+    /// Sparkle / Galaxy: решта пресетів так не платить ні регістрами (+3–4 % кадру на 780M),
+    /// ні часом входу в режим (+4 мс на модуль і два конвеєри).
+    glint_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    bead_layout: wgpu::PipelineLayout,
     /// Прозорі: колір найближчих зі змішуванням.
     clear_pipeline: wgpu::RenderPipeline,
     thickness_pipeline: wgpu::RenderPipeline,
@@ -755,6 +761,67 @@ fn depth_texture(device: &wgpu::Device, label: &str, size: u32) -> wgpu::Texture
         .create_view(&Default::default())
 }
 
+/// Рядок photo.wgsl, який вимикає іскри блискіток здалеку (`Photo::ensure_glints`).
+const GLINTS_OFF: &str = "const GLINTS: bool = false;";
+
+/// Опис кольорового конвеєра для `render_pipeline`.
+struct Spec<'a> {
+    layout: &'a wgpu::PipelineLayout,
+    label: &'a str,
+    vs: &'a str,
+    fs: &'a str,
+    buffer: Option<wgpu::VertexBufferLayout<'a>>,
+    topology: wgpu::PrimitiveTopology,
+    depth: bool,
+    coverage: bool,
+}
+
+/// Конвеєр кольорового проходу режиму (валики, стіл, підлога, фон, лінії).
+fn render_pipeline(device: &wgpu::Device, shader: &wgpu::ShaderModule, s: Spec<'_>) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(s.label),
+        layout: Some(s.layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(s.vs),
+            compilation_options: Default::default(),
+            buffers: &[s.buffer],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(s.fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: COLOR_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: s.topology,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(s.depth),
+            depth_compare: Some(if s.depth {
+                wgpu::CompareFunction::GreaterEqual
+            } else {
+                wgpu::CompareFunction::Always
+            }),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            alpha_to_coverage_enabled: s.coverage,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 impl Photo {
     pub(super) fn new(
         device: &wgpu::Device,
@@ -927,71 +994,20 @@ impl Photo {
         });
         let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let flat_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
-        struct Spec<'a> {
-            label: &'a str,
-            vs: &'a str,
-            fs: &'a str,
-            buffer: Option<wgpu::VertexBufferLayout<'a>>,
-            topology: wgpu::PrimitiveTopology,
-            depth: bool,
-            coverage: bool,
-        }
-        let pipeline = |s: Spec<'_>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(s.label),
-                layout: Some(if s.vs.starts_with("vs_bead") { &bead_layout } else { &scene_layout }),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(s.vs),
-                    compilation_options: Default::default(),
-                    buffers: &[s.buffer],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(s.fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: s.topology,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(s.depth),
-                    depth_compare: Some(if s.depth {
-                        wgpu::CompareFunction::GreaterEqual
-                    } else {
-                        wgpu::CompareFunction::Always
-                    }),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: SAMPLES,
-                    alpha_to_coverage_enabled: s.coverage,
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let pipeline = |s: Spec<'_>| render_pipeline(device, &shader, s);
         let mesh_layout = || wgpu::VertexBufferLayout {
             array_stride: size_of::<MeshVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &mesh_attrs,
         };
         let tri = wgpu::PrimitiveTopology::TriangleList;
-        let bead_pipeline = pipeline(Spec { label: "photo_bead", vs: "vs_bead", fs: "fs_bead", buffer: None, topology: tri, depth: true, coverage: true });
-        let bead_opaque_pipeline = pipeline(Spec { label: "photo_bead_opaque", vs: "vs_bead_opaque", fs: "fs_bead", buffer: None, topology: tri, depth: true, coverage: true });
-        let bed_pipeline = pipeline(Spec { label: "photo_bed", vs: "vs_mesh", fs: "fs_bed", buffer: Some(mesh_layout()), topology: tri, depth: true, coverage: false });
-        let floor_pipeline = pipeline(Spec { label: "photo_floor", vs: "vs_mesh", fs: "fs_floor", buffer: Some(mesh_layout()), topology: tri, depth: true, coverage: false });
-        let background_pipeline = pipeline(Spec { label: "photo_background", vs: "vs_screen", fs: "fs_background", buffer: None, topology: tri, depth: false, coverage: false });
+        let bead_pipeline = pipeline(Spec { layout: &bead_layout, label: "photo_bead", vs: "vs_bead", fs: "fs_bead", buffer: None, topology: tri, depth: true, coverage: true });
+        let bead_opaque_pipeline = pipeline(Spec { layout: &bead_layout, label: "photo_bead_opaque", vs: "vs_bead_opaque", fs: "fs_bead", buffer: None, topology: tri, depth: true, coverage: true });
+        let bed_pipeline = pipeline(Spec { layout: &scene_layout, label: "photo_bed", vs: "vs_mesh", fs: "fs_bed", buffer: Some(mesh_layout()), topology: tri, depth: true, coverage: false });
+        let floor_pipeline = pipeline(Spec { layout: &scene_layout, label: "photo_floor", vs: "vs_mesh", fs: "fs_floor", buffer: Some(mesh_layout()), topology: tri, depth: true, coverage: false });
+        let background_pipeline = pipeline(Spec { layout: &scene_layout, label: "photo_background", vs: "vs_screen", fs: "fs_background", buffer: None, topology: tri, depth: false, coverage: false });
         let line_pipeline = pipeline(Spec {
+            layout: &scene_layout,
             label: "photo_lines",
             vs: "vs_line",
             fs: "fs_line",
@@ -1341,7 +1357,7 @@ impl Photo {
         // Чекаємо запікання: вхід у режим — одноразова пауза в кілька мс, а час потрібен для
         // звіту продуктивності.
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let photo = Self {
+        let mut photo = Self {
             settings: settings.clone(),
             globals,
             materials,
@@ -1353,6 +1369,8 @@ impl Photo {
             line_pipeline,
             shadow_pipeline,
             bead_opaque_pipeline,
+            glint_pipelines: None,
+            bead_layout,
             clear_pipeline,
             thickness_pipeline,
             prepass_pipeline,
@@ -1391,7 +1409,36 @@ impl Photo {
             bake_time: started.elapsed(),
         };
         photo.write_materials(queue);
+        photo.ensure_glints(device);
         photo
+    }
+
+    /// Будує конвеєри з іскрами (`glint_pipelines`), коли в кадрі з’явилися блискітки.
+    fn ensure_glints(&mut self, device: &wgpu::Device) {
+        if self.glint_pipelines.is_some() || !self.settings.materials.iter().any(|m| m.pattern == Pattern::Sparkle) {
+            return;
+        }
+        // Окремий модуль зі сталою `GLINTS = true`, а не override-константа: з override naga
+        // переобробляє модуль для кожного конвеєра, і вхід у режим дорожчав на 6 мс усім.
+        let photo = include_str!("photo/photo.wgsl").replace(GLINTS_OFF, "const GLINTS: bool = true;");
+        let shader = module(device, "photo_glints", &[include_str!("photo/env.wgsl"), include_str!("photo/bead.wgsl"), &photo]);
+        let glint = |label, vs| {
+            render_pipeline(
+                device,
+                &shader,
+                Spec {
+                    layout: &self.bead_layout,
+                    label,
+                    vs,
+                    fs: "fs_bead",
+                    buffer: None,
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    depth: true,
+                    coverage: true,
+                },
+            )
+        };
+        self.glint_pipelines = Some([glint("photo_bead_glints", "vs_bead"), glint("photo_bead_opaque_glints", "vs_bead_opaque")]);
     }
 
     pub(super) fn bake_time(&self) -> Duration {
@@ -1415,12 +1462,13 @@ impl Photo {
         &self.settings
     }
 
-    pub(super) fn set_settings(&mut self, queue: &wgpu::Queue, settings: PhotoSettings) {
+    pub(super) fn set_settings(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, settings: PhotoSettings) {
         if settings == self.settings {
             return;
         }
         self.settings = settings;
         self.write_materials(queue);
+        self.ensure_glints(device);
     }
 
     /// Біт на кожен прозорий слот (`Segment::tool`); слоти без власного матеріалу беруть
@@ -1947,7 +1995,13 @@ impl Photo {
             pass.set_bind_group(2, &targets.bind, &[]);
         }
         if !frame.draws.is_empty() && targets.is_some() {
-            pass.set_pipeline(if clear.is_some() { &self.bead_opaque_pipeline } else { &self.bead_pipeline });
+            let glints = self.glint_pipelines.as_ref().filter(|_| self.settings.materials.iter().any(|m| m.pattern == Pattern::Sparkle));
+            pass.set_pipeline(match (clear.is_some(), glints) {
+                (true, Some([_, opaque])) => opaque,
+                (false, Some([bead, _])) => bead,
+                (true, None) => &self.bead_opaque_pipeline,
+                (false, None) => &self.bead_pipeline,
+            });
             for (chunk, range) in &frame.draws {
                 pass.set_bind_group(1, *chunk, &[]);
                 pass.draw(range.clone(), 0..1);
@@ -2040,6 +2094,12 @@ impl Photo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ensure_glints` вмикає іскри заміною рядка: він має бути в photo.wgsl рівно один раз.
+    #[test]
+    fn glints_switch_is_in_shader() {
+        assert_eq!(include_str!("photo/photo.wgsl").matches(GLINTS_OFF).count(), 1);
+    }
 
     #[test]
     fn light_rig_maps_bounds_inside_both_maps() {

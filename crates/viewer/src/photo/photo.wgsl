@@ -149,6 +149,12 @@ const FLAKE_SIZE: f32 = 0.13;
 const FLAKE_ROUGH: f32 = 0.25;
 const FLAKE_F0: f32 = 0.6;
 const FLAKE_ALBEDO: f32 = 0.85;
+// Іскри блискіток здалеку (гілка `PATTERN_SPARKLE`): крок їхньої сітки в пікселях і
+// яскравість. `GLINTS = true` — лише в окремому модулі валиків (photo.rs, `ensure_glints`),
+// коли в кадрі є Sparkle чи Galaxy; рядок нижче photo.rs замінює дослівно.
+const GLINT_PX: f32 = 3.0;
+const GLINT_GAIN: f32 = 6.0;
+const GLINTS: bool = false;
 // Поворот сітки лусочок (≈ 41° довкола осі (1, 2, 3)): жодна вісь сітки не лежить у площині
 // друку.
 const FLAKE_GRID: mat3x3<f32> = mat3x3<f32>(
@@ -1023,6 +1029,27 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         let glint = textureSampleLevel(spec_cube, cube_sampler, rf, FLAKE_ROUGH * SPEC_MIPS).rgb * globals.light_color.w;
         let key_align = smoothstep(0.85, 0.95, dot(rf, globals.light.xyz));
         sparkle = m.p3.rgb * glint * mix(1.0, shadow, key_align) * FLAKE_F0 * cover * strength;
+        // Іскри здалеку: лусочки дрібніші за піксель злиті в тон (без мерехтіння), але на фото
+        // зразка й фігурок і здалеку видно рідкі яскраві точки — лусочку, повернуту до світла,
+        // яскравішу за весь піксель. Тут — одна «іскра» на комірку грубшої сітки (крок —
+        // степінь двійки від розміру пікселя, `GLINT_PX`, тож у просторі валика вона нерухома
+        // й не тремтить при обертанні), зі своїм нахилом: спалахує, лише коли відбиття влучає в
+        // ключовий софтбокс. Точка ~1.5 px, яскравість — лусочки комірки, зібрані в неї.
+        // Лише в модулі з `GLINTS = true` (photo.rs, коли в кадрі є блискітки): будь-яка
+        // добавка до цієї гілки коштувала +3–4 % кадру всім пресетам (регістри на RDNA3).
+        if GLINTS && far > 0.0 {
+            let lvl = ceil(log2(max(world_fw * GLINT_PX / cell_mm, 1.0)));
+            let cell2 = cell_mm * exp2(lvl);
+            let q2 = FLAKE_GRID * p / cell2;
+            let c2 = floor(q2) + vec3<f32>(lvl * 13.0, 41.0, 7.0);
+            let center2 = vec3<f32>(0.5) + (hash33(c2) - 0.5) * 0.6;
+            let d2 = length(fract(q2) - center2) * cell2 / max(world_fw, 1e-5);
+            let tilt2 = (hash33(c2 + vec3<f32>(3.0, 17.0, 5.0)) - 0.5) * 1.3;
+            let rf2 = reflect(-v, normalize(n + tilt2));
+            let aim = smoothstep(0.90, 0.97, dot(rf2, globals.light.xyz)) * shadow;
+            let spot = 1.0 - smoothstep(0.4, 0.9, d2);
+            sparkle += m.p3.rgb * (aim * spot * far * strength * GLINT_GAIN * m.p5.z);
+        }
     } else if pattern == PATTERN_CARBON {
         // Вуглець і скло (CF, GF; фото зразків FilamentColors 30 px/мм, ABS-GF Siraya): мат,
         // окремих темних волокон не видно; легка нерівність тону вздовж лінії (волокна лежать

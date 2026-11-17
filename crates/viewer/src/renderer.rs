@@ -1324,7 +1324,7 @@ impl Renderer {
                     t.accum = None;
                 }
             }
-            (Some(settings), Some(photo)) => photo.set_settings(&self.queue, settings),
+            (Some(settings), Some(photo)) => photo.set_settings(&self.device, &self.queue, settings),
             (Some(settings), None) => {
                 let _s = crate::profile::Span::new("viewer::photo_enter");
                 let mut photo = photo::Photo::new(
