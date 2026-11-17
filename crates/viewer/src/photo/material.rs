@@ -179,10 +179,13 @@ pub struct ColorRule {
 ///   у Basic). Білий — як у Basic.
 /// - `tpu`: TPU 95A HF Black на фото ≈ 29–39, як Basic Black, — правило Basic.
 /// - `cf`: чорний CF — графіт: зразки в тому самому світлі FilamentColors 29–64 (PETG-CF 29,
-///   PLA-CF 35, PET-CF 61, PAHT-CF 64) проти Basic Black 25 і Matte Charcoal 52 → 0.02 (з
-///   м’яким полиском волокон зразок згори на стенді ≈ 63). Підлогу гасить насиченість
-///   (`keep_chroma`): кольоровий CF на фото насичений (PETG-CF Violet, PLA-CF Burgundy).
-/// - `gf`: вугільний (ABS-GF Siraya) → 0.025, так само без «припилення» кольорів.
+///   PLA-CF 35, PET-CF 61, PAHT-CF 64) проти Basic Black 25 і Matte Charcoal 52 → 0.027, межа
+///   Matte (з 0.02 грань куба від світла була втричі темніша за грань до світла, на фото
+///   чорних CF-деталей — 2.2–2.4; решту дає полиск волокон, `sheen` пресету). Підлогу гасить
+///   насиченість (`keep_chroma`): кольоровий CF на фото насичений (PETG-CF Violet, PLA-CF
+///   Burgundy).
+/// - `gf`: вугільний (ABS-GF Siraya), не темніший за CF → теж 0.027, так само без
+///   «припилення» кольорів.
 /// - `pa`: нейлон восковий — білий 0.55: світло заходить у пластик, освітлена сторона
 ///   натурального не «паперова» (частка білих пікселів стенда 0.46 → 0.13).
 /// - `translucent`: тотожне — колір прозорого задає пропускання ([`absorption`]).
@@ -197,8 +200,8 @@ pub fn color_rule(preset: &str) -> ColorRule {
         "translucent" => ColorRule::IDENTITY,
         "matte" => ColorRule { black: 0.027, white: 0.82, keep_chroma: 0.0 },
         "petg" => ColorRule { black: 0.004, white: 0.80, keep_chroma: 0.0 },
-        "cf" => ColorRule { black: 0.02, white: 0.80, keep_chroma: 1.0 },
-        "gf" => ColorRule { black: 0.025, white: 0.80, keep_chroma: 1.0 },
+        "cf" => ColorRule { black: 0.027, white: 0.80, keep_chroma: 1.0 },
+        "gf" => ColorRule { black: 0.027, white: 0.80, keep_chroma: 1.0 },
         "pa" => ColorRule { black: 0.009, white: 0.55, keep_chroma: 0.0 },
         _ => ColorRule { black: 0.009, white: 0.80, keep_chroma: 0.0 },
     }
