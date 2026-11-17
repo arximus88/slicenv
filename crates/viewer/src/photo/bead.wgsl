@@ -31,7 +31,8 @@ struct Material {
     p1: vec4<f32>,
     // pattern, scale, strength, transmission
     p2: vec4<f32>,
-    // rgb — другий колір візерунка (лінійний), a — розсіяння σs (1/мм)
+    // rgb — другий колір візерунка (лінійний), a — розсіяння σs (1/мм) прозорих або
+    // перламутр непрозорих (`pearl`, Silk)
     p3: vec4<f32>,
     // rgb — поглинання σa (1/мм, лінійне), a — absorption_distance (мм)
     p4: vec4<f32>,

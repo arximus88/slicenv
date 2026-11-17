@@ -92,6 +92,11 @@ pub struct Preset {
     /// кольору ([`marble_stretch`]), для решти 1.
     #[serde(default)]
     pub pattern_stretch: Option<f32>,
+    /// Перламутр (Silk): лусочки слюди в тонованій смолі. Сила кольорового пелюсткового
+    /// відблиску ключового світла, витягнутого вздовж лінії; поза ним — глибший насиченіший
+    /// колір (світло двічі проходить крізь смолу). 0 — немає.
+    #[serde(default)]
+    pub pearl: f32,
 }
 
 fn half() -> f32 {
@@ -442,6 +447,7 @@ impl MaterialTable {
                 ("pattern_strength", p.pattern_strength),
                 ("tint_amount", p.tint_amount),
                 ("pattern_density", p.pattern_density),
+                ("pearl", p.pearl),
             ] {
                 anyhow::ensure!(
                     (0.0..=1.0).contains(&v),
@@ -449,6 +455,12 @@ impl MaterialTable {
                     p.id
                 );
             }
+            // Відбиття студії для перламутру обмежує гілка анізотропії шейдера (`shade`).
+            anyhow::ensure!(
+                p.pearl == 0.0 || p.anisotropy > 0.01,
+                "пресет «{}»: pearl потребує anisotropy > 0",
+                p.id
+            );
             anyhow::ensure!(
                 p.pattern_scale > 0.0 && p.pattern_scale.is_finite(),
                 "пресет «{}»: pattern_scale має бути > 0",
@@ -564,6 +576,8 @@ pub struct PhotoMaterial {
     /// Видовженість плям візерунка вздовж лінії (1 — круглі): мармур — від кольору
     /// ([`marble_stretch`]).
     pub pattern_stretch: f32,
+    /// Див. [`Preset::pearl`].
+    pub pearl: f32,
 }
 
 impl PhotoMaterial {
@@ -645,6 +659,7 @@ impl MaterialTable {
             relief: p.relief,
             pattern_density: p.pattern_density,
             pattern_stretch,
+            pearl: p.pearl,
         }
     }
 }
@@ -693,6 +708,11 @@ mod tests {
         // валики; Metal — рівний сатин без іскор; блискітки — лише Sparkle і Galaxy.
         assert!(p("silk").metallic >= 0.5 && p("silk").clearcoat == 0.0 && p("silk").relief > 1.0);
         assert!(p("metal").pattern == Pattern::None && p("metal").metallic < p("silk").metallic);
+        // Перламутровий «флоп» (пелюстка ключового світла, глибший колір поза нею) — лише Silk:
+        // Metal на фото — рівний «анодований» сатин.
+        for preset in &t.presets {
+            assert_eq!(preset.pearl > 0.0, preset.id == "silk", "{}", preset.id);
+        }
         for id in ["sparkle", "galaxy"] {
             assert_eq!(p(id).pattern, Pattern::Sparkle, "{id}");
             assert_eq!(p(id).clearcoat, 0.0, "{id}");
@@ -938,6 +958,7 @@ mod tests {
             "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\nclarity = -0.1\n",
             "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\nrelief = 5.0\n",
             "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\npattern_stretch = 0.5\n",
+            "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\npearl = 1.0\n",
             "default = \"a\"\n[[preset]]\nid = \"a\"\nlabel = \"A\"\npattern_density = 1.5\n",
         ] {
             assert!(MaterialTable::parse(bad).is_err(), "{bad}");

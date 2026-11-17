@@ -396,6 +396,14 @@ const METAL_F0_FLOOR: f32 = 0.18;
 // Яку частку дифузу забирає `metallic` (див. `shade`).
 const METAL_DIFFUSE_LOSS: f32 = 0.5;
 const CAM_FILL_LIFT: f32 = 0.35;
+// Перламутр (`bead_shading`): сила пелюстки ключового світла, ширина поперек лінії
+// (× шорсткість), додаток уздовж (× anisotropy) і частка дифузу (глибший колір поза відблиском).
+const PEARL_GAIN: f32 = 0.9;
+const PEARL_ACROSS: f32 = 1.4;
+const PEARL_ALONG: f32 = 0.2;
+const PEARL_DIFFUSE: f32 = 0.7;
+// Найяскравіше в студії, крім ключового софтбокса (контровий 1.5): стеля відбиття перламутру.
+const PEARL_ENV_MAX: f32 = 1.5;
 
 // Опромінення / π від заповнювального світла камери на нормалі `n` (`v` — до ока).
 fn cam_fill(n: vec3<f32>, v: vec3<f32>) -> f32 {
@@ -424,6 +432,8 @@ struct Surface {
     anisotropy: f32,
     translucency: f32,
     emission: f32,
+    // Перламутр (Silk, `pearl` пресета): див. `bead_shading`.
+    pearl: f32,
     tangent: vec3<f32>,
     ao: f32,
     shadow: f32,
@@ -443,6 +453,7 @@ fn default_surface(base: vec3<f32>, roughness: f32) -> Surface {
     s.anisotropy = 0.0;
     s.translucency = 0.0;
     s.emission = 0.0;
+    s.pearl = 0.0;
     s.tangent = vec3<f32>(1.0, 0.0, 0.0);
     s.ao = 1.0;
     s.shadow = 1.0;
@@ -487,6 +498,37 @@ fn shade(n_in: vec3<f32>, v: vec3<f32>, s: Surface) -> vec3<f32> {
     let t = normalize(s.tangent - n * dot(n, s.tangent));
     let across_t = normalize(cross(n, t) + vec3<f32>(0.0, 0.0, 1e-6));
 
+    // Відбиття студії й гілка анізотропії (перламутр — лише в ній).
+    let r = reflect(-v, n);
+    var prefiltered = textureSampleLevel(spec_cube, cube_sampler, r, rough * SPEC_MIPS).rgb;
+    var r_key = r;
+    if s.anisotropy > 0.01 {
+        if s.pearl > 0.0 {
+            // Перламутр: ключове світло — пелюстка (`bead_shading`, у `sparkle`); з оточення —
+            // лише решта студії: відбиття малого софтбокса (16.75 × F0 0.5) вибілювало пік.
+            prefiltered = min(prefiltered, vec3<f32>(PEARL_ENV_MAX));
+        } else {
+            // Витягнутий уздовж лінії відблиск (Metal, ABS): мікронормалі валика розкидані
+            // вздовж лінії (кут ψ довкола осі поперек валика) з розкидом σ = ANISO_SPREAD ·
+            // anisotropy, поперек — лише шорсткість і профіль валика. Найяскравіше в такій
+            // смузі — ключовий софтбокс, тож беремо нормаль родини, що найкраще наводить
+            // відбиття на нього (ψ до піввектора h), з вагою гаусіана від ψ: де лінії треба
+            // нахилитись менше за σ, відблиск тягнеться смугою вздовж шару. Решта студії — як
+            // завжди, через n. Одна вибірка карти. (Зігнута нормаль Filament тут не годилась:
+            // вона повертає відбиття до ока, тобто на фон за камерою.)
+            // Нормаль родини — проєкція піввектора на площину (n, уздовж лінії); ψ² ≈ 2(1 − cos ψ).
+            let side_n = cross(across_t, n);
+            let hn = dot(h, n);
+            let n_psi = normalize(n * hn + side_n * dot(h, side_n));
+            let cos_psi = select(-1.0, dot(n_psi, n), hn > 0.0);
+            let sigma = ANISO_SPREAD * s.anisotropy;
+            let w = exp(-2.0 * (1.0 - cos_psi) / (sigma * sigma));
+            r_key = reflect(-v, n_psi);
+            let stretched = textureSampleLevel(spec_cube, cube_sampler, r_key, rough * SPEC_MIPS).rgb;
+            prefiltered = mix(prefiltered, max(prefiltered, stretched), w);
+        }
+    }
+
     // --- пряме ключове світло: лише дифуз (м’який термінатор софтбокса) і тканинний
     // відблиск; дзеркальний відблиск — відбиття софтбокса з оточення нижче ---
     let f = f_schlick(f0, nl);
@@ -503,34 +545,10 @@ fn shade(n_in: vec3<f32>, v: vec3<f32>, s: Surface) -> vec3<f32> {
     direct *= (1.0 - f_schlick1(0.04, nl) * s.clearcoat) * light * s.shadow * s.tint;
 
     // --- оточення ---
-    let r = reflect(-v, n);
     let env = globals.light_color.w;
     var irr = textureSampleLevel(irr_cube, cube_sampler, n, 0.0).rgb;
     if s.translucency > 0.0 {
         irr = mix(irr, textureSampleLevel(irr_cube, cube_sampler, -n, 0.0).rgb, s.translucency * 0.3);
-    }
-    var prefiltered = textureSampleLevel(spec_cube, cube_sampler, r, rough * SPEC_MIPS).rgb;
-    var r_key = r;
-    if s.anisotropy > 0.01 {
-        // Витягнутий уздовж лінії відблиск (Silk): мікронормалі валика розкидані вздовж лінії
-        // (кут ψ довкола осі поперек валика) з розкидом σ = ANISO_SPREAD · anisotropy, поперек —
-        // лише шорсткість і профіль валика. Найяскравіше в такій смузі — ключовий софтбокс,
-        // тож беремо нормаль родини, що найкраще наводить відбиття на нього (ψ до піввектора
-        // h), з вагою гаусіана від ψ: де лінії треба нахилитись менше за σ, відблиск тягнеться
-        // смугою вздовж шару. Решта студії — як завжди, через n. Одна вибірка карти.
-        // (Зігнута нормаль Filament тут не годилась: вона повертає відбиття до ока, тобто на
-        // фон за камерою, і Silk лишався без відблиску.)
-        // Нормаль родини — проєкція піввектора на площину (n, уздовж лінії); ψ² ≈ 2(1 − cos ψ).
-        let h = normalize(l + v);
-        let side_n = cross(across_t, n);
-        let hn = dot(h, n);
-        let n_psi = normalize(n * hn + side_n * dot(h, side_n));
-        let cos_psi = select(-1.0, dot(n_psi, n), hn > 0.0);
-        let sigma = ANISO_SPREAD * s.anisotropy;
-        let w = exp(-2.0 * (1.0 - cos_psi) / (sigma * sigma));
-        r_key = reflect(-v, n_psi);
-        let stretched = textureSampleLevel(spec_cube, cube_sampler, r_key, rough * SPEC_MIPS).rgb;
-        prefiltered = mix(prefiltered, max(prefiltered, stretched), w);
     }
     let fr = env_brdf(f0, nv, rough);
     // Закривання відблиску (Lagarde): у западинах між шарами відблиск теж гасне.
@@ -904,6 +922,8 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     // рівно кольоровий, а повне розтягнення ловило софтбокс на всій площі й вибілювало її.
     s.anisotropy = m.p1.z * select(0.5, 1.0, wall);
     s.emission = m.p1.w;
+    // p3.a у прозорих — розсіяння σs, у непрозорих — перламутр.
+    s.pearl = select(0.0, m.p3.w, m.p2.w <= 0.0);
     s.translucency = m.base.a;
     s.tangent = turn_z(fwd, turn);
 
@@ -1015,7 +1035,42 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         s.roughness = 0.9;
         s.clearcoat = 0.0;
         s.anisotropy = 0.0;
+        s.pearl = 0.0;
         alpha = 0.35;
+    }
+
+    // Перламутр (Silk): лусочки слюди, вирівняні потоком уздовж лінії, у тонованій смолі. Що
+    // відбили лусочки — колір філаменту, яскравий і широкий відблиск ключового світла («флоп»:
+    // біля дзеркального напрямку — світлий колір, поза ним — густий); що пройшло до глибших
+    // лусочок і назад — двічі крізь смолу, тож глибший і насиченіший: основа · (основа /
+    // max)^0.75 · PEARL_DIFFUSE (Gold на фото: світло G/R 0.58, тінь 0.43).
+    // Пелюстка — аналітична, без вибірки карти: софтбокс у кубічній карті малий, і на
+    // вертикальній стінці відбитий промінь іде під ним — Silk без цього виглядав матовою
+    // гірчичною фарбою. Рахується тут і йде в `sparkle` (вектор, що й так живе до кінця
+    // шейдера): у `shade` окрема гілка чи доданок коштували +3–8 % кадру Basic на 780M
+    // (регістри), навіть коли гілка не виконувалась.
+    if s.pearl > 0.0 {
+        let l = globals.light.xyz;
+        let h = normalize(l + v);
+        let hn = dot(h, n);
+        let t = normalize(s.tangent - n * dot(n, s.tangent));
+        let ta = dot(h, t) / max(hn, 1e-3);
+        let tb = dot(h, cross(n, t)) / max(hn, 1e-3);
+        // Поперек — шорсткість із дисперсією прибраного рельєфу, без спекулярного згладжування
+        // (воно стрибає на межах шарів, і вузька пелюстка давала дуги муару на кулі й циліндрі);
+        // профіль валика — уже в нормалі. Уздовж — ще й розкид лусочок за потоком.
+        let sb = max(sqrt(min(m.p0.x * m.p0.x + relief_var, 1.0)) * PEARL_ACROSS, 0.08);
+        let sa = sb + PEARL_ALONG * s.anisotropy;
+        // Плаский верх: лусочок, повернутих до світла, не більше, ніж є, тож смуга широка, а
+        // не гаряча пляма — інакше плече тонмапінгу вибілювало її (фото Gold: відблиск
+        // `#FFE46A`, жовтий). 1 / (1 + q³/8), q — квадрат відхилення в σ (≈ 1 − e^(−6·e^(−q))).
+        let q = ta * ta / (sa * sa) + tb * tb / (sb * sb);
+        let cover = s.pearl / (1.0 + 0.125 * q * q * q) * select(0.0, 1.0, hn > 0.0);
+        let peak = max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
+        let spec = max(s.base * (METAL_F0_FLOOR / peak), s.base);
+        sparkle = spec * (s.specular * PEARL_GAIN * cover * area_nl(dot(n, l)) * shadow) * globals.light_color.rgb * globals.light.w;
+        let rel = sqrt(s.base / peak);
+        s.base *= rel * sqrt(rel) * PEARL_DIFFUSE;
     }
 
     var out: BeadShading;
