@@ -88,3 +88,4 @@ grep "^test result" /tmp/t.log | awk '{p+=$4; f+=$6} END {print "passed", p, "fa
 | `real-engine-test` | зміни в slicer/пресетах, запуск рушія чи GUI |
 | `merge-agent-branch` | злиття гілки агента в main (лише з дозволу) |
 | `ux-dialog-check` | новий чи перероблений діалог, модалка, форма з вибором варіантів |
+| `material-tuning` | матеріали Preview «Фото»: photo-materials.toml, шейдери `crates/viewer/src/photo/`, «не схоже на фото» |

@@ -13,6 +13,7 @@
 | [UI-PERFORMANCE.md](UI-PERFORMANCE.md) | Профілювання інтерфейсу (`SLICENV_PROFILE=1`) |
 | [PREVIEW_ORBIT.md](PREVIEW_ORBIT.md), [PREVIEW_STATS.md](PREVIEW_STATS.md) | Продуктивність Preview |
 | [PHOTO-MODE.md](PHOTO-MODE.md) | Preview «Фото»: PBR-валики, матеріали філаменту, студійне світло, етапи 2–3 |
+| [MATERIALS-RESEARCH.md](MATERIALS-RESEARCH.md) | Як виглядають філаменти на фото: числа за сімействами, джерела, чого бракує |
 | [WINDOW-FRAME.md](WINDOW-FRAME.md) | Рамка вікна, клієнтські декорації |
 | [IDEAS.md](IDEAS.md) | Ідеї на майбутнє (не реалізовано) |
 | [../packaging/README.md](../packaging/README.md) | Пакування для Linux, Windows, macOS |
