@@ -422,6 +422,12 @@ impl Workspace {
                         widgets::switch("omarchy-font",self.preferences.omarchy_font).on_click(cx.listener(|this,_,window,cx|{
                             this.preferences.omarchy_font=!this.preferences.omarchy_font;this.update_preferences(window,cx);
                         })))));
+                if crate::file_assoc::SUPPORTED {
+                    let (description, control) = crate::file_assoc::control("prefs-file-assoc", cx);
+                    body = body.child(section_gap())
+                        .child(pref_title("Файли"))
+                        .child(row("Відкривати файли в Slicenv", Some(&description), control));
+                }
             }
             Section::Viewport => {
                 body = body.child(pref_title("Камера"));

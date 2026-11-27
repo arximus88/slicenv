@@ -11,6 +11,7 @@ mod device;
 mod bambu_connect;
 mod engine_manager;
 mod engines;
+mod file_assoc;
 mod file_menu;
 mod geometry_import;
 mod guard_rails;

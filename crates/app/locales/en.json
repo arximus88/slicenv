@@ -1915,5 +1915,12 @@
   "профілі ще завантажуються: повтори за кілька секунд": "profiles are still loading: retry in a few seconds",
   "render_plate — знімок пластини (PNG), щоб агент бачив розкладку": "render_plate — plate snapshot (PNG) so the agent can see the layout",
   "не вдалося відрендерити пластину: немає wgpu-адаптера": "could not render the plate: no wgpu adapter",
-  "list_faces / lay_on_face — покласти об’єкт гранню на стіл": "list_faces / lay_on_face — lay an object on the bed by a face"
+  "list_faces / lay_on_face — покласти об’єкт гранню на стіл": "list_faces / lay_on_face — lay an object on the bed by a face",
+  "Типи файлів на цій ОС реєструє пакет.": "On this OS, file types are registered by the package.",
+  "Не вдалося змінити типи файлів: {e:#}": "Could not change file types: {e:#}",
+  "Зараз файли відкриває інша копія: {path}. Увімкніть, щоб відкривала ця.": "Files currently open in another copy: {path}. Turn on to use this one.",
+  "Зареєстровано інсталятором для всіх користувачів.": "Registered by the installer for all users.",
+  "Додає Slicenv у «Відкрити за допомогою» для {ext}. Програму за замовчуванням вибираєте у Windows.": "Adds Slicenv to “Open with” for {ext}. You choose the default app in Windows.",
+  "Файли": "Files",
+  "Відкривати файли в Slicenv": "Open files in Slicenv"
 }
