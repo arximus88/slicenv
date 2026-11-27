@@ -60,8 +60,11 @@ ICONSET=$DIST/macos/slicenv.iconset
 mkdir -p "$ICONSET"
 icon_ok=1
 for s in 16 32 128 256 512; do
-  render_png "$ASSETS/slicenv.svg" "$s" "$ICONSET/icon_${s}x${s}.png" || { icon_ok=; break; }
-  render_png "$ASSETS/slicenv.svg" $((s * 2)) "$ICONSET/icon_${s}x${s}@2x.png" || { icon_ok=; break; }
+  # До 32 px — спрощений малюнок (slicenv-small.svg).
+  one=$ASSETS/slicenv.svg; ((s <= 32)) && one=$ASSETS/slicenv-small.svg
+  two=$ASSETS/slicenv.svg; ((s * 2 <= 32)) && two=$ASSETS/slicenv-small.svg
+  render_png "$one" "$s" "$ICONSET/icon_${s}x${s}.png" || { icon_ok=; break; }
+  render_png "$two" $((s * 2)) "$ICONSET/icon_${s}x${s}@2x.png" || { icon_ok=; break; }
 done
 if [[ -n $icon_ok ]]; then
   iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/slicenv.icns"

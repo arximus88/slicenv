@@ -1,38 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#34404f"/>
-      <stop offset="1" stop-color="#1c222b"/>
-    </linearGradient>
-    <linearGradient id="bead" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffb07a"/>
-      <stop offset="0.35" stop-color="#ff7d38"/>
-      <stop offset="1" stop-color="#c24d17"/>
-    </linearGradient>
-    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#9aa6b5"/>
-      <stop offset="0.5" stop-color="#e9eef4"/>
-      <stop offset="1" stop-color="#8793a3"/>
-    </linearGradient>
-  </defs>
-  <!-- Плитка -->
-  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#bg)"/>
-  <rect x="16.5" y="16.5" width="223" height="223" rx="51.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
-  <!-- Стіл -->
-  <rect x="44" y="196" width="168" height="8" rx="4" fill="#4a90d9" fill-opacity="0.85"/>
-  <!-- Шари друку: силует моделі, знизу вгору -->
-  <g fill="url(#bead)">
-    <rect x="58"  y="172" width="140" height="20" rx="10"/>
-    <rect x="50"  y="148" width="156" height="20" rx="10"/>
-    <rect x="56"  y="124" width="144" height="20" rx="10"/>
-    <rect x="70"  y="100" width="116" height="20" rx="10"/>
-  </g>
-  <!-- Верхній шар — друкується: половина готова, решта — контур -->
-  <path d="M136 77 H154 a9 9 0 0 1 0 18 H136" fill="none" stroke="#ff7d38" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="4 4"/>
-  <rect x="92" y="76" width="48" height="20" rx="10" fill="url(#bead)"/>
-  <!-- Шов -->
-  <circle cx="64" cy="158" r="4" fill="#ffffff" fill-opacity="0.9"/>
-  <!-- Сопло над краєм шару -->
-  <path d="M120 32 h32 v14 l-9 16 h-14 l-9 -16 z" fill="url(#metal)"/>
-  <rect x="131" y="62" width="10" height="8" rx="2" fill="#c9d2dc"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a2f39"/><stop offset="1" stop-color="#0d0f13"/></linearGradient>
+<linearGradient id="plate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7cbcff"/><stop offset="1" stop-color="#2f6fd0"/></linearGradient>
+<linearGradient id="mid" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8f4a"/><stop offset="1" stop-color="#e23c16"/></linearGradient>
+<linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe0b8"/><stop offset=".55" stop-color="#ffa35c"/><stop offset="1" stop-color="#ff7d38"/></linearGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="6"/></filter></defs><rect x="16" y="16" width="224" height="224" rx="56" fill="url(#bg)"/><rect x="16" y="16" width="224" height="224" rx="56" fill="url(#sheen)"/><rect x="16.5" y="16.5" width="223" height="223" rx="55.5" fill="none" stroke="#fff" stroke-opacity=".1"/><path d="M60 176 L128 142 L196 176 L128 210 Z" fill="url(#plate)" stroke="url(#plate)" stroke-width="14" stroke-linejoin="round"/><path d="M60 146 L128 112 L196 146 L128 180 Z" fill="#000" fill-opacity="0.42" stroke="#000" stroke-opacity="0.42" stroke-width="14" stroke-linejoin="round" filter="url(#soft)"/><path d="M60 136 L128 102 L196 136 L128 170 Z" fill="url(#mid)" stroke="url(#mid)" stroke-width="14" stroke-linejoin="round"/><path d="M60 106 L128 72 L196 106 L128 140 Z" fill="none" stroke="#000" stroke-opacity="0.42" stroke-width="16" stroke-linejoin="round" filter="url(#soft)"/><path d="M60 96 L128 62 L196 96 L128 130 Z" fill="none" stroke="url(#ring)" stroke-width="16" stroke-linejoin="round"/><circle cx="196" cy="96" r="9.92" fill="#fff"/></svg>

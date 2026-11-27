@@ -12,7 +12,8 @@ install -Dm644 "$SRC/slicenv.svg" "$DATA/icons/hicolor/scalable/apps/app.borys.s
 for s in 16 24 32 48 64 128 256 512; do
   dir=$DATA/icons/hicolor/${s}x${s}/apps
   mkdir -p "$dir"
-  rsvg-convert -w "$s" -h "$s" "$SRC/slicenv.svg" -o "$dir/app.borys.slicenv.png"
+  svg=$SRC/slicenv.svg; ((s <= 32)) && svg=$SRC/slicenv-small.svg
+  rsvg-convert -w "$s" -h "$s" "$svg" -o "$dir/app.borys.slicenv.png"
 done
 sed "s|@EXEC@|$BIN|" "$SRC/app.borys.slicenv.desktop" >"$DATA/applications/app.borys.slicenv.desktop"
 gtk-update-icon-cache -q -t "$DATA/icons/hicolor" 2>/dev/null || true

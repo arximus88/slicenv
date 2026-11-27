@@ -32,6 +32,9 @@ impl AssetSource for Assets {
             "app/slicenv.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../assets/app/slicenv.svg"
             )))),
+            "app/slicenv-small.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/app/slicenv-small.svg"
+            )))),
             "window/minimize.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../assets/window/minimize.svg"
             )))),

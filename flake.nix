@@ -62,7 +62,8 @@
           install -Dm644 $a/slicenv.svg $out/share/icons/hicolor/scalable/apps/${appId}.svg
           for s in 16 24 32 48 64 128 256 512; do
             mkdir -p $out/share/icons/hicolor/''${s}x$s/apps
-            rsvg-convert -w $s -h $s $a/slicenv.svg -o $out/share/icons/hicolor/''${s}x$s/apps/${appId}.png
+            svg=$a/slicenv.svg; [ $s -le 32 ] && svg=$a/slicenv-small.svg
+            rsvg-convert -w $s -h $s $svg -o $out/share/icons/hicolor/''${s}x$s/apps/${appId}.png
           done
           install -Dm644 -t $out/share/doc/slicenv LICENSE THIRD-PARTY-NOTICES.md packaging/THIRD-PARTY-RUST-CRATES.md
         '';

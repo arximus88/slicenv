@@ -1797,7 +1797,7 @@ fn rail(current: Step, connected: bool, cx: &mut Context<Workspace>) -> AnyEleme
                 .gap(px(8.))
                 .px(px(6.))
                 .pb(px(14.))
-                .child(gpui::img("app/slicenv.svg").size(px(22.)).flex_none())
+                .child(gpui::img("app/slicenv-small.svg").size(px(22.)).flex_none())
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Slicenv")),
         )
         .children(items)

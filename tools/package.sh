@@ -56,7 +56,8 @@ stage() {
   install -Dm644 "$ASSETS/slicenv.svg" "$u/share/icons/hicolor/scalable/apps/$APP_ID.svg"
   for s in 16 24 32 48 64 128 256 512; do
     mkdir -p "$u/share/icons/hicolor/${s}x$s/apps"
-    render_png "$ASSETS/slicenv.svg" "$s" "$u/share/icons/hicolor/${s}x$s/apps/$APP_ID.png"
+    svg=$ASSETS/slicenv.svg; ((s <= 32)) && svg=$ASSETS/slicenv-small.svg  # спрощений малюнок для дрібних розмірів
+    render_png "$svg" "$s" "$u/share/icons/hicolor/${s}x$s/apps/$APP_ID.png"
   done
   local doc=$u/share/doc/$NAME
   install -Dm644 "$ROOT/LICENSE" "$doc/LICENSE"

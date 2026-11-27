@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# slicenv.svg → slicenv.ico (16…256 px) для ресурсів slicenv.exe / slicenv-mcp.exe і Inno Setup.
+# slicenv.svg (+ slicenv-small.svg до 32 px) → slicenv.ico (16…256 px) для ресурсів slicenv.exe / slicenv-mcp.exe і Inno Setup.
 # Готовий .ico лежить у репозиторії, тож збірка цих інструментів не потребує; запускати
 # лише після зміни SVG. Потрібні rsvg-convert (librsvg) і ImageMagick 7 (`magick`).
 # Кожен розмір рендериться з SVG окремо (без масштабування растру), 256 px — PNG усередині ICO.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 svg=$root/crates/app/assets/app/slicenv.svg
+small=$root/crates/app/assets/app/slicenv-small.svg
 ico=$root/crates/app/assets/app/slicenv.ico
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 pngs=()
 for size in 16 20 24 32 40 48 64 256; do
-    rsvg-convert --width "$size" --height "$size" --keep-aspect-ratio "$svg" -o "$tmp/$size.png"
+    src=$svg; ((size <= 32)) && src=$small
+    rsvg-convert --width "$size" --height "$size" --keep-aspect-ratio "$src" -o "$tmp/$size.png"
     pngs+=("$tmp/$size.png")
 done
 # 16…64 — BMP-записи (так їх читає будь-який завантажувач), 256 — PNG як є (Vista+).
