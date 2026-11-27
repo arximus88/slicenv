@@ -1809,6 +1809,46 @@ mod settings_save_tests {
         editor.reset("wall_loops");
         assert_eq!(build(&editor), before);
     }
+
+    /// Колір філаменту, вибраний у «Підготовці», зберігається в `project_settings.config` і
+    /// після відкриття знову стоїть у редакторі (як значення проєкту, не як ручна правка).
+    #[test]
+    fn filament_colour_survives_save_and_reopen() {
+        use crate::filament_color::{KEY, chosen, first_hex};
+        let schema = crate::preset_editor::schema();
+        let profile = || {
+            settings::EditablePreset::new(
+                schema,
+                settings::PresetType::Filament,
+                "Bambu PLA Basic @BBL A1",
+                serde_json::from_value(serde_json::json!({KEY: ["#FFFFFF"], "filament_type": ["PLA"]})).unwrap(),
+            )
+        };
+        let mut editor = crate::preset_editor::PresetEditor::from_preset(profile());
+        editor.preset.set(KEY, serde_json::json!(["#FF6A13"])).unwrap();
+        let selection = slicer::Selection {
+            machine: "printer".into(),
+            process: "process".into(),
+            filament: "Bambu PLA Basic @BBL A1".into(),
+            bed_type: "Textured PEI Plate".into(),
+        };
+        let mut project = Project::default();
+        project.add_plate("plate").unwrap();
+        project.config =
+            effective_project_config(Default::default(), &selection, [(&editor.preset, editor.overrides())]);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("colour.3mf");
+        project.save_3mf(&file).unwrap();
+        let loaded = Project::load_3mf(&file).unwrap();
+        assert_eq!(loaded.config[KEY], serde_json::json!(["#FF6A13"]));
+
+        let mut reopened = crate::preset_editor::PresetEditor::from_preset(profile());
+        reopened.apply_project(&loaded.config, &Default::default(), &Default::default());
+        assert_eq!(reopened.preset.effective_value(KEY).and_then(first_hex).as_deref(), Some("#FF6A13"));
+        // Іде в нарізку як перевизначення філаменту.
+        assert_eq!(reopened.overrides().get(KEY), Some(&serde_json::json!(["#FF6A13"])));
+        assert!(chosen(&reopened).is_none());
+    }
 }
 
 /// Immutable UI snapshot. Migration and serialization only run on the worker.
@@ -1871,7 +1911,7 @@ impl SliceInput {
     /// Вхід для нарізки поточним рушієм. Значення, які рушій відхилить (наприклад `-1`
     /// з Bambu у полях Orca з межею від 0), у копії для нарізки замінюються його
     /// типовими; відкритий проєкт не змінюється, а заміни повертаються для показу.
-    pub fn prepare(&self, dir: &Path) -> anyhow::Result<(PathBuf, Vec<String>)> {
+    pub fn prepare(&self, dir: &Path) -> anyhow::Result<(PathBuf, Vec<slicer::SliceWarning>)> {
         let Some(project) = &self.project else {
             return Ok((self.slice_input(dir)?, Vec::new()));
         };
@@ -1916,23 +1956,26 @@ impl SliceInput {
             .replace(".gcode", "");
         let out = dir.join(format!("{stem}-compat.3mf"));
         migrated.save_3mf_for_engine(&out)?;
-        let mut changes: Vec<String> = selected
+        // Масиви значень (на кожен філамент) — через кому, як у конфігах рушія.
+        let show = |v: &serde_json::Value| match v {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Array(items) => items
+                .iter()
+                .map(|i| i.as_str().map(str::to_owned).unwrap_or_else(|| i.to_string()))
+                .collect::<Vec<_>>()
+                .join(","),
+            other => other.to_string(),
+        };
+        let mut changes: Vec<slicer::SliceWarning> = selected
             .iter()
             .filter_map(|&i| report.entries.get(i))
-            .map(|e| {
-                let show = |v: &serde_json::Value| match v {
-                    serde_json::Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                format!(
-                    "{}: {} → {}",
-                    e.key,
-                    show(&e.old_value),
-                    e.proposed_value.as_ref().map(show).unwrap_or_default()
-                )
+            .map(|e| slicer::SliceWarning::Substitution {
+                key: e.key.clone(),
+                old: show(&e.old_value),
+                new: e.proposed_value.as_ref().map(show).unwrap_or_default(),
             })
             .collect();
-        changes.sort();
+        changes.sort_by_key(|a| a.to_string());
         changes.dedup();
         Ok((out, changes))
     }

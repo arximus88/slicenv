@@ -118,8 +118,11 @@ fn cs_irradiance(@builtin(global_invocation_id) id: vec3<u32>) {
         let r = sqrt(xi.y);
         let phi = 2.0 * PI * xi.x;
         let l = frame * vec3<f32>(r * cos(phi), r * sin(phi), sqrt(max(1.0 - xi.y, 0.0)));
-        sum += textureSampleLevel(source_cube, source_sampler, l, 4.0).rgb;
+        // Без ключового софтбокса: дифуз від нього — окреме світло з тінню (env.wgsl,
+        // `key_box`). Розмитий рівень mip мінус різкий софтбокс у сумі за косинусом дає
+        // майже нуль (розмиття зберігає інтеграл), тож друга карта оточення не потрібна.
+        sum += textureSampleLevel(source_cube, source_sampler, l, 4.0).rgb - key_box(l);
     }
     // Зберігаємо E/π: шейдер множить на альбедо без ділення.
-    textureStore(target_tex, id.xy, id.z, vec4<f32>(sum / f32(count), 1.0));
+    textureStore(target_tex, id.xy, id.z, vec4<f32>(max(sum / f32(count), vec3<f32>(0.0)), 1.0));
 }

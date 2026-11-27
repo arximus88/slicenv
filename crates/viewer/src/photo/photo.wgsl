@@ -1,6 +1,7 @@
-// Режим «Фото»: валики з матеріалом (спрощений principled BSDF), IBL зі студії, тінь від
-// ключового світла, контактна тінь на підлозі, ACES. Спереду дописуються env.wgsl і
-// bead.wgsl (див. photo.rs).
+// Режим «Фото»: валики з матеріалом (спрощений principled BSDF), IBL зі студії, ключове
+// світло-софтбокс із тінню, контактна тінь на підлозі, тонмапінг Khronos PBR Neutral із
+// м’яким носком.
+// Спереду дописуються env.wgsl і bead.wgsl (див. photo.rs).
 //
 // Тонмапінг — у кожному фрагменті, до розв’язання MSAA: ціль та сама sRGB, що й у
 // звичайного Preview, без окремого HDR-буфера (менше VRAM, без зайвого проходу), і краї
@@ -27,13 +28,14 @@ struct Globals {
     // x — експозиція, y — розмір текселя тіні (UV), z — тексель тіні у мм, w — висота верху
     // карти висот (мм).
     params: vec4<f32>,
-    // x — глибина карти висот (мм), yzw — запас.
+    // x — глибина карти висот (мм), yz — мм на UV карти висот, w — номер кадру накопичення.
     params2: vec4<f32>,
     // rgb — колір столу (лінійний), w — шорсткість.
     bed_color: vec4<f32>,
     // x — маска прозорих слотів (0 — прозорих немає: кадр точно як без них), yzw — запас.
     clear: vec4<u32>,
-    // xy — 1 / розмір кадру в пікселях (UV карти товщини), zw — запас.
+    // xy — 1 / розмір кадру в пікселях (UV карти товщини), z — пікселі кадру на мм на
+    // відстані 1 мм, w — радіус розмиття товщини прозорих, мм (0 — без розмиття).
     screen: vec4<f32>,
 }
 
@@ -113,31 +115,55 @@ fn speckle(q: vec3<f32>, density: f32, r_lo: f32, r_hi: f32, fw: f32) -> f32 {
     return mix(cover, mean, smoothstep(0.2, 0.55, fw));
 }
 
+// Плями в нитці (мармур, дерево): кулі `speckle` у просторі валика, витягнуті вздовж лінії
+// в `stretch` раз (довжина / ширина) за тієї самої площі: комірка й радіус поперек менші в
+// √stretch, уздовж — більші в √stretch. `cell` — комірка в мм (для stretch = 1), `fw` —
+// піксель у мм: поперек плями він порівнюється з її шириною.
+fn fiber_specks(along: f32, local: vec3<f32>, layer: vec3<f32>, cell: f32, stretch: f32, density: f32, fw: f32) -> f32 {
+    let k = sqrt(max(stretch, 1.0));
+    let c = cell / k;
+    let q = vec3<f32>(along / (c * k * k), local.y / c, local.z / c) + layer;
+    return speckle(q, density, 0.08, 0.26, fw / c);
+}
+
+// Довжина нитки в точці (мм; байти B і A кольору інстансу, неперервна через стики) і зерно
+// шару — простір плям у нитці (`fiber_specks`).
+fn thread_along(in: BeadOut, pos: vec3<f32>, fwd: vec3<f32>) -> f32 {
+    return f32(in.material.z) * (ALONG_PERIOD / 65536.0) + dot(pos - in.a, fwd);
+}
+
+fn thread_seed(in: BeadOut) -> vec3<f32> {
+    return hash33(vec3<f32>(floor(in.a.z * 37.0 + 0.5), 3.1, 7.7)) * 97.0;
+}
+
+// Мармур і дерево: комірка плям (мм) за pattern_scale 1.
+const MARBLE_CELL: f32 = 0.6;
+const WOOD_CELL: f32 = 0.6;
+// Кінчики волокон CF / GF: комірка, мм, і лінійна яскравість світлого кінчика (на фото
+// PAHT-CF і ABS-GF — світло-сірі ворсинки `#8A8A8A`…`#A0A0A0` на графіті).
+const FIBER_CELL: f32 = 0.3;
+const FIBER_GRAY: f32 = 0.25;
+// Блискітки: діаметр лусочки (мм) за pattern_scale 1, шорсткість її відблиску, F0 і
+// світлота пігменту (множник кольору лусочки).
+const FLAKE_SIZE: f32 = 0.13;
+const FLAKE_ROUGH: f32 = 0.25;
+const FLAKE_F0: f32 = 0.6;
+const FLAKE_ALBEDO: f32 = 0.85;
+// Іскри блискіток здалеку (гілка `PATTERN_SPARKLE`): крок їхньої сітки в пікселях і
+// яскравість. `GLINTS = true` — лише в окремому модулі валиків (photo.rs, `ensure_glints`),
+// коли в кадрі є Sparkle чи Galaxy; рядок нижче photo.rs замінює дослівно.
+const GLINT_PX: f32 = 3.0;
+const GLINT_GAIN: f32 = 6.0;
+const GLINTS: bool = false;
+// Поворот сітки лусочок (≈ 41° довкола осі (1, 2, 3)): жодна вісь сітки не лежить у площині
+// друку.
+const FLAKE_GRID: mat3x3<f32> = mat3x3<f32>(
+    vec3<f32>(0.7884, 0.4917, -0.3695),
+    vec3<f32>(-0.3809, 0.8601, 0.3393),
+    vec3<f32>(0.4847, -0.1356, 0.8643),
+);
+
 // ---- BRDF ----
-
-fn d_ggx(nh: f32, a: f32) -> f32 {
-    let a2 = a * a;
-    let f = nh * nh * (a2 - 1.0) + 1.0;
-    return a2 / (PI * f * f);
-}
-
-fn d_ggx_aniso(nh: f32, th: f32, bh: f32, at: f32, ab: f32) -> f32 {
-    let d = th * th / (at * at) + bh * bh / (ab * ab) + nh * nh;
-    return 1.0 / (PI * at * ab * d * d);
-}
-
-fn v_smith(nv: f32, nl: f32, a: f32) -> f32 {
-    let a2 = a * a;
-    let gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
-    let gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
-    return 0.5 / max(gv + gl, 1e-5);
-}
-
-fn v_smith_aniso(at: f32, ab: f32, tv: f32, bv: f32, nv: f32, tl: f32, bl: f32, nl: f32) -> f32 {
-    let lv = nl * length(vec3<f32>(at * tv, ab * bv, nv));
-    let ll = nv * length(vec3<f32>(at * tl, ab * bl, nl));
-    return 0.5 / max(lv + ll, 1e-5);
-}
 
 fn f_schlick(f0: vec3<f32>, c: f32) -> vec3<f32> {
     let k = pow(1.0 - c, 5.0);
@@ -169,26 +195,34 @@ fn env_brdf(f0: vec3<f32>, nv: f32, roughness: f32) -> vec3<f32> {
     return f0 * ab.x + vec3<f32>(ab.y);
 }
 
-fn aces(x: vec3<f32>) -> vec3<f32> {
-    // ACES fitted (Stephen Hill): sRGB → AP1 → RRT+ODT → sRGB.
-    let m1 = mat3x3<f32>(
-        vec3<f32>(0.59719, 0.07600, 0.02840),
-        vec3<f32>(0.35458, 0.90834, 0.13383),
-        vec3<f32>(0.04823, 0.01566, 0.83777),
-    );
-    let m2 = mat3x3<f32>(
-        vec3<f32>(1.60475, -0.10208, -0.00327),
-        vec3<f32>(-0.53108, 1.10813, -0.07276),
-        vec3<f32>(-0.07367, -0.00605, 1.07602),
-    );
-    let v = m1 * x;
-    let a = v * (v + 0.0245786) - 0.000090537;
-    let b = v * (0.983729 * v + 0.4329510) + 0.238081;
-    return clamp(m2 * (a / b), vec3<f32>(0.0), vec3<f32>(1.0));
-}
+// Плече Khronos PBR Neutral (2024): до 0.76 колір не змінюється — альбедо під білим
+// світлом показується як є, — вище стискається лише найбільший канал (відтінок той самий) і
+// трохи білішає дуже яскраве. Без «носка» Neutral (−0.04 у темних): він гасив утричі
+// м’який відблиск чорного пластику (0.07 → 0.03), і чорний Basic ставав ямою без форми.
+// Натомість — м’який носок, як у тональної кривої фотокамери: x³ / (x² + TOE). Вище ~0.06
+// лінійно (sRGB 70) — майже тотожність (0.07 → 0.066), нижче темне густішає: відбиття
+// студії (F0 0.04) і чорна підлога кольору (`printed_color`) не сірять тіні й темні
+// насичені кольори. Без носка чорний зразок Basic був 51 (фото 25–37), синя ваза — сіра
+// (насиченість медіани 0.57, фото 0.84).
+// ACES тут не годився: він зсуває відтінок і знебарвлює вже помірно яскраве (освітлений
+// насичений синій ставав пастельно-блакитним), а плече кривої стискало різницю між гранями,
+// освітленими по-різному, — пластик виглядав пласким, а відблиск переходив у біле.
+const TOE: f32 = 0.0003;
 
-fn tonemap(c: vec3<f32>) -> vec3<f32> {
-    return aces(c * globals.params.x);
+fn tonemap(c_in: vec3<f32>) -> vec3<f32> {
+    let start = 0.76;
+    let desaturation = 0.15;
+    var c = max(c_in * globals.params.x, vec3<f32>(0.0));
+    c = c * c * c / (c * c + vec3<f32>(TOE));
+    let peak = max(c.r, max(c.g, c.b));
+    if peak < start {
+        return c;
+    }
+    let d = 1.0 - start;
+    let new_peak = 1.0 - d * d / (peak + d - start);
+    c *= new_peak / peak;
+    let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+    return mix(c, vec3<f32>(new_peak), g);
 }
 
 // ---- тіні ----
@@ -223,12 +257,22 @@ fn shadow_at(world: vec3<f32>, n: vec3<f32>) -> f32 {
 // Частина оптичної густини, що лежить між світлом і точкою, оцінюється за положенням точки
 // між найближчою й найдальшою глибиною прозорого вздовж променя світла (пластик між ними
 // вважається рівномірним): освітлений бік деталі — майже без тіні, дальній і стіл — уся.
+const TRANSMIT_SOFT: f32 = 1.5;
+
 fn transmit_at(world: vec3<f32>) -> vec3<f32> {
     let p = globals.shadow * vec4<f32>(world, 1.0);
     if any(p.xy < vec2<f32>(0.0)) || any(p.xy > vec2<f32>(1.0)) {
         return vec3<f32>(1.0);
     }
-    let density = textureSampleLevel(transmit_map, cube_sampler, p.xy, 0.0);
+    // Густина — середнє чотирьох вибірок на TRANSMIT_SOFT мм: світло крізь стінки й
+    // заповнення розсіюється вперед і заломлюється, тож тінь прозорого на фото м’яка, а одна
+    // вибірка давала на столі різку ґратку заповнення (крок заповнення — кілька мм, тож
+    // кілька текселів карти нічого не змінювали). params.y / params.z — UV тіні на мм.
+    let o = TRANSMIT_SOFT * globals.params.y / max(globals.params.z, 1e-4);
+    let density = 0.25 * (textureSampleLevel(transmit_map, cube_sampler, p.xy + vec2<f32>(o, o * 0.4), 0.0)
+        + textureSampleLevel(transmit_map, cube_sampler, p.xy - vec2<f32>(o, o * 0.4), 0.0)
+        + textureSampleLevel(transmit_map, cube_sampler, p.xy + vec2<f32>(-o * 0.4, o), 0.0)
+        + textureSampleLevel(transmit_map, cube_sampler, p.xy + vec2<f32>(o * 0.4, -o), 0.0));
     let near = textureSampleLevel(transmit_near, cube_sampler, p.xy, 0.0).r;
     let bias = globals.params.y * 4.0;
     let part = clamp((p.z - near - bias) / max(density.a - near, 1e-4), 0.0, 1.0);
@@ -264,7 +308,136 @@ fn contact_ao(world: vec3<f32>) -> f32 {
     return clamp(1.0 - 0.9 * occluded / total, 0.0, 1.0);
 }
 
+// Затінення від форми для розсіяного світла: складки, місце під підборіддям і тулубом, між
+// лапами, ніші. Точка на 0.6–5 мм від поверхні вздовж нормалі: якщо над такою точкою є
+// модель (карта висот згори вища за неї), небо й верхні софтбокси звідти закриті. Опукла
+// поверхня (верх, зовнішня стінка) так не затінюється: точка вздовж нормалі — над моделлю чи
+// поза її рамкою. Ключове світло затінює тіньова карта, тут — лише оточення. Без цього в
+// розсіяному світлі складки світилися так само, як відкриті місця, і форма читалась лише з
+// боку ключового світла.
+fn shape_ao(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(occupancy_map));
+    // Одна точка вздовж нормалі; її відстань (0.6–5.1 мм, частіше ближче — дрібні ніші)
+    // змінюється від кадру до кадру накопичення (номер кадру — params2.w), тож готове
+    // зображення усереднює весь діапазон, а кадр руху (номер 0) бере 2.2 мм. Зі сталими
+    // відстанями межа затінення на кулі ставала смугою; три точки на кадр коштували ~1 мс
+    // на 780M.
+    let t = fract(globals.params2.w * 0.618034 + 0.6);
+    let d = 0.6 + 4.5 * t * t;
+    let q = world + n * d;
+    let p = globals.occupancy * vec4<f32>(q, 1.0);
+    if any(p.xy < vec2<f32>(0.0)) || any(p.xy >= vec2<f32>(1.0)) {
+        return 1.0;
+    }
+    let h = globals.params.w - textureLoad(occupancy_map, vec2<i32>(p.xy * size), 0) * globals.params2.x;
+    return 1.0 - 0.7 * smoothstep(0.2, 2.0, h - q.z);
+}
+
+// Нормаль огинальної поверхні стінки з карти висот згори. Здалеку шари дрібніші за піксель,
+// і стінка — це сходинки (вертикальні боки валиків і заокруглені верхи), середня нормаль яких
+// — нахил самої поверхні: на кулі, спині фігурки, похилій стінці 30–60° до столу. Профіль
+// валика знає лише свій бік (±19° від вертикалі), тож без цього крива поверхня здалеку
+// затінювалась як вертикальна стінка: ні градієнта світлоти від нахилу, ні смуги відблиску
+// вздовж вигину — пласка пляма кольору. Карта висот бачить верхню огинальну (те, що видно
+// згори), тож нормаль надійна лише там, де точка на ній (`w`): не під нависанням і не на
+// вертикальній стінці, над якою вища частина моделі.
+struct Envelope {
+    n: vec3<f32>,
+    w: f32,
+}
+
+fn envelope_height(texel: vec2<i32>, size: vec2<i32>) -> f32 {
+    let t = clamp(texel, vec2<i32>(0), size - 1);
+    return globals.params.w - textureLoad(occupancy_map, t, 0) * globals.params2.x;
+}
+
+fn envelope(world: vec3<f32>, layer: f32) -> Envelope {
+    var out: Envelope;
+    out.n = vec3<f32>(0.0, 0.0, 1.0);
+    out.w = 0.0;
+    let p = globals.occupancy * vec4<f32>(world, 1.0);
+    if any(p.xy < vec2<f32>(0.0)) || any(p.xy >= vec2<f32>(1.0)) {
+        return out;
+    }
+    let size = vec2<i32>(textureDimensions(occupancy_map));
+    // Тексель карти (≈ 0.2 мм) зсувається на субтексель від кадру до кадру накопичення: без
+    // цього межа, де точка сходить з огинальної, ставала драбинкою текселів.
+    let f = globals.params2.w;
+    let jitter = fract(vec2<f32>(f * 0.754877, f * 0.569840) + 0.5) - 0.5;
+    let c = vec2<i32>(floor(p.xy * vec2<f32>(size) + jitter));
+    // Модель над точкою не вища за кілька шарів — точка на верхній огинальній. Допуск із
+    // запасом на неглибокі борозни рельєфу (хутро фігурки, ~0.3–0.5 мм): там вага плавно
+    // спадає, а не обривається чорнильною рискою.
+    let above = envelope_height(c, size) - world.z;
+    out.w = 1.0 - smoothstep(3.0 * layer + 0.25, 6.0 * layer + 1.0, above);
+    if out.w <= 0.0 {
+        return out;
+    }
+    // Центральні різниці через ±2 текселі (≈ 0.4 мм на фігурці 60 мм): сходинки шарів
+    // згладжуються, форма лишається. Рядки текстури йдуть від +Y світу до −Y.
+    let mm = globals.params2.yz / vec2<f32>(size);
+    let r = 2;
+    let gx = (envelope_height(c + vec2<i32>(r, 0), size) - envelope_height(c - vec2<i32>(r, 0), size)) / (2.0 * f32(r) * mm.x);
+    let gy = -(envelope_height(c + vec2<i32>(0, r), size) - envelope_height(c - vec2<i32>(0, r), size)) / (2.0 * f32(r) * mm.y);
+    let g = vec2<f32>(gx, gy);
+    // Сусід за краєм моделі (згори видно підлогу) дає стрибок, а не нахил: понад ~80° —
+    // стінка, її затінює профіль валика.
+    out.w *= 1.0 - smoothstep(3.0, 6.0, length(g));
+    out.n = normalize(vec3<f32>(-g, 1.0));
+    return out;
+}
+
 // ---- освітлення поверхні ----
+
+// Ключове світло — софтбокс (env.wgsl, `key_box`): дифуз від нього рахується тут, з тінню,
+// а відблиск — відбиття того самого софтбокса в кубічній карті (обмежене його яскравістю,
+// розмите шорсткістю, анізотропне для Silk). Точкового піку відблиску немає: з α 0.09
+// (Basic) він був ~6× яскравіший за відбиття самого софтбокса й переходив у біле.
+// Синус кутового піврозміру софтбокса: термінатор м’який на ±17°.
+const KEY_HORIZON: f32 = 0.3;
+
+// Заповнювальне світло від камери (E/π на поверхні, повернутій до нього): велика м’яка
+// панель біля об’єктива, трохи вище (`CAM_FILL_LIFT`). Ключове світло нерухоме відносно
+// столу (тіньова карта не перемальовується при обертанні), тож без цього сторона, на яку
+// дивиться камера, могла бути освітлена лише ковзно — червона вежа чи синя ваза в типовому
+// ракурсі виходили глухими й темними, хоча на справжніх фото виробу освітлена сторона —
+// каталожний колір. Тінь такого світла завжди за деталлю (воно з боку ока), тож тіньова
+// карта не потрібна. Лише дифуз: його відбиття на гранях, повернутих до камери, — рівна
+// «засвітка», якої на фото немає (там об’єктив, а не джерело).
+const CAM_FILL: f32 = 0.2;
+// Розкид мікронормалей уздовж лінії при anisotropy = 1, рад (див. `shade`).
+const ANISO_SPREAD: f32 = 0.4;
+// Найменший F0 металізованого відблиску (лінійно, див. `shade`).
+const METAL_F0_FLOOR: f32 = 0.18;
+// Яку частку дифузу забирає `metallic` (див. `shade`).
+const METAL_DIFFUSE_LOSS: f32 = 0.5;
+const CAM_FILL_LIFT: f32 = 0.35;
+// Пелюстка ключового світла (`bead_shading`): сила; перламутр — ширина поперек лінії
+// (× шорсткість), додаток уздовж (× anisotropy) і частка дифузу (глибший колір поза відблиском).
+const LOBE_GAIN: f32 = 0.9;
+// Ширина пелюстки сатину (діелектрики) поперек лінії, × шорсткість.
+const LOBE_ACROSS: f32 = 1.0;
+const PEARL_ACROSS: f32 = 1.4;
+const PEARL_ALONG: f32 = 0.2;
+const PEARL_DIFFUSE: f32 = 0.7;
+// Найяскравіше в студії, крім ключового софтбокса (контровий 1.5): стеля відбиття перламутру.
+const PEARL_ENV_MAX: f32 = 1.5;
+
+// Опромінення / π від заповнювального світла камери на нормалі `n` (`v` — до ока).
+fn cam_fill(n: vec3<f32>, v: vec3<f32>) -> f32 {
+    return CAM_FILL * clamp(dot(n, normalize(v + vec3<f32>(0.0, 0.0, CAM_FILL_LIFT))), 0.0, 1.0);
+}
+
+// Косинус для дифузу від джерела кутового радіуса asin(KEY_HORIZON): біля термінатора
+// опромінення спадає плавно (сферичне джерело, наближення горизонту), далі — як у точки.
+fn area_nl(nl: f32) -> f32 {
+    let k = KEY_HORIZON;
+    if nl >= k {
+        return nl;
+    }
+    let t = max(nl + k, 0.0);
+    return t * t / (4.0 * k);
+}
 
 struct Surface {
     base: vec3<f32>,
@@ -277,6 +450,8 @@ struct Surface {
     anisotropy: f32,
     translucency: f32,
     emission: f32,
+    // Пелюстка ключового світла (`lobe` пресета): див. `bead_shading`.
+    lobe: f32,
     tangent: vec3<f32>,
     ao: f32,
     shadow: f32,
@@ -296,6 +471,7 @@ fn default_surface(base: vec3<f32>, roughness: f32) -> Surface {
     s.anisotropy = 0.0;
     s.translucency = 0.0;
     s.emission = 0.0;
+    s.lobe = 0.0;
     s.tangent = vec3<f32>(1.0, 0.0, 0.0);
     s.ao = 1.0;
     s.shadow = 1.0;
@@ -315,74 +491,102 @@ fn shade(n_in: vec3<f32>, v: vec3<f32>, s: Surface) -> vec3<f32> {
     let nl_raw = dot(n, l);
     let nl = clamp(nl_raw, 0.0, 1.0);
     let nh = clamp(dot(n, h), 0.0, 1.0);
-    let vh = clamp(dot(v, h), 0.0, 1.0);
     let rough = clamp(s.roughness, 0.03, 1.0);
     let a = rough * rough;
-    let f0 = mix(vec3<f32>(0.08 * s.specular), s.base, s.metallic);
-    let diffuse_color = s.base * (1.0 - s.metallic);
+    // Відблиск металізованих — колір філаменту, але не темніший за METAL_F0_FLOOR: перламутр і
+    // лусочки відбивають і там, де пігмент темний (чорний Silk на приладі — L* 48, сріблясто-
+    // сірий).
+    // Відтінок той самий: колір лише масштабується вгору до METAL_F0_FLOOR у найбільшому каналі
+    // (мідь лишається мідною, а не сірою; чорний — сірий, як на приладі).
+    // Поріг росте з metallic: перламутровий Silk (0.6) — повний, слабко металевий Metal
+    // (0.35) — третина: Iron Gray на фото темний, «майже без металевого ефекту».
+    let floor_k = METAL_F0_FLOOR * min(s.metallic / 0.6, 1.0) * min(s.metallic / 0.6, 1.0);
+    let base_peak = max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
+    let metal_f0 = max(s.base * (floor_k / base_peak), s.base);
+    let f0 = mix(vec3<f32>(0.08 * s.specular), max(metal_f0, vec3<f32>(floor_k * 0.25)), s.metallic);
+    // Металізовані PLA (Silk, Metal) — не метал, а пластик із лусочками пігменту: відблиск
+    // кольору філаменту, але й дифуз лишається (освітлена сторона на фото — каталожний колір
+    // або світліша). Повний метал (дифуз × (1 − metallic)) робив Silk і Metal темними.
+    let diffuse_color = s.base * (1.0 - s.metallic * METAL_DIFFUSE_LOSS);
     let light = globals.light_color.rgb * globals.light.w;
 
-    // Анізотропія: дотична — уздовж валика (волокна Silk), бідотична — поперек. Відблиск
-    // волокнистої поверхні тягнеться поперек волокон, тож ширша частка — уздовж бідотичної
-    // (той самий напрямок, що й зігнута нормаль оточення нижче).
+    // Анізотропія: дотична — уздовж валика. Відблиск Silk тягнеться ВЗДОВЖ ліній — тонкі
+    // яскраві смуги по гребенях шарів і контурах (фото дракона, візора, фенікса), а не
+    // «колона» поперек шарів: зігнута нормаль нижче повертається довкола осі поперек валика.
     let t = normalize(s.tangent - n * dot(n, s.tangent));
-    let b = cross(n, t);
+    let across_t = normalize(cross(n, t) + vec3<f32>(0.0, 0.0, 1e-6));
 
-    // --- пряме ключове світло ---
-    var spec_d: f32;
+    // Відбиття студії й гілка анізотропії (перламутр — лише в ній).
+    let r = reflect(-v, n);
+    var prefiltered = textureSampleLevel(spec_cube, cube_sampler, r, rough * SPEC_MIPS).rgb;
+    var r_key = r;
     if s.anisotropy > 0.01 {
-        let at = max(a * (1.0 - s.anisotropy), 0.002);
-        let ab = max(a * (1.0 + s.anisotropy), 0.002);
-        spec_d = d_ggx_aniso(nh, dot(t, h), dot(b, h), at, ab)
-            * v_smith_aniso(at, ab, dot(t, v), dot(b, v), nv, dot(t, l), dot(b, l), nl);
-    } else {
-        spec_d = d_ggx(nh, a) * v_smith(nv, nl, a);
+        if s.lobe > 0.0 {
+            // Перламутр: ключове світло — пелюстка (`bead_shading`, у `sparkle`); з оточення —
+            // лише решта студії: відбиття малого софтбокса (16.75 × F0 0.5) вибілювало пік.
+            prefiltered = min(prefiltered, vec3<f32>(PEARL_ENV_MAX));
+        } else {
+            // Витягнутий уздовж лінії відблиск (Metal, ABS): мікронормалі валика розкидані
+            // вздовж лінії (кут ψ довкола осі поперек валика) з розкидом σ = ANISO_SPREAD ·
+            // anisotropy, поперек — лише шорсткість і профіль валика. Найяскравіше в такій
+            // смузі — ключовий софтбокс, тож беремо нормаль родини, що найкраще наводить
+            // відбиття на нього (ψ до піввектора h), з вагою гаусіана від ψ: де лінії треба
+            // нахилитись менше за σ, відблиск тягнеться смугою вздовж шару. Решта студії — як
+            // завжди, через n. Одна вибірка карти. (Зігнута нормаль Filament тут не годилась:
+            // вона повертає відбиття до ока, тобто на фон за камерою.)
+            // Нормаль родини — проєкція піввектора на площину (n, уздовж лінії); ψ² ≈ 2(1 − cos ψ).
+            let side_n = cross(across_t, n);
+            let hn = dot(h, n);
+            let n_psi = normalize(n * hn + side_n * dot(h, side_n));
+            let cos_psi = select(-1.0, dot(n_psi, n), hn > 0.0);
+            let sigma = ANISO_SPREAD * s.anisotropy;
+            let w = exp(-2.0 * (1.0 - cos_psi) / (sigma * sigma));
+            r_key = reflect(-v, n_psi);
+            let stretched = textureSampleLevel(spec_cube, cube_sampler, r_key, rough * SPEC_MIPS).rgb;
+            prefiltered = mix(prefiltered, max(prefiltered, stretched), w);
+        }
     }
-    let f = f_schlick(f0, vh);
+
+    // --- пряме ключове світло: лише дифуз (м’який термінатор софтбокса) і тканинний
+    // відблиск; дзеркальний відблиск — відбиття софтбокса з оточення нижче ---
+    let f = f_schlick(f0, nl);
     // Напівпрозорість: обгорнутий дифуз (світло заходить за термінатор) і просвіт ззаду.
     let wrap = s.translucency * 0.5;
-    let nl_wrap = clamp((nl_raw + wrap) / ((1.0 + wrap) * (1.0 + wrap)), 0.0, 1.0);
-    var direct = (diffuse_color * (vec3<f32>(1.0) - f) / PI) * nl_wrap + f * spec_d * nl;
+    let nl_wrap = max(area_nl(nl_raw), clamp((nl_raw + wrap) / ((1.0 + wrap) * (1.0 + wrap)), 0.0, 1.0));
+    var direct = (diffuse_color * (vec3<f32>(1.0) - f) / PI) * nl_wrap;
     let back = pow(clamp(dot(v, -l), 0.0, 1.0), 4.0) * s.translucency * 0.35;
     direct += diffuse_color * back;
     // Тканинний відблиск (матові, TPU).
     let sheen_color = mix(vec3<f32>(1.0), s.base, 0.5) * s.sheen;
     direct += sheen_color * d_charlie(rough, nh) * v_neubelt(nv, nl) * nl;
-    // Лак.
-    let ca = max(s.clearcoat_roughness * s.clearcoat_roughness, 0.002);
-    let fc = f_schlick1(0.04, vh) * s.clearcoat;
-    let coat = d_ggx(nh, ca) * (0.25 / max(vh * vh, 1e-3)) * fc;
-    direct = direct * (1.0 - fc) + vec3<f32>(coat * nl);
-    direct *= light * s.shadow * s.tint;
+    // Лак пропускає до основи те, що не відбив (його відблиск — з оточення).
+    direct *= (1.0 - f_schlick1(0.04, nl) * s.clearcoat) * light * s.shadow * s.tint;
 
     // --- оточення ---
-    var bent = n;
-    if s.anisotropy > 0.01 {
-        // Зігнута нормаль (Filament): відблиск оточення тягнеться поперек дотичної.
-        let aniso_t = cross(t, v);
-        let aniso_n = cross(aniso_t, t);
-        bent = normalize(mix(n, aniso_n, s.anisotropy * clamp(1.0 - rough * 0.5, 0.0, 1.0)));
-    }
-    let r = reflect(-v, bent);
     let env = globals.light_color.w;
     var irr = textureSampleLevel(irr_cube, cube_sampler, n, 0.0).rgb;
     if s.translucency > 0.0 {
         irr = mix(irr, textureSampleLevel(irr_cube, cube_sampler, -n, 0.0).rgb, s.translucency * 0.3);
     }
-    let prefiltered = textureSampleLevel(spec_cube, cube_sampler, r, rough * SPEC_MIPS).rgb;
     let fr = env_brdf(f0, nv, rough);
     // Закривання відблиску (Lagarde): у западинах між шарами відблиск теж гасне.
     let spec_ao = clamp(pow(nv + s.ao, exp2(-16.0 * a - 1.0)) - 1.0 + s.ao, 0.0, 1.0);
-    // Тінь ключового світла трохи гасить і оточення: софтбокс — частина того ж оточення.
-    let env_shadow = mix(0.55, 1.0, s.shadow * (s.tint.r + s.tint.g + s.tint.b) / 3.0);
+    // Тінь ключового світла гасить його відбиття — там, де відбитий промінь дивиться на
+    // софтбокс (≈ 15–25° навколо), — а відбиття решти студії лише трохи (тінь — ще й ознака
+    // закритого місця). Шорстке відбиття ширше, тож і зона тіні ширша.
+    let lit = s.shadow * (s.tint.r + s.tint.g + s.tint.b) / 3.0;
+    let key_align = smoothstep(0.9 - 0.5 * a, 0.97 - 0.3 * a, dot(r_key, l));
+    let env_shadow = mix(mix(0.8, 1.0, lit), lit, key_align);
     var ambient = diffuse_color * irr * s.ao + prefiltered * fr * spec_ao * env_shadow;
     ambient += sheen_color * irr * 0.25 * s.ao;
     let fc_env = f_schlick1(0.04, nv) * s.clearcoat;
     let coat_env = textureSampleLevel(spec_cube, cube_sampler, reflect(-v, n), s.clearcoat_roughness * SPEC_MIPS).rgb;
     ambient = ambient * (1.0 - fc_env) + coat_env * fc_env * spec_ao * env_shadow;
     ambient *= env;
+    // Заповнювальне від камери: (1 − F) — як у дифузу ключового світла.
+    let fill = diffuse_color * (vec3<f32>(1.0) - f_schlick(f0, nv)) * cam_fill(n, v) * s.ao * globals.light_color.rgb;
 
-    return direct + ambient + s.base * s.emission * 2.0;
+    return direct + ambient + fill + s.base * s.emission * 2.0;
 }
 
 // ---- валики ----
@@ -401,6 +605,8 @@ struct BeadOut {
     @location(6) @interpolate(flat) material: vec3<u32>,
     // Шлях променя крізь цей валик, мм (clear.wgsl).
     @location(7) @interpolate(flat) chord: f32,
+    // Спільний заокруглений стик (`Bead::joint`), для товщини прозорих.
+    @location(10) @interpolate(flat) joint: vec4<f32>,
 }
 
 fn bead_out(vertex: u32, pick: u32) -> BeadOut {
@@ -417,6 +623,7 @@ fn bead_out(vertex: u32, pick: u32) -> BeadOut {
     out.cut_b = b.cut_b;
     out.material = b.material;
     out.chord = b.chord;
+    out.joint = b.joint;
     return out;
 }
 
@@ -469,6 +676,7 @@ fn prepass_out(vertex: u32, pick: u32) -> BeadOut {
     out.cut_b = b.cut_b;
     out.material = b.material;
     out.chord = b.chord;
+    out.joint = b.joint;
     return out;
 }
 
@@ -479,7 +687,13 @@ fn vs_bead_prepass(@builtin(vertex_index) vertex: u32) -> BeadOut {
 
 @vertex
 fn vs_bead_clear_prepass(@builtin(vertex_index) vertex: u32) -> BeadOut {
-    return prepass_out(vertex, BEADS_CLEAR);
+    var out = prepass_out(vertex, BEADS_CLEAR);
+    // Горбик шва на прозорому — лише відблиск поверх стінки (`clear_shade`): найближча
+    // прозора поверхня тут — стінка, інакше її відкидав би допуск.
+    if (out.material.y & FLAG_SEAM) != 0u {
+        out.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    }
+    return out;
 }
 
 // Попередній прохід: лише трасована глибина в центрі пікселя.
@@ -544,6 +758,11 @@ fn relief_lod(bead_px: f32) -> f32 {
     return smoothstep(1.6, 7.0, bead_px);
 }
 
+// Полиця сходинки шару на пологому схилі, пікселів: від скількох огинальна нормаль
+// (`envelope`) поступається справжнім сходинкам (див. `bead_shading`).
+const LEDGE_LO: f32 = 1.5;
+const LEDGE_HI: f32 = 4.0;
+
 // Поверхня валика в пікселі: нормаль, матеріал, візерунок, тінь. Спільне для непрозорого
 // (`fs_bead`) і прозорого (`fs_clear`) проходів.
 struct BeadShading {
@@ -556,10 +775,18 @@ struct BeadShading {
     // Точка поверхні й її глибина (`frag_depth`).
     pos: vec3<f32>,
     depth: f32,
+    // Поворот згладженого боку в точці (`bead_smooth_turn`), для товщини прозорих.
+    turn: vec2<f32>,
 }
 
 // `clear` — прохід прозорих: лише найближчий прозорий валик у пікселі.
 fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
+    // Потрібне ще для профілю — одне число матеріалу: `p5.y` = relief, знак «−» —
+    // анізотропний (Silk). Два окремі завантаження з масиву матеріалів тут коштували ~5 %
+    // кадру на 780M (+1.3 мс після простою), одне — у межах шуму.
+    let relief_signed = materials[min(in.material.x, MAX_MATERIALS - 1u)].p5.y;
+    let relief = abs(relief_signed);
+    let aniso_far = relief_signed < 0.0;
     // Прямокутник стоїть перед капсулою: якщо навіть він позаду ближчого валика, трасувати
     // нема чого (на 4K це більшість перекритих фрагментів).
     // Допуск — відстань, а не частка глибини: канавка між шарами ввігнута, і всі тексели
@@ -584,6 +811,12 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         || (clear && hidden_in(clear_prepass_depth, in.clip.xy, own_depth, tol_clear)) {
         discard;
     }
+    // Прозорі змішуються, тож смугу допуску біля площини косого стику (її не відкидає
+    // жоден із сусідів, `bead_trace`) малює лише наступний валик — інакше колір у ній
+    // змішувався двічі й на кожному стику світилась тонка насичена лінія.
+    if clear && in.cut_b.w > 0.5 && dot(hit.pos - in.b, in.cut_b.xyz) > -in.dims.x * 0.02 {
+        discard;
+    }
     // Розмір пікселя біля валика: прямокутник — площина, тож похідні гладкі й на краях.
     let world_fw = length(fwidth(in.world));
     let v = normalize(globals.eye.xyz - hit.pos);
@@ -601,28 +834,54 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         // Бік стінки — той, з якого піксель (зовнішня чи внутрішня половина валика).
         o = in.side * select(-1.0, 1.0, hit.local.y >= 0.0);
     }
-    let across = normalize(cross(o, fwd));
+    var across = normalize(cross(o, fwd));
+    // Стінка з горизонтальною віссю — і на заокругленому кінці: бік `o` — горизонтальна
+    // частина нормалі еліпса (на циліндрі це ±side, як вище; на кінці вона плавно
+    // обертається довкола торця), поперек — вертикаль, тож профіль шару той самий, що на
+    // стінці поруч. Раніше кінець брав справжню нормаль еліпса: її низ у смузі шару
+    // дивиться вниз круто (переріз у 1.35 раза вищий за шар), а стінка поруч — лише до
+    // ~19°, і на кожному гострому куті ребра (там і шов) під торцем лягала чорна риска.
+    let seam = (in.material.y & FLAG_SEAM) != 0u;
+    let level = vec3<f32>(n_ellipse.xy, 0.0);
+    let ring = wall && in.up.z > 0.9 && dot(level, level) > 1e-6;
+    if ring {
+        o = level * inverseSqrt(dot(level, level));
+        across = vec3<f32>(0.0, 0.0, 1.0);
+    }
     // Положення поперек валика: −1…1 від стику до стику (стінка — у півшарах від осі).
     let extent = select(hw, hh_layer, wall);
     let u = clamp(dot(hit.pos - hit.axis, across) / extent, -1.0, 1.0);
+    // Глибина канавки — стала (компілятор згортає профіль; змінна глибина коштувала +1.2 мс
+    // кадру на 780M після простою); `relief` пресета (Silk — «пухкі» округлі валики) множить
+    // готовий кут профілю й затінення канавки — те саме для малих кутів.
     let depth = select(TOP_GROOVE, WALL_GROOVE, wall);
-    // Шар чи лінія на екрані, пікселів.
-    let lod = relief_lod(2.0 * extent / max(world_fw, 1e-5));
-    let phi = profile_angle(u, depth) * lod;
+    // Шар чи лінія на екрані, пікселів: `world_fw` — піксель на прямокутнику, повернутому до
+    // камери, а шар під ковзним кутом стиснутий ракурсом (|across × v|) — інакше рельєф
+    // лишався там, де шар уже менший за піксель, і давав муар.
+    let foreshort = sqrt(max(1.0 - dot(across, v) * dot(across, v), 0.0));
+    let lod = relief_lod(2.0 * extent * foreshort / max(world_fw, 1e-5));
+    let phi = profile_angle(u, depth) * relief * lod;
     // Заокруглений кінець валика (обрив лінії) — теж рельєф: здалеку зливається з поверхнею.
-    let a_f = clamp(dot(n_ellipse, fwd), -1.0, 1.0) * lod;
+    let a_f = select(clamp(dot(n_ellipse, fwd), -1.0, 1.0) * lod, 0.0, ring);
     var n = normalize(fwd * a_f + (o * cos(phi) + across * sin(phi)) * sqrt(1.0 - a_f * a_f));
     // Стінка поза смугою свого шару (верх чи низ еліпса, видно на сходинках похилої стінки й
     // на силуеті): профіль злитих валиків тут не діє, бік `o` перекидається через верх
     // валика. Тут — справжня нормаль еліпса, з плавним переходом.
-    // Так само на заокругленому кінці (обрив лінії, шов): бік `o` за знаком зміщення
-    // перекидався посередині півкулі — жорстка межа світлого й темного на кожному шарі.
+    // Так само на заокругленому кінці лінії, що не стінка (заповнення, верх): бік `o` за
+    // знаком зміщення перекидався посередині півкулі — жорстка межа світлого й темного.
+    // Стінка тут обходиться без цього (`ring` вище).
     let cap = smoothstep(0.0, 0.35, abs(hit.local.x) / hw);
-    var exact = cap;
-    if wall {
+    var exact = select(cap, 0.0, ring);
+    // Горбик шва (еліпсоїд без осі, `photo::bead`) — наплив, вплавлений у стінку: лише
+    // профіль. Його низ звисає в канавку шару нижче, і справжній еліпс там чорнів.
+    if wall && !seam {
         // Лише за межею шару: дно видимої канавки (≤ 1.0) лишається на профілі, інакше
         // смуга еліпса, вужча за піксель, спалахувала б рискою на окремих шарах.
-        exact = max(exact, smoothstep(1.0, 1.3, abs(hit.local.z) / hh_layer));
+        // Анізотропні (Silk): здалеку (шар — 1–2 px) верх і низ еліпса, що потрапляють у
+        // центр пікселя через раз, з вузьким яскравим відблиском давали дуги муару на кулі й
+        // циліндрі — там їх гасить LOD, як і профіль. Решта пресетів — як були.
+        let far = select(1.0, lod, aniso_far);
+        exact = max(exact, smoothstep(1.0, 1.3, abs(hit.local.z) / hh_layer) * far);
     }
     n = normalize(mix(n, n_ellipse, exact));
     // Верх стінки без шару над нею (останній шар, сходинки похилої поверхні, межа повзунка)
@@ -633,15 +892,42 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let up_sign = select(-1.0, 1.0, across.z >= 0.0);
     let from_above = smoothstep(0.45, 0.85, abs(dot(v, across)));
     let cap_near = smoothstep(0.72, 0.95, u * up_sign);
-    let top_cap = mix(0.8, cap_near, lod) * from_above * select(0.0, 1.0, wall);
+    // Огинальна з карти висот (`envelope`) — замість сталого нахилу, де вона відома.
+    // Лише з боку, куди дивиться огинальна (зовнішній бік периметра): протилежний бік борозни
+    // лишається на сталому нахилі, інакше він чорнів рискою.
+    // Потрібна лише здалеку (lod < 1) і лише стінці: зблизька й на заповненні не читається.
+    var env: Envelope;
+    env.n = vec3<f32>(0.0, 0.0, 1.0);
+    env.w = 0.0;
+    if lod < 1.0 && wall && !seam {
+        env = envelope(hit.pos, 2.0 * hh_layer);
+    }
+    // Сходинки шарів на пологому схилі: полиця кожного шару завширшки шар / tg(нахилу), тож
+    // на спині фігурки вона в рази ширша за сам шар. Поки полиця на екрані — кілька пікселів,
+    // сходинки видно (полиця — верх еліпса, `exact`; підступ — бік валика), і огинальна їх
+    // не згладжує: здалеку читаються тонкі горизонталі шарів. Раніше огинальна вмикалась за
+    // висотою шару й на загальному плані стирала всі сходинки — «гладкий пластилін».
+    // Ракурс згори майже не стискає полицю, збоку — стискає (|v.z|).
+    let rise = sqrt(max(1.0 - env.n.z * env.n.z, 1e-4));
+    let ledge_px = 2.0 * hh_layer * env.n.z / rise * max(abs(v.z), 0.15) / max(world_fw, 1e-5);
+    let env_w = env.w * smoothstep(-0.1, 0.3, dot(o, env.n)) * (1.0 - smoothstep(LEDGE_LO, LEDGE_HI, ledge_px));
+    let top_cap = mix(0.8 * (1.0 - env_w), cap_near, lod) * from_above * select(0.0, 1.0, wall && !seam);
     let cap_n = normalize(mix(normalize(o * 0.45 + across * up_sign), n_ellipse, lod));
     n = normalize(mix(n, cap_n, top_cap));
+    // Неперервна нормаль уздовж полілінії (`bead_smooth_turn`): усе затінення нижче — відблиск,
+    // тінь, прозорість — бачить уже повернуту нормаль; геометрія й візерунки не змінюються.
+    let seg_len = length(in.b - in.a);
+    let turn = bead_smooth_turn(in.side, in.cut_a, in.cut_b, dot(hit.axis - in.a, fwd) / max(seg_len, 1e-6));
+    n = turn_z(n, turn);
+    // Здалеку (шари дрібніші за кілька пікселів) стінка на верхній огинальній — нахил
+    // поверхні, а не бік валика.
+    n = normalize(mix(n, env.n, (1.0 - lod) * env_w));
     // Спекулярне згладжування (Tokuyoshi–Kaplanyan): дисперсія нормалі в пікселі → шорсткість.
     let dndx = dpdx(n);
     let dndy = dpdy(n);
     let kernel = min(0.25 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.18);
     // Рельєф, який LOD прибрав, теж розсіює відблиск (як карта нормалей із mip-рівнями).
-    let removed = profile_angle(0.6, depth) * (1.0 - lod);
+    let removed = profile_angle(0.6, depth) * relief * (1.0 - lod);
     let relief_var = 0.5 * removed * removed;
     let m = materials[min(in.material.x, MAX_MATERIALS - 1u)];
     var s = default_surface(m.base.rgb, m.p0.x);
@@ -650,16 +936,20 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     s.clearcoat = m.p0.w;
     s.clearcoat_roughness = m.p1.x;
     s.sheen = m.p1.y;
-    s.anisotropy = m.p1.z;
+    // Верх і заповнення (не стінка): розтягнення вдвічі слабше — на зразках Silk згори верх
+    // рівно кольоровий, а повне розтягнення ловило софтбокс на всій площі й вибілювало її.
+    s.anisotropy = m.p1.z * select(0.5, 1.0, wall);
     s.emission = m.p1.w;
+    // p3.a у прозорих — розсіяння σs, у непрозорих — пелюстка ключового світла (`lobe`).
+    s.lobe = select(0.0, m.p3.w, m.p2.w <= 0.0);
     s.translucency = m.base.a;
-    s.tangent = fwd;
+    s.tangent = turn_z(fwd, turn);
 
     s.roughness = sqrt(min(s.roughness * s.roughness + kernel + relief_var, 1.0));
     // Аналітичне затінення канавки: лише біля стику й пропорційно її глибині.
-    let groove = 1.0 - 0.9 * depth * lod * smoothstep(0.55, 1.0, abs(u)) * (1.0 - top_cap);
+    let groove = 1.0 - 0.9 * depth * relief * lod * smoothstep(0.55, 1.0, abs(u)) * (1.0 - top_cap);
     let near_floor = mix(0.7, 1.0, clamp((hit.pos.z - globals.floor.z) / 4.0, 0.0, 1.0));
-    s.ao = groove * near_floor;
+    s.ao = groove * near_floor * shape_ao(hit.pos, n);
 
     let shadow = shadow_at(hit.pos, n);
     s.shadow = shadow;
@@ -674,63 +964,107 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     if wall {
         p = hit.pos + in.side * (select(-1.0, 1.0, hit.local.y >= 0.0) * hw - hit.local.y);
     }
+    // Мармур і дерево — плями в нитці: уздовж — довжина нитки, поперек — зміщення від осі
+    // вбік і вгору, зерно — висота шару; кожен шар і лінія мають свій малюнок, а пляму
+    // обрізає край її валика. Те саме — кінчики волокон CF / GF. Один виклик на всі три
+    // візерунки: окремий у гілці волокон збільшував тиск на регістри всього шейдера валика
+    // (+2–9 % кадру на 780M, і в пресетів без візерунка, і в прозорих).
+    var specks = 0.0;
+    if pattern == PATTERN_MARBLE || pattern == PATTERN_WOOD || pattern == PATTERN_CARBON {
+        let cell = select(select(FIBER_CELL, WOOD_CELL, pattern == PATTERN_WOOD), MARBLE_CELL, pattern == PATTERN_MARBLE);
+        // Волокна стирчать переважно по контуру: на верху вдвічі рідші.
+        let density = m.p5.z * select(1.0, select(0.5, 1.0, wall), pattern == PATTERN_CARBON);
+        specks = fiber_specks(thread_along(in, hit.pos, fwd), hit.local, thread_seed(in), cell / scale, m.p5.w, density, world_fw);
+    }
     if pattern == PATTERN_MARBLE {
-        // Bambu PLA Marble — однотонний матовий пластик із густими дрібними вкрапленнями
-        // різного розміру; прожилок і плям немає. Вкраплення сидять у нитці, тож візерунок
-        // — у просторі валика: уздовж — довжина нитки (неперервна через стики сегментів),
-        // поперек — зміщення від осі вбік і вгору. Кожен шар і кожна лінія мають свій
-        // незалежний малюнок (зерно — висота шару, плюс різна довжина нитки), а пляма
-        // обрізається краєм свого валика, як частинка в нитці.
-        // Нитку видавлено: уздовж координата стиснута в ELONG раз — пляма злегка витягнута
-        // вздовж лінії. Плями — кулі в комірках 3D-сітки: зріз поверхнею валика дає пляму з
-        // м’яким краєм різного розміру. Два шари: густі дрібні (комірка 0.31 мм) і рідші
-        // більші (0.91 мм). Колір — `material::marble_speck`, змішаний з основою частково:
-        // сірий тон, не чорний.
-        let ELONG = 1.3;
-        let along = f32(in.material.z) * (ALONG_PERIOD / 65536.0) + dot(hit.pos - in.a, fwd);
-        let layer = hash33(vec3<f32>(floor(in.a.z * 37.0 + 0.5), 3.1, 7.7)) * 97.0;
-        let q = vec3<f32>(along / ELONG, hit.local.y, hit.local.z) + layer;
-        // На стінці густота вища: видима смуга валика — лише висота шару, і край обрізає
-        // частину плям; без поправки стінка рідша й світліша, ніж була. Верх — як раніше.
-        let dense = select(1.0, 1.3, wall);
-        let fine = speckle(q * 3.2 * scale, min(0.7 * dense, 1.0), 0.14, 0.3, world_fw * 3.2 * scale);
-        let coarse = speckle(q * 1.1 * scale + 7.3, 0.12 * dense, 0.12, 0.24, world_fw * 1.1 * scale);
-        let w = clamp(fine * 0.55 + coarse * 0.75, 0.0, 1.0) * strength;
-        s.base = mix(s.base, m.p3.rgb, w);
+        // Bambu PLA Marble — однотонний матовий пластик із рідкими вкрапленнями по всій
+        // площі, без прожилок. Фото зразків (30 px/мм): White — тонкі сіро-фіолетові штрихи
+        // вздовж ліній (довжина / ширина ≈ 3.5–4), Red Granite — темно-сині зерна, майже
+        // круглі (≈ 1.7); обидва ≈ 0.45 плями на мм², 2–3 % площі, рівновеликий діаметр
+        // ≈ 0.2 мм. Видовженість і колір — від кольору філаменту (`material::marble_*`).
+        s.base = mix(s.base, m.p3.rgb, specks * strength * 0.85);
+    } else if pattern == PATTERN_WOOD {
+        // Bambu PLA Wood (фото Rosewood, 30 px/мм): матовий, по всій поверхні — світлі
+        // жовтуваті волокна деревного пилу вздовж ліній (≈ 0.4 на мм², видовжені), тон
+        // трохи нерівний. Волокна — ті самі штрихи в нитці, що й у мармуру, кольору
+        // `pattern_color`; тон — повільний шум від шару до шару і вздовж.
+        s.base = mix(s.base, m.p3.rgb, specks * 0.8);
+        let band = fbm(vec3<f32>(p.x * 0.03, p.y * 0.03, p.z * 3.0));
+        let grain = vnoise(vec3<f32>(p.x * 0.6, p.y * 0.6, p.z * 0.05));
+        s.base *= 1.0 + strength * ((band - 0.5) * 0.9 + (grain - 0.5) * 0.3);
     } else if pattern == PATTERN_SPARKLE {
-        // Пласкі лусочки ~0.15 мм з випадковим нахилом: спалахують, коли відбивають
-        // світло або софтбокс. Дрібніші за піксель — гаснуть, інакше мерехтіли б.
-        let q = p * 6.5 * scale;
+        // Блискітки Sparkle / Galaxy (фото зразків, 30 px/мм): дрібні густі лусочки по всій
+        // поверхні — ≈ 3.5 на мм², рівновеликий діаметр ≈ 0.13 мм, 6–7 % площі. Під
+        // розсіяним світлом видно ВСІ: лусочка — яскравий пігмент свого кольору
+        // (`pattern_color`), а нахилена до софтбокса ще й спалахує його відбиттям.
+        // Розмір — `pattern_scale` (1 — 0.13 мм), густота — `pattern_density`.
+        // Дрібніші за піксель лусочки плавно стають середнім тоном (частка площі) і
+        // втрачають випадковий нахил: на обертанні нічого не мерехтить.
+        let size = FLAKE_SIZE * scale;
+        let cell_mm = size * 1.9;
+        // Сітка комірок повернута відносно осей друку: інакше пласкі верх і стінки різали її
+        // вздовж рядів, і лусочки лягали правильною ґраткою.
+        let q = FLAKE_GRID * p / cell_mm;
         let cell = floor(q);
         let h = hash33(cell);
-        let f = fract(q) - 0.5 - (h - 0.5) * 0.4;
-        let fade = 1.0 - smoothstep(0.08, 0.25, world_fw * 6.5 * scale);
-        if h.x < 0.4 && dot(f, f) < 0.1 {
-            let tilt = hash33(cell + vec3<f32>(17.0, 5.0, 3.0)) - 0.5;
-            let fn_ = normalize(n + tilt * 1.4);
-            let r = reflect(-v, fn_);
-            let direct = pow(clamp(dot(r, globals.light.xyz), 0.0, 1.0), 220.0) * 30.0 * shadow;
-            let env = textureSampleLevel(spec_cube, cube_sampler, r, 0.0).rgb * 0.35;
-            sparkle = m.p3.rgb * (globals.light_color.rgb * direct + env) * strength * fade;
+        let on = select(0.0, 1.0, hash31(cell + vec3<f32>(5.0, 19.0, 2.0)) < m.p5.z);
+        let r = 0.5 / 1.9 * mix(0.7, 1.3, h.z);
+        let r_max = 0.5 / 1.9 * 1.3;
+        let center = vec3<f32>(0.5) + (h - 0.5) * (1.0 - 2.0 * r_max);
+        let d = length(fract(q) - center);
+        let fwq = world_fw / cell_mm;
+        let edge = max(fwq, r * 0.25);
+        let sharp = on * (1.0 - smoothstep(r - edge * 0.5, r + edge * 0.5, d));
+        // Частка площі зрізу кулі в комірці (∫π(r² − z²)dz = 4πr³/3), r ≈ середній.
+        let r_mid = 0.5 / 1.9;
+        let mean = m.p5.z * 4.18879 * r_mid * r_mid * r_mid;
+        let far = smoothstep(0.35, 1.1, fwq / r_mid);
+        let cover = mix(sharp, mean, far);
+        // Пігмент: лусочка світліша за основу й свого кольору.
+        s.base = mix(s.base, m.p3.rgb * FLAKE_ALBEDO, cover * strength);
+        // Відблиск лусочки: власний нахил (здалеку — нахил поверхні, тобто середнє).
+        let tilt = (hash33(cell + vec3<f32>(17.0, 5.0, 3.0)) - 0.5) * 1.3 * (1.0 - far);
+        let fn_ = normalize(n + tilt);
+        let rf = reflect(-v, fn_);
+        let glint = textureSampleLevel(spec_cube, cube_sampler, rf, FLAKE_ROUGH * SPEC_MIPS).rgb * globals.light_color.w;
+        let key_align = smoothstep(0.85, 0.95, dot(rf, globals.light.xyz));
+        sparkle = m.p3.rgb * glint * mix(1.0, shadow, key_align) * FLAKE_F0 * cover * strength;
+        // Іскри здалеку: лусочки дрібніші за піксель злиті в тон (без мерехтіння), але на фото
+        // зразка й фігурок і здалеку видно рідкі яскраві точки — лусочку, повернуту до світла,
+        // яскравішу за весь піксель. Тут — одна «іскра» на комірку грубшої сітки (крок —
+        // степінь двійки від розміру пікселя, `GLINT_PX`, тож у просторі валика вона нерухома
+        // й не тремтить при обертанні), зі своїм нахилом: спалахує, лише коли відбиття влучає в
+        // ключовий софтбокс. Точка ~1.5 px, яскравість — лусочки комірки, зібрані в неї.
+        // Лише в модулі з `GLINTS = true` (photo.rs, коли в кадрі є блискітки): будь-яка
+        // добавка до цієї гілки коштувала +3–4 % кадру всім пресетам (регістри на RDNA3).
+        if GLINTS && far > 0.0 {
+            let lvl = ceil(log2(max(world_fw * GLINT_PX / cell_mm, 1.0)));
+            let cell2 = cell_mm * exp2(lvl);
+            let q2 = FLAKE_GRID * p / cell2;
+            let c2 = floor(q2) + vec3<f32>(lvl * 13.0, 41.0, 7.0);
+            let center2 = vec3<f32>(0.5) + (hash33(c2) - 0.5) * 0.6;
+            let d2 = length(fract(q2) - center2) * cell2 / max(world_fw, 1e-5);
+            let tilt2 = (hash33(c2 + vec3<f32>(3.0, 17.0, 5.0)) - 0.5) * 1.3;
+            let rf2 = reflect(-v, normalize(n + tilt2));
+            let aim = smoothstep(0.90, 0.97, dot(rf2, globals.light.xyz)) * shadow;
+            let spot = 1.0 - smoothstep(0.4, 0.9, d2);
+            sparkle += m.p3.rgb * (aim * spot * far * strength * GLINT_GAIN * m.p5.z);
         }
-        // Далі блискітки зливаються в легкий «іній» на поверхні.
-        s.base = mix(s.base, m.p3.rgb, 0.12 * strength * (1.0 - fade));
     } else if pattern == PATTERN_CARBON {
-        // Короткі волокна: шум, витягнутий уздовж валика, змінює тон і шорсткість, плюс дрібне
-        // темне «зерно» кінчиків волокон. Дрібніше за піксель — середнє (без мерехтіння).
+        // Вуглець і скло (CF, GF; фото зразків FilamentColors 30 px/мм, ABS-GF Siraya): мат,
+        // окремих темних волокон не видно; легка нерівність тону вздовж лінії (волокна лежать
+        // уздовж руху сопла) і світлі кінчики волокон, що стирчать із поверхні, — рідкі в CF
+        // (PAHT-CF, PET-CF), густа дрібна «сіль» у GF. Кінчики — ті самі штрихи в нитці, що й
+        // у дерева (`fiber_specks`, видовжені вздовж лінії в `pattern_stretch` раз, густота
+        // `pattern_density`), на стінці (контур) удвічі густіші, ніж на верху: на фото волокна
+        // стирчать переважно по контуру. Колір — світло-сірий, `pattern_strength` — частка
+        // змішування. Дрібніші за піксель — середній тон (без мерехтіння).
         let t = s.tangent;
         let q = vec3<f32>(dot(p, t) * 1.2, dot(p, cross(t, vec3<f32>(0.0, 0.0, 1.0))) * 14.0, p.z * 14.0) * scale;
         let aa = 1.0 - smoothstep(0.3, 0.9, world_fw * 14.0 * scale);
         let fib = mix(0.5, vnoise(q) * 0.65 + vnoise(q * 2.7) * 0.35, aa);
-        let grain = speckle(p * 6.0 * scale, 0.6, 0.12, 0.28, world_fw * 6.0 * scale);
-        s.base *= mix(1.0, (0.75 + 0.5 * fib) * (1.0 - 0.6 * grain), strength);
-        s.roughness = clamp(s.roughness + (0.5 - fib) * 0.25 * strength, 0.05, 1.0);
-        s.sheen = s.sheen * (0.6 + fib * 0.8);
-    } else if pattern == PATTERN_WOOD {
-        // Смуги від шару до шару (температура сопла змінює відтінок) і повільні волокна.
-        let band = fbm(vec3<f32>(p.x * 0.03, p.y * 0.03, p.z * 3.0) * scale);
-        let grain = vnoise(vec3<f32>(p.x * 0.6, p.y * 0.6, p.z * 0.05) * scale);
-        s.base *= 1.0 - strength * (band * 0.9 + grain * 0.25);
+        s.base = mix(s.base * (0.88 + 0.24 * fib), max(s.base * 2.0, vec3<f32>(FIBER_GRAY)), specks * strength);
+        s.roughness = clamp(s.roughness + (0.5 - fib) * 0.15, 0.05, 1.0);
     }
 
     var alpha = 1.0;
@@ -740,7 +1074,54 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         s.roughness = 0.9;
         s.clearcoat = 0.0;
         s.anisotropy = 0.0;
+        s.lobe = 0.0;
         alpha = 0.35;
+    }
+
+    // Пелюстка ключового світла (`lobe` пресета): кольорова, з пласким верхом.
+    // Перламутр (Silk, metallic > 0): лусочки слюди, вирівняні потоком уздовж лінії, у тонованій смолі. Що
+    // відбили лусочки — колір філаменту, яскравий і широкий відблиск ключового світла («флоп»:
+    // біля дзеркального напрямку — світлий колір, поза ним — густий); що пройшло до глибших
+    // лусочок і назад — двічі крізь смолу, тож глибший і насиченіший: основа · (основа /
+    // max)^0.75 · PEARL_DIFFUSE (Gold на фото: світло G/R 0.58, тінь 0.43).
+    // Пелюстка — аналітична, без вибірки карти: софтбокс у кубічній карті малий, і на
+    // вертикальній стінці відбитий промінь іде під ним — Silk без цього виглядав матовою
+    // гірчичною фарбою. Рахується тут і йде в `sparkle` (вектор, що й так живе до кінця
+    // шейдера): у `shade` окрема гілка чи доданок коштували +3–8 % кадру Basic на 780M
+    // (регістри), навіть коли гілка не виконувалась.
+    // Сатин (Basic; metallic 0): слабка пелюстка кольору пластику — відблиск на гребенях і м’яка
+    // смуга на вигинах там, куди відбиття малого софтбокса з карти не дістає (вертикальні й
+    // круті боки); на фото Basic відблиск кольоровий і світліший за основу в 1.5–2.5 раза,
+    // ніколи не білий. Без порога F0 і без глибшого кольору; вужча поперек (`LOBE_ACROSS`).
+    if s.lobe > 0.0 {
+        let metal = select(0.0, 1.0, s.metallic > 0.0);
+        let l = globals.light.xyz;
+        let h = normalize(l + v);
+        let hn = dot(h, n);
+        let inv = 1.0 / max(hn, 1e-3);
+        // Поперек — шорсткість із дисперсією прибраного рельєфу, без спекулярного згладжування
+        // (воно стрибає на межах шарів, і вузька пелюстка давала дуги муару на кулі й циліндрі);
+        // профіль валика — уже в нормалі. Уздовж — ще й розкид лусочок за потоком.
+        let sb = max(sqrt(min(m.p0.x * m.p0.x + relief_var, 1.0)) * mix(LOBE_ACROSS, PEARL_ACROSS, metal), 0.08);
+        // Плаский верх: лусочок, повернутих до світла, не більше, ніж є, тож смуга широка, а
+        // не гаряча пляма — інакше плече тонмапінгу вибілювало її (фото Gold: відблиск
+        // `#FFE46A`, жовтий). 1 / (1 + q³/8), q — квадрат відхилення в σ (≈ 1 − e^(−6·e^(−q))):
+        // tg²θh / σ² поперек, і вздовж лінії ширше лише в анізотропних (дотична — лише для них).
+        var q = (inv * inv - 1.0) / (sb * sb);
+        if s.anisotropy > 0.01 {
+            let t = normalize(s.tangent - n * dot(n, s.tangent));
+            let ta = dot(h, t) * inv;
+            let sa = sb + PEARL_ALONG * s.anisotropy;
+            q -= ta * ta * (1.0 / (sb * sb) - 1.0 / (sa * sa));
+        }
+        let cover = s.lobe / (1.0 + 0.125 * q * q * q) * select(0.0, 1.0, hn > 0.0);
+        let peak = max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
+        let spec = max(s.base * (METAL_F0_FLOOR * metal / peak), s.base);
+        sparkle = spec * (s.specular * LOBE_GAIN * cover * area_nl(dot(n, l)) * shadow) * globals.light_color.rgb * globals.light.w;
+        if metal > 0.0 {
+            let rel = sqrt(s.base / peak);
+            s.base *= rel * sqrt(rel) * PEARL_DIFFUSE;
+        }
     }
 
     var out: BeadShading;
@@ -751,6 +1132,7 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     out.alpha = alpha * hit.coverage;
     out.pos = hit.pos;
     out.depth = own_depth;
+    out.turn = turn;
     return out;
 }
 
@@ -823,7 +1205,7 @@ fn fs_bed(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
 fn fs_floor(in: MeshOut) -> @location(0) vec4<f32> {
     let n = vec3<f32>(0.0, 0.0, 1.0);
     let v = normalize(globals.eye.xyz - in.world);
-    var s = default_surface(vec3<f32>(0.42), 0.62);
+    var s = default_surface(vec3<f32>(0.30), 0.62);
     s.specular = 0.35;
     s.shadow = shadow_at(in.world, n);
     if globals.clear.x != 0u {
@@ -833,7 +1215,7 @@ fn fs_floor(in: MeshOut) -> @location(0) vec4<f32> {
     let lit = shade(n, v, s);
     let dist = length(in.world.xy - globals.floor.xy);
     let fade = smoothstep(globals.floor.w * 0.35, globals.floor.w, dist);
-    let back = backdrop(-v) * globals.light_color.w;
+    let back = backdrop_view(-v) * globals.light_color.w;
     return vec4<f32>(tonemap(mix(lit, back, fade)), 1.0);
 }
 
@@ -859,7 +1241,7 @@ fn fs_background(in: ScreenOut) -> @location(0) vec4<f32> {
     let near = globals.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let far = globals.inv_view_proj * vec4<f32>(in.ndc, 0.5, 1.0);
     let d = normalize(far.xyz / far.w - near.xyz / near.w);
-    return vec4<f32>(tonemap(backdrop(d) * globals.light_color.w), 1.0);
+    return vec4<f32>(tonemap(backdrop_view(d) * globals.light_color.w), 1.0);
 }
 
 // ---- переміщення ----

@@ -139,6 +139,8 @@ pub struct Workspace {
     /// Профіль принтера, з яким збережено відкритий 3MF: у списку видно завжди.
     /// Банер «Проєкт має власні налаштування» активного документа (`project_values`).
     pub(crate) project_banner: crate::project_values::ProjectBanner,
+    /// Спливне вікно кольору філаменту (`filament_color`).
+    pub(crate) colour_ui: crate::filament_color::ColourUi,
     /// Запобіжники налаштувань у доці «Друк» (`guard_rails`).
     pub(crate) guard: crate::guard_rails::GuardState,
     pub(crate) project_machine: Option<String>,
@@ -439,6 +441,7 @@ impl Workspace {
             printer_catalog: None,
             printer_catalog_for: 0,
             project_banner: Default::default(),
+            colour_ui: Default::default(),
             guard: Default::default(),
             project_machine: None,
             filament_catalog: None,
@@ -973,6 +976,8 @@ impl Workspace {
                     editor.apply_project(&config, &stale, &intended);
                 }
                 self.project_banner.undo.clear();
+                // Колір філаменту з проєкту — у редакторі лише тепер (`model_color`).
+                self.sync_model_color();
             }
         }
         self.edited = edited;
@@ -1021,7 +1026,7 @@ impl Workspace {
                 .position(|n| n.as_ref() == current)
                 .unwrap_or(0);
             select.update(cx, |state, cx| {
-                state.set_items(items, cx);
+                state.set_presets(items, cx);
                 state.set_selected_index(Some(index), cx);
             });
         }
@@ -1184,25 +1189,28 @@ impl Workspace {
                     if let Some(note) = out.compatibility_note {
                         this.toast(ToastKind::Info, crate::i18n::tr(note), cx);
                     }
-                    if !out.warnings.is_empty() {
-                        this.toast(
-                            ToastKind::Warning,
-                            crate::tr_format!("Попередження рушія: {}", out.warnings.join("; ")),
-                            cx,
-                        );
-                    }
                     let minutes = out.print_time.as_secs() / 60;
+                    // Одне сповіщення: підсумок і число попереджень рушія; самі попередження
+                    // (і підстановки значень) — у зауваженнях, «Показати» їх відкриває.
+                    // Черга «Нарізати всі» підсумовує себе сама наприкінці.
+                    let messages = crate::engine_warnings::messages(&out.warnings).count();
                     if !batch {
-                        this.toast(
-                            ToastKind::Success,
-                            crate::tr_format!(
-                                "Пластина {plate} нарізана: {} год {:02} хв, {:.1} г",
-                                minutes / 60,
-                                minutes % 60,
-                                out.filament_grams
-                            ),
-                            cx,
+                        let done = crate::tr_format!(
+                            "Пластина {plate} нарізана: {} год {:02} хв, {:.1} г",
+                            minutes / 60,
+                            minutes % 60,
+                            out.filament_grams
                         );
+                        if messages == 0 {
+                            this.toast(ToastKind::Success, done, cx);
+                        } else {
+                            let text = crate::tr_format!("{done} · попереджень: {n}", done = done, n = messages);
+                            if active {
+                                this.toast_with_action(ToastKind::Warning, text, crate::widgets::ToastAction::SliceWarnings, cx);
+                            } else {
+                                this.toast(ToastKind::Warning, text, cx);
+                            }
+                        }
                     }
                     let gcode = out.gcode_3mf.with_file_name(format!("plate_{plate}.gcode"));
                     this.record_plate_slice(plate, SliceState::Done(out.clone()), false, stamp);
@@ -1403,16 +1411,32 @@ impl Workspace {
                         })),
                 )
                 .when(!gnome, |d| d.child(separator()))
-                // Вкладки відкритих проєктів; без жодного — кнопка «Відкрити модель…».
+                // Вкладки відкритих проєктів; без жодного — «Відкрити модель…» і той самий «+»,
+                // що стоїть за останньою вкладкою: новий проєкт доступний і без вкладок.
                 .child(if self.tabs.is_empty() {
                     let tip: SharedString = crate::i18n::tr("Відкрити 3MF, STL чи G-code (Ctrl+O)").into();
-                    ui::ghost_button("project-name", Some(IconName::FileBox), "Відкрити модель…")
-                        .no_window_drag()
-                        // GNOME: та сама висота й заокруглення, що в кнопок заголовка й вкладок.
-                        .when(gnome, |d| d.h(px(34.)).px(px(10.)).rounded(px(9.)))
-                        .text_color(z.text_muted)
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx)))
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.))
+                        .when(gnome, |d| d.gap(px(4.)))
+                        .child(
+                            ui::ghost_button("project-name", Some(IconName::FileBox), "Відкрити модель…")
+                                .no_window_drag()
+                                // GNOME: та сама висота й заокруглення, що в кнопок заголовка й вкладок.
+                                .when(gnome, |d| d.h(px(34.)).px(px(10.)).rounded(px(9.)))
+                                .text_color(z.text_muted)
+                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                                .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
+                        )
+                        .child(
+                            ui::icon_button("new-tab", IconName::Plus, "Новий проєкт (Ctrl+N)")
+                                .no_window_drag()
+                                .flex_none()
+                                .when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
+                                .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
+                        )
                         .into_any_element()
                 } else {
                     self.tab_strip(cx).into_any_element()
@@ -1830,6 +1854,8 @@ impl Render for Workspace {
                         this.close_modal(cx)
                     } else if this.guard.popover.is_some() {
                         this.close_guard_popover(cx);
+                    } else if this.colour_ui.open.is_some() {
+                        this.close_colour_popover(cx);
                     } else if this.wizard.is_some() {
                         this.close_wizard(window, cx)
                     } else if this.scene_menu.is_some() {
@@ -1990,20 +2016,17 @@ fn attach_thumbnails(
     plate: u32,
     bed_type: &str,
 ) -> anyhow::Result<()> {
-    let color = (|| {
+    // Колір — з налаштувань, з якими нарізано (пакет несе їх цілком, разом із вибраним
+    // кольором філаменту), інакше з вхідного проєкту.
+    let colour_of = |path: &std::path::Path| {
         use std::io::Read as _;
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(input).ok()?).ok()?;
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
         let mut text = String::new();
         zip.by_name("Metadata/project_settings.config").ok()?.read_to_string(&mut text).ok()?;
         let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-        let hex = json["filament_colour"].as_array()?.first()?.as_str()?.trim_start_matches('#');
-        let v = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
-        Some([
-            ((v >> 16) & 0xff) as f32 / 255.0,
-            ((v >> 8) & 0xff) as f32 / 255.0,
-            (v & 0xff) as f32 / 255.0,
-        ])
-    })();
+        crate::filament_color::first_rgb(&json["filament_colour"])
+    };
+    let color = colour_of(archive).or_else(|| colour_of(input));
     let images = viewer::plate_images(input, plate, color)
         .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину {plate}"))?;
     let (lo, hi) = images.bounds;

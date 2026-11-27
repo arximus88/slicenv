@@ -37,16 +37,69 @@ impl Primitive {
     }
 }
 
-/// Прості калібрувальні моделі, згенеровані кодом (без чужих файлів).
+/// Готові моделі: калібрувальні, згенеровані кодом, і вбудований #3DBenchy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handy {
+    Benchy,
     CalibrationCube,
     CalibrationCylinder,
     StepTower,
 }
 
+/// #3DBenchy (3DBenchy.com, Creative Tools) — суспільне надбання, CC0 1.0. Офіційний
+/// `Single-part/3DBenchy.stl`, запакований `crates/project/tools/pack_mesh.py`.
+const BENCHY: &[u8] = include_bytes!("../assets/3dbenchy.mesh.zip");
+
+/// Розпаковує сітку, запаковану `tools/pack_mesh.py` (формат описано там).
+fn unpack_mesh(archive: &[u8]) -> Option<IndexedMesh> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).ok()?;
+    let mut data = Vec::new();
+    zip.by_name("mesh").ok()?.read_to_end(&mut data).ok()?;
+    let body = data.strip_prefix(b"SNVM1")?;
+    let u32_at = |i: usize| Some(u32::from_le_bytes(body.get(i..i + 4)?.try_into().ok()?));
+    let f32_at = |i: usize| u32_at(i).map(|v| f64::from(f32::from_bits(v)));
+    let (vertices, triangles) = (u32_at(0)? as usize, u32_at(4)? as usize);
+    let axes = body.get(32..32 + vertices.checked_mul(6)?)?;
+    let coord = |axis: usize, i: usize| -> Option<f64> {
+        let at = (axis * vertices + i) * 2;
+        let q = u16::from_le_bytes([axes[at], axes[at + 1]]);
+        Some(f32_at(8 + axis * 4)? + f64::from(q) * f32_at(20 + axis * 4)?)
+    };
+    let positions = (0..vertices)
+        .map(|i| Some([coord(0, i)?, coord(1, i)?, coord(2, i)?]))
+        .collect::<Option<Vec<_>>>()?;
+    let mut rest = body.get(32 + vertices * 6..)?.iter();
+    let mut prev = 0i64;
+    let mut next = || -> Option<u32> {
+        let (mut value, mut shift) = (0u64, 0);
+        loop {
+            let byte = *rest.next()?;
+            value |= u64::from(byte & 0x7F) << shift;
+            if byte & 0x80 == 0 {
+                break;
+            }
+            shift += 7;
+            if shift > 63 {
+                return None;
+            }
+        }
+        prev += (value >> 1) as i64 ^ -((value & 1) as i64);
+        u32::try_from(prev).ok().filter(|i| (*i as usize) < vertices)
+    };
+    let triangles = (0..triangles)
+        .map(|_| Some([next()?, next()?, next()?]))
+        .collect::<Option<Vec<_>>>()?;
+    Some(IndexedMesh {
+        positions,
+        triangles,
+        ..Default::default()
+    })
+}
+
 impl Handy {
-    pub const ALL: [Handy; 3] = [
+    pub const ALL: [Handy; 4] = [
+        Handy::Benchy,
         Handy::CalibrationCube,
         Handy::CalibrationCylinder,
         Handy::StepTower,
@@ -54,6 +107,7 @@ impl Handy {
 
     pub fn mesh(self) -> IndexedMesh {
         match self {
+            Handy::Benchy => unpack_mesh(BENCHY).expect("вбудований 3DBenchy цілий"),
             Handy::CalibrationCube => IndexedMesh::cuboid(DVec3::splat(20.0)),
             Handy::CalibrationCylinder => IndexedMesh::cylinder(10.0, 20.0, 96),
             // П’ять сходинок по 4 мм: Ø30, Ø25, Ø20, Ø15, Ø10 — перевірка розмірів і звисів.
@@ -255,6 +309,13 @@ mod tests {
             assert_closed(&mesh);
             assert!(mesh.signed_volume() > 0.0, "{h:?}");
         }
+    }
+
+    #[test]
+    fn benchy_has_its_official_size() {
+        let size = Handy::Benchy.mesh().bounds().unwrap().size();
+        assert!((size.x - 60.0).abs() < 0.01 && (size.y - 31.0).abs() < 0.01, "{size:?}");
+        assert!((size.z - 48.0).abs() < 0.01, "{size:?}");
     }
 
     #[test]

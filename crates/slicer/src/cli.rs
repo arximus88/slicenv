@@ -414,9 +414,45 @@ pub struct SliceOutput {
     pub filament_grams: f64,
     pub layer_height: f64,
     pub elapsed: Duration,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<SliceWarning>,
     /// Нарізано в сумісному режимі ([`crate::safe_mode`]): тихе повідомлення, не помилка.
     pub compatibility_note: Option<&'static str>,
+}
+
+/// Попередження нарізки: повідомлення рушія окремо від підстановок значень.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SliceWarning {
+    /// Повідомлення рушія: текст (`It seems object … has a floating cantilever`) або код
+    /// (`bed_temperature_too_high_than_filament`, див. [`SliceWarning::engine_code`]).
+    Engine(String),
+    /// Значення параметра замінене перед нарізкою, бо рушій його не приймає.
+    Substitution { key: String, old: String, new: String },
+}
+
+impl SliceWarning {
+    /// Код рушія замість тексту: латиниця в нижньому регістрі, цифри й щонайменше одне `_`.
+    pub fn engine_code(&self) -> Option<&str> {
+        let Self::Engine(text) = self else { return None };
+        let text = text.trim();
+        let is_code = text.contains('_')
+            && text.starts_with(|c: char| c.is_ascii_lowercase())
+            && text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        is_code.then_some(text)
+    }
+
+    pub fn is_substitution(&self) -> bool {
+        matches!(self, Self::Substitution { .. })
+    }
+}
+
+/// Текстом, як раніше було в `Vec<String>`: `ключ: старе → нове` для підстановок (MCP, журнал).
+impl std::fmt::Display for SliceWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Engine(text) => f.write_str(text),
+            Self::Substitution { key, old, new } => write!(f, "{key}: {old} → {new}"),
+        }
+    }
 }
 
 /// Код виходу CLI Bambu/Orca при конфлікті траєкторій (`CLI_GCODE_PATH_CONFLICTS`, -101).
@@ -541,6 +577,7 @@ pub fn slice_with_engine_cancellable(
             let mut changed = engine.kind == EngineKind::Orca
                 && crate::orca_compat::normalize_orca_config(config);
             changed |= drop_stale_keys(store, selection, &project_settings, config);
+            changed |= sync_filament_colour(&filament, config);
             changed
         };
         match crate::orca_compat::rewrite_project_config(&request.input, &work.join("input"), fix) {
@@ -868,23 +905,19 @@ impl SliceAttempt<'_> {
                 self.package_meta,
             )?;
         }
-        let mut warnings: Vec<String> = conflict_warning.into_iter().collect();
+        let mut messages: Vec<String> = conflict_warning.into_iter().collect();
         if let Some(message) = result_plate
             .and_then(|p| p.get("warning_message").and_then(Value::as_str))
             .filter(|s| !s.trim().is_empty())
         {
-            warnings.push(message.to_owned());
+            messages.push(message.to_owned());
         }
-        warnings.extend(archive_warnings);
-        for name in ["slicer.log", "slicer.err.log", "00000.log"] {
-            if let Ok(log) = fs::read_to_string(work.join(name)) {
-                for message in log.lines().filter_map(log_warning) {
-                    if !warnings.contains(&message) && warnings.len() < 20 {
-                        warnings.push(message);
-                    }
-                }
-            }
-        }
+        messages.extend(archive_warnings);
+        let logs: Vec<String> = ["slicer.log", "slicer.err.log", "00000.log"]
+            .iter()
+            .filter_map(|name| fs::read_to_string(work.join(name)).ok())
+            .collect();
+        let warnings = engine_warnings(messages, logs.iter().flat_map(|log| log.lines()));
 
         Ok(SliceOutput {
             gcode_3mf,
@@ -1111,6 +1144,36 @@ fn project_filament_count(path: &std::path::Path) -> usize {
     count.unwrap_or(1).clamp(1, 32)
 }
 
+/// Колір філаменту, з яким нарізаємо (профіль слота 1 з правками, `filament.json`), — і в
+/// конфіг проєкту 3MF: звідти його беруть `slice_info.config` пакета (`PackageMeta`),
+/// мініатюри й «Фото», а рушій не має двох різних кольорів для одного слота. Решта слотів
+/// лишається як у проєкті. `true` — конфіг змінено.
+pub(crate) fn sync_filament_colour(
+    filament: &serde_json::Map<String, Value>,
+    config: &mut serde_json::Map<String, Value>,
+) -> bool {
+    let Some(colour) = (match filament.get("filament_colour") {
+        Some(Value::Array(items)) => items.first().and_then(Value::as_str),
+        Some(Value::String(s)) => s.split(';').next(),
+        _ => None,
+    })
+    .map(str::to_owned) else {
+        return false;
+    };
+    match config.get_mut("filament_colour") {
+        Some(Value::Array(items)) if !items.is_empty() => {
+            if items[0].as_str() == Some(colour.as_str()) {
+                return false;
+            }
+            items[0] = Value::String(colour);
+        }
+        _ => {
+            config.insert("filament_colour".into(), Value::from(vec![colour]));
+        }
+    }
+    true
+}
+
 /// Кольори філаментів із `Metadata/project_settings.config` вхідного 3MF.
 fn project_colours(input: &std::path::Path) -> Vec<String> {
     use std::io::Read as _;
@@ -1145,6 +1208,23 @@ pub fn cache_dir() -> PathBuf {
     paths::cache_dir().join("sliced")
 }
 
+/// Повідомлення рушія без дублів (той самий текст у `result.json` і `slice_info.config`)
+/// плюс до 20 вартих показу рядків журналу.
+fn engine_warnings<'a>(messages: Vec<String>, log: impl Iterator<Item = &'a str>) -> Vec<SliceWarning> {
+    let mut texts: Vec<String> = Vec::new();
+    for message in messages.into_iter().map(|m| m.trim().to_owned()) {
+        if !message.is_empty() && !texts.contains(&message) {
+            texts.push(message);
+        }
+    }
+    for message in log.filter_map(log_warning) {
+        if !texts.contains(&message) && texts.len() < 20 {
+            texts.push(message);
+        }
+    }
+    texts.into_iter().map(SliceWarning::Engine).collect()
+}
+
 /// Рядок журналу рушія, вартий показу як попередження. «No substitutions performed» —
 /// звіт про те, що нічого не замінено, а не попередження.
 fn log_warning(line: &str) -> Option<String> {
@@ -1161,6 +1241,38 @@ fn log_warning(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn engine_warnings_are_deduplicated_and_codes_recognised() {
+        let warnings = engine_warnings(
+            vec![
+                "bed_temperature_too_high_than_filament".into(),
+                "It seems object A has a floating cantilever.".into(),
+                " bed_temperature_too_high_than_filament ".into(),
+                "".into(),
+            ],
+            ["[info] loading", "Unknown option --foo", "Unknown option --foo"].into_iter(),
+        );
+        assert_eq!(
+            warnings,
+            [
+                SliceWarning::Engine("bed_temperature_too_high_than_filament".into()),
+                SliceWarning::Engine("It seems object A has a floating cantilever.".into()),
+                SliceWarning::Engine("Unknown option --foo".into()),
+            ]
+        );
+        assert_eq!(warnings[0].engine_code(), Some("bed_temperature_too_high_than_filament"));
+        assert_eq!(warnings[1].engine_code(), None);
+        assert_eq!(SliceWarning::Engine("layer".into()).engine_code(), None);
+        assert_eq!(SliceWarning::Engine("G-code_path".into()).engine_code(), None);
+        let substitution = SliceWarning::Substitution {
+            key: "raft_first_layer_expansion".into(),
+            old: "-1".into(),
+            new: "2".into(),
+        };
+        assert!(substitution.is_substitution() && substitution.engine_code().is_none());
+        assert_eq!(substitution.to_string(), "raft_first_layer_expansion: -1 → 2");
+    }
+
+    #[test]
     fn log_warning_skips_reports_of_no_substitutions() {
         assert_eq!(log_warning("no substitutions performed from file machine.json"), None);
         assert_eq!(log_warning("[info] loading model"), None);
@@ -1172,6 +1284,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn chosen_filament_colour_reaches_engine_input() {
+        use std::io::Write as _;
+        // Проєкт на два слоти; людина вибрала колір слота 1 — він у `filament.json` (перевизначення).
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("p.3mf");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&input).unwrap());
+        zip.start_file("Metadata/project_settings.config", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br##"{"filament_colour":["#FFFFFF","#00FF00"],"layer_height":"0.2"}"##).unwrap();
+        zip.start_file("3D/3dmodel.model", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"<model/>").unwrap();
+        zip.finish().unwrap();
+        let mut filament = serde_json::Map::new();
+        filament.insert("filament_colour".into(), json!(["#FF6A13"]));
+        let fixed = crate::orca_compat::rewrite_project_config(&input, &dir.path().join("in"), |c| {
+            sync_filament_colour(&filament, c)
+        })
+        .unwrap()
+        .expect("конфіг змінено");
+        // Звідси беруть кольори пакет (`PackageMeta`), мініатюри й «Фото».
+        assert_eq!(project_colours(&fixed), ["#FF6A13", "#00FF00"]);
+        // Той самий колір — копії не треба; проєкт без ключа отримує його.
+        let mut same: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"filament_colour": ["#FF6A13", "#00FF00"]})).unwrap();
+        assert!(!sync_filament_colour(&filament, &mut same));
+        let mut empty = serde_json::Map::new();
+        assert!(sync_filament_colour(&filament, &mut empty));
+        assert_eq!(empty["filament_colour"], json!(["#FF6A13"]));
+        // Без кольору у філаменті — нічого не чіпаємо.
+        assert!(!sync_filament_colour(&serde_json::Map::new(), &mut same));
+    }
 
     #[test]
     fn failures_are_attributed() {

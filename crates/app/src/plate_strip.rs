@@ -53,6 +53,8 @@ pub struct PlateSlicing {
     /// «Нарізати всі»: скільки пластин було в черзі на старті; `None` — одна пластина.
     batch: Option<usize>,
     batch_failed: usize,
+    /// Пластини черги, нарізані з попередженнями рушія (підстановки не рахуються).
+    batch_warned: usize,
     /// Пластина, яку зараз ріже рушій.
     current: Option<u32>,
     /// Мініатюри: ключ (документ, вміст, колір) і зображення (`None` — пластина порожня).
@@ -193,6 +195,22 @@ impl Workspace {
         }
     }
 
+    /// Попередження чинної (не застарілої) вдалої нарізки показаної пластини: номер і список.
+    /// Перенарізка замінює результат, застаріла нарізка нічого не показує.
+    pub(crate) fn after_slice_warnings(&self) -> Option<(u32, &[slicer::SliceWarning])> {
+        let number = self.plate_to_slice()?;
+        let result = self.plate_result(number)?;
+        let SliceState::Done(out) = &result.state else { return None };
+        (result.stamp == self.slice_stamp(number) && !out.warnings.is_empty())
+            .then_some((number, out.warnings.as_slice()))
+    }
+
+    /// Скільки повідомлень рушія (без підстановок) у чинній нарізці показаної пластини.
+    pub(crate) fn after_slice_messages(&self) -> usize {
+        self.after_slice_warnings()
+            .map_or(0, |(_, w)| crate::engine_warnings::messages(w).count())
+    }
+
     /// Стан нарізки показаної пластини з її чинного результату (інакше — нічого).
     pub(crate) fn restore_slice_state(&mut self) {
         let fresh = self.plate_to_slice().and_then(|n| {
@@ -213,8 +231,14 @@ impl Workspace {
         exhausted: bool,
         stamp: SliceStamp,
     ) {
-        if matches!(state, SliceState::Failed(..)) && self.plate_slicing.batch.is_some() {
-            self.plate_slicing.batch_failed += 1;
+        if self.plate_slicing.batch.is_some() {
+            match &state {
+                SliceState::Failed(..) => self.plate_slicing.batch_failed += 1,
+                SliceState::Done(out) if crate::engine_warnings::messages(&out.warnings).next().is_some() => {
+                    self.plate_slicing.batch_warned += 1
+                }
+                _ => {}
+            }
         }
         self.plate_slicing
             .results
@@ -251,6 +275,7 @@ impl Workspace {
         self.plate_slicing.queue.clear();
         self.plate_slicing.batch = None;
         self.plate_slicing.batch_failed = 0;
+        self.plate_slicing.batch_warned = 0;
         self.plate_slicing.current = None;
     }
 
@@ -286,6 +311,7 @@ impl Workspace {
         }
         self.plate_slicing.batch = Some(queue.len());
         self.plate_slicing.batch_failed = 0;
+        self.plate_slicing.batch_warned = 0;
         self.plate_slicing.queue = queue;
         self.continue_slice_queue(window, cx);
     }
@@ -299,14 +325,24 @@ impl Workspace {
         }
         if let Some(total) = self.plate_slicing.batch.take() {
             let failed = std::mem::take(&mut self.plate_slicing.batch_failed);
-            if failed == 0 {
-                self.toast(ToastKind::Success, crate::tr_format!("Нарізано пластин: {}", total), cx);
+            let warned = std::mem::take(&mut self.plate_slicing.batch_warned);
+            let done = total - failed.min(total);
+            // Один підсумок на всю чергу: попередження кожної пластини — у її зауваженнях.
+            let text = match (failed, warned) {
+                (0, 0) => crate::tr_format!("Нарізано пластин: {}", total),
+                (0, _) => crate::tr_format!("Нарізано пластин: {total}, з попередженнями: {warned}", total = total, warned = warned),
+                (_, 0) => crate::tr_format!("Нарізано пластин: {} з {}", done, total),
+                _ => crate::tr_format!(
+                    "Нарізано пластин: {done} з {total}, з попередженнями: {warned}",
+                    done = done, total = total, warned = warned
+                ),
+            };
+            let kind = if failed == 0 && warned == 0 { ToastKind::Success } else { ToastKind::Warning };
+            // «Показати» відкриває зауваження показаної пластини — лише якщо в неї вони є.
+            if self.after_slice_messages() > 0 {
+                self.toast_with_action(kind, text, crate::widgets::ToastAction::SliceWarnings, cx);
             } else {
-                self.toast(
-                    ToastKind::Warning,
-                    crate::tr_format!("Нарізано пластин: {} з {}", total - failed.min(total), total),
-                    cx,
-                );
+                self.toast(kind, text, cx);
             }
         }
     }

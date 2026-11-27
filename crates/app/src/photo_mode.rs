@@ -39,6 +39,8 @@ pub struct SlotMaterial {
     pub color: Option<[f32; 3]>,
     pub roughness: Option<f32>,
     pub gloss: Option<f32>,
+    /// «Прозорість» прозорого пресету (`PhotoMaterial::clarity`).
+    pub clarity: Option<f32>,
 }
 
 impl SlotMaterial {
@@ -53,6 +55,7 @@ impl SlotMaterial {
             color: None,
             roughness: None,
             gloss: None,
+            clarity: None,
         }
     }
 
@@ -65,6 +68,9 @@ impl SlotMaterial {
         if let Some(g) = self.gloss {
             m.specular = g;
         }
+        if let Some(c) = self.clarity {
+            m.clarity = c;
+        }
         m
     }
 
@@ -73,6 +79,7 @@ impl SlotMaterial {
         self.color = None;
         self.roughness = None;
         self.gloss = None;
+        self.clarity = None;
     }
 }
 
@@ -123,6 +130,7 @@ impl PhotoMemory {
                 slot.color = old.color;
                 slot.roughness = old.roughness;
                 slot.gloss = old.gloss;
+                slot.clarity = old.clarity;
             }
         }
     }
@@ -150,6 +158,7 @@ pub struct PhotoState {
     color: Entity<ColorPickerState>,
     roughness: Entity<SliderState>,
     gloss: Entity<SliderState>,
+    clarity: Entity<SliderState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -306,17 +315,19 @@ impl Workspace {
         };
         let Some(slot) = photo.current() else { return };
         let m = slot.resolve(&photo.table);
-        let (preset, color, roughness, gloss) = (slot.preset, m.color, m.roughness, m.specular);
-        let (preset_picker, color_state, rough_state, gloss_state) = (
+        let (preset, color, roughness, gloss, clarity) = (slot.preset, m.color, m.roughness, m.specular, m.clarity);
+        let (preset_picker, color_state, rough_state, gloss_state, clarity_state) = (
             photo.preset_picker.clone(),
             photo.color.clone(),
             photo.roughness.clone(),
             photo.gloss.clone(),
+            photo.clarity.clone(),
         );
         preset_picker.update(cx, |d, cx| d.set_selected_index(Some(preset), cx));
         color_state.update(cx, |s, cx| s.set_value(to_hsla(color), window, cx));
         rough_state.update(cx, |s, cx| s.set_value(roughness, window, cx));
         gloss_state.update(cx, |s, cx| s.set_value(gloss, window, cx));
+        clarity_state.update(cx, |s, cx| s.set_value(clarity, window, cx));
     }
 
     fn edit_photo_slot(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut SlotMaterial)) {
@@ -438,6 +449,7 @@ fn new_state(
     let slider = |value: f32| SliderState::new().min(0.0).max(1.0).step(0.01).default_value(value);
     let roughness = cx.new(|_| slider(first.roughness));
     let gloss = cx.new(|_| slider(first.specular));
+    let clarity = cx.new(|_| slider(first.clarity));
 
     let subscriptions = vec![
         cx.subscribe_in(&slot_picker, window, |this, picker, _: &DropdownEvent, window, cx| {
@@ -450,11 +462,12 @@ fn new_state(
         }),
         cx.subscribe_in(&preset_picker, window, |this, picker, _: &DropdownEvent, window, cx| {
             let Some(index) = picker.read(cx).selected_index() else { return };
-            // Новий пресет — зі своєю шорсткістю й блиском; колір лишається.
+            // Новий пресет — зі своєю шорсткістю, блиском і прозорістю; колір лишається.
             this.edit_photo_slot(cx, |s| {
                 s.preset = index;
                 s.roughness = None;
                 s.gloss = None;
+                s.clarity = None;
             });
             this.refresh_photo_controls(window, cx);
         }),
@@ -491,6 +504,11 @@ fn new_state(
             let v = v.end();
             this.edit_photo_slot(cx, |s| s.gloss = Some(v));
         }),
+        cx.subscribe_in(&clarity, window, |this, _, event: &SliderEvent, _, cx| {
+            let (SliderEvent::Change(v) | SliderEvent::Release(v)) = event;
+            let v = v.end();
+            this.edit_photo_slot(cx, |s| s.clarity = Some(v));
+        }),
     ];
     PhotoState {
         on: false,
@@ -508,6 +526,7 @@ fn new_state(
         color,
         roughness,
         gloss,
+        clarity,
         _subscriptions: subscriptions,
     }
 }
@@ -611,8 +630,12 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
     rows.push(ui::prop_row("Колір", ColorSelect::new(&photo.color)).into_any_element());
     rows.push(slider_row("Шорсткість", &photo.roughness, cx).into_any_element());
     rows.push(slider_row("Блиск", &photo.gloss, cx).into_any_element());
+    // Лише прозорим: частка чіткого зображення крізь стінку (0 — матове скло, 1 — скло).
+    if photo.current().is_some_and(|s| s.resolve(&photo.table).is_transparent()) {
+        rows.push(slider_row("Прозорість", &photo.clarity, cx).into_any_element());
+    }
     let edited = photo.current().is_some_and(|s| {
-        s.preset != s.auto || s.color.is_some() || s.roughness.is_some() || s.gloss.is_some()
+        s.preset != s.auto || s.color.is_some() || s.roughness.is_some() || s.gloss.is_some() || s.clarity.is_some()
     });
     rows.push(
         ui::ghost_button("photo-reset", Some(IconName::Undo), "Скинути до профілю")
@@ -704,7 +727,13 @@ mod tests {
         slot.gloss = Some(0.9);
         let m = slot.resolve(&table);
         assert_eq!((m.color, m.roughness, m.specular), ([0.0, 0.0, 1.0], 0.1, 0.9));
+        // «Прозорість» — правка прозорого пресету; скидається разом з іншими.
+        slot.preset = table.index_of("translucent").unwrap();
+        assert_eq!(slot.resolve(&table).clarity, viewer::photo::material::CLARITY);
+        slot.clarity = Some(0.8);
+        assert_eq!(slot.resolve(&table).clarity, 0.8);
         slot.reset();
+        assert_eq!(slot.clarity, None);
         assert_eq!(slot.preset, slot.auto);
         assert_eq!(slot.resolve(&table), table.resolve(slot.auto, [1.0, 0.0, 0.0]));
 

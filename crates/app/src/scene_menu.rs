@@ -995,6 +995,7 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
         .into_iter()
         .map(|model| {
             let (label, icon) = match model {
+                Handy::Benchy => ("3DBenchy", IconName::Ship),
                 Handy::CalibrationCube => ("Калібрувальний куб 20 мм", IconName::Box),
                 Handy::CalibrationCylinder => ("Калібрувальний циліндр Ø20 мм", IconName::Cylinder),
                 Handy::StepTower => ("Ступінчаста вежа", IconName::Layers),

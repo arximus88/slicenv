@@ -29,6 +29,8 @@ struct ShadowOut {
     @location(9) @interpolate(flat) cut_b: vec4<f32>,
     @location(6) @interpolate(flat) chord: f32,
     @location(7) @interpolate(flat) slot: u32,
+    @location(10) @interpolate(flat) joint: vec4<f32>,
+    @location(11) @interpolate(flat) flags: u32,
 }
 
 fn shadow_vertex(vertex: u32) -> ShadowOut {
@@ -47,6 +49,8 @@ fn shadow_vertex(vertex: u32) -> ShadowOut {
     out.cut_b = b.cut_b;
     out.chord = b.chord;
     out.slot = b.material.x;
+    out.joint = b.joint;
+    out.flags = b.material.y;
     return out;
 }
 
@@ -89,7 +93,8 @@ fn vs_transmit(@builtin(vertex_index) vertex: u32) -> ShadowOut {
 @fragment
 fn fs_transmit(in: ShadowOut) -> TransmitTargets {
     let hit = shadow_hit(in);
-    if hit.coverage < 0.5 {
+    // Перекриття — один раз (див. `fs_thick` у clear.wgsl).
+    if hit.coverage < 0.5 || (in.flags & FLAG_SEAM) != 0u || bead_shared(hit, in.a, in.b, in.dims, in.cut_b, in.joint) {
         discard;
     }
     // Ортогональна проєкція: та сама глибина, що в тіньовій карті.

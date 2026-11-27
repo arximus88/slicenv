@@ -2,7 +2,7 @@ use glam::{Mat4, Vec3};
 
 use crate::BED_SIZE;
 
-const FOV_Y_DEG: f32 = 35.0;
+pub(crate) const FOV_Y_DEG: f32 = 35.0;
 /// Майже вертикально: точно 90° зробило б напрямок «вгору» камери невизначеним.
 const PITCH_LIMIT: f32 = 1.5603; // 89.4°
 
