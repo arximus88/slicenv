@@ -4,7 +4,7 @@
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey.svg)
 
-**English** · [Українська](README.uk.md)
+**English** · [Українська](README.uk.md) · Website: [slicenv.borys.app](https://slicenv.borys.app)
 
 Slicenv is a fast native front-end for 3D printing, written in Rust with GPUI and wgpu. You use it to arrange models on plates and preview the G-code, and it sends the job to your printer. The slicing itself is done by an engine you already trust: **OrcaSlicer** or **Bambu Studio**, called through its command line. You get the same G-code in a much lighter app.
 

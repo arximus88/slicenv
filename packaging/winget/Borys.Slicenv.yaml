@@ -9,7 +9,7 @@ Publisher: Borys Kharchenko
 PackageName: Slicenv
 License: AGPL-3.0-or-later
 LicenseUrl: https://github.com/arximus88/slicenv/blob/main/LICENSE
-PackageUrl: https://github.com/arximus88/slicenv
+PackageUrl: https://slicenv.borys.app
 ShortDescription: Слайсер для 3D-принтерів Bambu Lab на Rust/GPUI (рушії Bambu Studio та OrcaSlicer).
 Tags: [3d-printing, slicer, bambu-lab, gcode]
 Installers:

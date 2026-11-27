@@ -2,7 +2,7 @@
     "##": "ШАБЛОН scoop-маніфесту. НЕ ПУБЛІКУЄТЬСЯ: покласти у власний bucket після релізу (packaging/README.md). Підставити @VERSION@ і @SHA256@ (dist/*-windows.zip.sha256).",
     "version": "@VERSION@",
     "description": "Слайсер для 3D-принтерів Bambu Lab на Rust/GPUI (рушії Bambu Studio та OrcaSlicer).",
-    "homepage": "https://github.com/arximus88/slicenv",
+    "homepage": "https://slicenv.borys.app",
     "license": "AGPL-3.0-or-later",
     "architecture": {
         "64bit": {
