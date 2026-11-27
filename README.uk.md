@@ -89,16 +89,18 @@ OrcaSlicer і Bambu Studio — чудові слайсери, але з важк
 
 ## Встановлення
 
-Перший реліз, **v0.1.0**, — у [GitHub Releases](https://github.com/arximus88/slicenv/releases).
+Останній реліз — на [slicenv.borys.app](https://slicenv.borys.app/uk/) або в [GitHub Releases](https://github.com/arximus88/slicenv/releases/latest).
 
-| Канал | Стан |
+| Канал | Як |
 |---|---|
-| tar.gz, AppImage, .deb, .rpm, zip для Windows | [Releases](https://github.com/arximus88/slicenv/releases) |
+| Linux: AppImage, tar.gz, .deb, .rpm | [Releases](https://github.com/arximus88/slicenv/releases/latest) |
+| Arch Linux (AUR) | `yay -S slicenv-bin` (готова збірка) або `yay -S slicenv-git` (збирається з `main`) |
 | Nix | `nix run github:arximus88/slicenv` |
-| Flathub (`app.borys.slicenv`) | подається, ще недоступний |
-| AUR (`slicenv-bin`, `slicenv-git`) | подається, ще недоступний |
+| Windows 10/11 | інсталятор `-windows-setup.exe` або портативний `.zip` з [Releases](https://github.com/arximus88/slicenv/releases/latest) |
+| macOS | `.dmg` / `.zip` з [Releases](https://github.com/arximus88/slicenv/releases/latest), без підпису: перший запуск описано в нотатках релізу |
+| Flathub (`app.borys.slicenv`) | ще недоступний |
 
-Пакування для Flathub і AUR уже в [packaging/](packaging/README.md), хід публікації — у [docs/PUBLISHING.md](docs/PUBLISHING.md).
+Пакування — у [packaging/](packaging/README.md), хід публікації — у [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 ## Збірка з вихідного коду
 

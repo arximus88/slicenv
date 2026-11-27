@@ -84,16 +84,18 @@ No. The engines (both AGPL-3.0) and the optional closed-source Bambu plugin are 
 
 ## Install
 
-The first release, **v0.1.0**, is on [GitHub Releases](https://github.com/arximus88/slicenv/releases).
+Download the latest release from [slicenv.borys.app](https://slicenv.borys.app) or [GitHub Releases](https://github.com/arximus88/slicenv/releases/latest).
 
-| Channel | Status |
+| Channel | How |
 |---|---|
-| tar.gz, AppImage, .deb, .rpm, Windows zip | [Releases](https://github.com/arximus88/slicenv/releases) |
+| Linux: AppImage, tar.gz, .deb, .rpm | [Releases](https://github.com/arximus88/slicenv/releases/latest) |
+| Arch Linux (AUR) | `yay -S slicenv-bin` (prebuilt) or `yay -S slicenv-git` (built from `main`) |
 | Nix | `nix run github:arximus88/slicenv` |
-| Flathub (`app.borys.slicenv`) | being submitted, not available yet |
-| AUR (`slicenv-bin`, `slicenv-git`) | being submitted, not available yet |
+| Windows 10/11 | installer `-windows-setup.exe` or portable `.zip` from [Releases](https://github.com/arximus88/slicenv/releases/latest) |
+| macOS | `.dmg` / `.zip` from [Releases](https://github.com/arximus88/slicenv/releases/latest), not signed: see the release notes for the first launch |
+| Flathub (`app.borys.slicenv`) | not available yet |
 
-The Flathub and AUR packaging is already in [packaging/](packaging/README.md); publishing progress is tracked in [docs/PUBLISHING.md](docs/PUBLISHING.md).
+The packaging lives in [packaging/](packaging/README.md); publishing progress is tracked in [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 ## Build from source
 
