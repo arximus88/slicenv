@@ -21,7 +21,12 @@ Workspace. Tools work on a short-lived Session snapshot (meshes are Arc-shared),
 come back through `Workspace::checkpoint` and `project_changed`: meshes, Preview and the viewport update,
 and Ctrl+Z and MCP undo/redo share one history.
 `open_project` finishes through `install_open_project`, shared with the UI: it resets history, selection and camera and applies the new file's profiles. A failed change is not applied.
-`slice_plate` takes a snapshot from the GUI, then prepares and runs slicing on a worker thread.
+`slice_plate` takes a snapshot from the GUI, then prepares and runs slicing on a worker thread. The snapshot carries the engine, the profile directory,
+the selected profiles and the window's edits: the agent slices what the person sees in the Print panel (previously, the profiles saved in the file).
+`render_plate` takes only the project snapshot, the printer bed and the filament colour on the UI thread; the mesh and the offscreen render
+(`viewer::plate_snapshot`, the same background renderer as thumbnails) run on the HTTP thread. The `mcp` crate does not depend
+on wgpu/GPUI (CI checks `cargo tree`), so `slicenv-mcp` has no renderer and no proxy to the window: the tool is listed
+in `tools/list` of both servers, but stdio returns an error advising to connect to the app over HTTP.
 
 The native cloud plugin in the stdio process does not write to the protocol stdout: `main.rs` keeps a private
 copy of fd 1 and redirects the plugin's output to `/dev/null`.
@@ -47,22 +52,73 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | Tool | Arguments | Result |
 |---|---|---|
 | `open_project` | `path` (`.3mf`/`.stl`) | same as `project_summary`; resets undo |
-| `project_summary` | — | plates, objects (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`), project profiles, `unsaved_changes`, `can_undo/can_redo` |
+| `project_summary` | — | plates, objects (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`), project profiles, `unsaved_changes`, `can_undo/can_redo`, `settings_check` — remarks on the 3MF config settings (`severity`, `rule`, `key`, `message`, `fix`; same as the Remarks block in the Print dock) |
 | `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` of compatible profiles (the project's printer by default) |
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | the fully resolved profile (`inherits` expanded); filter by keys |
 | `explain_setting` | `key` | label, description (en/uk), type, limits, default, enum, `documentation_url`; similar keys for a typo |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | layers, time, filament (g/m/cm³), bounds, extrusion length by role |
-| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | time, grams of filament, layers, layer height, `warnings`, path to the `.gcode.3mf` |
+| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | time, grams of filament, layers, layer height, `warnings`, path to the `.gcode.3mf`; slices with the `set_overrides` edits; with a `progressToken` — `notifications/progress`, and `notifications/cancelled` stops the engine ([below](#slice_plate-progress-and-cancellation)) |
+| `list_faces` | `object`, `instance?`, `limit?` (8, ≤ 50) | `{total, faces: [{face, normal, area_mm2, center, on_bed}]}` — flat faces of the convex hull (`Project::convex_hull_planes`, the "Convex hull" mode), largest first; numbers refer to the current orientation |
+| `get_overrides` | `scope?`, `object?`, `plate?` | without `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (non-empty only); with `scope` — one scope |
 | `printer_status` | `printer?` | state, progress, temperatures, layers (needs a Bambu Studio session) |
+| `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | app only: a PNG of the plate with the bed (`image` content) + JSON `{plate, size_px, view, bed_mm, objects}` (objects as in `project_summary`); `slicenv-mcp` answers with an "app only" error |
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | the updated object; operations are relative and applied in this order |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?` (5) | the plate's objects after arranging (bed size from the printer profile) |
 | `orient_plate` ✎ | `plate` | the plate's objects after auto-orient (`project::orient`, the Orca algorithm); rejects a locked plate |
+| `lay_on_face` ✎ | `object`, `instance?`, `face?` (number from `list_faces`) \| `normal?[3]` | the updated object + `laid_on`; rotates around the bounding box centre and drops onto the bed (`Project::lay_on_normal`, like "lay on face" in the app); rejects a locked plate |
+| `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {key: value\|null}`; `clear?` | the scope's effective values and `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
 | `save_project` ✎ | `path` (`.3mf`) | `{saved}` |
 
 ✎ — only with `--allow-edit`. `tools/list` returns the JSON schemas of the arguments (generated from the Rust structs in `session.rs`).
 `orient_plate` uses the same `Project::orient_instance` as the Q key in the app; on Phone Stand it gives 95.23 × 80.75 × 98 mm, the same as `orca-slicer --orient 1`.
+
+### Lay on face (`list_faces` → `lay_on_face`)
+
+The agent cannot see the mesh, so it picks a face from a list of candidates: `list_faces` returns flat faces of the convex hull
+(small fillet faces are dropped, as in the app) with area, outward normal and centre in plate coordinates;
+`on_bed: true` marks the face already on the bed. `lay_on_face {face: N}` lays the object on the N-th face of that list (ordered by area,
+so the number is stable until the orientation changes); `lay_on_face {normal: [x, y, z]}` lays it on the face with that outward
+normal (`[0, 0, 1]` — upside down; it does not have to be a unit vector). In the app the hull is computed as a background job, like
+`orient_plate`. Live (Phone Stand, app): `list_faces` → 6 faces, the largest 5954.7 mm² with normal
+`[0, −0.99, 0.16]`; `lay_on_face {face: 0}` → 95.23 × 80.75 × 98 mm — the same result as `orient_plate`.
+
+### Setting overrides (`set_overrides`)
+
+| `scope` | Where it lives | Undo | Slicing |
+|---|---|---|---|
+| `process` / `filament` / `machine` | on top of the selected profiles; in the app these are the same edits as in Settings (visible to the person, with the "modified" mark). `save_project` writes them to `project_settings.config` | no (same as manual profile edits) | `--load-settings` / `--load-filaments` |
+| `object` (+ `object`) | object settings in the 3MF (`model_settings.config`) | yes | the engine reads them from the 3MF |
+| `plate` (+ `plate`) | `curr_bed_type` (= the plate's bed type), `print_sequence` | yes | the engine reads them from the 3MF |
+
+* Keys are checked against the engine's `settings::Schema` (Bambu Studio or OrcaSlicer): an unknown key is an error with similar
+  keys; a value of the wrong type, out of range or not in the list is an error with the type, limits and allowed values; a key of another
+  profile (`nozzle_temperature` in `process`) gets a hint `scope: filament`; for `object`, only keys the schema allows
+  to override per object. An error in one key changes nothing.
+* Values: Bambu strings (`"0.2"`, `"15%"`), numbers (`40` for a percentage becomes `"40%"`), `true`/`false` (→ `"1"`/`"0"`);
+  a vector key takes an array or a single value (`205` → `["205"]`). `null` resets a key, `clear: true` resets the whole scope
+  (the object's filament assignment `extruder` stays).
+* Plate `spiral_mode` is not supported: the OrcaSlicer 2.4.2 CLI ignores the value written to the 3MF — set `spiral_mode` in `process`.
+* Live (OrcaSlicer 2.4.2, Phone Stand, A1 / `0.20mm Standard @BBL A1`): no edits 50.59 g; `process`
+  `sparse_infill_density: 60` → 71.08 g; `object` `wall_loops: 6` → 88.99 g; `plate` `print_sequence: by object`,
+  `curr_bed_type: High Temp Plate` → the G-code config has `print_sequence = by object`, `curr_bed_type = High Temp Plate`.
+
+### `slice_plate` progress and cancellation
+
+* If the client passes `_meta.progressToken`, the server reads the engine log every 250 ms (`--debug 4`, `crates/slicer/src/cli.rs`)
+  and sends `notifications/progress`: `progress` is the engine's percentage, `total: 100`, `message` is the engine stage in English
+  (`Generating perimeters`, `Generating G-code: layer 305`; before the first log line, "starting the engine"). The protocol requires
+  `progress` to increase: a new stage without a new percentage adds 0.01 (80 → 80.01 → 80.02), and compatibility mode, which
+  restarts the engine, does not take the percentage back. Without a `progressToken` there are no notifications.
+* `notifications/cancelled` stops the engine process (`Child::kill` by PID through `slicer::SliceCancellation`, no `pkill`),
+  and the slicing work directory is deleted. Per the MCP specification there is no response to a cancelled request — rmcp drops it; the client
+  can make the next calls right away. The engine is also stopped when the handler is dropped without `cancelled` (a broken
+  HTTP session, server shutdown). In the app the same cancellation token is in the background job queue: slicing by the person or
+  a project edit still stops MCP slicing.
+* Live (OrcaSlicer 2.4.2, Phone Stand): `0 "starting the engine"` → `80 "Generating G-code: layer 74"` → `80.01 "… layer 305"`
+  → `80.02 "… layer 382"` → result in 2 s; cancelling at 1.2 s (layer 74) — no response, no engine process,
+  the slicing directory deleted, the server keeps answering.
 
 ## Connecting to the open window
 
@@ -115,24 +171,35 @@ Claude: The object "Iphone Stand v3.stl" was 95.23 × 106.64 × 79.8 mm … now 
 ## Tests
 
 `cargo test -p mcp`: `tests/tools.rs` covers the tool layer on a 3MF with two cubes (edits, undo/redo, atomicity,
-arranging, saving, profiles from a fake directory, G-code); `tests/stdio.rs` runs the real process:
+arranging, saving, profiles from a fake directory, G-code, validation and reset of `set_overrides`, `list_faces` / `lay_on_face` with undo);
+`tests/slice_mock.rs` covers `slice_plate` with a fake engine: `set_overrides` edits reach `process.json`,
+`filament.json` and the 3MF the engine slices; `tests/stdio.rs` runs the real process:
 initialize → tools/list → tools/call (including the absence of editing tools without `--allow-edit`, a clean stdout, and the real
-`~/Downloads/Phone+Stand+v3.3mf` if present).
+`~/Downloads/Phone+Stand+v3.3mf` if present; on Linux, `notifications/progress` from a fake managed OrcaSlicer that writes
+its log like `--debug 4`, and `notifications/cancelled`, after which the engine process is gone).
 
-`tests/http.rs` checks the host interface and real HTTP on a random port: initialize → tools/list → project_summary, 401 without a token and 403 for a foreign Origin. A unit test of the HTTP server checks token regeneration and mode 0600.
+`tests/http.rs` checks the host interface and real HTTP on a random port: initialize → tools/list → project_summary, 401 without a token and 403 for a foreign Origin; `render_plate` — `image/png` from the GUI host and an error from the stdio host.
+`crates/viewer/tests/plate_snapshot.rs` (GPU; without an adapter — SKIP) checks the PNG size, the model centred in the top view, an opaque background with the bed. A unit test of the HTTP server checks token regeneration and mode 0600.
 
 ## Next (by priority)
 
-2. **`lay_on_face`** as a tool (auto-orient already exists: `orient_plate`).
-3. **Editing settings:** `set_overrides` (per object / per plate / process) validated through `settings::Schema`, with undo and passed on to `slice_plate`.
-4. **MCP resources:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — a client can attach them without a tool call.
-5. **Path restriction** (`--root DIR`) and confirmation for writes outside the root; a call log.
-6. **Progress and cancellation for `slice_plate`** (`notifications/progress`, `notifications/cancelled`) — slicing can take minutes.
-7. **Printer:** cache the `cloud` client between calls (today every `printer_status` loads the plugin), then control, but only behind a
+1. **MCP resources:** `bambu://project`, `bambu://profile/{kind}/{name}`, `bambu://setting/{key}` — a client can attach them without a tool call.
+2. **Path restriction** (`--root DIR`) and confirmation for writes outside the root; a call log.
+3. **Printer:** cache the `cloud` client between calls (today every `printer_status` loads the plugin), then control, but only behind a
    separate flag and with a confirmation (elicitation) for each action.
-8. A viewport snapshot as `image` content (`render_plate`), so the agent "sees" the layout.
 
 ## GUI check on Xvfb
+
+### `set_overrides`, `render_plate`, progress (2026-11-16)
+
+The app on Xvfb with a temporary HOME (managed OrcaSlicer 2.4.2 via `engines.json`), Phone Stand, HTTP:
+`render_plate {plate:1}` → PNG 768×768 (isometric: the model on the bed grid), `{view:"top", size:512}` → the layout from above;
+`plate:7` and `size:5000` — clear errors. `set_overrides process sparse_infill_density 60` — the "modified" mark appears next to Process,
+`get_overrides` shows the edit; `object wall_loops 6` → `undo` removes it (shared history), the process edit
+stays. `slice_plate` with a `progressToken` sends progress; in a fresh HOME the window picked A1 / BETA ABS / Cool Plate, and
+the engine refused (−61, ABS on Cool Plate) — just as it would refuse the Slice button; with explicit X1C profiles — 70.77 g.
+
+### HTTP, authorization and shared undo
 
 In an isolated `XDG_CONFIG_HOME` (only a copy of `engines.json`, `SLICENV_CLOUD_OFF=1`), display `:94`:
 
