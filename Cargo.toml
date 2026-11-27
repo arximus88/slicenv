@@ -14,7 +14,7 @@ edition = "2024"
 # API новіші за цю версію (std::mem::DropGuard, str::trim_prefix — 1.100) — лише коли їх
 # дадуть обидва. macOS окремо потребує ≥ 1.99.1 (gpui-pre-macos, docs/PORTING.md).
 rust-version = "1.97"
-version = "0.1.6"
+version = "0.1.7"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
