@@ -1,5 +1,7 @@
 # MCP: керування слайсером з AI-агентів
 
+[English](MCP.en.md) · **Українська**
+
 Крейт `crates/mcp` — сервер [Model Context Protocol](https://modelcontextprotocol.io) (stdio) на офіційному
 Rust SDK `rmcp 3.8`. Claude Code, Claude Desktop та інші клієнти відкривають 3MF, читають профілі й налаштування,
 редагують розкладку, нарізають пластину та читають статистику G-code.

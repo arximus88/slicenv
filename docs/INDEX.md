@@ -53,7 +53,7 @@
 
 | Документ | Про що |
 |---|---|
-| [MCP.md](MCP.md) | Сервер `slicenv-mcp` (stdio) і HTTP-сервер у застосунку |
+| [MCP.md](MCP.md) | Сервер `slicenv-mcp` (stdio) і HTTP-сервер у застосунку; англійською — [MCP.en.md](MCP.en.md) |
 
 ## Інтерфейс і переклади
 
