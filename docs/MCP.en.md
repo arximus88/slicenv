@@ -73,7 +73,7 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 
 `arrange_plate` accepts `dense`, `loose`, `quick_print`, and `less_movement`.
 Without `preset`, it uses `dense`, 5 mm spacing and zero bed margin.
-With an explicit preset, the default spacing is 3, 12, 3 or 0 mm, respectively, and the bed margin is 0.5 mm.
+With an explicit preset, the default spacing is 3, 12, 3 or 2 mm, respectively, and the bed margin is 0.5 mm.
 An explicit `spacing_mm` takes precedence. If the layout does not fit, the error reports the number
 that could be placed and the project stays unchanged. See [ARRANGE.md](ARRANGE.md) (Ukrainian).
 

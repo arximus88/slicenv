@@ -19,7 +19,7 @@ impl ArrangePreset {
         match self {
             Self::Dense | Self::QuickPrint => 3.0,
             Self::Loose => 12.0,
-            Self::LessMovement => 0.0,
+            Self::LessMovement => 2.0,
         }
     }
 }

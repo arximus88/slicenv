@@ -253,7 +253,7 @@ fn less_movement_resolves_overlap_without_moving_the_first_part() {
         .unwrap();
     assert_eq!(p.instance(first).unwrap(), &original);
     let moved = p.instance(second).unwrap().transform.translation;
-    assert!((60.125..=60.5).contains(&moved.x));
+    assert!((62.125..=62.625).contains(&moved.x), "{}", moved.x);
     assert!((moved.y - 40.125).abs() <= 0.25);
     let before = p.clone();
     p.arrange_contours(1, None, [0.; 2], [256.; 2], opts, false)
