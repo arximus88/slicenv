@@ -54,7 +54,7 @@ Measured on a Ryzen 7 7840HS with a Radeon 780M; the method and full tables are 
 | | Slicenv | Bambu Studio 2.7–2.8 | OrcaSlicer 2.4–2.5 |
 |---|---:|---:|---:|
 | Main window after launch | **0.2 s** | 1.4–1.6 s | 0.8–4.0 s |
-| Memory when idle (PSS) | **82–88 MB** | 919–970 MB | 762–887 MB |
+| Memory when idle (PSS) | **91–112 MB** | 919–970 MB | 762–887 MB |
 | Open a 3MF with 1 M triangles and 4 plates | **0.8 s, 278 MB** | 10.2 s, 1335 MB | — |
 
 There are also costs:
