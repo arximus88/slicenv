@@ -64,12 +64,18 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | app only: a PNG of the plate with the bed (`image` content) + JSON `{plate, size_px, view, bed_mm, objects}` (objects as in `project_summary`); `slicenv-mcp` answers with an "app only" error |
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | the updated object; operations are relative and applied in this order |
-| `arrange_plate` ✎ | `plate`, `spacing_mm?` (5) | the plate's objects after arranging (bed size from the printer profile) |
+| `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | the plate’s objects after contour nesting (bed size from the printer profile) |
 | `orient_plate` ✎ | `plate` | the plate's objects after auto-orient (`project::orient`, the Orca algorithm); rejects a locked plate |
 | `lay_on_face` ✎ | `object`, `instance?`, `face?` (number from `list_faces`) \| `normal?[3]` | the updated object + `laid_on`; rotates around the bounding box centre and drops onto the bed (`Project::lay_on_normal`, like "lay on face" in the app); rejects a locked plate |
 | `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {key: value\|null}`; `clear?` | the scope's effective values and `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
 | `save_project` ✎ | `path` (`.3mf`) | `{saved}` |
+
+`arrange_plate` accepts `dense`, `loose`, `quick_print`, and `less_movement`.
+Without `preset`, it uses `dense`, 5 mm spacing and zero bed margin.
+With an explicit preset, the default spacing is 3, 12, 3 or 0 mm, respectively, and the bed margin is 0.5 mm.
+An explicit `spacing_mm` takes precedence. If the layout does not fit, the error reports the number
+that could be placed and the project stays unchanged. See [ARRANGE.md](ARRANGE.md) (Ukrainian).
 
 ✎ — only with `--allow-edit`. `tools/list` returns the JSON schemas of the arguments (generated from the Rust structs in `session.rs`).
 `orient_plate` uses the same `Project::orient_instance` as the Q key in the app; on Phone Stand it gives 95.23 × 80.75 × 98 mm, the same as `orca-slicer --orient 1`.

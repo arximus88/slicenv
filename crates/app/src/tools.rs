@@ -774,6 +774,13 @@ fn orient_button(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Stateful<
     .on_click(cx.listener(|this, _, _, cx| this.orient_selection(cx)))
 }
 
+pub(crate) const ARRANGE_PRESETS: [(project::ArrangePreset, &str); 4] = [
+    (project::ArrangePreset::Dense, "Щільно"),
+    (project::ArrangePreset::Loose, "Розріджено"),
+    (project::ArrangePreset::QuickPrint, "Швидкий друк"),
+    (project::ArrangePreset::LessMovement, "Менше переміщень"),
+];
+
 /// Глобальна група: автоорієнтація, розкладка пластини, переріз. Показ негативних частин
 /// і прев’ю віднімання — у заголовку панелі «Об’єкти» (`objects::visibility_toggles`).
 fn scene_tools(
@@ -785,9 +792,10 @@ fn scene_tools(
     bar.child(separator())
         .child(orient_button(ws, cx))
         .child(
-            ui::tool_button("tool-arrange", IconName::LayoutGrid, "Розкласти пластину")
-            .on_click(cx.listener(|this, _, window, cx| this.arrange_plate(window, cx))),
+            ui::tool_button("tool-arrange", IconName::LayoutGrid, "Розкласти (A)")
+            .on_click(cx.listener(|this, _, window, cx| this.arrange_selection_or_plate(window, cx))),
         )
+        .child(div().w(px(134.)).flex_none().child(ws.arrange_select.clone()))
         .child(
             ui::tool_button("tool-section", IconName::Scissors, "Переріз перед нарізкою")
                 .toggled(ws.cut_enabled)

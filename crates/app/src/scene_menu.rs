@@ -142,7 +142,7 @@ impl Workspace {
 
     // ---- пункти ----
 
-    fn active_plate_number(&self) -> Option<u32> {
+    pub(crate) fn active_plate_number(&self) -> Option<u32> {
         self.plates
             .get(self.active_plate)
             .map(|p| p.number)
@@ -468,18 +468,8 @@ impl Workspace {
     /// «A»: з вибором із двох і більше об’єктів — лише їх, інакше всю пластину.
     pub fn arrange_selection_or_plate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keys = self.selection_keys();
-        if keys.len() < 2 {
-            self.arrange_plate(window, cx);
-            return;
-        }
-        let Some(number) = self.active_plate_number() else {
-            return;
-        };
-        let (lo, hi) = self.bed_bounds();
-        self.mutate("Розкладання", window, cx, move |p| {
-            p.arrange_instances_on_bed(number, &keys, SPACING, lo, hi)?;
-            Ok(Some(keys))
-        });
+        let selection = (keys.len() >= 2).then_some(keys);
+        self.arrange_objects(selection, window, cx);
     }
 
     pub fn confirm_delete_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {

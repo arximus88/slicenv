@@ -28,6 +28,7 @@ pub struct Preferences {
     pub left_drag_moves: bool,
     pub navigation_cube: bool,
     pub section_plane: bool,
+    pub arrange_preset: project::ArrangePreset,
     pub remember_scheme: bool,
     pub last_scheme: usize,
     /// Майстер першого запуску пройдено або пропущено. Відсутнє поле в наявному файлі —
@@ -68,6 +69,7 @@ impl Default for Preferences {
             left_drag_moves: true,
             navigation_cube: true,
             section_plane: true,
+            arrange_preset: Default::default(),
             remember_scheme: true,
             last_scheme: 0,
             wizard_done: false,

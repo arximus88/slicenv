@@ -64,12 +64,18 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | лише застосунок: PNG пластини зі столом (`image`-контент) + JSON `{plate, size_px, view, bed_mm, objects}` (об’єкти — як у `project_summary`); `slicenv-mcp` відповідає помилкою «лише в застосунку» |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
-| `arrange_plate` ✎ | `plate`, `spacing_mm?` (5) | об’єкти пластини після розкладання (стіл — з профілю принтера) |
+| `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | об’єкти пластини після контурного розкладання в межах столу з профілю принтера |
 | `orient_plate` ✎ | `plate` | об’єкти пластини після автоорієнтації (`project::orient`, алгоритм Orca); заблоковану пластину відхиляє |
 | `lay_on_face` ✎ | `object`, `instance?`, `face?` (номер з `list_faces`) \| `normal?[3]` | оновлений об’єкт + `laid_on`; поворот навколо центру рамки й опускання на стіл (`Project::lay_on_normal`, як «покласти на грань» у застосунку); заблоковану пластину відхиляє |
 | `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {ключ: значення\|null}`; `clear?` | чинні значення області й `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
 | `save_project` ✎ | `path` (`.3mf`) | `{saved}` |
+
+`arrange_plate` приймає режими `dense`, `loose`, `quick_print` і `less_movement`.
+Без `preset` застосовує `dense`, проміжок 5 мм і нульовий відступ від краю.
+З явним режимом проміжок за замовчуванням становить відповідно 3, 12, 3 або 0 мм, відступ — 0,5 мм.
+`spacing_mm` має пріоритет. При нестачі місця помилка містить знайдену місткість,
+а проєкт лишається без змін. Детальніше у [ARRANGE.md](ARRANGE.md).
 
 ✎ — лише з `--allow-edit`. JSON-схеми аргументів віддає `tools/list` (генеруються з Rust-структур у `session.rs`).
 `orient_plate` використовує той самий `Project::orient_instance`, що й кнопка Q в апці; на Phone Stand дає 95.23 × 80.75 × 98 мм — як `orca-slicer --orient 1`.

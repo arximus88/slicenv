@@ -141,12 +141,34 @@ pub struct LayOnFaceArgs {
     pub normal: Option<[f64; 3]>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArrangePresetArg {
+    Dense,
+    Loose,
+    QuickPrint,
+    LessMovement,
+}
+
+impl From<ArrangePresetArg> for project::ArrangePreset {
+    fn from(value: ArrangePresetArg) -> Self {
+        match value {
+            ArrangePresetArg::Dense => Self::Dense,
+            ArrangePresetArg::Loose => Self::Loose,
+            ArrangePresetArg::QuickPrint => Self::QuickPrint,
+            ArrangePresetArg::LessMovement => Self::LessMovement,
+        }
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct ArrangeArgs {
     /// Номер пластини з 1.
     pub plate: u32,
     /// Проміжок між об’єктами, мм (за замовчуванням 5).
     pub spacing_mm: Option<f64>,
+    /// Режим розкладання. Без режиму зберігається типовий проміжок 5 мм.
+    pub preset: Option<ArrangePresetArg>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -840,11 +862,13 @@ impl Session {
     pub fn arrange_plate(&mut self, args: ArrangeArgs) -> Result<Value> {
         let bed = self.bed_for_project();
         self.edit("Розкладання пластини (MCP)", |p| {
-            let spacing = args.spacing_mm.unwrap_or(5.0);
-            match bed {
-                Some((lo, hi)) => p.arrange_on_bed(args.plate, spacing, lo, hi)?,
-                None => p.arrange(args.plate, spacing)?,
+            let mut options = project::ArrangeOptions::new(args.preset.map(Into::into).unwrap_or_default());
+            options.spacing = args.spacing_mm.unwrap_or(if args.preset.is_none() { 5.0 } else { options.spacing });
+            if args.preset.is_none() {
+                options.margin = 0.0;
             }
+            let (lo, hi) = bed.unwrap_or(([0.0; 2], [project::BED_SIZE; 2]));
+            p.arrange_contours(args.plate, None, lo, hi, options, false)?;
             Ok(())
         })?;
         let p = &self.loaded()?.project;
