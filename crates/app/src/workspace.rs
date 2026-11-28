@@ -87,6 +87,7 @@ pub struct Workspace {
     pub scrub_bindings: std::collections::HashMap<gpui::EntityId, crate::scrub::Binding>,
     pub mcp: crate::mcp::State,
     pub preferences: crate::preferences::Preferences,
+    pub arrange_select: Entity<Dropdown>,
     pub page: Page,
     pub renderer: Renderer,
     pub camera: Camera,
@@ -345,7 +346,27 @@ impl Workspace {
                 })
         });
 
+        let preferences = crate::preferences::Preferences::load().unwrap_or_default();
+        let arrange_index = crate::tools::ARRANGE_PRESETS.iter()
+            .position(|(preset, _)| *preset == preferences.arrange_preset);
+        let arrange_select = cx.new(|cx| {
+            Dropdown::new(
+                crate::tools::ARRANGE_PRESETS.iter().map(|(_, label)| (*label).into()).collect(),
+                arrange_index,
+                cx,
+            )
+            .menu_min_width(170.)
+            .with_tooltip("Режим розкладання")
+        });
         let subscriptions = vec![
+            cx.subscribe_in(&arrange_select, window, |this, picker, _: &DropdownEvent, window, cx| {
+                if let Some(i) = picker.read(cx).selected_index() {
+                    this.preferences.arrange_preset = crate::tools::ARRANGE_PRESETS[i].0;
+                    this.save_preferences(cx);
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
+            }),
             cx.on_app_quit(|this, _| {
                 this.cancel_slice();
                 async {}
@@ -402,7 +423,8 @@ impl Workspace {
         ));
         let mut this = Self {
             mcp: Default::default(),
-            preferences: crate::preferences::Preferences::load().unwrap_or_default(),
+            preferences,
+            arrange_select,
             jobs: Default::default(),
             page: Page::Home,
             library_search,

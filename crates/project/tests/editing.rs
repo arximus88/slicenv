@@ -162,6 +162,7 @@ fn add_delete_rename_plate() {
 #[test]
 fn arrange_inside_bed_with_spacing() {
     let (mut p, k) = fixture();
+    p.objects[0].volumes[0].mesh = IndexedMesh::cuboid(DVec3::new(20., 10., 5.)).into();
     for _ in 0..29 {
         p.duplicate_instance(k).unwrap();
     }
@@ -209,6 +210,7 @@ fn render_and_pick_bounds_include_volume_transform() {
 #[test]
 fn arrange_out_of_space_and_locked_plate_leave_project_unchanged() {
     let (mut p, k) = fixture();
+    p.scale(k, DVec3::splat(2.)).unwrap();
     for _ in 0..249 {
         p.duplicate_instance(k).unwrap();
     }

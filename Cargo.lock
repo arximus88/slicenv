@@ -5218,6 +5218,7 @@ dependencies = [
  "earcutr",
  "glam",
  "quick-xml 0.42.0",
+ "serde",
  "serde_json",
  "stl_io",
  "tempfile",

@@ -1,7 +1,7 @@
 use crate::{
     BED_SIZE, DAffine3, DQuat, DVec3, InstanceRef, Object, ObjectId, Plate, Project, VolumeKind,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 
 impl Project {
     /// Merge placed instances into one multi-volume object. Volume transforms are
@@ -506,7 +506,7 @@ impl Project {
         Ok(())
     }
 
-    /// Shelf packing: спочатку плануємо все, потім застосовуємо зсуви.
+    /// Розкладання за контурами в межах типового столу.
     pub fn arrange(&mut self, plate: u32, spacing: f64) -> Result<()> {
         self.arrange_on_bed(plate, spacing, [0.0; 2], [BED_SIZE; 2])
     }
@@ -518,50 +518,15 @@ impl Project {
         lo: [f64; 2],
         hi: [f64; 2],
     ) -> Result<()> {
-        ensure!(
-            lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] > lo[0] && hi[1] > lo[1],
-            "некоректний стіл"
-        );
-        let p = self
-            .plates
-            .iter()
-            .find(|p| p.index == plate)
-            .ok_or_else(|| anyhow::anyhow!("немає пластини"))?;
-        ensure!(!p.locked, "пластина заблокована");
-        ensure!(
-            spacing.is_finite() && spacing >= 0.0,
-            "некоректний проміжок"
-        );
-        let mut items = self.plate_bounds(Some(plate))?;
-        items.sort_by(|a, b| b.1.size().y.total_cmp(&a.1.size().y));
-        let (mut x, mut y, mut row) = (lo[0], lo[1], 0.0_f64);
-        let mut moves = Vec::new();
-        for (key, bounds) in items {
-            let size = bounds.size();
-            if size.x > hi[0] - lo[0] || size.y > hi[1] - lo[1] {
-                bail!("обʼєкт не вміщається на стіл");
-            }
-            if x + size.x > hi[0] {
-                x = lo[0];
-                y += row + spacing;
-                row = 0.0;
-            }
-            ensure!(y + size.y <= hi[1], "на пластині недостатньо місця");
-            moves.push((
-                key,
-                DVec3::new(x - bounds.min.x, y - bounds.min.y, -bounds.min.z),
-            ));
-            x += size.x + spacing;
-            row = row.max(size.y);
-        }
-        for (key, delta) in moves {
-            self.translate(key, delta)?;
-        }
-        Ok(())
+        self.arrange_contours(
+            plate, None, lo, hi,
+            crate::ArrangeOptions { preset: crate::ArrangePreset::Dense, spacing, margin: 0.0 },
+            false,
+        ).map(|_| ())
     }
 }
 
-fn validate_transform(transform: DAffine3) -> Result<()> {
+pub(crate) fn validate_transform(transform: DAffine3) -> Result<()> {
     let determinant = transform.matrix3.determinant();
     ensure!(
         transform.is_finite() && determinant.is_finite() && determinant.abs() > 1e-18,

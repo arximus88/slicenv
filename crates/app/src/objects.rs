@@ -372,45 +372,90 @@ impl Workspace {
     }
 
     pub(crate) fn arrange_plate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(number) = self
-            .plates
-            .get(self.active_plate)
-            .and_then(|p| plate_key(p.number))
-        else {
+        self.arrange_objects(None, window, cx);
+    }
+
+    pub(crate) fn arrange_objects(
+        &mut self,
+        keys: Option<Vec<InstanceRef>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(number) = self.active_plate_number() else {
             return;
         };
-        let (bed_lo, bed_hi) = self.bed_bounds();
-        self.checkpoint("Розкладання");
-        let Some(project) = self.project.as_mut() else {
+        let (lo, hi) = self.bed_bounds();
+        let options = project::ArrangeOptions::new(self.preferences.arrange_preset);
+        let Some(project) = self.project.as_ref() else {
             return;
         };
-        // Пакування йде від кута столу; як у Studio, зсуваємо групу в центр.
-        let arranged = project
-            .arrange_on_bed(number, 6.0, bed_lo, bed_hi)
-            .and_then(|()| {
-                let items = project.plate_bounds(Some(number))?;
-                let (lo, hi) = items
-                    .iter()
-                    .fold((DVec3::MAX, DVec3::MIN), |(lo, hi), (_, b)| {
-                        (lo.min(b.min), hi.max(b.max))
-                    });
-                let shift = DVec3::new(
-                    (bed_lo[0] + bed_hi[0] - lo.x - hi.x) / 2.0,
-                    (bed_lo[1] + bed_hi[1] - lo.y - hi.y) / 2.0,
-                    0.0,
-                );
-                for (key, _) in items {
-                    project.translate(key, shift)?;
-                }
-                Ok(())
-            });
-        match arranged {
-            Ok(()) => self.project_changed(window, cx),
-            Err(err) => self.toast(
-                ToastKind::Error,
-                crate::tr_format!("Розкласти не вдалося: {err:#}"),
-                cx,
-            ),
+        let mut arranged = project.clone();
+        let report = match arranged.arrange_contours(number, keys.as_deref(), lo, hi, options, true) {
+            Ok(report) => report,
+            Err(err) => {
+                let message = if let Some(capacity) = err.downcast_ref::<project::ArrangeCapacity>() {
+                    let (fitted, total) = (capacity.fitted, capacity.total);
+                    crate::tr_format!("Не вдалося розкласти всі об’єкти. На поточній пластині вміщується {fitted} з {total}.")
+                } else {
+                    crate::tr_format!("Розкласти не вдалося: {err:#}")
+                };
+                self.toast(ToastKind::Error, message, cx);
+                return;
+            }
+        };
+        if report.new_plates == 0 {
+            self.apply_arrangement(arranged, window, cx);
+            return;
+        }
+
+        let before = std::rc::Rc::new(project.clone());
+        let arranged = std::rc::Rc::new(arranged);
+        let (fitted, total, plates) = (report.on_first, report.total, report.new_plates);
+        self.open_modal(
+            std::rc::Rc::new(move |_, _, cx| {
+                let before = before.clone();
+                let arranged = arranged.clone();
+                let z = zed();
+                let body = div().p(px(12.)).max_w(px(420.)).whitespace_normal().text_sm()
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(crate::tr_format!("На поточній пластині вміщується {fitted} з {total}.")))
+                    .child(div().mt(px(4.)).text_color(z.text_muted)
+                        .child(crate::tr_format!("Додаткових пластин для решти: {plates}.")));
+                let cancel = ui::ghost_button("arrange-cancel", None, "Скасувати")
+                    .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
+                let confirm = ui::accent_button("arrange-overflow", IconName::LayoutGrid, "Додати пластини", true)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_modal(cx);
+                        if this.project.as_ref() == Some(before.as_ref())
+                            && this.active_plate_number() == Some(number)
+                            && this.bed_bounds() == (lo, hi)
+                        {
+                            this.apply_arrangement(arranged.as_ref().clone(), window, cx);
+                        } else {
+                            this.toast(
+                                ToastKind::Error,
+                                crate::i18n::tr("Проєкт змінився. Розкладіть ще раз."),
+                                cx,
+                            );
+                        }
+                    }));
+                crate::widgets::modal(
+                    "Розкласти на кількох пластинах",
+                    440.,
+                    body,
+                    Some(div().flex().gap(px(6.)).child(cancel).child(confirm).into_any_element()),
+                )
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn apply_arrangement(&mut self, arranged: Project, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.as_ref() != Some(&arranged) {
+            self.checkpoint("Розкладання");
+            self.project = Some(arranged);
+            self.project_changed(window, cx);
         }
     }
 

@@ -37,6 +37,7 @@
 | [PROFILE-LIBRARY.md](PROFILE-LIBRARY.md) | Бібліотека профілів |
 | [MIGRATION.md](MIGRATION.md) | Перенесення налаштувань між рушіями |
 | [AUTO-ORIENT.md](AUTO-ORIENT.md) | Автоорієнтація (Q) |
+| [ARRANGE.md](ARRANGE.md) | Контурне розкладання (A), режими та додаткові пластини |
 | [support-fins.md](support-fins.md) | Зовнішній інструмент Support Fins |
 
 ## Принтер

@@ -1974,5 +1974,17 @@
   "Повернути колір з профілю {hex}": "Restore the profile color {hex}",
   "Повернути колір з профілю": "Restore the profile color",
   "Колір профілю": "Profile color",
-  "Готові кольори": "Preset colors"
+  "Готові кольори": "Preset colors",
+  "Щільно": "Dense",
+  "Розріджено": "Loose",
+  "Швидкий друк": "Quick print",
+  "Менше переміщень": "Less movement",
+  "Режим розкладання": "Arrange preset",
+  "Розкласти на кількох пластинах": "Arrange across plates",
+  "На поточній пластині вміщується {fitted} з {total}.": "The current plate fits {fitted} of {total}.",
+  "Додаткових пластин для решти: {plates}.": "Additional plates needed: {plates}.",
+  "Додати пластини": "Add plates",
+  "Проєкт змінився. Розкладіть ще раз.": "The project changed. Run Arrange again.",
+  "Не вдалося розкласти всі об’єкти. На поточній пластині вміщується {fitted} з {total}.": "Could not arrange all objects. The current plate fits {fitted} of {total}.",
+  "Розкласти (A)": "Arrange (A)"
 }

@@ -7,7 +7,6 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    collections::BTreeSet,
     path::{Path, PathBuf},
 };
 
@@ -577,62 +576,11 @@ impl Project {
         lo: [f64; 2],
         hi: [f64; 2],
     ) -> Result<()> {
-        ensure!(
-            lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] > lo[0] && hi[1] > lo[1],
-            "некоректний стіл"
-        );
-        ensure!(
-            spacing.is_finite() && spacing >= 0.0,
-            "некоректний проміжок"
-        );
-        ensure!(
-            self.plates.iter().any(|p| p.index == plate),
-            "немає пластини"
-        );
-        ensure!(!self.plate_locked(plate), "пластина заблокована");
-        let chosen: BTreeSet<_> = keys.iter().copied().collect();
-        let (mut items, obstacles): (Vec<_>, Vec<_>) = self
-            .plate_bounds(Some(plate))?
-            .into_iter()
-            .partition(|(key, _)| chosen.contains(key));
-        ensure!(items.len() == chosen.len(), "інстанс поза пластиною");
-        items.sort_by(|a, b| b.1.size().y.total_cmp(&a.1.size().y));
-        let (mut x, mut y, mut row) = (lo[0], lo[1], 0.0_f64);
-        let mut moves = Vec::new();
-        for (key, bounds) in items {
-            let size = bounds.size();
-            if size.x > hi[0] - lo[0] || size.y > hi[1] - lo[1] {
-                bail!("обʼєкт не вміщається на стіл");
-            }
-            loop {
-                if x + size.x > hi[0] {
-                    x = lo[0];
-                    y += (row + spacing).max(1.0);
-                    row = 0.0;
-                }
-                ensure!(y + size.y <= hi[1], "на пластині недостатньо місця");
-                let blocker = obstacles.iter().find(|(_, o)| {
-                    x < o.max.x + spacing
-                        && x + size.x + spacing > o.min.x
-                        && y < o.max.y + spacing
-                        && y + size.y + spacing > o.min.y
-                });
-                match blocker {
-                    Some((_, o)) => x = o.max.x + spacing,
-                    None => break,
-                }
-            }
-            moves.push((
-                key,
-                DVec3::new(x - bounds.min.x, y - bounds.min.y, -bounds.min.z),
-            ));
-            x += size.x + spacing;
-            row = row.max(size.y);
-        }
-        for (key, delta) in moves {
-            self.translate(key, delta)?;
-        }
-        Ok(())
+        self.arrange_contours(
+            plate, Some(keys), lo, hi,
+            crate::ArrangeOptions { preset: crate::ArrangePreset::Dense, spacing, margin: 0.0 },
+            false,
+        ).map(|_| ())
     }
 }
 
