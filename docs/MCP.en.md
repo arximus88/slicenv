@@ -174,6 +174,68 @@ Claude: The object "Iphone Stand v3.stl" was 95.23 × 106.64 × 79.8 mm … now 
 
 `slice_plate` on the same file (Bambu Studio 02.08, X1C, `0.20mm Standard`): 4845 s, 49.88 g, 399 layers; after scaling to 50% and `0.12mm Fine`: 2243 s, 11.51 g, 332 layers.
 
+## SolidCraft + Slicenv: agent pipeline
+
+Two local stdio servers close the "parametric CAD → slice → check print time and filament → tweak CAD parameter" loop without a GUI: [SolidCraft](https://docs.solidcraft.io/guide/mcp.html) (`solidcraft-cli mcp --headless`) builds and exports `.3mf`/`.stl`, and `slicenv-mcp` opens the model and slices it.
+
+### Connecting both servers
+
+**Claude Code** (`uvx solidcraft` can replace `solidcraft-cli` without installing the binary first):
+
+```bash
+mkdir -p "$PWD/work"
+claude mcp add solidcraft -- solidcraft-cli mcp --headless --allow-path "$PWD/work" --require-allow-path
+claude mcp add slicenv -- slicenv-mcp --allow-edit
+```
+
+**Generic JSON** (`.mcp.json` or `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "solidcraft": {
+      "command": "solidcraft-cli",
+      "args": ["mcp", "--headless", "--allow-path", "/abs/path/to/work", "--require-allow-path"]
+    },
+    "slicenv": {
+      "command": "slicenv-mcp",
+      "args": ["--allow-edit"]
+    }
+  }
+}
+```
+
+### Allowed directories
+
+* **SolidCraft** restricts file access by default to the open design's folder, recovery, and a private scratch folder. `--allow-path DIR` (repeatable; the directory must already exist) opens a shared exchange folder for `export` and `save`. `--require-allow-path` restricts access strictly to the listed `--allow-path` directories.
+* **`slicenv-mcp`** only opens `.3mf`/`.stl` (`open_project`), and `slice_plate` writes only to Slicenv's cache directory. It does not have a `--root` path restriction yet.
+* By default `solidcraft-cli mcp` advertises nine core tools in `tools/list` (`find_commands`, `call_command`, `batch`, `measure`, `inspect_design`, `body_topology`, `screenshot`, `skill_reference`, `pending`). The `export` tool still answers when called by name (or via `call_command` with `file.export_3mf`); pass `--all-tools` to include all tools in `tools/list`.
+
+### Step-by-step scenario (live: SolidCraft v0.63.0 + OrcaSlicer 2.4.2)
+
+1. **Model a parametric part** (`solidcraft` → `batch`):
+   * `parameters.add`: `length = 60 mm`, `width = 40 mm`, `height = 20 mm`, `wall = 3 mm`;
+   * `solid.box {length: "length", width: "width", height: "height"}`;
+   * `solid.shell {faces: [[30, 20, 20]], thickness: "wall"}`.
+2. **Export to the shared folder** (`solidcraft` → `export`):
+   * `{"path": "/abs/path/to/work/tray_v1.3mf"}` → 18,732 B (`ThreeMf`).
+3. **Open and slice** (`slicenv` → `open_project`, optionally `list_profiles`, then `slice_plate`):
+   * `open_project {"path": "/abs/path/to/work/tray_v1.3mf"}` → `Body1`, `60 × 40 × 20 mm`, `288` triangles, `profiles: null`;
+   * `slice_plate {"plate": 1, "machine": "Bambu Lab A1 0.4 nozzle", "process": "0.20mm Standard @BBL A1", "filament": "Bambu PLA Basic @BBL A1"}` → **`1883 s` (31m 23s), `14.34 g`, `100` layers**.
+4. **Update CAD parameters and re-export** (`solidcraft` → `batch`, `export`):
+   * `parameters.change`: `wall = 1.6 mm`, `height = 14 mm`;
+   * `export {"path": "/abs/path/to/work/tray_v2.3mf"}` → 20,942 B.
+5. **Re-slice** (`slicenv` → `open_project`, `slice_plate`):
+   * `open_project` → `60 × 40 × 14 mm`, `582` triangles;
+   * `slice_plate` with the same profiles → **`1246 s` (20m 46s), `9.46 g`, `70` layers** (−34% time and filament).
+
+### Limits
+
+* **No adding models to a plate (`add_model` / `new_project`):** every `open_project` replaces the current project. To slice multiple parts together without a GUI, export them from SolidCraft as one multi-body `.3mf`.
+* **No in-place mesh reload (`reload_mesh`):** calling `open_project` on an updated export resets transforms (`transform_object`, `orient_plate`, `lay_on_face`), undo history, and `object`/`plate` overrides (`process`/`filament`/`machine` overrides stay in the session).
+* **No slicer profiles in CAD exports:** a `.3mf`/`.stl` from SolidCraft has `profiles: null`, so in headless mode without a Bambu Studio config pass `machine`, `process`, and `filament` explicitly to `slice_plate` (discover names with `list_profiles`).
+* **`.3mf` and `.stl` only:** `slicenv-mcp` does not open STEP/OBJ, and `render_plate` requires connecting over HTTP to the Slicenv desktop window.
+
 ## Tests
 
 `cargo test -p mcp`: `tests/tools.rs` covers the tool layer on a 3MF with two cubes (edits, undo/redo, atomicity,

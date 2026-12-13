@@ -174,6 +174,68 @@ Claude: Об'єкт «Iphone Stand v3.stl» мав розмір 95.23 × 106.64 
 
 `slice_plate` на тому ж файлі (Bambu Studio 02.08, X1C, `0.20mm Standard`): 4845 с, 49.88 г, 399 шарів; після масштабу 50% і `0.12mm Fine`: 2243 с, 11.51 г, 332 шари.
 
+## SolidCraft + Slicenv: агентний конвеєр
+
+Два локальні stdio-сервери замикають цикл «параметричний CAD → нарізка → оцінка часу й філаменту → правка параметра в CAD» без GUI: [SolidCraft](https://docs.solidcraft.io/guide/mcp.html) (`solidcraft-cli mcp --headless`) будує й експортує `.3mf`/`.stl`, а `slicenv-mcp` відкриває модель і нарізає її.
+
+### Підключення обох серверів
+
+**Claude Code** (замість `solidcraft-cli` можна використати `uvx solidcraft` без окремого встановлення бінарника):
+
+```bash
+mkdir -p "$PWD/work"
+claude mcp add solidcraft -- solidcraft-cli mcp --headless --allow-path "$PWD/work" --require-allow-path
+claude mcp add slicenv -- slicenv-mcp --allow-edit
+```
+
+**Загальний JSON** (`.mcp.json` або `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "solidcraft": {
+      "command": "solidcraft-cli",
+      "args": ["mcp", "--headless", "--allow-path", "/abs/path/to/work", "--require-allow-path"]
+    },
+    "slicenv": {
+      "command": "slicenv-mcp",
+      "args": ["--allow-edit"]
+    }
+  }
+}
+```
+
+### Дозволені теки
+
+* **SolidCraft** за замовчуванням дозволяє читати й писати файли лише в теці відкритого дизайну, відновлення й тимчасовій теці. Прапорець `--allow-path DIR` (можна передавати кілька разів; тека мусить уже існувати) відкриває спільну теку обміну для `export` і `save`. `--require-allow-path` обмежує доступ виключно переліченими `--allow-path`.
+* **`slicenv-mcp`** відкриває лише `.3mf`/`.stl` (`open_project`), а `slice_plate` пише тільки в кеш Slicenv. Власного обмеження кореневої теки (`--root`) поки немає.
+* Типово `solidcraft-cli mcp` показує в `tools/list` дев’ять базових інструментів (`find_commands`, `call_command`, `batch`, `measure`, `inspect_design`, `body_topology`, `screenshot`, `skill_reference`, `pending`). Інструмент `export` відповідає за ім’ям і без переліку (або через `call_command` з `file.export_3mf`); прапорець `--all-tools` додає всі інструменти в `tools/list`.
+
+### Приклад сценарію (наживо: SolidCraft v0.63.0 + OrcaSlicer 2.4.2)
+
+1. **Побудувати параметричну деталь** (`solidcraft` → `batch`):
+   * `parameters.add`: `length = 60 mm`, `width = 40 mm`, `height = 20 mm`, `wall = 3 mm`;
+   * `solid.box {length: "length", width: "width", height: "height"}`;
+   * `solid.shell {faces: [[30, 20, 20]], thickness: "wall"}`.
+2. **Експортувати в спільну теку** (`solidcraft` → `export`):
+   * `{"path": "/abs/path/to/work/tray_v1.3mf"}` → 18 732 Б (`ThreeMf`).
+3. **Відкрити й нарізати** (`slicenv` → `open_project`, за потреби `list_profiles`, далі `slice_plate`):
+   * `open_project {"path": "/abs/path/to/work/tray_v1.3mf"}` → `Body1`, `60 × 40 × 20 мм`, `288` трикутників, `profiles: null`;
+   * `slice_plate {"plate": 1, "machine": "Bambu Lab A1 0.4 nozzle", "process": "0.20mm Standard @BBL A1", "filament": "Bambu PLA Basic @BBL A1"}` → **`1883 с` (31 хв 23 с), `14.34 г`, `100` шарів**.
+4. **Змінити параметри в CAD і переекспортувати** (`solidcraft` → `batch`, `export`):
+   * `parameters.change`: `wall = 1.6 mm`, `height = 14 mm`;
+   * `export {"path": "/abs/path/to/work/tray_v2.3mf"}` → 20 942 Б.
+5. **Повторити нарізку** (`slicenv` → `open_project`, `slice_plate`):
+   * `open_project` → `60 × 40 × 14 мм`, `582` трикутники;
+   * `slice_plate` з тими самими профілями → **`1246 с` (20 хв 46 с), `9.46 г`, `70` шарів** (−34 % часу й філаменту).
+
+### Обмеження
+
+* **Немає додавання на пластину (`add_model` / `new_project`):** кожен `open_project` замінює поточний проєкт. Щоб нарізати кілька деталей разом без GUI, експортуйте їх із SolidCraft одним `.3mf` з кількома тілами.
+* **Немає заміни сітки на місці (`reload_mesh`):** повторний `open_project` скидає повороти/зсуви (`transform_object`, `orient_plate`, `lay_on_face`), історію undo та перевизначення `object`/`plate` (правки `process`/`filament`/`machine` у сесії лишаються).
+* **Профілі в CAD-експорті відсутні:** для `.3mf`/`.stl` із SolidCraft `profiles: null`, тож у headless-режимі без конфігу Bambu Studio передавайте `machine`, `process` і `filament` у `slice_plate` явно (назви дає `list_profiles`).
+* **Лише `.3mf` і `.stl`:** STEP/OBJ `slicenv-mcp` не відкриває; для рендера пластини (`render_plate`) потрібне HTTP-підключення до вікна Slicenv.
+
 ## Тести
 
 `cargo test -p mcp`: `tests/tools.rs` — шар інструментів на 3MF із двох кубів (зміни, undo/redo, атомарність,
