@@ -599,7 +599,7 @@ impl Workspace {
                             .collect::<Vec<_>>()
                     },
                     move |this, models, window, cx| {
-                        this.add_read_models(models, plate, at, window, cx)
+                        this.add_read_models(models, plate, at, false, window, cx)
                     },
                     cx,
                 );
@@ -609,11 +609,39 @@ impl Workspace {
         .detach();
     }
 
+    /// Модель з бібліотеки «Головної» на пластину `plate`: читання у фоні, одна зміна
+    /// проєкту. Без точки `at` (кинули на вкладку, кнопка в бічній панелі) модель лягає поруч
+    /// з наявними на пластині, а не поверх них.
+    pub fn add_library_model(
+        &mut self,
+        path: PathBuf,
+        plate: u32,
+        at: Option<[f64; 2]>,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = self.job_target().geometry().plate_exists(plate);
+        let beside = at.is_none();
+        self.spawn_job(
+            JobKind::Import,
+            origin,
+            move || {
+                let model = project::read_model(&path);
+                vec![(path, model)]
+            },
+            move |this, models, window, cx| {
+                this.add_read_models(models, plate, at, beside, window, cx)
+            },
+            cx,
+        );
+    }
+
+    /// `beside` — розкласти нові моделі навколо наявних на пластині (решта лишається на місці).
     pub(crate) fn add_read_models(
         &mut self,
         models: Vec<(PathBuf, anyhow::Result<project::ImportedModel>)>,
         plate: u32,
         at: Option<[f64; 2]>,
+        beside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -633,12 +661,30 @@ impl Workspace {
         }
         let (center, lo, hi) = self.placement(at);
         let many = ready.len() > 1;
+        let crowded = beside
+            && self.project.as_ref().is_some_and(|p| {
+                p.plates
+                    .iter()
+                    .any(|pl| pl.index == plate && !pl.objects.is_empty())
+            });
         if self.mutate("Додавання моделей", window, cx, move |p| {
             let mut keys = Vec::new();
             for model in ready {
                 keys.extend(p.add_model(model, plate, center, lo, hi)?);
             }
-            if many {
+            // 3MF з кількома пластинами приходить зі своїм розкладом на всі пластини
+            // джерела: що не влазить у стіл одним блоком, розкладаємо.
+            let spill = {
+                let (mut a, mut b) = (glam::DVec3::MAX, glam::DVec3::MIN);
+                for key in &keys {
+                    if let Ok(Some(bounds)) = p.instance_bounds(*key) {
+                        a = a.min(bounds.min);
+                        b = b.max(bounds.max);
+                    }
+                }
+                keys.len() > 1 && (b.x - a.x > hi[0] - lo[0] || b.y - a.y > hi[1] - lo[1])
+            };
+            if many || crowded || spill {
                 // Кілька файлів з одного місця не мають лягти один на одного.
                 let _ = p.arrange_instances_on_bed(plate, &keys, SPACING, lo, hi);
             }

@@ -49,6 +49,10 @@ pub struct Preferences {
     pub library_roots: Option<Vec<PathBuf>>,
     /// Недавні теки бібліотеки, найновіша перша.
     pub library_recent: Vec<PathBuf>,
+    /// Вигляд бібліотеки «Головної»: сітка карток чи список.
+    pub library_view: crate::library::View,
+    /// Порядок карток бібліотеки.
+    pub library_sort: crate::library::Sort,
     /// Галочки діалогу друку окремо для кожного принтера (ключ — ідентифікатор пристрою).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub print_options: std::collections::BTreeMap<String, crate::device::PrintOptions>,
@@ -79,6 +83,8 @@ impl Default for Preferences {
             open_3mf: Default::default(),
             library_roots: None,
             library_recent: Vec::new(),
+            library_view: Default::default(),
+            library_sort: Default::default(),
             print_options: Default::default(),
             extra: Default::default(),
         }

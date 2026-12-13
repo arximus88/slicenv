@@ -109,6 +109,18 @@ pub struct Workspace {
     /// Під м’ютексом: набір стежень оновлюється у фоні після сканування.
     pub library_watch: Option<Arc<std::sync::Mutex<library::Watch>>>,
     pub library_search: Entity<gpui_component::input::InputState>,
+    /// Вибрана картка бібліотеки — її показує бічна панель (`home.rs`).
+    pub library_selected: Option<PathBuf>,
+    /// Показана пластина в бічній панелі (індекс у `Details::plates`).
+    pub library_plate: usize,
+    /// Кеш деталей за шляхом; запис чинний, доки розмір і дата файлу ті самі.
+    pub library_details: std::collections::HashMap<PathBuf, crate::home_panel::DetailsSlot>,
+    /// Фонове читання деталей вибраної моделі; новий вибір замінює (скасовує) попереднє.
+    pub library_details_task: Option<gpui::Task<()>>,
+    /// Розмір столу поточного принтера: (профіль, X × Y, висота) — рахується раз на профіль.
+    pub library_bed: Option<(String, [f64; 2], Option<f64>)>,
+    /// Вкладка проєкту, над якою зараз тримають картку бібліотеки (відкриття із затримкою).
+    pub library_hover_tab: Option<usize>,
 
     /// Відкритий файл; `None` — демо-кубик.
     pub path: Option<PathBuf>,
@@ -440,6 +452,12 @@ impl Workspace {
             library_scan: None,
             library_scanning: false,
             library_watch: None,
+            library_selected: None,
+            library_plate: 0,
+            library_details: Default::default(),
+            library_details_task: None,
+            library_bed: None,
+            library_hover_tab: None,
             path: None,
             model_name: crate::i18n::tr("кубик 20 мм").into(),
             plate_bounds: Default::default(),
@@ -1450,6 +1468,18 @@ impl Workspace {
                                 .when(gnome, |d| d.h(px(34.)).px(px(10.)).rounded(px(9.)))
                                 .text_color(z.text_muted)
                                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                                // Без проєктів картку з бібліотеки кидають сюди — вона відкривається.
+                                .drag_over::<crate::home_panel::LibraryDrag>(|s, _, _, _| {
+                                    crate::home_panel::drop_highlight(s)
+                                })
+                                .on_drop(cx.listener(|this, drag: &crate::home_panel::LibraryDrag, window, cx| {
+                                    this.drop_library_model(
+                                        drag.path.clone(),
+                                        crate::home_panel::DropTarget::Open,
+                                        window,
+                                        cx,
+                                    )
+                                }))
                                 .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                         )
                         .child(
@@ -1517,7 +1547,7 @@ impl Workspace {
         let z = zed();
         let has_left = matches!(self.page, Page::Home | Page::Prepare | Page::Device)
             || (self.page == Page::Preview && self.preview.is_some());
-        let has_right = matches!(self.page, Page::Prepare | Page::Preview);
+        let has_right = matches!(self.page, Page::Home | Page::Prepare | Page::Preview);
         let (activity, color): (Option<gpui::AnyElement>, gpui::Hsla) =
             // Встановлення рушія триває й без майстра та вікна пакетів: тут його видно на
             // кожній сторінці, клік повертає до вікна з прогресом і скасуванням.

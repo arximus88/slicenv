@@ -338,6 +338,351 @@ pub fn open_folder(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Вигляд бібліотеки на «Головній»; запам’ятовується в налаштуваннях.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    #[default]
+    Grid,
+    List,
+}
+
+/// Порядок карток бібліотеки; запам’ятовується в налаштуваннях.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    /// За абеткою, без урахування регістру.
+    #[default]
+    Name,
+    /// Найновіші зверху; файли без дати — наприкінці.
+    Modified,
+    /// Найбільші зверху.
+    Size,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 3] = [Sort::Name, Sort::Modified, Sort::Size];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sort::Name => "Назва",
+            Sort::Modified => "Дата зміни",
+            Sort::Size => "Розмір",
+        }
+    }
+}
+
+/// Сортує записи бібліотеки; за однакового ключа — за назвою, потім за шляхом (порядок сталий).
+pub fn sort_entries(items: &mut [(usize, &Entry)], sort: Sort) {
+    use std::cmp::Reverse;
+    let name = |e: &Entry| (e.name.to_lowercase(), e.path.clone());
+    match sort {
+        Sort::Name => items.sort_by_cached_key(|(_, e)| name(e)),
+        Sort::Modified => {
+            items.sort_by_cached_key(|(_, e)| (e.modified.is_none(), Reverse(e.modified), name(e)))
+        }
+        Sort::Size => items.sort_by_cached_key(|(_, e)| (Reverse(e.size), name(e))),
+    }
+}
+
+/// Пластина моделі в бічній панелі.
+#[derive(Default)]
+pub struct PlateDetails {
+    /// Номер пластини в 3MF (з 1); 0 — модель без пластин (STL, OBJ).
+    pub number: u32,
+    pub name: String,
+    /// Габарити X × Y × Z, мм (за частинами, без модифікаторів).
+    pub size: Option<[f64; 3]>,
+    pub triangles: usize,
+    pub objects: usize,
+    /// Мініатюра пластини з 3MF (`Metadata/plate_N.png`).
+    pub image: Option<Arc<Image>>,
+}
+
+/// Філамент проєкту 3MF: назва профілю й колір.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filament {
+    pub name: String,
+    pub color: Option<[u8; 3]>,
+}
+
+/// Те, що бічна панель показує про вибрану модель. Рахується у фоні (`read_details`).
+#[derive(Default)]
+pub struct Details {
+    pub plates: Vec<PlateDetails>,
+    /// Усього об’єктів у файлі.
+    pub objects: usize,
+    pub printer: Option<String>,
+    pub process: Option<String>,
+    pub filaments: Vec<Filament>,
+    /// Геометрію прочитати не вдалося (деталі з метаданих усе одно показуються).
+    pub error: Option<String>,
+}
+
+/// `#RRGGBB` або `#RRGGBBAA` → RGB.
+fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() != 6 && hex.len() != 8 {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// Рядок або перший елемент масиву з `project_settings.config`.
+fn config_text(config: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
+    let value = config.get(key)?;
+    let text = match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(a) => a.first()?.as_str()?.to_owned(),
+        _ => return None,
+    };
+    let text = text.trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+fn config_list(config: &serde_json::Map<String, serde_json::Value>, key: &str) -> Vec<String> {
+    match config.get(key) {
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().trim().to_owned())
+            .collect(),
+        Some(serde_json::Value::String(s)) => s.split(';').map(|s| s.trim().to_owned()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Філаменти з налаштувань проєкту: назва профілю (або тип) і колір слота.
+fn filaments_from(config: &serde_json::Map<String, serde_json::Value>) -> Vec<Filament> {
+    let names = config_list(config, "filament_settings_id");
+    let types = config_list(config, "filament_type");
+    let colors = config_list(config, "filament_colour");
+    let count = names.len().max(colors.len()).max(types.len());
+    (0..count)
+        .map(|i| Filament {
+            name: names
+                .get(i)
+                .filter(|n| !n.is_empty())
+                .or_else(|| types.get(i))
+                .cloned()
+                .unwrap_or_default(),
+            color: colors.get(i).and_then(|c| parse_hex_color(c)),
+        })
+        .filter(|f| !f.name.is_empty() || f.color.is_some())
+        .collect()
+}
+
+/// Рамка й кількість трикутників набору точок трикутників (по три на трикутник).
+fn soup_stats(positions: &[[f32; 3]]) -> (Option<[f64; 3]>, usize) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in positions {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(f64::from(p[axis]));
+            hi[axis] = hi[axis].max(f64::from(p[axis]));
+        }
+    }
+    let size = lo
+        .iter()
+        .all(|v| v.is_finite())
+        .then(|| [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+    (size, positions.len() / 3)
+}
+
+/// Номер із `Metadata/plate_N.png` (без `_small`, `no_light` тощо).
+fn plate_png_number(name: &str) -> Option<u32> {
+    name.strip_prefix("Metadata/plate_")?
+        .strip_suffix(".png")?
+        .parse()
+        .ok()
+}
+
+/// Мініатюри пластин і `project_settings.config` прямо з ZIP — без розбору сіток.
+fn read_3mf_meta(
+    path: &Path,
+) -> anyhow::Result<(
+    serde_json::Map<String, serde_json::Value>,
+    std::collections::BTreeMap<u32, Vec<u8>>,
+)> {
+    use std::io::Read as _;
+    let file = fs::File::open(path)?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))?;
+    let mut images = std::collections::BTreeMap::new();
+    let mut config = serde_json::Map::new();
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let name = entry.name().map(|n| n.into_owned()).unwrap_or_default();
+        let wanted = plate_png_number(&name).map(Some).or_else(|| {
+            (name == "Metadata/project_settings.config").then_some(None)
+        });
+        let Some(plate) = wanted else { continue };
+        // Захист від «ZIP-бомби»: мініатюри й налаштування — мегабайти, не сотні.
+        if entry.size() > 64 << 20 {
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut bytes)?;
+        match plate {
+            Some(n) => {
+                images.insert(n, bytes);
+            }
+            None => {
+                if let Ok(serde_json::Value::Object(map)) = serde_json::from_slice(&bytes) {
+                    config = map;
+                }
+            }
+        }
+    }
+    Ok((config, images))
+}
+
+/// Деталі моделі для бічної панелі: пластини з габаритами й трикутниками, об’єкти, принтер,
+/// профіль і філаменти 3MF. Важке (читання сіток) — лише тут, у фоні.
+pub fn read_details(path: &Path) -> Details {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let image = |bytes: Vec<u8>| Arc::new(Image::from_bytes(ImageFormat::Png, bytes));
+    let mut details = Details::default();
+    match ext.as_str() {
+        "stl" | "obj" => match project::read_mesh_file(path) {
+            Ok(mesh) => {
+                let positions: Vec<[f32; 3]> = mesh
+                    .positions
+                    .iter()
+                    .map(|p| p.map(|v| v as f32))
+                    .collect();
+                let (size, _) = soup_stats(&positions);
+                details.objects = 1;
+                details.plates.push(PlateDetails {
+                    size,
+                    triangles: mesh.triangles.len(),
+                    objects: 1,
+                    ..Default::default()
+                });
+            }
+            Err(err) => details.error = Some(format!("{err:#}")),
+        },
+        "3mf" => {
+            let (config, mut images) = match read_3mf_meta(path) {
+                Ok(v) => v,
+                Err(err) => {
+                    details.error = Some(format!("{err:#}"));
+                    return details;
+                }
+            };
+            details.printer =
+                config_text(&config, "printer_settings_id").or_else(|| config_text(&config, "printer_model"));
+            details.process = config_text(&config, "print_settings_id");
+            details.filaments = filaments_from(&config);
+            match project::Project::load_3mf(path) {
+                Ok(project) => {
+                    details.objects = project.objects.len();
+                    for plate in &project.plates {
+                        let (size, triangles) = project
+                            .plate_mesh_with_kinds(Some(plate.index), &[project::VolumeKind::Part])
+                            .map(|soup| soup_stats(&soup.positions))
+                            .unwrap_or((None, 0));
+                        details.plates.push(PlateDetails {
+                            number: plate.index,
+                            name: plate.name.clone(),
+                            size,
+                            triangles,
+                            objects: plate.objects.len(),
+                            image: images.remove(&plate.index).map(image),
+                        });
+                    }
+                    // 3MF без пластин (з іншої програми): уся модель однією «пластиною».
+                    if details.plates.is_empty() {
+                        let (size, triangles) = project
+                            .plate_mesh_with_kinds(None, &[project::VolumeKind::Part])
+                            .map(|soup| soup_stats(&soup.positions))
+                            .unwrap_or((None, 0));
+                        details.plates.push(PlateDetails {
+                            size,
+                            triangles,
+                            objects: project.objects.len(),
+                            ..Default::default()
+                        });
+                    }
+                }
+                Err(err) => {
+                    // Нарізаний `.gcode.3mf` чи невідомий формат: лише мініатюри й метадані.
+                    details.error = Some(format!("{err:#}"));
+                    details.plates = images
+                        .into_iter()
+                        .map(|(number, bytes)| PlateDetails {
+                            number,
+                            image: Some(image(bytes)),
+                            ..Default::default()
+                        })
+                        .collect();
+                }
+            }
+        }
+        _ => {}
+    }
+    details
+}
+
+/// Додатне число з профілю: `"250"`, `["250"]` або `250`.
+pub fn config_number(value: &serde_json::Value) -> Option<f64> {
+    let number = match value {
+        serde_json::Value::String(s) => s.trim().parse::<f64>().ok()?,
+        serde_json::Value::Array(a) => return a.first().and_then(config_number),
+        other => other.as_f64()?,
+    };
+    (number.is_finite() && number > 0.0).then_some(number)
+}
+
+/// Чи вміщується рамка `size` (X × Y × Z) у стіл `bed` (X × Y) з висотою `height`.
+/// Поворот на 90° навколо Z дозволено: розкладання й так його робить.
+pub fn fits_bed(size: [f64; 3], bed: [f64; 2], height: Option<f64>) -> bool {
+    const EPS: f64 = 0.01;
+    let flat = |a: f64, b: f64| a <= bed[0] + EPS && b <= bed[1] + EPS;
+    (flat(size[0], size[1]) || flat(size[1], size[0]))
+        && height.is_none_or(|h| size[2] <= h + EPS)
+}
+
+/// «Bambu Lab A1 0.4 nozzle» → «Bambu Lab A1»: для бейджа досить моделі принтера.
+pub fn printer_short_name(machine: &str) -> &str {
+    let name = machine.trim();
+    if let Some(rest) = name.strip_suffix("nozzle") {
+        let rest = rest.trim_end();
+        if let Some((model, size)) = rest.rsplit_once(' ')
+            && size.parse::<f64>().is_ok()
+        {
+            return model.trim_end();
+        }
+    }
+    name
+}
+
+/// Дата зміни файлу у форматі `2026-12-13` (UTC; без залежності від chrono).
+pub fn format_date(time: SystemTime) -> String {
+    let Ok(since) = time.duration_since(std::time::UNIX_EPOCH) else {
+        return String::new();
+    };
+    let days = (since.as_secs() / 86_400) as i64;
+    // Алгоритм civil_from_days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Розмір файлу для людини: «1.4 МБ», «12 КБ».
+pub fn format_size(bytes: u64) -> String {
+    human_size(bytes)
+}
+
 /// Стеження за коренями через `notify`. Подія лише будить канал (місткість 1 — події
 /// зливаються); дебаунс і пересканування — на боці UI.
 ///
@@ -597,6 +942,203 @@ mod tests {
         let inner = vec![root.join("Downloads/OrcaSlicer")];
         let plate = root.join("Downloads/OrcaSlicer/resources/profiles/plate.stl");
         assert!(is_relevant(&inner, &known, &skipped, &plate));
+    }
+
+    fn entry(name: &str, size: u64, modified: Option<u64>) -> Entry {
+        Entry {
+            path: PathBuf::from(format!("/m/{name}.stl")),
+            root: 0,
+            name: name.to_owned().into(),
+            details: SharedString::default(),
+            size,
+            modified: modified
+                .map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s)),
+            thumbnail: None,
+        }
+    }
+
+    fn order(entries: &[Entry], sort: Sort) -> Vec<String> {
+        let mut items: Vec<(usize, &Entry)> = entries.iter().enumerate().collect();
+        sort_entries(&mut items, sort);
+        items.iter().map(|(_, e)| e.name.to_string()).collect()
+    }
+
+    #[test]
+    fn sorting_by_name_date_and_size() {
+        let entries = [
+            entry("benchy", 300, Some(100)),
+            entry("Angel", 100, Some(300)),
+            entry("cube", 300, None),
+            entry("bracket", 200, Some(200)),
+        ];
+        assert_eq!(order(&entries, Sort::Name), ["Angel", "benchy", "bracket", "cube"]);
+        // Найновіші зверху, без дати — наприкінці.
+        assert_eq!(order(&entries, Sort::Modified), ["Angel", "bracket", "benchy", "cube"]);
+        // Найбільші зверху; однаковий розмір — за назвою.
+        assert_eq!(order(&entries, Sort::Size), ["benchy", "cube", "bracket", "Angel"]);
+    }
+
+    #[test]
+    fn view_and_sort_are_stored_lowercase() {
+        assert_eq!(serde_json::to_string(&View::List).unwrap(), "\"list\"");
+        assert_eq!(serde_json::to_string(&Sort::Modified).unwrap(), "\"modified\"");
+        assert_eq!(serde_json::from_str::<Sort>("\"size\"").unwrap(), Sort::Size);
+    }
+
+    #[test]
+    fn fits_bed_allows_rotation_and_checks_height() {
+        let bed = [256.0, 256.0];
+        assert!(fits_bed([256.0, 100.0, 10.0], bed, Some(256.0)));
+        assert!(!fits_bed([257.0, 100.0, 10.0], bed, Some(256.0)));
+        // Стіл 180 × 250: деталь 240 × 170 влазить, повернута на 90°.
+        assert!(fits_bed([240.0, 170.0, 10.0], [180.0, 250.0], None));
+        assert!(!fits_bed([100.0, 100.0, 300.0], bed, Some(256.0)));
+        // Висота невідома — перевіряється лише стіл.
+        assert!(fits_bed([100.0, 100.0, 300.0], bed, None));
+    }
+
+    #[test]
+    fn config_number_reads_profile_values() {
+        use serde_json::json;
+        assert_eq!(config_number(&json!("250")), Some(250.0));
+        assert_eq!(config_number(&json!(["256"])), Some(256.0));
+        assert_eq!(config_number(&json!(180)), Some(180.0));
+        assert_eq!(config_number(&json!("0")), None);
+        assert_eq!(config_number(&json!("nope")), None);
+    }
+
+    #[test]
+    fn printer_short_name_drops_nozzle() {
+        assert_eq!(printer_short_name("Bambu Lab A1 0.4 nozzle"), "Bambu Lab A1");
+        assert_eq!(printer_short_name("Bambu Lab H2D 0.6 nozzle"), "Bambu Lab H2D");
+        assert_eq!(printer_short_name("Voron 2.4 350"), "Voron 2.4 350");
+        assert_eq!(printer_short_name("My nozzle"), "My nozzle");
+    }
+
+    #[test]
+    fn format_date_is_iso() {
+        let at = |s: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        assert_eq!(format_date(at(0)), "1970-01-01");
+        assert_eq!(format_date(at(951_782_400)), "2000-02-29");
+        assert_eq!(format_date(at(1_797_120_000)), "2026-12-13");
+    }
+
+    #[test]
+    fn filaments_and_colors_from_project_settings() {
+        let config: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r##"{"filament_settings_id": ["Bambu PLA Basic @BBL A1", ""],
+                 "filament_type": ["PLA", "PETG"],
+                 "filament_colour": ["#FF8000", "#00AE42FF"]}"##,
+        )
+        .unwrap();
+        assert_eq!(
+            filaments_from(&config),
+            [
+                Filament {
+                    name: "Bambu PLA Basic @BBL A1".into(),
+                    color: Some([255, 128, 0])
+                },
+                Filament {
+                    name: "PETG".into(),
+                    color: Some([0, 174, 66])
+                },
+            ]
+        );
+        assert_eq!(parse_hex_color("#12345"), None);
+    }
+
+    /// 3MF з двома пластинами, мініатюрою першої й налаштуваннями проєкту.
+    fn write_3mf(path: &Path) {
+        let cube = |size: f64| project::IndexedMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [size, 0.0, 0.0],
+                [0.0, size / 2.0, 0.0],
+                [0.0, 0.0, size / 4.0],
+            ],
+            triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+            ..Default::default()
+        };
+        let mut project = project::Project::default();
+        project.add_plate("first").unwrap();
+        project.add_plate("second").unwrap();
+        project
+            .add_mesh_object("a", cube(20.0), 1, [100.0, 100.0], [0.0, 0.0], [256.0, 256.0])
+            .unwrap();
+        project
+            .add_mesh_object("b", cube(40.0), 2, [100.0, 100.0], [0.0, 0.0], [256.0, 256.0])
+            .unwrap();
+        project
+            .add_mesh_object("c", cube(10.0), 2, [30.0, 30.0], [0.0, 0.0], [256.0, 256.0])
+            .unwrap();
+        // Мініатюра й налаштування, як їх пише Bambu Studio.
+        project.config = serde_json::from_str(
+            r##"{"printer_settings_id": "Bambu Lab A1 0.4 nozzle",
+                 "print_settings_id": "0.20mm Standard @BBL A1",
+                 "filament_settings_id": ["Bambu PLA Basic @BBL A1"],
+                 "filament_colour": ["#FFFFFF"]}"##,
+        )
+        .unwrap();
+        project.archive.insert(
+            "Metadata/plate_1.png".into(),
+            std::sync::Arc::from(b"\x89PNG fake".as_slice()),
+        );
+        project.save_3mf(path).unwrap();
+    }
+
+    #[test]
+    fn details_of_multi_plate_3mf() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two.3mf");
+        write_3mf(&path);
+        let details = read_details(&path);
+        assert_eq!(details.error, None);
+        assert_eq!(details.objects, 3);
+        assert_eq!(details.printer.as_deref(), Some("Bambu Lab A1 0.4 nozzle"));
+        assert_eq!(details.process.as_deref(), Some("0.20mm Standard @BBL A1"));
+        assert_eq!(details.filaments.len(), 1);
+        assert_eq!(details.filaments[0].color, Some([255, 255, 255]));
+        let plates: Vec<_> = details
+            .plates
+            .iter()
+            .map(|p| (p.number, p.name.as_str(), p.objects, p.triangles, p.image.is_some()))
+            .collect();
+        assert_eq!(
+            plates,
+            [(1, "first", 1, 4, true), (2, "second", 2, 8, false)]
+        );
+        let size = details.plates[0].size.unwrap();
+        for (got, want) in size.iter().zip([20.0, 10.0, 5.0]) {
+            assert!((got - want).abs() < 1e-3, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn details_of_stl() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tri.stl");
+        fs::write(
+            &path,
+            "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 30 0 0\nvertex 0 12 5\nendloop\nendfacet\nendsolid t\n",
+        )
+        .unwrap();
+        let details = read_details(&path);
+        assert_eq!(details.error, None);
+        assert_eq!(details.plates.len(), 1);
+        assert_eq!(details.plates[0].number, 0);
+        assert_eq!(details.plates[0].triangles, 1);
+        assert_eq!(details.plates[0].size, Some([30.0, 12.0, 5.0]));
+        assert!(details.printer.is_none());
+    }
+
+    #[test]
+    fn broken_3mf_reports_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.3mf");
+        fs::write(&path, b"not a zip").unwrap();
+        let details = read_details(&path);
+        assert!(details.error.is_some());
+        assert!(details.plates.is_empty());
     }
 
     #[test]

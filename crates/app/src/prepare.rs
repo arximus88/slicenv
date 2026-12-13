@@ -21,6 +21,21 @@ pub fn render(
     let left = ws.cached_panel("prepare-objects", crate::objects::panel, cx);
     let right = ws.cached_panel(SETTINGS_PANEL, settings_panel, cx);
     let center = ws.viewport_view("prepare-center", center, cx);
+    // Картка з бібліотеки «Головної» (вкладку відкрили, потримавши над нею): у точку столу.
+    let center = div()
+        .id("prepare-drop")
+        .size_full()
+        .child(center)
+        .on_drop(cx.listener(|ws, drag: &crate::home_panel::LibraryDrag, window, cx| {
+            let position = window.mouse_position();
+            ws.drop_library_model(
+                drag.path.clone(),
+                crate::home_panel::DropTarget::Bed(position),
+                window,
+                cx,
+            )
+        }))
+        .into_any_element();
     docked("prepare-docks", ws, Some(left), center, Some(right), cx)
 }
 

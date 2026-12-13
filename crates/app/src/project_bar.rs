@@ -389,6 +389,19 @@ impl Workspace {
             .role(gpui::Role::Tab)
             .aria_label(crate::i18n::tr(page.title()))
             .aria_selected(active)
+            .when(page == Page::Prepare, |d| {
+                d.drag_over::<crate::home_panel::LibraryDrag>(|s, _, _, _| {
+                    crate::home_panel::drop_highlight(s)
+                })
+                .on_drop(cx.listener(|this, drag: &crate::home_panel::LibraryDrag, window, cx| {
+                    this.drop_library_model(
+                        drag.path.clone(),
+                        crate::home_panel::DropTarget::Prepare,
+                        window,
+                        cx,
+                    )
+                }))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.enter_page(page, cx);
                 cx.notify();
