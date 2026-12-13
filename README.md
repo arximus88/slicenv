@@ -24,6 +24,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - Move, rotate and scale; auto-orient (`Q`) and arrange.
   - Measure tool (`U`) with scale-to-distance. Cut plane, navigation cube, undo/redo.
   - Full context menus for objects and plates.
+  - **Edit in SolidCraft:** open an object's source file in the free [SolidCraft](https://solidcraft.io/) CAD; when the file changes on disk, the mesh is replaced in place and keeps its position, settings and modifiers ([docs/SOLIDCRAFT.md](docs/SOLIDCRAFT.md)).
 - **Slicing engines**
   - OrcaSlicer and Bambu Studio. Installed engines are found automatically.
   - The built-in engine manager downloads official releases from GitHub, checks their SHA-256 and keeps several versions side by side.

@@ -1170,6 +1170,8 @@ pub enum ToastKind {
 pub enum ToastAction {
     /// «Показати»: спливне вікно зауважень із групою «Після нарізки».
     SliceWarnings,
+    /// «Перезавантажити»: змінені на диску вихідні файли об’єктів.
+    ReloadSources,
 }
 
 pub struct Toast {
@@ -1371,6 +1373,13 @@ impl crate::workspace::Workspace {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.toasts.retain(|t| t.id != id);
                                 this.show_after_slice_warnings(window, cx);
+                            })),
+                        ToastAction::ReloadSources => ui::ghost_button(("toast-action", id), None, "Перезавантажити")
+                            .border_1()
+                            .border_color(z.border)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toasts.retain(|t| t.id != id);
+                                this.reload_pending_sources(cx);
                             })),
                     }))
                     .child(

@@ -52,7 +52,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | Інструмент | Аргументи | Результат |
 |---|---|---|
 | `open_project` | `path` (`.3mf`/`.stl`) | як `project_summary`; скидає undo |
-| `project_summary` | — | пластини, об’єкти (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`), профілі проєкту, `unsaved_changes`, `can_undo/can_redo`, `settings_check` — зауваження до налаштувань конфігу 3MF (`severity`, `rule`, `key`, `message`, `fix`; як блок «Зауваження» в доці «Друк») |
+| `project_summary` | — | пластини, об’єкти (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — файли STL / OBJ / 3MF, з яких додано частини), профілі проєкту, `unsaved_changes`, `can_undo/can_redo`, `settings_check` — зауваження до налаштувань конфігу 3MF (`severity`, `rule`, `key`, `message`, `fix`; як блок «Зауваження» в доці «Друк») |
 | `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` сумісних профілів (за замовчуванням — принтер проєкту) |
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | розгорнутий (`inherits` розкритий) профіль; фільтр за ключами |
 | `explain_setting` | `key` | назва, опис (en/uk), тип, межі, типове, enum, `documentation_url`; для опечатки — схожі ключі |

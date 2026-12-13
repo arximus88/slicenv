@@ -209,6 +209,13 @@ impl Workspace {
                     .all(|k| p.instance(*k).is_ok_and(|i| i.printable))
             }),
             reloadable: self.has_reloadable(Some(&keys)),
+            cad_edit: if self.cad_source(key.object).is_none() {
+                CadEdit::NoSource
+            } else if crate::solidcraft::find().is_none() {
+                CadEdit::Missing
+            } else {
+                CadEdit::Ready
+            },
             parts,
             all_parts,
             layer_range: project.is_some_and(|p| p.can_add_layer_range(key.object)),
@@ -710,6 +717,74 @@ impl Workspace {
         );
     }
 
+    /// Файл-джерело об’єкта, що існує на диску: перша деталь, інакше будь-яка частина.
+    pub(crate) fn cad_source(&self, object: u32) -> Option<PathBuf> {
+        let object = self.project.as_ref()?.object(object).ok()?;
+        let mut volumes: Vec<_> = object.volumes.iter().collect();
+        volumes.sort_by_key(|v| v.kind != project::VolumeKind::Part);
+        volumes
+            .into_iter()
+            .filter_map(|v| v.source_file())
+            .find(|p| p.is_file())
+    }
+
+    /// «Редагувати в SolidCraft»: відкриває `.sc` поруч або сам файл-джерело окремим процесом
+    /// і вмикає для цього джерела перезавантаження без питання.
+    pub fn edit_in_solidcraft(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.selected else {
+            return;
+        };
+        let Some(source) = self.cad_source(key.object) else {
+            self.toast(
+                ToastKind::Info,
+                crate::i18n::tr("Немає відомих файлів для перезавантаження"),
+                cx,
+            );
+            return;
+        };
+        let Some(launcher) = crate::solidcraft::find() else {
+            self.toast(
+                ToastKind::Error,
+                crate::i18n::tr("SolidCraft не знайдено. Це безкоштовний CAD: встановіть його з solidcraft.io"),
+                cx,
+            );
+            return;
+        };
+        let target = crate::solidcraft::edit_target(&source);
+        // Запуск (fork/exec) — у фоні, щоб повільний диск чи Flatpak не гальмували UI.
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let task = cx.background_executor().spawn({
+            let target = target.clone();
+            async move { crate::solidcraft::launch(&launcher, &target) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |ws, cx| match result {
+                Ok(()) => {
+                    ws.watch_edited_source(source, cx);
+                    ws.toast(
+                        ToastKind::Info,
+                        crate::tr_format!(
+                            "Відкриваю «{}» у SolidCraft. Експортуйте модель у той самий файл — Slicenv оновить її тут",
+                            name
+                        ),
+                        cx,
+                    );
+                }
+                Err(err) => ws.toast(
+                    ToastKind::Error,
+                    crate::tr_format!("Не вдалося запустити SolidCraft: {}", err),
+                    cx,
+                ),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// «Замінити всі файлами 3D…»: тека, об’єкти зіставляються з файлами за назвою.
     pub fn prompt_replace_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
@@ -909,11 +984,23 @@ pub(crate) struct ObjectMenuState {
     /// Усі вибрані друкуються.
     pub printable: bool,
     pub reloadable: bool,
+    pub cad_edit: CadEdit,
     /// Деталей (роль «Деталь») в об’єкті під курсором.
     pub parts: usize,
     /// Усі частини — деталі (без модифікаторів тощо).
     pub all_parts: bool,
     pub layer_range: bool,
+}
+
+/// Чи можна відкрити об’єкт у SolidCraft.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CadEdit {
+    /// Файл-джерело невідомий або зник.
+    #[default]
+    NoSource,
+    /// SolidCraft не встановлено.
+    Missing,
+    Ready,
 }
 
 fn primitive_label(shape: Primitive) -> (&'static str, IconName) {
@@ -1282,6 +1369,20 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
             }
         },
         {
+            let item = Item::new("Редагувати в SolidCraft")
+                .icon(IconName::Pencil)
+                .on(|ws, _, cx| ws.edit_in_solidcraft(cx));
+            match s.cad_edit {
+                _ if !single => item.disabled("Лише для одного об’єкта").entry(),
+                CadEdit::Ready => item.entry(),
+                CadEdit::NoSource => item.disabled("Файл-джерело невідомий або зник").entry(),
+                CadEdit::Missing => item
+                    .disabled("SolidCraft не знайдено. Це безкоштовний CAD: встановіть його з solidcraft.io")
+                    .link("solidcraft.io", crate::solidcraft::WEBSITE)
+                    .entry(),
+            }
+        },
+        {
             let item = Item::new("Замінити на STL…")
                 .icon(IconName::Replace)
                 .on(|ws, window, cx| ws.prompt_replace_stl(window, cx));
@@ -1627,6 +1728,22 @@ mod tests {
         for (_, label, _) in ADD_VOLUMES {
             assert_eq!(item(&menu, label).submenu.len(), Primitive::ALL.len());
         }
+    }
+
+    #[test]
+    fn edit_in_solidcraft_needs_a_source_and_the_app() {
+        let label = "Редагувати в SolidCraft";
+        let menu = object_menu(&single());
+        assert!(!item(&menu, label).enabled);
+        assert!(item(&menu, label).link.is_none());
+        let menu = object_menu(&ObjectMenuState { cad_edit: CadEdit::Missing, ..single() });
+        let missing = item(&menu, label);
+        assert!(!missing.enabled);
+        assert_eq!(missing.link.map(|l| l.1), Some(crate::solidcraft::WEBSITE));
+        let menu = object_menu(&ObjectMenuState { cad_edit: CadEdit::Ready, ..single() });
+        assert!(item(&menu, label).enabled);
+        let menu = object_menu(&ObjectMenuState { cad_edit: CadEdit::Ready, count: 2, ..single() });
+        assert!(!item(&menu, label).enabled);
     }
 
     #[test]

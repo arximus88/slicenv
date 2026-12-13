@@ -108,6 +108,8 @@ pub struct Workspace {
     pub library_scanning: bool,
     /// Під м’ютексом: набір стежень оновлюється у фоні після сканування.
     pub library_watch: Option<Arc<std::sync::Mutex<library::Watch>>>,
+    /// Стеження за вихідними файлами об’єктів відкритого проєкту.
+    pub(crate) source_watch: crate::source_watch::SourceWatch,
     pub library_search: Entity<gpui_component::input::InputState>,
 
     /// Відкритий файл; `None` — демо-кубик.
@@ -440,6 +442,7 @@ impl Workspace {
             library_scan: None,
             library_scanning: false,
             library_watch: None,
+            source_watch: Default::default(),
             path: None,
             model_name: crate::i18n::tr("кубик 20 мм").into(),
             plate_bounds: Default::default(),
@@ -1702,6 +1705,7 @@ impl Render for Workspace {
         let _profile = paths::profile::Span::new("Workspace::render");
         let z = zed();
         self.project_bar.window.set(f32::from(window.viewport_size().width));
+        self.sync_source_watch(cx);
         let content = match self.page {
             Page::Home => crate::home::render(self, window, cx).into_any_element(),
             Page::Prepare => crate::prepare::render(self, window, cx).into_any_element(),

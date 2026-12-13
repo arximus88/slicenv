@@ -29,7 +29,9 @@ pub enum OpenMode {
 
 /// Ключі, що описують сам об’єкт, а не друк: призначення екструдера (колір) і службові.
 fn keeps(key: &str) -> bool {
-    key == "extruder" || settings::is_metadata_key(key)
+    key == "extruder"
+        || [project::SOURCE_FILE, project::SOURCE_OBJECT_ID, project::SOURCE_VOLUME_ID].contains(&key)
+        || settings::is_metadata_key(key)
 }
 
 /// Прибирає з проєкту налаштування друку. Повертає кількість прибраних значень.

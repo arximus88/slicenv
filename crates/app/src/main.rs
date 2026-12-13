@@ -60,6 +60,8 @@ mod viewport;
 mod widgets;
 mod save_flow;
 mod scrub;
+mod solidcraft;
+mod source_watch;
 mod workspace;
 mod wizard;
 
