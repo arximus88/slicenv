@@ -2505,5 +2505,7 @@
   "Файл не є пресетом OrcaSlicer чи Bambu Studio: немає *_settings_id": "The file is not an OrcaSlicer or Bambu Studio preset: no *_settings_id",
   "Пресети принтера поки не імпортуються — лише процес і філамент": "Printer presets cannot be imported yet — only process and filament",
   "У файлі повний профіль без батьківського (inherits) — такий імпорт поки не підтримується": "The file is a full profile without a parent (inherits) — importing these is not supported yet",
-  "Батьківського профілю «{parent}» немає серед профілів активного рушія": "Parent profile “{parent}” is not among the active engine’s profiles"
+  "Батьківського профілю «{parent}» немає серед профілів активного рушія": "Parent profile “{parent}” is not among the active engine’s profiles",
+  "Два кольори": "Two colors",
+  "Другий колір": "Second color"
 }

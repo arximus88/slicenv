@@ -126,6 +126,9 @@ pub fn filament_colors(toolpath: &Toolpath) -> Vec<[f32; 3]> {
 pub struct FilamentSlot {
     /// sRGB; `None`, якщо колір не записано.
     pub colour: Option<[f32; 3]>,
+    /// Другий колір двоколірної нитки (Dual / Multi-Color Silk) з `filament_multi_colour`:
+    /// друге значення в записі слота («#RRGGBB[AA] #RRGGBB[AA]»), якщо воно інше за перше.
+    pub colour2: Option<[f32; 3]>,
     pub kind: String,
     pub name: String,
 }
@@ -147,14 +150,25 @@ pub fn filament_slots(toolpath: &Toolpath) -> Vec<FilamentSlot> {
     let colours = list("filament_colour");
     let kinds = list("filament_type");
     let names = list("filament_settings_id");
+    let multi = list("filament_multi_colour");
     let count = colours.len().max(kinds.len()).max(names.len());
     (0..count)
         .map(|i| FilamentSlot {
             colour: colours.get(i).and_then(|c| parse_hex(c)),
+            colour2: multi.get(i).and_then(|m| second_colour(m)),
             kind: kinds.get(i).cloned().unwrap_or_default(),
             name: names.get(i).cloned().unwrap_or_default(),
         })
         .collect()
+}
+
+/// Друге значення запису `filament_multi_colour` одного слота, якщо воно відрізняється від
+/// першого. Bambu Studio пише там один колір для звичайної нитки й кілька через пробіл для
+/// двоколірної; Orca 2.4.2 у G-code цього ключа не пише.
+fn second_colour(entry: &str) -> Option<[f32; 3]> {
+    let mut colours = entry.split(|c: char| c.is_whitespace() || c == ',').filter_map(parse_hex);
+    let first = colours.next()?;
+    colours.find(|c| *c != first)
 }
 
 fn parse_hex(s: &str) -> Option<[f32; 3]> {
@@ -318,5 +332,18 @@ mod tests {
         assert_eq!(slots[0].name, "Bambu PLA Silk+ @BBL A1");
         assert_eq!(slots[1].name, "Bambu PETG HF @BBL A1");
         assert!(filament_slots(&crate::parse("G1 X1 E1\n").unwrap()).is_empty());
+        assert_eq!(slots[0].colour2, None);
+    }
+
+    #[test]
+    fn filament_slots_read_second_colour_of_dual_filament() {
+        let toolpath = crate::parse(
+            "; CONFIG_BLOCK_START\n; filament_colour = #1F4FBF;#FFFFFF;#000000\n; filament_multi_colour = #1F4FBFFF #B0258CFF;#FFFFFF;#000000 #000000\n; filament_type = PLA;PLA;PLA\n; CONFIG_BLOCK_END\nG1 X1 E1\n",
+        )
+        .unwrap();
+        let slots = filament_slots(&toolpath);
+        assert_eq!(slots[0].colour2, parse_hex("#B0258C"));
+        assert_eq!(slots[1].colour2, None);
+        assert_eq!(slots[2].colour2, None, "той самий колір двічі — однобарвна");
     }
 }

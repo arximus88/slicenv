@@ -41,6 +41,16 @@ struct Globals {
 
 const SPEC_MIPS: f32 = 5.0;
 
+// Двоколірна нитка: вісь у плані, вздовж якої стінка має другий колір (нормаль площини,
+// що ділить нитку на половини; на кубі стенда в ракурсі «три чверті» — різні грані), і
+// півширина переходу в косинусі азимуту.
+const DUAL_AXIS: vec2<f32> = vec2<f32>(0.70710678, 0.70710678);
+const DUAL_BLEND: f32 = 0.3;
+// Гілка двоколірної нитки — лише в окремому модулі валиків (photo.rs, `ensure_variant`), коли
+// в кадрі є другий колір: у спільному модулі вона коштувала +3.5 % кадру всім пресетам на 780M
+// (регістри), хоча виконувалась рідко. Рядок нижче photo.rs замінює дослівно.
+const DUAL: bool = false;
+
 const PATTERN_MARBLE: u32 = 1u;
 const PATTERN_SPARKLE: u32 = 2u;
 const PATTERN_CARBON: u32 = 3u;
@@ -251,6 +261,27 @@ fn shadow_at(world: vec3<f32>, n: vec3<f32>) -> f32 {
         lit += textureSampleCompareLevel(shadow_map, shadow_sampler, p.xy + rot * POISSON[i] * radius, p.z);
     }
     return lit / 12.0;
+}
+
+// Шлях ключового світла крізь непрозорий пластик до точки, мм: глибина точки в тіньовій
+// карті мінус глибина першої поверхні з боку світла (ортогональна карта: мм на одиницю
+// глибини — `eye.w`). Одинарна стінка — її товщина вздовж променя (≈ 0.45–0.9 мм), стінка з
+// кількома периметрами чи суцільне тіло — мм і більше. Шлях крізь сам валик (`bead_chord`)
+// цього не розрізняє: знає лише свій валик, а не те, що за ним.
+const THIN_PATH_MM: f32 = 0.6;
+
+fn thin_through(world: vec3<f32>) -> f32 {
+    let p = globals.shadow * vec4<f32>(world, 1.0);
+    let size = vec2<f32>(textureDimensions(shadow_map) - 1u);
+    // Одна вибірка на радіусі півтіні (`shadow_at`), повернута від кадру до кадру накопичення
+    // (номер кадру — params2.w): межа світла на внутрішній стінці (тінь краю вази) у готовому
+    // зображенні м’яка, як звичайна тінь. Чотири вибірки разом коштували +9 % кадру після
+    // простою на 780M (синтетика perf — світлий Basic, половина валиків від світла).
+    let a = fract(globals.params2.w * 0.618034) * 6.2831853;
+    let o = vec2<f32>(cos(a), sin(a)) * globals.params.y * 2.5;
+    let texel = vec2<u32>(clamp(p.xy + o, vec2<f32>(0.0), vec2<f32>(1.0)) * size);
+    let path = max(p.z - textureLoad(shadow_map, texel, 0), 0.0) * globals.eye.w;
+    return exp(-path / THIN_PATH_MM);
 }
 
 // Кольорова тінь від прозорих: частка світла, що дійшла крізь пластик до точки `world`.
@@ -944,6 +975,15 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     s.lobe = select(0.0, m.p3.w, m.p2.w <= 0.0);
     s.translucency = m.base.a;
     s.tangent = turn_z(fwd, turn);
+    // Двоколірна нитка (Dual / Multi-Color Silk): дві половини видавлені поруч, нитка в соплі
+    // не обертається, тож назовні дивиться то одна, то друга — колір залежить від азимуту
+    // зовнішньої нормалі стінки в плані. Бік — неперервний уздовж полілінії й поперек валика
+    // (на верху посередині лінії — суміш, як і злиті половини). Верх і заповнення здалеку
+    // (лінія — кілька пікселів) — середнє половин, інакше смуги ліній давали б муар.
+    if DUAL && m.p6.x >= 0.0 {
+        let out_dir = turn_z(in.side, turn).xy * clamp(hit.local.y / hw, -1.0, 1.0) * select(lod, 1.0, wall);
+        s.base = mix(s.base, m.p6.rgb, smoothstep(-DUAL_BLEND, DUAL_BLEND, dot(out_dir, DUAL_AXIS)));
+    }
 
     s.roughness = sqrt(min(s.roughness * s.roughness + kernel + relief_var, 1.0));
     // Аналітичне затінення канавки: лише біля стику й пропорційно її глибині.
@@ -1122,6 +1162,14 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
             let rel = sqrt(s.base / peak);
             s.base *= rel * sqrt(rel) * PEARL_DIFFUSE;
         }
+    }
+
+    // Світлий непрозорий PLA проти світла: тонке (одинарна стінка, ребро, кромка) світиться
+    // кольором пластику, товсте — ні. Шлях світла крізь пластик — з тіньової карти (`thin_through`).
+    // Вибірки карти — лише на боці, відвернутому від світла (на освітленому вони нічого не дають).
+    let glow = m.p6.w * smoothstep(0.0, 0.5, -dot(n, globals.light.xyz));
+    if glow > 0.0 {
+        sparkle += s.base * (glow * thin_through(hit.pos) / PI) * globals.light_color.rgb * globals.light.w;
     }
 
     var out: BeadShading;

@@ -51,8 +51,9 @@ skill `material-tuning` (`.claude/skills/material-tuning/SKILL.md`).
 
 Механізм на фото — пласкі лусочки перламутру, вирівняні вздовж нитки: блиск анізотропний
 (тягнеться вздовж лінії) і забарвлений. Спрощено: одна анізотропна пелюстка з порогом F0 і
-приглушеним дифузом. Немає: двоколірного Silk (Dual / Multi-Color) — G-code не несе
-`filament_multi_colour`.
+приглушеним дифузом. Двоколірний Silk (Dual / Multi-Color) — з 2026-12-14: колір стінки від
+азимуту її нормалі, другий колір з `filament_multi_colour` (Orca в G-code його не пише) або з
+панелі; фото такої нитки в наборі немає.
 
 ## Ефектні PLA: Sparkle, Galaxy, Marble, Wood, Glow, Metal
 

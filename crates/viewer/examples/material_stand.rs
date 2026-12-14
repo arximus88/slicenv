@@ -7,7 +7,7 @@
 //!     [--presets all|basic,matte] [--tag before] [--size 480x360]
 //!     [--bodies sphere-020,cube-020] [--views top,side,three,close,grazing,back]
 //!     [--refs <material-refs>] [--owner] [--colors] [--set roughness=0.4,clearcoat=0]
-//!     [--exposure 1.0] [--color #RRGGBB]
+//!     [--exposure 1.0] [--color #RRGGBB] [--color2 #RRGGBB]
 //! ```
 //! Пише плитки `<tag>/<пресет>/<тіло>-<ракурс>.png`, `metrics-<tag>.tsv` (рядок на плитку) і
 //! `summary-<tag>.tsv` (ключові відношення на пресет). Аркуші з плиток складає
@@ -119,6 +119,17 @@ fn view(name: &str, lo: Vec3, hi: Vec3) -> Camera {
 
 fn luma(p: &Rgba<u8>) -> f32 {
     0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32
+}
+
+/// Відтінок (градуси) кольору 0…1; сірий — `None`.
+fn hue([r, g, b]: [f32; 3]) -> Option<f32> {
+    let max = r.max(g).max(b);
+    let d = max - r.min(g).min(b);
+    if d < 0.04 {
+        return None;
+    }
+    let h = if max == r { (g - b) / d } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    Some((h * 60.0).rem_euclid(360.0))
 }
 
 fn saturation(c: [f32; 3]) -> f32 {
@@ -404,10 +415,29 @@ fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Ca
             let away = patch(img, mask, cam, Vec3::new(hi.x, c.y, lo.z + (hi.z - lo.z) * 0.4), 6);
             ratio("top/away", top, away);
             ratio("front/away", front, away);
+            // Двоколірна нитка: відтінок грані −Y проти грані +X (градуси, 0 — однаковий).
+            let hue_of = |p: Vec3| hue(patch_rgb(img, cam, p, 6).map(|c| c as f32 / 255.0));
+            if let (Some(a), Some(b)) = (hue_of(Vec3::new(c.x, lo.y, lo.z + (hi.z - lo.z) * 0.4)), hue_of(Vec3::new(hi.x, c.y, lo.z + (hi.z - lo.z) * 0.4))) {
+                let d = (a - b).abs() % 360.0;
+                out.push(("hue front-away".into(), d.min(360.0 - d)));
+            }
             for (name, v) in [("top", top), ("front", front), ("away", away)] {
                 if let Some(v) = v {
                     out.push((name.to_string(), v));
                 }
+            }
+        }
+        // Клин проти світла: тонкий край (≈ 0.8 мм) проти товстого (≈ 3.6 мм) на грані +Y, яку
+        // бачить контрова камера; світлий непрозорий PLA світиться лише на тонкому.
+        ("wedge", "back") => {
+            let at = |x: f32| {
+                let half = 0.2 + 1.8 * x / 40.0;
+                patch(img, mask, cam, Vec3::new(lo.x + x, c.y + half, c.z), 4)
+            };
+            let (thin, thick) = (at(4.0), at(36.0));
+            ratio("thin/thick", thin, thick);
+            if let Some(v) = thin {
+                out.push(("thin".into(), v));
             }
         }
         // Вежа: перекриття поверху проти дна ніші вікна на фронтальній грані (−Y).
@@ -503,6 +533,8 @@ struct Stand {
     exposure: f32,
     tweak: Vec<(String, f32)>,
     alias: BTreeMap<String, String>,
+    /// Другий колір двоколірної нитки (`--color2`).
+    color2: Option<[f32; 3]>,
 }
 
 impl Stand {
@@ -511,6 +543,7 @@ impl Stand {
         let id = if self.table.index_of(id).is_some() { id } else { self.alias.get(id).map_or(id, String::as_str) };
         let i = self.table.index_of(id).with_context(|| format!("немає пресету {id}"))?;
         let mut m = self.table.resolve(i, color);
+        m.color2 = self.color2;
         for (k, v) in &self.tweak {
             match k.as_str() {
                 "roughness" => m.roughness = *v,
@@ -532,6 +565,11 @@ impl Stand {
                 "pattern_stretch" => m.pattern_stretch = *v,
                 "emission" => m.emission = *v,
                 "lobe" => m.lobe = *v,
+                // Як у таблиці: множник світлоти кольору додає `resolve`.
+                "thin_glow" => {
+                    let printed = viewer::photo::material::printed_color(m.color, m.color_rule);
+                    m.thin_glow = *v * viewer::photo::material::thin_glow(printed);
+                }
                 // Правило кольору (`material::color_rule`): альбедо каталожного чорного й білого.
                 "black" => m.color_rule.black = *v,
                 "white" => m.color_rule.white = *v,
@@ -1227,6 +1265,7 @@ fn main() -> Result<()> {
     let mut color_override: Option<String> = None;
     let mut clear = false;
     let mut alias: BTreeMap<String, String> = BTreeMap::new();
+    let mut color2 = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--size" => {
@@ -1252,6 +1291,7 @@ fn main() -> Result<()> {
                 alias.insert(a.to_string(), b.to_string());
             }
             "--color" => color_override = Some(args.next().context("--color #RRGGBB")?),
+            "--color2" => color2 = Some(hex(&args.next().context("--color2 #RRGGBB")?)),
             "--exposure" => exposure = args.next().context("--exposure")?.parse()?,
             "--set" => {
                 for kv in args.next().context("--set k=v,…")?.split(',') {
@@ -1266,7 +1306,7 @@ fn main() -> Result<()> {
     let presets = presets.unwrap_or_else(|| table.presets.iter().map(|p| p.id.clone()).collect());
     let renderer = viewer::Renderer::new()?;
     eprintln!("{}", renderer.adapter_summary());
-    let mut stand = Stand { renderer, table, w, h, exposure, tweak, alias: alias.clone() };
+    let mut stand = Stand { renderer, table, w, h, exposure, tweak, alias: alias.clone(), color2 };
     let tdir = out.join(&tag);
     std::fs::create_dir_all(&tdir)?;
     let mut metrics = String::from(HEADER);
