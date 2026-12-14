@@ -1405,6 +1405,15 @@ fn instance_info(p: &Project, key: InstanceRef) -> Result<Value> {
         .filter(|v| v.kind == project::VolumeKind::Part)
         .collect();
     let bounds = p.instance_bounds(key)?;
+    // Файли, з яких додано частини (STL / OBJ / 3MF): їх можна змінити в CAD і перечитати.
+    let mut source_files: Vec<String> = object
+        .volumes
+        .iter()
+        .filter_map(|v| v.source_file())
+        .map(|f| f.display().to_string())
+        .collect();
+    source_files.sort();
+    source_files.dedup();
     Ok(json!({
         "object": object.id, "instance": key.instance, "name": object.name,
         "printable": instance.printable, "plate": instance.plate,
@@ -1413,6 +1422,7 @@ fn instance_info(p: &Project, key: InstanceRef) -> Result<Value> {
         "scale": vec3(scale),
         "bounds_min": bounds.map(|b| vec3(b.min)), "bounds_max": bounds.map(|b| vec3(b.max)),
         "size_mm": bounds.map(|b| vec3(b.size())),
+        "source_files": source_files,
     }))
 }
 

@@ -44,6 +44,8 @@ pub struct Item {
     pub hint: Option<SharedString>,
     pub action: Option<Action>,
     pub submenu: Vec<Entry>,
+    /// Посилання праворуч у рядку (підпис, URL): клікабельне й у вимкненому пункті.
+    pub link: Option<(&'static str, &'static str)>,
 }
 
 impl Item {
@@ -63,6 +65,7 @@ impl Item {
             hint: None,
             action: None,
             submenu: Vec::new(),
+            link: None,
         }
     }
 
@@ -98,6 +101,12 @@ impl Item {
     pub fn disabled(mut self, hint: &str) -> Self {
         self.enabled = false;
         self.hint = Some(crate::i18n::tr(hint).into());
+        self
+    }
+
+    /// Посилання в рядку (наприклад, сайт програми, без якої пункт вимкнено).
+    pub fn link(mut self, label: &'static str, url: &'static str) -> Self {
+        self.link = Some((label, url));
         self
     }
 
@@ -288,6 +297,27 @@ fn panel(
                 })
                 .when(has_sub, |d| {
                     d.child(ui::icon(IconName::ChevronRight).text_color(z.text_muted))
+                })
+                .when_some(item.link, |d, (label, url)| {
+                    d.child(
+                        div()
+                            .id(("menu-link", id.1 * 1000 + index))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.))
+                            .text_xs()
+                            .text_color(z.accent)
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child(label)
+                            .child(ui::icon(IconName::ExternalLink).size(px(11.)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                close(this, cx);
+                                cx.open_url(url);
+                            })),
+                    )
                 })
                 .when_some(hint.filter(|_| !enabled), |d, hint| {
                     d.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))

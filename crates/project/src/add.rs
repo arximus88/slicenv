@@ -12,6 +12,9 @@ use std::{
 
 /// Ключ метаданих частини, який Bambu Studio використовує для шляху до вихідного файлу.
 pub const SOURCE_FILE: &str = "source_file";
+/// Для джерела-3MF: позиція об’єкта у файлі й частини в об’єкті (ключі Bambu Studio / Orca).
+pub const SOURCE_OBJECT_ID: &str = "source_object_id";
+pub const SOURCE_VOLUME_ID: &str = "source_volume_id";
 
 /// Розширення, які вміє читати `read_model`.
 pub const IMPORT_EXTENSIONS: &[&str] = &["stl", "3mf", "obj"];
@@ -27,10 +30,75 @@ impl Volume {
             .map(PathBuf::from)
     }
 
+    /// Новий файл-джерело; позиції в 3MF лишаються, лише якщо файл той самий.
     pub fn set_source_file(&mut self, path: &Path) {
+        if self.source_file().as_deref() == Some(path) {
+            return;
+        }
         self.config
             .insert(SOURCE_FILE.into(), path.display().to_string());
+        self.config.remove(SOURCE_OBJECT_ID);
+        self.config.remove(SOURCE_VOLUME_ID);
     }
+
+    /// Джерело — частина `volume` об’єкта `object` (позиції з 0) у файлі 3MF `path`.
+    pub fn set_source_3mf(&mut self, path: &Path, object: usize, volume: usize) {
+        self.config
+            .insert(SOURCE_FILE.into(), path.display().to_string());
+        self.config.insert(SOURCE_OBJECT_ID.into(), object.to_string());
+        self.config.insert(SOURCE_VOLUME_ID.into(), volume.to_string());
+    }
+
+    /// Позиції об’єкта й частини в джерелі-3MF, якщо записані.
+    fn source_ids(&self) -> Option<(usize, usize)> {
+        let id = |key| self.config.get(key)?.trim().parse().ok();
+        Some((id(SOURCE_OBJECT_ID)?, id(SOURCE_VOLUME_ID)?))
+    }
+
+    /// Чи можна перечитати частину з її джерела (сам файл не перевіряється).
+    fn reloadable_source(&self) -> Option<PathBuf> {
+        let path = self.source_file()?;
+        let ext = extension(&path);
+        (MESH_EXTENSIONS.contains(&ext.as_str()) || (ext == "3mf" && self.source_ids().is_some()))
+            .then_some(path)
+    }
+}
+
+/// Читає сітки частин із джерел; кожен 3MF відкривається один раз.
+fn read_sources(
+    list: Vec<(u32, usize, PathBuf, Option<(usize, usize)>)>,
+) -> Vec<(u32, usize, Result<IndexedMesh>, PathBuf)> {
+    let mut archives: std::collections::HashMap<PathBuf, std::result::Result<Project, String>> =
+        Default::default();
+    list.into_iter()
+        .map(|(object, volume, path, ids)| {
+            let mesh = match ids.filter(|_| extension(&path) == "3mf") {
+                None => read_mesh_file(&path),
+                Some((o, v)) => {
+                    let loaded = archives
+                        .entry(path.clone())
+                        .or_insert_with(|| Project::load_3mf(&path).map_err(|e| format!("{e:#}")));
+                    match loaded {
+                        Err(e) => Err(anyhow::anyhow!("{e}")),
+                        Ok(source) => source
+                            .objects
+                            .get(o)
+                            .and_then(|obj| obj.volumes.get(v))
+                            .map(|part| (*part.mesh).clone())
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "у {} немає об’єкта {} / частини {}",
+                                    path.display(),
+                                    o + 1,
+                                    v + 1
+                                )
+                            }),
+                    }
+                }
+            };
+            (object, volume, mesh, path)
+        })
+        .collect()
 }
 
 /// Прочитана з диска модель: об’єкти з тимчасовими ID, ще не прив’язані до пластини.
@@ -172,13 +240,14 @@ pub fn read_model(path: &Path) -> Result<ImportedModel> {
         )),
         "3mf" => {
             let source = Project::load_3mf(path)?;
+            let origin = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
             let offsets = source
                 .plates
                 .iter()
                 .map(|p| Ok((p.index, source.plate_offset(p.index)?)))
                 .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
             let mut objects = source.objects;
-            for object in &mut objects {
+            for (index, object) in objects.iter_mut().enumerate() {
                 for instance in &mut object.instances {
                     if let Some(offset) = instance.plate.and_then(|p| offsets.get(&p)) {
                         instance.transform =
@@ -187,8 +256,15 @@ pub fn read_model(path: &Path) -> Result<ImportedModel> {
                 }
                 object.model = None;
                 object.metadata = None;
-                for volume in &mut object.volumes {
+                for (part, volume) in object.volumes.iter_mut().enumerate() {
                     volume.source = None;
+                    // Уже відомий існуючий STL/OBJ (проєкт Bambu Studio) — первинніший за сам 3MF.
+                    let known = volume
+                        .reloadable_source()
+                        .filter(|p| extension(p) != "3mf" && p.is_file());
+                    if known.is_none() {
+                        volume.set_source_3mf(&origin, index, part);
+                    }
                 }
                 object.instances.iter_mut().for_each(|i| i.metadata = None);
             }
@@ -406,11 +482,39 @@ impl Project {
             .iter()
             .enumerate()
             .filter_map(|(i, v)| {
-                let path = v.source_file()?;
-                (MESH_EXTENSIONS.contains(&extension(&path).as_str()) && path.is_file())
-                    .then_some((i, path))
+                let path = v.reloadable_source()?;
+                path.is_file().then_some((i, path))
             })
             .collect()
+    }
+
+    /// Усі відомі файли-джерела частин, які вміємо перечитати (існують вони чи ні).
+    pub fn source_files(&self) -> std::collections::BTreeSet<PathBuf> {
+        self.objects
+            .iter()
+            .flat_map(|o| &o.volumes)
+            .filter_map(Volume::reloadable_source)
+            .collect()
+    }
+
+    /// Читає з диска частини, джерело яких серед `changed` (для стеження за файлами).
+    pub fn read_changed_sources(
+        &self,
+        changed: &std::collections::BTreeSet<PathBuf>,
+    ) -> Vec<(u32, usize, Result<IndexedMesh>, PathBuf)> {
+        let list = self
+            .objects
+            .iter()
+            .flat_map(|o| {
+                o.volumes.iter().enumerate().filter_map(move |(i, v)| {
+                    let path = v.reloadable_source()?;
+                    changed
+                        .contains(&path)
+                        .then(|| (o.id, i, path, v.source_ids()))
+                })
+            })
+            .collect();
+        read_sources(list)
     }
 
     /// Читає ті самі шляхи з диска без зміни проєкту (для фонового потоку).
@@ -418,15 +522,23 @@ impl Project {
         &self,
         objects: &[u32],
     ) -> Vec<(u32, usize, Result<IndexedMesh>, PathBuf)> {
-        objects
+        let list = objects
             .iter()
             .flat_map(|&id| {
                 self.reloadable_sources(id)
                     .into_iter()
                     .map(move |(volume, path)| (id, volume, path))
             })
-            .map(|(id, volume, path)| (id, volume, read_mesh_file(&path), path))
-            .collect()
+            .map(|(id, volume, path)| {
+                let ids = self
+                    .object(id)
+                    .ok()
+                    .and_then(|o| o.volumes.get(volume))
+                    .and_then(Volume::source_ids);
+                (id, volume, path, ids)
+            })
+            .collect();
+        read_sources(list)
     }
 
     /// Застосовує прочитані сітки; помилки читання рахуються як пропущені.

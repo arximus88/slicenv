@@ -44,6 +44,8 @@ pub struct Preferences {
     pub my_filaments: Vec<String>,
     /// Як відкривати 3MF з іншого слайсера чи з несумісними налаштуваннями.
     pub open_3mf: crate::geometry_import::OpenMode,
+    /// Що робити, коли вихідний файл об’єкта (STL / OBJ / 3MF) змінився на диску.
+    pub reload_sources: crate::source_watch::ReloadMode,
     /// Корені бібліотеки моделей на «Головній». `None` — ще не вибирали (типова тека),
     /// порожній список — користувач прибрав усі.
     pub library_roots: Option<Vec<PathBuf>>,
@@ -81,6 +83,7 @@ impl Default for Preferences {
             my_printers: Vec::new(),
             my_filaments: Vec::new(),
             open_3mf: Default::default(),
+            reload_sources: Default::default(),
             library_roots: None,
             library_recent: Vec::new(),
             library_view: Default::default(),
@@ -488,6 +491,20 @@ impl Workspace {
                         .child(div().flex().flex_col().child(div().text_sm().child(crate::i18n::tr(label)))
                             .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
                         .on_click(cx.listener(move |this,_,window,cx| { this.preferences.open_3mf = mode; this.update_preferences(window, cx); })));
+                }
+                body = body.child(section_gap())
+                    .child(pref_title("Змінені файли моделей"))
+                    .child(hint("Коли STL, OBJ чи 3MF, з якого додано об’єкт, змінено на диску (наприклад, експорт із CAD). Положення, поворот, масштаб, налаштування й модифікатори лишаються; Ctrl+Z повертає стару сітку."));
+                for (i, (mode, label, description)) in [
+                    (crate::source_watch::ReloadMode::Ask, "Питати", "Сповіщення з кнопкою «Перезавантажити»."),
+                    (crate::source_watch::ReloadMode::Always, "Перезавантажувати одразу", "Сітка оновлюється сама, пластина стає ненарізаною."),
+                    (crate::source_watch::ReloadMode::Never, "Не стежити", "Лише вручну: «Перезавантажити з диска» в меню об’єкта. Файли, відкриті через «Редагувати в SolidCraft», оновлюються завжди."),
+                ].into_iter().enumerate() {
+                    body = body.child(widgets::radio(("prefs-reload-sources", i), self.preferences.reload_sources == mode, false)
+                        .items_start().py(px(3.))
+                        .child(div().flex().flex_col().child(div().text_sm().child(crate::i18n::tr(label)))
+                            .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
+                        .on_click(cx.listener(move |this,_,window,cx| { this.preferences.reload_sources = mode; this.update_preferences(window, cx); })));
                 }
                 body = body.child(section_gap())
                     .child(row("Дозволити новіші 3MF", Some("Експериментально: рушій нарізки відкриє файл новішої версії, ніж він сам. Діє до перезапуску."),

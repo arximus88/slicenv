@@ -38,6 +38,7 @@
 | [MIGRATION.md](MIGRATION.md) | Перенесення налаштувань між рушіями |
 | [AUTO-ORIENT.md](AUTO-ORIENT.md) | Автоорієнтація (Q) |
 | [ARRANGE.md](ARRANGE.md) | Контурне розкладання (A), режими та додаткові пластини |
+| [SOLIDCRAFT.md](SOLIDCRAFT.md) | «Редагувати в SolidCraft», стеження за вихідними файлами, Slicenv у «Send to Slicer» |
 | [support-fins.md](support-fins.md) | Зовнішній інструмент Support Fins |
 
 ## Принтер
