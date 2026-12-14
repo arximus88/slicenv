@@ -1,0 +1,548 @@
+//! «Створити принтер» — власний профіль принтера на основі системного, як «Create printer»
+//! в OrcaSlicer: назва, розмір столу (`printable_area`), висота (`printable_height`) і діаметр
+//! сопла. Решта (start/end G-code, швидкості, обмеження) успадковується від базового профілю.
+//!
+//! Зберігається так само, як «Зберегти як…» в OrcaSlicer / Bambu Studio і в редакторі
+//! пресетів: дельта з `inherits` і `from: User` плюс `.info` у теці власних профілів Slicenv
+//! (`EditablePreset::save_user`). Тож профіль бачать список принтера, «Мої принтери» й рушій.
+
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use anyhow::{Context as _, Result, bail};
+use gpui::{Context, Entity, Focusable as _, SharedString, Window, div, prelude::*, px};
+use gpui_component::input::{Input, InputEvent, InputState};
+use serde_json::{Map, Value};
+use settings::{EditablePreset, PresetType, Schema, UserPresetInfo};
+use slicer::{Kind, PresetStore};
+
+use crate::{
+    i18n::tr,
+    theme::zed,
+    ui::{self, IconName},
+    widgets::{self, Dropdown, DropdownEvent, ToastKind},
+    workspace::Workspace,
+};
+
+/// Що задає людина. Числа — у мм.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PrinterSpec {
+    pub base: String,
+    pub name: String,
+    pub width: f64,
+    pub depth: f64,
+    pub height: f64,
+    pub nozzle: f64,
+}
+
+/// Габарити базового профілю: стіл (рамка `printable_area`), висота, перше сопло.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Dimensions {
+    pub min: [f64; 2],
+    pub width: f64,
+    pub depth: f64,
+    pub height: f64,
+    pub nozzle: f64,
+}
+
+/// Перше значення ключа: рядок або перший елемент масиву.
+fn first_str(value: Option<&Value>) -> Option<&str> {
+    match value? {
+        Value::String(s) => Some(s.as_str()),
+        Value::Array(items) => items.first()?.as_str(),
+        _ => None,
+    }
+}
+
+fn number(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(n) => n.as_f64(),
+        other => first_str(Some(other))?.trim().parse().ok(),
+    }
+}
+
+/// Вершини `printable_area`: `["0x0","256x0",…]` або один рядок `"0x0,256x0,…"`.
+fn points(value: Option<&Value>) -> Vec<[f64; 2]> {
+    let parts: Vec<String> = match value {
+        Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+        Some(Value::String(s)) => s.split(',').map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    parts
+        .iter()
+        .filter_map(|p| {
+            let (x, y) = p.trim().split_once('x')?;
+            Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+        })
+        .collect()
+}
+
+pub(crate) fn dimensions(config: &Map<String, Value>) -> Option<Dimensions> {
+    let pts = points(config.get("printable_area"));
+    ensure_some(!pts.is_empty())?;
+    let min = [
+        pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+        pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+    ];
+    let max = [
+        pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
+        pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
+    ];
+    Some(Dimensions {
+        min,
+        width: max[0] - min[0],
+        depth: max[1] - min[1],
+        height: number(config.get("printable_height")).unwrap_or(250.),
+        nozzle: number(config.get("nozzle_diameter")).unwrap_or(0.4),
+    })
+}
+
+fn ensure_some(ok: bool) -> Option<()> {
+    ok.then_some(())
+}
+
+/// Число без хвостових нулів, як у профілях рушіїв: 256, 0.4, 180.5.
+fn num(v: f64) -> String {
+    let rounded = (v * 1000.).round() / 1000.;
+    format!("{rounded}")
+}
+
+/// Те саме значення у формі базового: масив (по елементу на екструдер) чи рядок.
+fn shaped(base: Option<&Value>, text: String) -> Value {
+    match base {
+        Some(Value::Array(items)) => Value::Array(vec![Value::String(text); items.len().max(1)]),
+        _ => Value::String(text),
+    }
+}
+
+fn differs(a: f64, b: f64) -> bool {
+    (a - b).abs() > 1e-6
+}
+
+/// Перевірка форми до запису: зрозумілі повідомлення замість помилок схеми.
+pub(crate) fn validate(store: &PresetStore, spec: &PrinterSpec) -> Result<()> {
+    let name = spec.name.trim();
+    if name.is_empty() {
+        bail!("{}", tr("Вкажіть назву принтера"));
+    }
+    if name.contains(['/', '\\', '\0', '\n', '\r']) || name == "." || name == ".." {
+        bail!("{}", tr("Назва не може містити / чи \\"));
+    }
+    if store.get(Kind::Machine, name).is_some() {
+        bail!("{}", crate::tr_format!("Принтер «{name}» уже є — оберіть іншу назву"));
+    }
+    if !store.get(Kind::Machine, &spec.base).is_some_and(|p| p.is_system() && p.instantiable) {
+        bail!("{}", tr("Виберіть системний принтер, на основі якого створити власний"));
+    }
+    for (value, min, max) in [(spec.width, 10., 2000.), (spec.depth, 10., 2000.), (spec.height, 10., 2000.)] {
+        if !(min..=max).contains(&value) {
+            bail!("{}", tr("Розміри столу й висота — від 10 до 2000 мм"));
+        }
+    }
+    if !(0.1..=2.0).contains(&spec.nozzle) {
+        bail!("{}", tr("Діаметр сопла — від 0.1 до 2 мм"));
+    }
+    Ok(())
+}
+
+/// Записує власний профіль принтера й повертає шлях до JSON. Незмінені значення в дельту
+/// не потрапляють — вони й далі йдуть від базового профілю.
+pub(crate) fn create(schema: &Schema, store: &PresetStore, spec: &PrinterSpec) -> Result<std::path::PathBuf> {
+    validate(store, spec)?;
+    let mut preset = EditablePreset::from_system(schema, store, PresetType::Machine, &spec.base)?;
+    let base = preset.base().clone();
+    let dims = dimensions(&base).context("у базового профілю немає printable_area")?;
+    if differs(spec.width, dims.width) || differs(spec.depth, dims.depth) {
+        let [x, y] = dims.min;
+        let (x2, y2) = (x + spec.width, y + spec.depth);
+        let area: Vec<Value> = [(x, y), (x2, y), (x2, y2), (x, y2)]
+            .iter()
+            .map(|(a, b)| Value::String(format!("{}x{}", num(*a), num(*b))))
+            .collect();
+        let area = match base.get("printable_area") {
+            Some(Value::String(_)) => Value::String(
+                area.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","),
+            ),
+            _ => Value::Array(area),
+        };
+        preset.set("printable_area", area).map_err(|e| anyhow::anyhow!("printable_area: {e}"))?;
+    }
+    if differs(spec.height, dims.height) {
+        let value = shaped(base.get("printable_height"), num(spec.height));
+        preset.set("printable_height", value).map_err(|e| anyhow::anyhow!("printable_height: {e}"))?;
+    }
+    if differs(spec.nozzle, dims.nozzle) {
+        let value = shaped(base.get("nozzle_diameter"), num(spec.nozzle));
+        preset.set("nozzle_diameter", value).map_err(|e| anyhow::anyhow!("nozzle_diameter: {e}"))?;
+    }
+    let info = UserPresetInfo {
+        version: base
+            .get("version")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| store.profile_version()),
+        ..Default::default()
+    };
+    let dir = store.user_root().join(Kind::Machine.dir());
+    Ok(preset.save_user(&dir, spec.name.trim(), &info)?.json)
+}
+
+/// Поля форми.
+struct Form {
+    base: Entity<Dropdown>,
+    bases: Vec<String>,
+    name: Entity<InputState>,
+    width: Entity<InputState>,
+    depth: Entity<InputState>,
+    height: Entity<InputState>,
+    nozzle: Entity<InputState>,
+    error: RefCell<Option<SharedString>>,
+}
+
+impl Form {
+    fn spec(&self, cx: &gpui::App) -> Result<PrinterSpec> {
+        let text = |e: &Entity<InputState>| e.read(cx).value().trim().replace(',', ".");
+        let parse = |e: &Entity<InputState>| -> Result<f64> {
+            text(e).parse::<f64>().map_err(|_| anyhow::anyhow!("{}", tr("Розміри й сопло — числа в мм, напр. 256 чи 0.4")))
+        };
+        let base = self
+            .base
+            .read(cx)
+            .selected_index()
+            .and_then(|i| self.bases.get(i))
+            .cloned()
+            .unwrap_or_default();
+        Ok(PrinterSpec {
+            base,
+            name: self.name.read(cx).value().trim().to_owned(),
+            width: parse(&self.width)?,
+            depth: parse(&self.depth)?,
+            height: parse(&self.height)?,
+            nozzle: parse(&self.nozzle)?,
+        })
+    }
+}
+
+/// Пропозиція назви: «<база> (мій)», за потреби з номером.
+fn suggested_name(store: &PresetStore, base: &str) -> String {
+    let stem = crate::tr_format!("{} (мій)", base);
+    if store.get(Kind::Machine, &stem).is_none() {
+        return stem;
+    }
+    (2..100)
+        .map(|n| format!("{stem} {n}"))
+        .find(|name| store.get(Kind::Machine, name).is_none())
+        .unwrap_or(stem)
+}
+
+impl Workspace {
+    /// Діалог «Створити принтер» (пункт під списком принтера, «Мої принтери», налаштування).
+    pub(crate) fn open_create_printer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = self.presets.clone() else {
+            self.toast(ToastKind::Warning, tr("Профілі принтерів беруться з рушія нарізки. Спершу виберіть або встановіть рушій."), cx);
+            return;
+        };
+        let bases: Vec<String> = store
+            .compatible(Kind::Machine, "")
+            .into_iter()
+            .filter(|p| p.is_system())
+            .map(|p| p.name.clone())
+            .collect();
+        if bases.is_empty() {
+            self.toast(ToastKind::Warning, tr("У рушія немає системних профілів принтерів"), cx);
+            return;
+        }
+        let current = store
+            .system_ancestor(Kind::Machine, &self.selection.machine)
+            .unwrap_or_else(|| bases[0].clone());
+        let selected = bases.iter().position(|b| *b == current).unwrap_or(0);
+        let dims = store
+            .flatten(Kind::Machine, &bases[selected])
+            .ok()
+            .and_then(|c| dimensions(&c));
+        let input = |value: String, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
+        let (w, d, h, n) = dims.map_or((256., 256., 250., 0.4), |d| (d.width, d.depth, d.height, d.nozzle));
+        let base = cx.new(|cx| {
+            Dropdown::new(bases.iter().cloned().map(SharedString::from).collect(), Some(selected), cx)
+                .searchable("Пошук…", window, cx)
+        });
+        let form = Rc::new(Form {
+            base: base.clone(),
+            bases,
+            name: input(suggested_name(&store, &current), window, cx),
+            width: input(num(w), window, cx),
+            depth: input(num(d), window, cx),
+            height: input(num(h), window, cx),
+            nozzle: input(num(n), window, cx),
+            error: RefCell::new(None),
+        });
+        // Інша база — нові початкові значення й назва (якщо назву ще не правили).
+        {
+            let form = form.clone();
+            let store = store.clone();
+            self._subscriptions.push(cx.subscribe_in(&base, window, move |_, _, event: &DropdownEvent, window, cx| {
+                let DropdownEvent::Confirm(chosen) = event;
+                let Some(dims) = store.flatten(Kind::Machine, chosen).ok().and_then(|c| dimensions(&c)) else { return };
+                for (state, value) in [(&form.width, dims.width), (&form.depth, dims.depth), (&form.height, dims.height), (&form.nozzle, dims.nozzle)] {
+                    state.update(cx, |s, cx| s.set_value(num(value), window, cx));
+                }
+                let name = form.name.read(cx).value().to_string();
+                if name.trim().is_empty() || name.ends_with(&tr("(мій)")) || store.get(Kind::Machine, name.trim()).is_some() {
+                    let fresh = suggested_name(&store, chosen);
+                    form.name.update(cx, |s, cx| s.set_value(fresh, window, cx));
+                }
+                form.error.replace(None);
+                cx.notify();
+            }));
+        }
+        for field in [&form.name, &form.width, &form.depth, &form.height, &form.nozzle] {
+            let form = form.clone();
+            self._subscriptions.push(cx.subscribe_in(field, window, move |ws, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    ws.create_printer_from(&form, window, cx);
+                }
+            }));
+        }
+        let focus = form.name.focus_handle(cx);
+        self.open_modal(
+            Rc::new(move |ws, window, cx| create_printer_modal(ws, &form, window, cx)),
+            window,
+            cx,
+        );
+        window.focus(&focus, cx);
+    }
+
+    fn create_printer_from(&mut self, form: &Rc<Form>, window: &mut Window, cx: &mut Context<Self>) {
+        let result = (|| -> Result<String> {
+            let store = self.presets.clone().context("профілі ще не завантажені")?;
+            let spec = form.spec(cx)?;
+            create(self.settings_schema, &store, &spec)?;
+            Ok(spec.name)
+        })();
+        match result {
+            Ok(name) => {
+                form.error.replace(None);
+                self.close_modal(cx);
+                self.created_printer(&name, window, cx);
+            }
+            Err(e) => {
+                form.error.replace(Some(crate::i18n::tr_error(&e).into()));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Після запису: перечитати профілі, показати модель у «Моїх принтерах» і вибрати принтер.
+    fn created_printer(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = self.presets.clone() else { return };
+        let store = match store.reload() {
+            Ok(store) => Arc::new(store),
+            Err(e) => {
+                self.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx);
+                return;
+            }
+        };
+        // «Мої принтери» фільтрують за моделлю: модель бази має бути серед вибраних, інакше
+        // новий принтер зникне зі списку, щойно виберуть інший.
+        if !self.preferences.my_printers.is_empty() {
+            let model = store
+                .flatten(Kind::Machine, name)
+                .ok()
+                .and_then(|c| c.get("printer_model")?.as_str().map(str::to_owned));
+            if let (Some(vendor), Some(model)) = (store.vendor_for_machine(name), model) {
+                let key = crate::my_printers::PrinterKey { vendor, model };
+                if !self.preferences.my_printers.contains(&key) {
+                    self.preferences.my_printers.push(key);
+                    self.save_preferences(cx);
+                }
+            }
+        }
+        self.presets = Some(store);
+        self.on_preset_picked(Kind::Machine, &DropdownEvent::Confirm(name.to_owned().into()), window, cx);
+        self.refresh_machine_list(cx);
+        self.toast(ToastKind::Success, crate::tr_format!("Створено принтер «{name}»"), cx);
+        cx.notify();
+    }
+}
+
+fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window, cx: &mut Context<Workspace>) -> gpui::AnyElement {
+    let z = zed();
+    let label = |text: &str| div().text_xs().text_color(z.text_muted).child(tr(text));
+    let number = |id: &'static str, title: &str, state: &Entity<InputState>, window: &mut Window, cx: &mut Context<Workspace>| {
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .w(px(110.))
+            .child(label(title))
+            .child(widgets::field(state, Input::new(state), window, cx))
+    };
+    let error = form.error.borrow().clone();
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .p(px(12.))
+        .child(
+            div()
+                .max_w(px(496.))
+                .text_sm()
+                .text_color(z.text_muted)
+                .whitespace_normal()
+                .child(tr("Власний принтер на основі системного профілю. Start/end G-code, швидкості й решта налаштувань беруться з нього.")),
+        )
+        .child(label("На основі"))
+        .child(form.base.clone())
+        .child(label("Назва"))
+        .child(widgets::field(&form.name, Input::new(&form.name), window, cx))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(number("create-printer-width", "Стіл X, мм", &form.width, window, cx))
+                .child(number("create-printer-depth", "Стіл Y, мм", &form.depth, window, cx))
+                .child(number("create-printer-height", "Висота Z, мм", &form.height, window, cx))
+                .child(number("create-printer-nozzle", "Сопло, мм", &form.nozzle, window, cx)),
+        )
+        .child(
+            div()
+                .max_w(px(496.))
+                .text_xs()
+                .text_color(z.text_placeholder)
+                .whitespace_normal()
+                .child(tr("Зберігається як власний профіль (inherits + from: User), як «Зберегти як…» в OrcaSlicer і Bambu Studio. Інші параметри — шестернею біля списку принтера.")),
+        )
+        .children(error.map(|e| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(6.))
+                .max_w(px(496.))
+                .child(ui::icon(IconName::CircleX).text_color(z.error))
+                .child(div().flex_1().min_w_0().text_sm().text_color(z.error).whitespace_normal().child(e))
+        }));
+    let create = form.clone();
+    let footer = div()
+        .flex()
+        .gap(px(6.))
+        .child(ui::ghost_button("create-printer-cancel", None, "Скасувати").on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
+        .child(
+            ui::accent_button("create-printer-ok", IconName::CirclePlus, "Створити принтер", true)
+                .on_click(cx.listener(move |ws, _, window, cx| ws.create_printer_from(&create, window, cx))),
+        )
+        .into_any_element();
+    let _ = ws;
+    widgets::modal("Створити принтер", 520., body, Some(footer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn store() -> (tempfile::TempDir, PresetStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = dir.path().join("system/BBL/machine");
+        std::fs::create_dir_all(&machine).unwrap();
+        let write = |name: &str, value: Value| {
+            std::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
+        };
+        write(
+            "fdm_bbl_3dp_001_common",
+            json!({"name": "fdm_bbl_3dp_001_common", "type": "machine", "instantiation": "false", "version": "02.00.00.01",
+                   "printable_area": ["0x0", "256x0", "256x256", "0x256"], "printable_height": "256",
+                   "machine_start_gcode": "G28 ; base start", "printer_model": "Bambu Lab A1"}),
+        );
+        write(
+            "Bambu Lab A1 0.4 nozzle",
+            json!({"name": "Bambu Lab A1 0.4 nozzle", "type": "machine", "instantiation": "true",
+                   "inherits": "fdm_bbl_3dp_001_common", "nozzle_diameter": ["0.4"], "printer_variant": "0.4"}),
+        );
+        let store = PresetStore::open_with_own_root(dir.path(), &dir.path().join("own")).unwrap();
+        (dir, store)
+    }
+
+    fn spec(name: &str) -> PrinterSpec {
+        PrinterSpec {
+            base: "Bambu Lab A1 0.4 nozzle".into(),
+            name: name.into(),
+            width: 220.,
+            depth: 200.5,
+            height: 180.,
+            nozzle: 0.6,
+        }
+    }
+
+    #[test]
+    fn dimensions_come_from_the_inherited_bed() {
+        let (_dir, store) = store();
+        let config = store.flatten(Kind::Machine, "Bambu Lab A1 0.4 nozzle").unwrap();
+        let d = dimensions(&config).unwrap();
+        assert_eq!((d.min, d.width, d.depth, d.height, d.nozzle), ([0., 0.], 256., 256., 256., 0.4));
+        let offset = dimensions(&serde_json::from_value(json!({"printable_area": "-5x-5,200x-5,200x210,-5x210"})).unwrap()).unwrap();
+        assert_eq!((offset.min, offset.width, offset.depth), ([-5., -5.], 205., 215.));
+    }
+
+    /// Як «Зберегти як…» в OrcaSlicer: дельта з `inherits` і `from: User`, лише змінені ключі;
+    /// G-code та решта — від бази. Профіль з’являється в сховищі, моделі й списку принтерів.
+    #[test]
+    fn created_printer_is_a_user_delta_of_the_system_base() {
+        let (_dir, store) = store();
+        let schema = Schema::load().unwrap();
+        let path = create(&schema, &store, &spec("My A1 big")).unwrap();
+        let json: Map<String, Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["inherits"], "Bambu Lab A1 0.4 nozzle");
+        assert_eq!(json["from"], "User");
+        assert_eq!(json["name"], "My A1 big");
+        assert_eq!(json["printer_settings_id"], "My A1 big");
+        assert_eq!(json["printable_area"], json!(["0x0", "220x0", "220x200.5", "0x200.5"]));
+        assert_eq!(json["printable_height"], "180");
+        assert_eq!(json["nozzle_diameter"], json!(["0.6"]));
+        assert!(!json.contains_key("machine_start_gcode"), "G-code успадковується");
+        assert!(path.with_extension("info").is_file());
+
+        let store = store.reload().unwrap();
+        let info = store.get(Kind::Machine, "My A1 big").unwrap();
+        assert!(info.own && !info.is_system());
+        let flat = store.flatten(Kind::Machine, "My A1 big").unwrap();
+        assert_eq!(flat["machine_start_gcode"], "G28 ; base start");
+        assert_eq!(flat["printer_model"], "Bambu Lab A1");
+        assert!(store.compatible(Kind::Machine, "").iter().any(|p| p.name == "My A1 big"));
+        assert_eq!(store.system_ancestor(Kind::Machine, "My A1 big").as_deref(), Some("Bambu Lab A1 0.4 nozzle"));
+
+        // Друга з такою назвою — зрозуміла відмова, файл не перезаписано.
+        assert!(create(&schema, &store, &spec("My A1 big")).is_err());
+    }
+
+    #[test]
+    fn unchanged_values_stay_inherited() {
+        let (_dir, store) = store();
+        let schema = Schema::load().unwrap();
+        let same = PrinterSpec { width: 256., depth: 256., height: 256., nozzle: 0.4, ..spec("Same") };
+        let path = create(&schema, &store, &same).unwrap();
+        let json: Map<String, Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for key in ["printable_area", "printable_height", "nozzle_diameter"] {
+            assert!(!json.contains_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn invalid_forms_are_refused_before_writing() {
+        let (dir, store) = store();
+        for bad in [
+            spec(""),
+            spec("a/b"),
+            spec("Bambu Lab A1 0.4 nozzle"),
+            PrinterSpec { base: "fdm_bbl_3dp_001_common".into(), ..spec("x") },
+            PrinterSpec { width: 5., ..spec("x") },
+            PrinterSpec { nozzle: 3., ..spec("x") },
+        ] {
+            assert!(validate(&store, &bad).is_err(), "{bad:?}");
+        }
+        assert!(!dir.path().join("own/machine").exists());
+        assert_eq!(suggested_name(&store, "Bambu Lab A1 0.4 nozzle"), "Bambu Lab A1 0.4 nozzle (мій)");
+    }
+}

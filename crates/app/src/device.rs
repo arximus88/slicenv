@@ -528,6 +528,10 @@ fn save_cache(account: Option<&str>, list: &[cloud::Printer]) {
 /// Відбиток налаштування хмари: плагін і файл сесії. Зміна (вхід у майстрі записав сесію,
 /// встановлено плагін) — привід підключитися знову без перезапуску.
 fn setup_stamp() -> String {
+    // Режим офлайн вимкнули — простій закінчується і сесія стартує сама.
+    if paths::offline::active() {
+        return "offline".into();
+    }
     let open = cloud::obn::choice().map(|c| format!("obn:{}:{}:", c.dir_name, c.cloud)).unwrap_or_default();
     open + &match cloud::setup() {
         // Відкритий плагін сам пише в теку стан (obn.state.json, obn.env): стежимо лише за сесією.
@@ -631,6 +635,10 @@ fn idle_command(cmd: CloudCmd) -> Idle {
 
 /// Що бракує для сесії, ще до завантаження плагіна.
 fn setup_phase() -> Result<Options, source::Phase> {
+    // До плагіна: закритий плагін сам ходить у мережу, тож у режимі офлайн його не вантажимо.
+    if paths::offline::active() {
+        return Err(source::Phase::Offline);
+    }
     if !cloud::OS_SUPPORTED {
         return Err(source::Phase::Failed(cloud::UNSUPPORTED_OS.into()));
     }
@@ -1355,6 +1363,7 @@ pub fn spawn_cloud() -> (CloudLink, CloudShutdown) {
             Some("connecting") => source::Phase::Connecting,
             // Лише вигляд «хмара підключена» для перевірки інтерфейсу; транспорту немає.
             Some("connected") => source::Phase::Connected,
+            _ if paths::offline::active() => source::Phase::Offline,
             _ => source::Phase::Disabled,
         };
         ui_tx.unbounded_send(CloudMsg::Phase(phase)).ok();
@@ -1640,6 +1649,7 @@ impl Workspace {
     pub(crate) fn cloud_source_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.cloud.source.action() {
             Some(source::Action::EnableCloud) => self.enable_open_plugin_cloud(cx),
+            Some(source::Action::LeaveOffline) => self.set_offline(false, cx),
             Some(source::Action::SignIn | source::Action::Setup) => self.open_cloud_setup(window, cx),
             Some(source::Action::Retry) => {
                 if matches!(self.cloud.source, source::Phase::ListRetry { .. }) {
@@ -3066,6 +3076,7 @@ impl Workspace {
                                 Some(source::Action::EnableCloud) => "Увімкнути хмару",
                                 Some(source::Action::SignIn) => "Увійти в Bambu Cloud",
                                 Some(source::Action::Retry) => "Повторити",
+                                Some(source::Action::LeaveOffline) => "Вимкнути режим офлайн",
                                 _ => "Налаштувати хмару…",
                             },
                         )),
@@ -3074,7 +3085,9 @@ impl Workspace {
                         _ => None,
                     }
                 };
+                let offline = ws.cloud.source == source::Phase::Offline;
                 let reason_for = |b: print_paths::Blocker| match b {
+                    print_paths::Blocker::CloudSetup if offline => "Bambu Cloud вимкнено в режимі офлайн. Принтери в локальній мережі працюють.",
                     print_paths::Blocker::CloudSetup => "Bambu Cloud не підключено.",
                     print_paths::Blocker::CloudConnecting => "Хмара підключається…",
                     print_paths::Blocker::CloudPrinterOffline => "Bambu Cloud бачить принтер офлайн. Якщо принтер у режимі LAN Only, друкуйте через локальну мережу.",
@@ -3842,6 +3855,15 @@ mod flow_tests {
         ));
         assert!(matches!(idle_command(CloudCmd::Reconnect), Idle::Resume));
         assert!(matches!(idle_command(CloudCmd::Shutdown), Idle::Stop));
+        // Режим офлайн: сесія зупиняється ще до плагіна (він сам ходить у мережу), а простій
+        // прокидається, щойно режим вимкнуть (інший `setup_stamp`).
+        {
+            let _offline = paths::offline::force_for_thread(true);
+            assert!(matches!(setup_phase(), Err(source::Phase::Offline)));
+            assert_eq!(setup_stamp(), "offline");
+            assert_eq!(source::Phase::Offline.action(), Some(source::Action::LeaveOffline));
+            assert!(!source::Phase::Offline.busy() && !source::Phase::Offline.connected());
+        }
         assert!(matches!(idle_command(CloudCmd::Select(DeviceId::new("X"))), Idle::Ignore));
         assert!(matches!(idle_command(CloudCmd::Refresh), Idle::Ignore));
     }

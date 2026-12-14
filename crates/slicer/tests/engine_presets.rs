@@ -448,6 +448,47 @@ fn engine_slices_like_system_presets_without_slicenv() {
         let ratio = custom.grams / small_grams;
         assert!((1.02..1.6).contains(&ratio), "{label}: {:.2} г проти {small_grams:.2} г", custom.grams);
         fs::remove_file(own.join("My 0.20mm.json")).unwrap();
+
+        // «Створити принтер» (crates/app/src/create_printer.rs): власний принтер — дельта від
+        // системного з іншим столом і висотою; G-code й решта — від бази. Рушій має різати ним.
+        let machines = store.user_root().join("machine");
+        fs::create_dir_all(&machines).unwrap();
+        fs::write(
+            machines.join("My printer.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "name": "My printer", "inherits": MACHINE, "from": "User", "version": "2.0.0.0",
+                "printer_settings_id": "My printer",
+                "printable_area": ["0x0", "200x0", "200x210", "0x210"], "printable_height": "180",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        store = store.reload().unwrap();
+        assert!(
+            store.compatible(Kind::Process, "My printer").iter().any(|p| p.name == PROCESS),
+            "процес бази сумісний із власним принтером"
+        );
+        let request = SliceRequest {
+            input: work.join("small.3mf"),
+            plate: 1,
+            allow_newer_file: newer,
+            selection: Selection { machine: "My printer".into(), ..selection.clone() },
+            overrides: Overrides::default(),
+        };
+        let output = slicer::slice_with_engine(&engine, &store, &request)
+            .unwrap_or_else(|e| panic!("{} власний принтер: {e:#}", target.label));
+        let mine = gcode_of_package(&output.gcode_3mf);
+        let label = format!("{} ({version}) власний принтер", target.label);
+        let get = |k: &str| mine.config.get(k).map(String::as_str);
+        eprintln!("{label}: {:.2} г / {:.0} с", mine.grams, mine.seconds);
+        assert_eq!(get("printer_settings_id"), Some("My printer"), "{label}");
+        assert_eq!(get("printable_area"), Some("0x0,200x0,200x210,0x210"), "{label}");
+        assert_eq!(get("printable_height"), Some("180"), "{label}");
+        for key in ["machine_start_gcode", "machine_end_gcode", "nozzle_diameter"] {
+            assert_eq!(get(key), small_config.get(key).map(String::as_str), "{label}: {key} — від бази");
+        }
+        close(&format!("{label}: вага, г"), mine.grams, small_grams);
+        fs::remove_file(machines.join("My printer.json")).unwrap();
         // SAFETY: див. вище.
         unsafe { std::env::remove_var(variable) };
         checked += 1;

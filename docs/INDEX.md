@@ -47,6 +47,7 @@
 |---|---|
 | [LAN.md](LAN.md) | Bambu Lab у локальній мережі без плагіна: протоколи, TLS |
 | [CLOUD.md](CLOUD.md) | Bambu Cloud: плагін за згодою, сесії, вхід через браузер |
+| [OFFLINE.md](OFFLINE.md) | Режим «Повністю офлайн»: що вимикається, де перевірки, що лишається (LAN, Klipper) |
 | [LINUX-CLOUD-PRINT.md](LINUX-CLOUD-PRINT.md) | Друк через інтернет на Linux: Bambu Studio, відкритий плагін, LAN — заміри |
 | [OPEN-PLUGIN.md](OPEN-PLUGIN.md) | Linux: відкритий плагін Open Bamboo Networking (persano) за вибором користувача — як друкує без Developer Mode, установка, `obn.conf`, чек-лист |
 | [reviews/cloud-connection-flow.md](reviews/cloud-connection-flow.md) | Аудит і виправлення підключення принтерів: стан Bambu Cloud, вхід, «Додати принтер», док |

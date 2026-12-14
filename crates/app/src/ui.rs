@@ -181,6 +181,24 @@ pub trait Toggle: Sized + Styled {
 
 impl<E: Styled> Toggle for E {}
 
+/// Підказка на діях, яким потрібен інтернет, у режимі «Повністю офлайн».
+pub const OFFLINE_TIP: &str = "Вимкнено в режимі офлайн";
+
+/// Чи ввімкнено «Повністю офлайн» ([`paths::offline`]).
+pub fn offline() -> bool {
+    paths::offline::active()
+}
+
+/// Мережева дія в режимі офлайн: неактивна, з підказкою чому. Обробник кліку не вішати.
+/// Лише для кнопок без власної підказки (GPUI не дозволяє другу `tooltip`).
+pub fn offline_blocked(button: Stateful<gpui::Div>) -> Stateful<gpui::Div> {
+    let tip: SharedString = translated(OFFLINE_TIP).into();
+    button
+        .inert(true)
+        .cursor_default()
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+}
+
 /// Кнопка з іконкою й підписом без фону (ghost у Zed).
 pub fn ghost_button(
     id: impl Into<ElementId>,

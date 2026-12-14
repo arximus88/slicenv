@@ -39,6 +39,14 @@ let Some(mut renderer) = viewer::test_renderer("my_test") else {
 — запобіжники на копіях системних профілів, без хибних тривог). Запуск:
 `cargo test -p <crate> -- --ignored` з відповідною змінною.
 
+Режим «Повністю офлайн» у тестах — лише `paths::offline::force_for_thread(true)` (діє на свій
+потік), не глобальний `paths::offline::set`: інакше паралельні тести побачать вимкнену мережу.
+`SLICENV_OFFLINE=1` вмикає режим для запуску застосунку без зміни налаштувань ([OFFLINE.md](OFFLINE.md)).
+
+`crates/slicer/tests/engine_presets.rs` (skill `real-engine-test`) ще й ріже власним
+принтером («Створити принтер»: дельта `inherits` + `from: User` з іншим столом і висотою) —
+`printer_settings_id`, `printable_area`, `printable_height` у CONFIG_BLOCK, G-code від бази.
+
 ## Бюджети без вікна: `perf`
 
 ```bash

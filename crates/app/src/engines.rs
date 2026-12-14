@@ -348,6 +348,13 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
     let name = engine_name(engine.kind, version);
     let body = div().flex().flex_col().gap(px(6.)).py(px(6.));
     Some(match &ws.profile_fetch {
+        ProfileFetch::Failed(_) if ui::offline() => body
+            .child(ws.offline_note(
+                "fetch-profiles-leave-offline",
+                "Цей рушій не має власного каталогу профілів, а завантаження профілів з інтернету вимкнено в режимі офлайн. Виберіть інший рушій або вимкніть режим офлайн.",
+                cx,
+            ))
+            .into_any_element(),
         ProfileFetch::Failed(_) => body
             .child(
                 div()
@@ -906,6 +913,12 @@ impl Workspace {
         let Some((engine, version, _)) = self.profile_recovery.clone() else {
             return;
         };
+        // Профілі беруться з GitHub: у режимі офлайн одразу показуємо чому (і як вийти з нього).
+        if ui::offline() {
+            self.profile_fetch = ProfileFetch::Failed(paths::offline::Offline.to_string());
+            cx.notify();
+            return;
+        }
         let vendors = crate::profile_fetch::vendors_for(
             self.presets
                 .as_ref()

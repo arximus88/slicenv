@@ -58,6 +58,8 @@ pub struct Preferences {
     /// Галочки діалогу друку окремо для кожного принтера (ключ — ідентифікатор пристрою).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub print_options: std::collections::BTreeMap<String, crate::device::PrintOptions>,
+    /// «Повністю офлайн»: жодних звернень в інтернет ([`paths::offline`]); LAN і Klipper лишаються.
+    pub offline: bool,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -89,6 +91,7 @@ impl Default for Preferences {
             library_view: Default::default(),
             library_sort: Default::default(),
             print_options: Default::default(),
+            offline: false,
             extra: Default::default(),
         }
     }
@@ -248,7 +251,63 @@ fn section_gap() -> gpui::Div {
     div().h(px(10.))
 }
 
+/// Що робить «Повністю офлайн» — однаково в налаштуваннях і в майстрі.
+pub(crate) const OFFLINE_HINT: &str = "Жодних звернень в інтернет: Bambu Cloud, завантаження плагіна, рушіїв і профілів вимкнено. Принтери в локальній мережі (LAN, Klipper) працюють — це не інтернет.";
+
 impl Workspace {
+    /// Увімкнути чи вимкнути «Повністю офлайн»: зберегти, перемкнути мережевий шар і
+    /// перепідключити хмару (у режимі офлайн сесія закінчується й плагін більше не стартує).
+    pub(crate) fn set_offline(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.preferences.offline != on {
+            self.preferences.offline = on;
+            self.save_preferences(cx);
+        }
+        paths::offline::set(on);
+        let cloud_off = paths::env("SLICENV_CLOUD_OFF").is_some();
+        self.cloud.source = match (on, cloud_off) {
+            (true, _) => crate::device::source::Phase::Offline,
+            (false, true) => crate::device::source::Phase::Disabled,
+            (false, false) => crate::device::source::Phase::Connecting,
+        };
+        self.cloud.send(crate::device::CloudCmd::Reconnect);
+        // Майстер: крок хмари перевіряється заново вже з новим режимом.
+        if let Some(w) = &mut self.wizard {
+            w.reset_cloud_check();
+        }
+        self.toast(
+            ToastKind::Info,
+            crate::i18n::tr(if on {
+                "Режим офлайн увімкнено: застосунок не звертається в інтернет"
+            } else {
+                "Режим офлайн вимкнено"
+            }),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Плашка «вимкнено в режимі офлайн» з однією дією, що це виправляє (без глухого кута).
+    pub(crate) fn offline_note(&self, id: &'static str, text: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let z = theme::zed();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .p(px(10.))
+            .rounded(px(6.))
+            .bg(z.text_muted.opacity(0.08))
+            .border_1()
+            .border_color(z.border_variant)
+            .child(ui::icon(IconName::GlobeOff).flex_none().text_color(z.text_muted))
+            .child(div().flex_1().min_w_0().text_sm().whitespace_normal().child(crate::i18n::tr(text)))
+            .child(
+                ui::ghost_button(id, None, "Вимкнути режим офлайн")
+                    .border_1()
+                    .border_color(z.border_variant)
+                    .on_click(cx.listener(|ws, _, _, cx| ws.set_offline(false, cx))),
+            )
+    }
+
     pub fn save_preferences(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = self.preferences.save() {
             self.toast(
@@ -514,7 +573,14 @@ impl Workspace {
                         }))));
             }
             Section::Plugins => {
-                body = body.child(pref_title("Плагіни"))
+                body = body.child(pref_title("Мережа"))
+                    .child(row("Повністю офлайн", Some(OFFLINE_HINT),
+                        widgets::switch("prefs-offline", self.preferences.offline).on_click(cx.listener(|this, _, _, cx| {
+                            let on = !this.preferences.offline;
+                            this.set_offline(on, cx);
+                        }))))
+                    .child(section_gap())
+                    .child(pref_title("Плагіни"))
                     .child(row("Support Fins", Some("Ребра підтримки для високих тонких моделей. Потрібен bun, Node.js 20.10+ або Deno 2."),
                         ui::ghost_button("prefs-plugins", Some(IconName::Plug), "Керувати…").border_1().border_color(z.border_variant)
                             .on_click(cx.listener(|this,_,window,cx| this.open_plugins(window,cx)))))
@@ -549,6 +615,9 @@ impl Workspace {
                         Some("У списку принтера — лише профілі вибраних моделей."),
                         ui::ghost_button("prefs-my-printers", Some(IconName::ListChecks), "Вибрати принтери…").border_1().border_color(z.border_variant)
                             .on_click(cx.listener(|this, _, window, cx| this.open_my_printers(window, cx)))))
+                    .child(row("Власний принтер", Some("На основі системного: свої назва, стіл, висота й сопло; G-code — від базового."),
+                        ui::ghost_button("prefs-create-printer", Some(IconName::CirclePlus), "Створити принтер…").border_1().border_color(z.border_variant)
+                            .on_click(cx.listener(|this, _, window, cx| { this.close_modal(cx); this.open_create_printer(window, cx); }))))
                     .child(row_owned(
                         match self.preferences.my_filaments.len() {
                             0 => crate::i18n::tr("Мої філаменти: усі профілі рушія"),

@@ -136,8 +136,8 @@ pub struct Dropdown {
     query_placeholder: String,
     scroll: ScrollHandle,
     trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Пункт-дія під списком («Вибрати принтери…»): не значення, а команда.
-    footer: Option<DropdownFooter>,
+    /// Пункти-дії під списком («Вибрати принтери…», «Створити принтер…»): не значення, а команди.
+    footer: Vec<DropdownFooter>,
     _subscription: Option<Subscription>,
 }
 
@@ -200,19 +200,20 @@ impl Dropdown {
             query_placeholder: String::new(),
             scroll: ScrollHandle::new(),
             trigger_bounds: Rc::default(),
-            footer: None,
+            footer: Vec::new(),
             _subscription: None,
         }
     }
 
     /// Пункт-дія під списком, відокремлений лінією; клік закриває меню й викликає `on_click`.
+    /// Кілька викликів — кілька пунктів у тому самому порядку.
     pub fn with_footer(
         mut self,
         label: &'static str,
         icon: IconName,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.footer = Some(DropdownFooter { label, icon, on_click: Rc::new(on_click) });
+        self.footer.push(DropdownFooter { label, icon, on_click: Rc::new(on_click) });
         self
     }
 
@@ -363,15 +364,15 @@ impl Dropdown {
         let visible = self.visible(cx);
         if let Some(&index) = visible.get(self.highlighted) {
             self.confirm(index, cx);
-        } else if self.highlighted == visible.len() {
-            self.activate_footer(window, cx);
+        } else if let Some(index) = self.highlighted.checked_sub(visible.len()) {
+            self.activate_footer(index, window, cx);
         }
     }
 
     /// Підвал-команда: закрити меню й викликати дію вже після поточної події — обробник
     /// відкриває модалку, що забирає фокус.
-    fn activate_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(on_click) = self.footer.as_ref().map(|f| f.on_click.clone()) else { return };
+    fn activate_footer(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(on_click) = self.footer.get(index).map(|f| f.on_click.clone()) else { return };
         self.open = false;
         self.thumb_cache = None;
         window.focus(&self.focus, cx);
@@ -382,9 +383,9 @@ impl Dropdown {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.visible(cx).len();
         // Стрілка вниз з останнього пункту — на підвал, якщо він є.
-        let last = if self.footer.is_some() { count } else { count.saturating_sub(1) };
+        let last = (count + self.footer.len()).saturating_sub(1);
         match event.keystroke.key.as_str() {
-            "down" if self.open && (count > 0 || self.footer.is_some()) => {
+            "down" if self.open && (count > 0 || !self.footer.is_empty()) => {
                 self.highlighted = (self.highlighted + 1).min(last)
             }
             "up" if self.open => self.highlighted = self.highlighted.saturating_sub(1).min(last),
@@ -632,16 +633,15 @@ impl Render for Dropdown {
                                         )
                                     }),
                             )
-                            .children(self.footer.as_ref().map(|footer| {
-                                let row = visible.len();
-                                let highlighted = self.highlighted == row;
-                                div()
+                            .when(!self.footer.is_empty(), |d| d.child(div()
                                     .p(px(4.))
                                     .border_t_1()
                                     .border_color(z.border_variant)
-                                    .child(
+                                    .children(self.footer.iter().enumerate().map(|(index, footer)| {
+                                let row = visible.len() + index;
+                                let highlighted = self.highlighted == row;
                                         div()
-                                            .id("dropdown-footer")
+                                            .id(("dropdown-footer", index))
                                             .flex()
                                             .items_center()
                                             .gap(px(6.))
@@ -661,11 +661,10 @@ impl Render for Dropdown {
                                                     cx.notify();
                                                 }
                                             }))
-                                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                                this.activate_footer(window, cx)
-                                            })),
-                                    )
-                            })),
+                                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                                this.activate_footer(index, window, cx)
+                                            }))
+                            })))),
                     ),
             )
             .with_priority(3)

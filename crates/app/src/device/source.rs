@@ -15,6 +15,8 @@ pub enum Phase {
     Starting,
     /// `SLICENV_CLOUD_OFF`: тестові запуски без хмари.
     Disabled,
+    /// Режим «Повністю офлайн» ([`paths::offline`]): плагін не вантажиться, сервер не питаємо.
+    Offline,
     /// Плагіна немає (або версія не підтримується — тоді текст).
     NeedPlugin(Option<String>),
     /// Сесії немає або вона прострочена.
@@ -40,6 +42,8 @@ pub enum Action {
     /// Увімкнути хмару відкритого плагіна — одна пряма дія, без майстра.
     EnableCloud,
     Retry,
+    /// Вийти з режиму «Повністю офлайн» — єдине, що поверне хмару.
+    LeaveOffline,
 }
 
 impl Phase {
@@ -48,6 +52,7 @@ impl Phase {
         match self {
             Phase::Starting => tr("запуск…"),
             Phase::Disabled => tr("вимкнено (SLICENV_CLOUD_OFF)"),
+            Phase::Offline => tr("вимкнено в режимі офлайн"),
             Phase::NeedPlugin(None) => tr("не налаштовано"),
             Phase::NeedPlugin(Some(version)) => {
                 crate::tr_format!("плагін {version} не підтримується")
@@ -87,6 +92,7 @@ impl Phase {
             Phase::NeedPlugin(_) => Some(Action::Setup),
             Phase::NeedLogin { .. } => Some(Action::SignIn),
             Phase::CloudOff => Some(Action::EnableCloud),
+            Phase::Offline => Some(Action::LeaveOffline),
             Phase::NoServer | Phase::Failed(_) | Phase::ListRetry { .. } => Some(Action::Retry),
             Phase::Starting | Phase::Disabled | Phase::Connecting | Phase::Connected => None,
         }
@@ -100,6 +106,7 @@ impl Action {
             Action::SignIn => "Увійти",
             Action::EnableCloud => "Увімкнути хмару",
             Action::Retry => "Повторити",
+            Action::LeaveOffline => "Вимкнути офлайн",
         }
     }
 }

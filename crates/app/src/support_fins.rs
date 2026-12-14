@@ -67,6 +67,8 @@ fn checked(mut command: Command) -> Result<()> {
     Ok(())
 }
 pub fn install() -> Result<()> {
+    // До будь-яких змін на диску: у режимі офлайн нічого не завантажуємо.
+    paths::offline::ensure_online()?;
     let destination = directory();
     let parent = destination.parent().unwrap();
     std::fs::create_dir_all(parent)?;
@@ -323,9 +325,12 @@ impl Workspace {
                                         "Встановити"
                                     },
                                 )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| this.fins_operation(None, 0, Vec::new(), cx),
-                                )),
+                                .when(ui::offline(), ui::offline_blocked)
+                                .when(!ui::offline(), |d| {
+                                    d.on_click(cx.listener(|this, _, _, cx| {
+                                        this.fins_operation(None, 0, Vec::new(), cx)
+                                    }))
+                                }),
                             )
                             .child(
                                 ui::ghost_button("fins-uninstall", None, "Видалити плагін")

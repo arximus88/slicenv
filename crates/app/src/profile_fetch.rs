@@ -169,6 +169,7 @@ pub(crate) fn fetch(
     progress: &mut dyn FnMut(usize, usize),
     cancel: &AtomicBool,
 ) -> Result<Fetched> {
+    paths::offline::ensure_online()?;
     ensure!(valid_version(version), "некоректна версія рушія «{version}»");
     let mut vendors: Vec<String> = vendors.to_vec();
     vendors.dedup();
@@ -285,6 +286,9 @@ const CURL_BASE: [&str; 7] = [
 
 /// Чи відповідає сервер файлів у цьому режимі (`extra` — наприклад `--ipv4`).
 fn reachable(url: &str, extra: &[&str]) -> bool {
+    if paths::offline::active() {
+        return false;
+    }
     paths::host::command("curl")
         .args(CURL_BASE)
         .args(extra)
@@ -325,6 +329,7 @@ fn download(
     progress: &mut dyn FnMut(usize, usize),
     cancel: &AtomicBool,
 ) -> Result<()> {
+    paths::offline::ensure_online()?;
     let total = blobs.len();
     progress(0, total);
     let Some(first) = blobs.first() else {
@@ -419,6 +424,28 @@ mod tests {
                 {"path": "src/main.cpp", "type": "blob", "mode": "100644", "sha": "f".repeat(40)},
             ]
         })
+    }
+
+    /// Режим офлайн: ні запиту до GitHub, ні процесу `curl` — одразу [`paths::offline::Offline`].
+    #[test]
+    fn offline_mode_fetches_nothing() {
+        let _offline = paths::offline::force_for_thread(true);
+        let cancel = AtomicBool::new(false);
+        let error = fetch(slicer::EngineKind::Orca, "2.4.2", &["BBL".into()], &mut |_, _| panic!("no progress"), &cancel)
+            .err()
+            .unwrap();
+        assert!(error.downcast_ref::<paths::offline::Offline>().is_some(), "{error:#}");
+        assert!(!reachable("https://raw.githubusercontent.com/", &[]));
+        let error = crate::support_fins::install().err().unwrap();
+        assert!(error.downcast_ref::<paths::offline::Offline>().is_some(), "{error:#}");
+        let error = crate::engine_manager::run(
+            &crate::engine_manager::Op::ListReleases { channel: "stable".into(), limit: 1 },
+            &mut |_| {},
+            &cancel,
+        )
+        .err()
+        .unwrap();
+        assert!(error.chain().any(|e| e.downcast_ref::<paths::offline::Offline>().is_some()), "{error:#}");
     }
 
     #[test]

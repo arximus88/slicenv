@@ -336,8 +336,14 @@ impl Workspace {
         let machine_select = cx.new(|cx| {
             Dropdown::new(vec![selection.machine.clone().into()], Some(0), cx)
                 .searchable("Пошук…", window, cx)
-                .with_footer("Вибрати принтери…", crate::ui::IconName::ListChecks, move |window, cx| {
-                    weak.update(cx, |ws, cx| ws.open_my_printers(window, cx)).ok();
+                .with_footer("Вибрати принтери…", crate::ui::IconName::ListChecks, {
+                    let weak = weak.clone();
+                    move |window, cx| {
+                        weak.update(cx, |ws, cx| ws.open_my_printers(window, cx)).ok();
+                    }
+                })
+                .with_footer("Створити принтер…", crate::ui::IconName::CirclePlus, move |window, cx| {
+                    weak.update(cx, |ws, cx| ws.open_create_printer(window, cx)).ok();
                 })
         });
         let nozzle_select = cx.new(|cx| Dropdown::new(vec!["—".into()], Some(0), cx)
