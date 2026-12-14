@@ -97,6 +97,12 @@ pub struct Preset {
     /// лінії, і глибший насичений колір поза нею. 0 — немає.
     #[serde(default)]
     pub lobe: f32,
+    /// Світіння тонкого проти світла (світлий непрозорий PLA): частка ключового світла, що
+    /// проходить крізь одинарну стінку чи кромку й виходить з боку камери. Множиться на
+    /// квадрат світлоти кольору ([`thin_glow`]): білий і пастельні світяться, темні — ні.
+    /// Товщина шляху — з тіньової карти (`thin_glow` у photo.wgsl). 0 — немає.
+    #[serde(default)]
+    pub thin_glow: f32,
 }
 
 fn half() -> f32 {
@@ -260,6 +266,17 @@ pub fn nylon_translucency(color: [f32; 3]) -> f32 {
     let w = if max > 0.0 { (min / max) * max.sqrt() } else { 0.0 };
     let t = ((w - 0.2) / 0.6).clamp(0.0, 1.0);
     0.35 + 0.65 * t * t * (3.0 - 2.0 * t)
+}
+
+/// Множник світіння тонкого проти світла за кольором надрукованого пластику (sRGB):
+/// квадрат лінійної світлоти, нормований на білий Basic (`printed_color` білого ≈ 0.80
+/// лінійно в кожному каналі). На фото білий і пастельний PLA Basic проти світла світиться на
+/// тонких ребрах і верхніх кромках, темний — ні: пігмент гасить світло, розсіяне всередині,
+/// швидше, ніж альбедо (≈ альбедо³ разом із кольором самого світіння).
+pub fn thin_glow(printed: [f32; 3]) -> f32 {
+    let lin = printed.map(srgb_to_linear);
+    let luma = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    (luma / 0.8).min(1.0).powi(2)
 }
 
 /// Колір вкраплень мармуру (sRGB). Фото зразків Bambu (colors/SEEN.md, 30 px/мм): на білому
@@ -451,6 +468,7 @@ impl MaterialTable {
                 ("tint_amount", p.tint_amount),
                 ("pattern_density", p.pattern_density),
                 ("lobe", p.lobe),
+                ("thin_glow", p.thin_glow),
             ] {
                 anyhow::ensure!(
                     (0.0..=1.0).contains(&v),
@@ -581,6 +599,8 @@ pub struct PhotoMaterial {
     pub pattern_stretch: f32,
     /// Див. [`Preset::lobe`].
     pub lobe: f32,
+    /// Світіння тонкого проти світла, уже помножене на світлоту кольору ([`thin_glow`]).
+    pub thin_glow: f32,
 }
 
 impl PhotoMaterial {
@@ -639,6 +659,7 @@ impl MaterialTable {
             Pattern::Marble => marble_stretch(color),
             _ => 1.0,
         });
+        let glow = thin_glow(printed_color(color, color_rule(&p.id)));
         PhotoMaterial {
             color,
             roughness: p.roughness,
@@ -648,7 +669,15 @@ impl MaterialTable {
             clearcoat_roughness: p.clearcoat_roughness,
             sheen: p.sheen,
             anisotropy: p.anisotropy,
-            translucency: if p.id == "pa" { p.translucency * nylon_translucency(color) } else { p.translucency },
+            // Світлий PLA просвічує, темний — ні: обгортка дифузу й просвіт ззаду теж від
+            // світлоти, як і світіння тонкого.
+            translucency: if p.id == "pa" {
+                p.translucency * nylon_translucency(color)
+            } else if p.thin_glow > 0.0 {
+                p.translucency * glow
+            } else {
+                p.translucency
+            },
             transmission: p.transmission,
             haze: p.haze,
             absorption_distance: p.absorption_distance,
@@ -663,6 +692,7 @@ impl MaterialTable {
             pattern_density: p.pattern_density,
             pattern_stretch,
             lobe: p.lobe,
+            thin_glow: p.thin_glow * glow,
         }
     }
 }
@@ -1019,8 +1049,25 @@ mod tests {
             let tr = t.resolve(pa, parse_hex(hex).unwrap()).translucency;
             assert!(tr < 0.45 * full, "{hex}: {tr}");
         }
-        // Інші пресети — translucency з таблиці, від кольору не залежить.
-        assert_eq!(t.resolve(t.default, [0.0; 3]).translucency, t.presets[t.default].translucency);
+        // Пресети без світіння тонкого — translucency з таблиці, від кольору не залежить.
+        let petg = t.index_of("petg").unwrap();
+        assert_eq!(t.presets[petg].thin_glow, 0.0);
+        assert_eq!(t.resolve(petg, [0.0; 3]).translucency, t.presets[petg].translucency);
+        assert_eq!(t.resolve(petg, [1.0; 3]).thin_glow, 0.0);
+        // Світлий PLA (Basic, Matte) проти світла світиться на тонкому, темний — ні: і світіння,
+        // і обгортка дифузу — від квадрата світлоти надрукованого кольору (білий — повні).
+        for id in ["basic", "matte"] {
+            let i = t.index_of(id).unwrap();
+            let p = &t.presets[i];
+            assert!(p.thin_glow > 0.0, "{id}");
+            let white = t.resolve(i, [1.0; 3]);
+            assert!((white.thin_glow - p.thin_glow).abs() < 0.03 && (white.translucency - p.translucency).abs() < 0.01, "{id}");
+            let pastel = t.resolve(i, parse_hex("#E8AFCF").unwrap()).thin_glow;
+            let blue = t.resolve(i, parse_hex("#5498E8").unwrap()).thin_glow;
+            let dark = t.resolve(i, parse_hex("#0A2989").unwrap()).thin_glow;
+            assert!(pastel > 0.4 * p.thin_glow && blue < 0.25 * p.thin_glow && dark < 0.01, "{id}: {pastel} {blue} {dark}");
+            assert!(t.resolve(i, [0.0; 3]).translucency < 0.001, "{id}");
+        }
         // Дерево: волокна світліші й жовтіші за основу.
         let rose = t.resolve(t.index_of("wood").unwrap(), parse_hex("#4C241C").unwrap());
         assert!(rose.pattern_color.iter().zip(rose.color).all(|(f, c)| *f > c) && rose.pattern_stretch >= 3.0);

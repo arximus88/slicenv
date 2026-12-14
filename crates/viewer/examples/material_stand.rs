@@ -410,6 +410,19 @@ fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Ca
                 }
             }
         }
+        // Клин проти світла: тонкий край (≈ 0.8 мм) проти товстого (≈ 3.6 мм) на грані +Y, яку
+        // бачить контрова камера; світлий непрозорий PLA світиться лише на тонкому.
+        ("wedge", "back") => {
+            let at = |x: f32| {
+                let half = 0.2 + 1.8 * x / 40.0;
+                patch(img, mask, cam, Vec3::new(lo.x + x, c.y + half, c.z), 4)
+            };
+            let (thin, thick) = (at(4.0), at(36.0));
+            ratio("thin/thick", thin, thick);
+            if let Some(v) = thin {
+                out.push(("thin".into(), v));
+            }
+        }
         // Вежа: перекриття поверху проти дна ніші вікна на фронтальній грані (−Y).
         ("tower", "three") | ("tower", "side") => {
             let mut slabs = Vec::new();
@@ -532,6 +545,11 @@ impl Stand {
                 "pattern_stretch" => m.pattern_stretch = *v,
                 "emission" => m.emission = *v,
                 "lobe" => m.lobe = *v,
+                // Як у таблиці: множник світлоти кольору додає `resolve`.
+                "thin_glow" => {
+                    let printed = viewer::photo::material::printed_color(m.color, m.color_rule);
+                    m.thin_glow = *v * viewer::photo::material::thin_glow(printed);
+                }
                 // Правило кольору (`material::color_rule`): альбедо каталожного чорного й білого.
                 "black" => m.color_rule.black = *v,
                 "white" => m.color_rule.white = *v,

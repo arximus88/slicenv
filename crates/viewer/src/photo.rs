@@ -149,6 +149,8 @@ struct GpuMaterial {
     p3: [f32; 4],
     p4: [f32; 4],
     p5: [f32; 4],
+    /// Запас (x < 0) і світіння тонкого проти світла.
+    p6: [f32; 4],
 }
 
 impl From<&PhotoMaterial> for GpuMaterial {
@@ -170,6 +172,7 @@ impl From<&PhotoMaterial> for GpuMaterial {
             // relief зі знаком «−» для анізотропних: шейдер бере обидва з одного числа
             // (`bead_shading`, ціна другого завантаження — ~5 % кадру).
             p5: [m.clarity, if m.anisotropy > 0.01 { -m.relief } else { m.relief }, m.pattern_density, m.pattern_stretch],
+            p6: [-1.0, -1.0, -1.0, m.thin_glow],
         }
     }
 }
@@ -255,6 +258,8 @@ struct LightRig {
     occupancy: Mat4,
     /// Тексель тіні в мм.
     texel_mm: f32,
+    /// Мм на одиницю глибини тіньової карти (ортогональна: far − near).
+    shadow_depth_mm: f32,
     /// Висота, що відповідає глибині 0 карти висот, і діапазон глибини (мм).
     occupancy_top: f32,
     occupancy_depth: f32,
@@ -298,6 +303,7 @@ impl LightRig {
                 shadow: uv_bias() * shadow_vp,
                 occupancy: uv_bias() * occupancy_vp,
                 texel_mm: 2.0 * radius / SHADOW_SIZE as f32,
+                shadow_depth_mm: far - 0.1,
                 occupancy_top: top_eye.z - near,
                 occupancy_depth: top_far - near,
                 occupancy_mm: [2.0 * half.x, 2.0 * half.y],
@@ -1710,7 +1716,8 @@ impl Photo {
         ];
         let mut globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
-            eye: [eye.x, eye.y, eye.z, 0.0],
+            // w — мм на одиницю глибини тіньової карти (товщина проти світла, `thin_glow`).
+            eye: [eye.x, eye.y, eye.z, rig.shadow_depth_mm],
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             shadow: rig.shadow.to_cols_array_2d(),
             occupancy: rig.occupancy.to_cols_array_2d(),
@@ -2135,7 +2142,7 @@ mod tests {
 
     #[test]
     fn gpu_material_is_linear_and_packed_for_wgsl() {
-        assert_eq!(size_of::<GpuMaterial>(), 112);
+        assert_eq!(size_of::<GpuMaterial>(), 128);
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(size_of::<ShadowPass>(), 112);
         let table = MaterialTable::builtin();
@@ -2160,6 +2167,11 @@ mod tests {
         assert_eq!(gm.p2[0], Pattern::Marble.id() as f32);
         assert_eq!(gm.p5[1..], [marble.relief, marble.pattern_density, marble.pattern_stretch]);
         assert!(gm.p5[1] > 0.0 && gm.p5[3] > 3.0);
+        // p6.w — світіння тонкого проти світла (лише світлий Basic / Matte).
+        assert_eq!(gpu.p6, [-1.0, -1.0, -1.0, 0.0]);
+        let white = table.resolve(table.default, [1.0; 3]);
+        assert!(white.thin_glow > 0.0);
+        assert_eq!(GpuMaterial::from(&white).p6[3], white.thin_glow);
     }
 
     #[test]
