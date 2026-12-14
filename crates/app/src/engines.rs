@@ -189,10 +189,35 @@ pub(crate) fn runtime_schema(
     if engine.kind == EngineKind::Orca {
         filled += schema.fill_ukrainian_from(&settings::Schema::load()?);
     }
+    filled += fill_own_labels(&mut schema);
     eprintln!("[i18n] {}: {} рядків перекладу рушія, заповнено {filled}", engine.kind.name(), catalog.len());
     let schema: &'static settings::Schema = Box::leak(Box::new(schema));
     schemas.lock().unwrap().insert(identity.to_owned(), schema);
     Ok(schema)
+}
+
+/// Українські підписи параметрів, яких немає ні в каталозі рушія, ні в схемі Bambu Studio
+/// (нові ключі OrcaSlicer). Заповнюються лише порожні місця.
+const OWN_UK_LABELS: &[(&str, &str)] = &[
+    ("skeleton_infill_density", "Щільність заповнення скелета"),
+    ("skin_infill_density", "Щільність заповнення оболонки"),
+    ("skeleton_infill_line_width", "Ширина лінії скелета"),
+    ("skin_infill_line_width", "Ширина лінії оболонки"),
+    ("skin_infill_depth", "Глибина оболонки"),
+    ("infill_lock_depth", "Глибина фіксації заповнення"),
+];
+
+fn fill_own_labels(schema: &mut settings::Schema) -> usize {
+    let mut filled = 0;
+    for (key, label) in OWN_UK_LABELS {
+        if let Some(def) = schema.options.get_mut(*key)
+            && def.uk.label.is_empty()
+        {
+            def.uk.label = (*label).to_owned();
+            filled += 1;
+        }
+    }
+    filled
 }
 
 /// Незбережена зміна пресета: що переносимо на інший рушій.

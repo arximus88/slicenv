@@ -631,10 +631,9 @@ impl Workspace {
             let offline=ui::offline();
             let channels=div().flex().items_center().gap(px(4.)).children([("stable","Stable"),("beta","Beta / RC"),("nightly","Nightly"),("all","Усі")].into_iter().enumerate().map(|(i,(channel,label))|{
                 ui::ghost_button(("package-channel",i),None,label).toggled(ws.packages.channel==channel).inert(ws.packages.busy)
-                    .when(offline,ui::offline_blocked)
-                    .when(!ws.packages.busy && !offline,|d|d.on_click(cx.listener(move|this,_,window,cx|this.refresh_packages(channel,window,cx))))
-            })).child(div().flex_1()).child(ui::icon_button("package-refresh",IconName::RefreshCw,if offline {ui::OFFLINE_TIP} else {"Оновити список"}).inert(ws.packages.busy || offline)
-                .when(!ws.packages.busy && !offline,|d|d.on_click(cx.listener(|this,_,window,cx|this.refresh_packages(this.packages.channel,window,cx)))));
+                    .when(!ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.refresh_packages(channel,window,cx))))
+            })).child(div().flex_1()).child(ui::icon_button("package-refresh",IconName::RefreshCw,"Оновити список").inert(ws.packages.busy)
+                .when(!ws.packages.busy,|d|d.on_click(cx.listener(|this,_,window,cx|this.refresh_packages(this.packages.channel,window,cx)))));
             let mut status=div().flex().flex_col().gap(px(6.));
             if ws.packages.busy {
                 status=status.child(div().flex().items_center().gap(px(8.)).child(ui::spinner("package-operation"))
@@ -650,7 +649,11 @@ impl Workspace {
                     crate::engine_manager::Os::Linux => "Офіційні Linux x86_64 пакети. Нові версії встановлюються поруч; активний рушій обирається окремо.",
                 })))
                 .when(offline,|d|d.child(ws.offline_note("package-leave-offline","Список випусків і встановлення рушіїв потребують інтернету. Встановлені версії можна вибрати чи видалити.",cx)))
-                .child(channels).child(status).child(rows);
+                // В офлайні канали й оновлення недоступні, а рядок статусу лише повторив би банер:
+                // лишаються банер і встановлені версії (статус — лише під час видалення).
+                .when(!offline,|d|d.child(channels))
+                .when(!offline || ws.packages.busy,|d|d.child(status))
+                .child(rows);
             if ws.packages.releases.is_empty() && !ws.packages.busy && !offline {body=body.child(div().text_sm().child(crate::i18n::tr("У цьому каналі немає опублікованих збірок для цієї системи.")));}
             // Bambu публікує portable-zip для Windows; якщо його в каналі немає — лише інсталятор.
             if cfg!(windows) && !ws.packages.busy && !ws.packages.releases.is_empty() && !ws.packages.releases.iter().any(|r| r["family"]=="bambu") {

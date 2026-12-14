@@ -292,6 +292,8 @@ pub struct Workspace {
     pub file_menu: Option<(gpui::Point<Pixels>, PathBuf)>,
     /// Контекстне меню 3D-сцени (правий клік без перетягування).
     pub scene_menu: Option<crate::scene_menu::SceneMenu>,
+    /// Меню «⋯» панелі пресету: де відкрито й для якого пресету.
+    pub preset_menu: Option<(gpui::Point<Pixels>, settings::PresetType)>,
     /// Правий клік у сцені: де натиснуто і чи курсор вийшов за поріг кліку.
     pub context_press: Option<(Point<Pixels>, bool)>,
     /// Грань під курсором для «покласти на грань»: інстанс, частина, трикутник.
@@ -591,6 +593,7 @@ impl Workspace {
             live_drag: None,
             file_menu: None,
             scene_menu: None,
+            preset_menu: None,
             context_press: None,
             face_hover: None,
             _subscriptions: subscriptions,
@@ -623,6 +626,7 @@ impl Workspace {
         self.finish_scene_gesture();
         self.cancel_navigation();
         self.scene_menu = None;
+        self.preset_menu = None;
         let previous = self.page;
         // Камера (MJPEG-потік чи знімки) живе лише на сторінці «Пристрій».
         if page != Page::Device {
@@ -1922,6 +1926,8 @@ impl Render for Workspace {
                         this.close_wizard(window, cx)
                     } else if this.scene_menu.is_some() {
                         this.close_scene_menu(cx)
+                    } else if this.preset_menu.is_some() {
+                        this.close_preset_menu(cx)
                     } else if !this.escape_scene(window, cx) {
                         cx.propagate()
                     }

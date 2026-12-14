@@ -96,6 +96,11 @@ pub(crate) fn dimensions(config: &Map<String, Value>) -> Option<Dimensions> {
     })
 }
 
+/// Діаметр першого сопла сплощеного профілю принтера як напис варіанта: «0.4», «0.25».
+pub(crate) fn nozzle_variant(config: &Map<String, Value>) -> Option<String> {
+    number(config.get("nozzle_diameter")).filter(|d| *d > 0.).map(num)
+}
+
 fn ensure_some(ok: bool) -> Option<()> {
     ok.then_some(())
 }
@@ -375,7 +380,8 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
             .flex()
             .flex_col()
             .gap(px(4.))
-            .w(px(110.))
+            .flex_1()
+            .min_w_0()
             .child(label(title))
             .child(widgets::field(state, Input::new(state), window, cx))
     };
@@ -396,11 +402,11 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
         .child(label("На основі"))
         .child(form.base.clone())
         .child(label("Назва"))
-        .child(widgets::field(&form.name, Input::new(&form.name), window, cx))
+        .child(widgets::field_sm(&form.name, Input::new(&form.name), window, cx))
         .child(
             div()
                 .flex()
-                .flex_wrap()
+                .w_full()
                 .gap(px(10.))
                 .child(number("create-printer-width", "Стіл X, мм", &form.width, window, cx))
                 .child(number("create-printer-depth", "Стіл Y, мм", &form.depth, window, cx))
@@ -413,7 +419,7 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                 .text_xs()
                 .text_color(z.text_placeholder)
                 .whitespace_normal()
-                .child(tr("Зберігається як власний профіль (inherits + from: User), як «Зберегти як…» в OrcaSlicer і Bambu Studio. Інші параметри — шестернею біля списку принтера.")),
+                .child(tr("Зберігається як власний профіль, сумісний з OrcaSlicer і Bambu Studio. Решту параметрів можна змінити кнопкою налаштувань біля списку принтера.")),
         )
         .children(error.map(|e| {
             div()
@@ -510,6 +516,8 @@ mod tests {
         let flat = store.flatten(Kind::Machine, "My A1 big").unwrap();
         assert_eq!(flat["machine_start_gcode"], "G28 ; base start");
         assert_eq!(flat["printer_model"], "Bambu Lab A1");
+        // Список сопел власного принтера показує діаметр, який отримає рушій.
+        assert_eq!(nozzle_variant(&flat).as_deref(), Some("0.6"));
         assert!(store.compatible(Kind::Machine, "").iter().any(|p| p.name == "My A1 big"));
         assert_eq!(store.system_ancestor(Kind::Machine, "My A1 big").as_deref(), Some("Bambu Lab A1 0.4 nozzle"));
 

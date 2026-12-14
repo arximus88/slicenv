@@ -306,6 +306,46 @@ pub(crate) fn shown_value(ws: &Workspace, key: &str, value: Option<&Value>) -> S
     crate::engines::shown(value)
 }
 
+/// Одиниця для числа в таблиці: «0.16 мм», «200 мм/с». Значення вже з `%` одиниці не
+/// отримує (без «25% %»); для «мм або %» — перша одиниця, якщо `%` у значенні немає.
+pub(crate) fn unit_suffix(sidetext: &str, kind: settings::OptionType, text: &str) -> Option<String> {
+    use settings::OptionType as T;
+    let numeric = matches!(
+        kind.scalar(),
+        T::Float | T::Int | T::Percent | T::FloatOrPercent
+    );
+    let text = text.trim();
+    if !numeric || sidetext.trim().is_empty() || text.is_empty() || text == "—" || text.ends_with('%') {
+        return None;
+    }
+    let first = text.chars().next()?;
+    if !(first.is_ascii_digit() || first == '-' || first == '.') {
+        return None;
+    }
+    let unit = if sidetext.contains('%') && sidetext.trim() != "%" {
+        sidetext.split_whitespace().next()?.to_owned()
+    } else {
+        sidetext.trim().to_owned()
+    };
+    Some(unit)
+}
+
+/// Значення з одиницею схеми (для таблиць).
+fn shown_with_unit(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
+    let text = shown_value(ws, key, value);
+    let unit = ws
+        .settings_schema
+        .options
+        .get(key)
+        .and_then(|d| unit_suffix(d.sidetext(crate::i18n::locale()), d.kind, &text));
+    match unit {
+        // «25%», як пишуть сам відсоток рушії, але «0.16 мм».
+        Some(unit) if unit == "%" => format!("{text}%"),
+        Some(unit) => format!("{text} {unit}"),
+        None => text,
+    }
+}
+
 /// Повне значення для підказки: багаторядковий G-code — перші рядки.
 fn full_value(value: Option<&Value>) -> String {
     let text = match value {
@@ -496,7 +536,7 @@ fn diff_table(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
             (Some(crate::engines::kind_title(kind)), rows)
         })
         .collect();
-    value_table(ws, "project-diff", ["Проєкт", "Профіль"], sections)
+    value_table(ws, "project-diff", [crate::i18n::tr("Проєкт").into(), crate::i18n::tr("Профіль").into()], sections)
 }
 
 /// Рядок таблиці «параметр · ліве значення · праве значення».
@@ -513,7 +553,7 @@ pub(crate) struct TableRow {
 pub(crate) fn value_table(
     ws: &Workspace,
     id: &'static str,
-    titles: [&'static str; 2],
+    titles: [SharedString; 2],
     sections: Vec<(Option<&'static str>, Vec<TableRow>)>,
 ) -> AnyElement {
     let z = zed();
@@ -530,8 +570,14 @@ pub(crate) fn value_table(
         .text_xs()
         .text_color(z.text_placeholder)
         .child(name_col(div()).child(crate::i18n::tr("Параметр")))
-        .child(value_col(div()).child(crate::i18n::tr(titles[0])))
-        .child(value_col(div()).child(crate::i18n::tr(titles[1])));
+        // Назви колонок бувають довгими (назви пресетів): обрізаються, повна — у підказці.
+        .children(titles.iter().enumerate().map(|(i, title)| {
+            let tip = title.clone();
+            value_col(div())
+                .id(SharedString::from(format!("{id}-title-{i}")))
+                .child(title.clone())
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        }));
     let mut list = div().flex().flex_col().pb(px(4.));
     for (section, (title, rows)) in sections.into_iter().enumerate() {
         if rows.is_empty() {
@@ -551,14 +597,14 @@ pub(crate) fn value_table(
         }
         for row in rows {
             let label = crate::engines::option_label(ws.settings_schema, &row.key);
-            let left = shown_value(ws, &row.key, row.left.as_ref());
-            let right = shown_value(ws, &row.key, row.right.as_ref());
+            let left = shown_with_unit(ws, &row.key, row.left.as_ref());
+            let right = shown_with_unit(ws, &row.key, row.right.as_ref());
             let tip: SharedString = format!(
                 "{label} ({key})\n\n{left_title}:\n{left_full}\n\n{right_title}:\n{right_full}",
                 key = row.key,
-                left_title = crate::i18n::tr(titles[0]),
+                left_title = titles[0],
                 left_full = full_value(row.left.as_ref()),
-                right_title = crate::i18n::tr(titles[1]),
+                right_title = titles[1],
                 right_full = full_value(row.right.as_ref()),
             )
             .into();
@@ -650,6 +696,21 @@ mod tests {
     fn apply(e: &mut PresetEditor, config: &Map<String, Value>) {
         let intended = intended_keys(config, e.preset.kind()).unwrap_or_default();
         e.apply_project(config, &Map::new(), &intended);
+    }
+
+    /// Одиниці в таблиці: число отримує одиницю схеми, відсоток — без «25% %», текст — нічого.
+    #[test]
+    fn table_units_never_double_the_percent() {
+        use settings::OptionType as T;
+        assert_eq!(unit_suffix("мм", T::Float, "0.16").as_deref(), Some("мм"));
+        assert_eq!(unit_suffix("мм/с", T::Floats, "200").as_deref(), Some("мм/с"));
+        assert_eq!(unit_suffix("%", T::Percent, "25%"), None);
+        assert_eq!(unit_suffix("%", T::Percent, "25").as_deref(), Some("%"));
+        assert_eq!(unit_suffix("мм або %", T::FloatOrPercent, "0.42").as_deref(), Some("мм"));
+        assert_eq!(unit_suffix("мм або %", T::FloatOrPercent, "100%"), None);
+        assert_eq!(unit_suffix("", T::Float, "0.2"), None);
+        assert_eq!(unit_suffix("мм", T::String, "abc"), None);
+        assert_eq!(unit_suffix("мм", T::Float, "—"), None);
     }
 
     #[test]

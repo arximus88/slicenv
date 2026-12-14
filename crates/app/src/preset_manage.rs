@@ -119,7 +119,7 @@ impl Workspace {
                                 .min_w_0()
                                 .whitespace_normal()
                                 .text_color(z.text)
-                                .child(crate::tr_format!("Змінені значення ({count}) запишуться у власний пресет «{name}».")),
+                                .child(crate::tr_format!("Незбережені правки ({count}) запишуться у власний пресет «{name}».")),
                         )
                         .child(
                             div()
@@ -495,7 +495,8 @@ fn import_dialog(
                     .flex_none()
                     .text_color(if ok { z.success } else { z.error }),
             )
-            .child(div().min_w_0().truncate().text_color(z.text).child(text))
+            // Довгі назви профілів переносяться, а не обрізаються.
+            .child(div().flex_1().min_w_0().whitespace_normal().text_color(z.text).child(text))
     };
     let kind_text = match check.kind {
         Some(kind) => status(kind != Kind::Machine, crate::i18n::tr(kind_label(kind))),
@@ -503,7 +504,8 @@ fn import_dialog(
     };
     let parent_text = match &check.parent {
         Some(parent) if check.parent_found => status(true, parent.clone()),
-        Some(parent) => status(false, crate::tr_format!("{parent} — не знайдено")),
+        // Що його немає, кажуть червона іконка й банер нижче.
+        Some(parent) => status(false, parent.clone()),
         None => status(false, crate::i18n::tr("немає (повний профіль)")),
     };
     let blocker = problem.as_ref().filter(|_| !name_problem).map(|problem| {
@@ -519,7 +521,9 @@ fn import_dialog(
             .px(px(8.))
             .py(px(6.))
             .rounded(px(4.))
-            .bg(z.element)
+            .bg(z.warning.opacity(0.12))
+            .border_1()
+            .border_color(z.warning.opacity(0.35))
             .child(ui::icon(IconName::TriangleAlert).size(px(14.)).flex_none().text_color(z.warning))
             .child(
                 div()
@@ -529,7 +533,21 @@ fn import_dialog(
                     .min_w_0()
                     .flex_1()
                     .child(div().min_w_0().whitespace_normal().text_color(z.text).child(crate::i18n::tr_rendered(&problem.to_string())))
-                    .children(hint.map(|h| div().min_w_0().whitespace_normal().text_color(z.text_muted).child(h))),
+                    .children(hint.map(|h| div().min_w_0().whitespace_normal().text_color(z.text_muted).child(h)))
+                    // Одна дія, що це виправляє: вибрати інший рушій (потім — імпорт знову).
+                    .when(matches!(problem, ImportProblem::ParentMissing(_)), |d| {
+                        d.child(
+                            div().flex().child(
+                                ui::ghost_button("import-change-engine", Some(IconName::Cpu), "Змінити рушій…")
+                                    .border_1()
+                                    .border_color(z.border_variant)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close_modal(cx);
+                                        this.open_engine_setup(window, cx);
+                                    })),
+                            ),
+                        )
+                    }),
             )
     });
     let body = div()
@@ -541,7 +559,13 @@ fn import_dialog(
         .child(fact("Файл", div().truncate().text_color(z.text).child(file.to_owned())))
         .child(fact("Тип", kind_text))
         .child(fact("Батьківський профіль", parent_text))
-        .children(blocker)
+        .children(blocker);
+    // Без батька імпортувати нічого — поле назви з’явиться, коли профіль знайдеться.
+    let parent_missing = check.parent.is_some() && !check.parent_found;
+    if parent_missing {
+        return import_footer(body, problem.is_none(), json, typed, cx);
+    }
+    let body = body
         .child(div().pt(px(4.)).text_xs().text_color(z.text_muted).child(crate::i18n::tr("Назва в Slicenv")))
         .child(crate::widgets::field(name, Input::new(name), window, cx))
         .children(problem.as_ref().filter(|_| name_problem).map(|p| {
@@ -554,14 +578,26 @@ fn import_dialog(
                 .child(ui::icon(IconName::TriangleAlert).size(px(12.)).flex_none())
                 .child(div().min_w_0().whitespace_normal().child(crate::i18n::tr_rendered(&p.to_string())))
         }))
-        .child(
-            div()
-                .text_xs()
-                .text_color(z.text_placeholder)
-                .whitespace_normal()
-                .child(crate::i18n::tr("Наявні пресети не перезаписуються: для зайнятої назви введи іншу.")),
-        );
-    let can_import = problem.is_none();
+        // Пояснення — лише поки назва вільна; зайнята — його замінює помилка вище.
+        .when(!name_problem, |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(z.text_placeholder)
+                    .whitespace_normal()
+                    .child(crate::i18n::tr("Наявні пресети не перезаписуються: для зайнятої назви введи іншу.")),
+            )
+        });
+    import_footer(body, problem.is_none(), json, typed, cx)
+}
+
+fn import_footer(
+    body: gpui::Div,
+    can_import: bool,
+    json: &Rc<Map<String, Value>>,
+    typed: String,
+    cx: &mut Context<Workspace>,
+) -> gpui::AnyElement {
     let json = json.clone();
     let footer = div()
         .flex()
@@ -629,7 +665,9 @@ fn compare_dialog(
             .iter()
             .map(|r| TableRow { key: r.key.clone(), left: r.left.clone(), right: r.right.clone(), badge: None })
             .collect();
-        body = body.child(value_table(ws, "preset-compare", ["Цей пресет", "Інший"], vec![(None, rows)]));
+        // Колонки — назви самих пресетів (коротко, без спільного хвоста «@принтер»).
+        let titles = crate::widgets::short_preset_labels(&[current.clone().into(), other.to_owned().into()]);
+        body = body.child(value_table(ws, "preset-compare", [titles[0].clone(), titles[1].clone()], vec![(None, rows)]));
     }
     let header = div()
         .flex()

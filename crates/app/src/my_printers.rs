@@ -104,6 +104,10 @@ fn primary_of<'a>(
 const CARD_MIN_W: f32 = 120.;
 const CARD_H: f32 = 140.;
 const GAP: f32 = 8.;
+/// Рамка (1 + 1) і бічні відступи (10 + 10) сітки.
+const GRID_FRAME: f32 = 22.;
+/// Місце під смугу прокрутки праворуч від карток.
+const SCROLLBAR: f32 = 12.;
 const COVER: f32 = 80.;
 
 #[derive(Clone)]
@@ -198,8 +202,10 @@ impl PrinterPicker {
         primary_of(&self.catalog, &self.chosen, self.primary.as_ref(), self.current.as_ref())
     }
 
-    /// Місце під компонент (ширина визначає кількість колонок сітки).
+    /// Місце під компонент (ширина визначає кількість колонок сітки). `width` — зовнішня
+    /// ширина компонента; сітка всередині рамки мінус відступи й смуга прокрутки.
     pub fn set_frame(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
+        let width = width - GRID_FRAME - SCROLLBAR;
         let columns = (((width + GAP) / (CARD_MIN_W + GAP)).floor() as usize).max(1);
         self.height = height;
         self.card_w = ((width - GAP * (columns - 1) as f32) / columns as f32).floor().max(CARD_MIN_W);
@@ -414,8 +420,8 @@ fn render_row(
                         d.child(
                             div()
                                 .absolute()
-                                .bottom(px(5.))
-                                .right(px(5.))
+                                .bottom(px(6.))
+                                .right(px(8.))
                                 .px(px(5.))
                                 .rounded(px(4.))
                                 .border_1()
@@ -510,7 +516,8 @@ impl Render for PrinterPicker {
                     .border_1()
                     .border_color(z.border_variant)
                     .bg(z.editor)
-                    .px(px(10.))
+                    .pl(px(10.))
+                    .pr(px(10. + SCROLLBAR))
                     .pt(px(6.))
                     .child(grid)
                     // Смуга прокрутки віртуального списку: видно, скільки ще нижче.
@@ -596,7 +603,7 @@ impl Workspace {
                 let viewport = window.viewport_size();
                 let width = (f32::from(viewport.width) - 80.).clamp(480., 860.);
                 let height = (f32::from(viewport.height) - 220.).clamp(300., 560.);
-                picker.update(cx, |p, cx| p.set_frame(width - 24. - 22., height, cx));
+                picker.update(cx, |p, cx| p.set_frame(width - 24. - 2., height, cx));
                 let save = picker.clone();
                 widgets::modal(
                     "Мої принтери",
