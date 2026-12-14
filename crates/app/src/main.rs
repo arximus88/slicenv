@@ -42,6 +42,7 @@ mod mcp;
 mod prepare;
 mod printer_block;
 mod preset_editor;
+mod preset_manage;
 mod profile_fetch;
 mod project_bar;
 mod project_values;

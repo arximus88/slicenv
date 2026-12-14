@@ -377,6 +377,8 @@ pub enum OpenKind {
     /// Виконуваний файл рушія. На Windows — `*.exe`; деінде фільтра немає
     /// (AppImage і бінарники Linux розширення не мають, `.app` на macOS — тека-пакет).
     Engine,
+    /// Пресет процесу чи філаменту (JSON OrcaSlicer / Bambu Studio).
+    Preset,
 }
 
 /// Розширення, які відкриває `Workspace::open`.
@@ -390,6 +392,7 @@ impl OpenKind {
             Self::Stl => &["stl"],
             Self::Engine if cfg!(windows) => &["exe"],
             Self::Engine => &[],
+            Self::Preset => &["json"],
         }
     }
 
@@ -404,6 +407,7 @@ impl OpenKind {
             Self::Engine => crate::tr_format!("Програми ({patterns})"),
             Self::Project => crate::tr_format!("Підтримувані файли ({patterns})"),
             Self::Models | Self::Stl => crate::tr_format!("Підтримувані моделі ({patterns})"),
+            Self::Preset => crate::tr_format!("Пресети ({patterns})"),
         }
     }
 }

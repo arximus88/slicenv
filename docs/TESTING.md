@@ -36,7 +36,10 @@ let Some(mut renderer) = viewer::test_renderer("my_test") else {
 `project::orient` (release-вимір), `geometry/tests/boolean.rs` (`GEOMETRY_ANGEL_FIXTURE`),
 `app/src/migration.rs` (`ANGEL_MIGRATION_FIXTURE` + Orca CLI),
 `settings/tests/guard_profiles.rs` (`SLICENV_GUARD_PROFILES='bambu=<…/resources/profiles>;orca=<…>'`
-— запобіжники на копіях системних профілів, без хибних тривог). Запуск:
+— запобіжники на копіях системних профілів, без хибних тривог),
+`slicer/tests/preset_export_engine.rs` (експортований власний пресет ріже справжній
+OrcaSlicer ≥ 2.5 CLI; `SLICENV_TEST_ENGINE=<AppRun>` або керований рушій, див.
+[PROFILE-LIBRARY.md](PROFILE-LIBRARY.md#engine-check)). Запуск:
 `cargo test -p <crate> -- --ignored` з відповідною змінною.
 
 Режим «Повністю офлайн» у тестах — лише `paths::offline::force_for_thread(true)` (діє на свій

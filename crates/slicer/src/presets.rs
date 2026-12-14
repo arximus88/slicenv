@@ -13,6 +13,9 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value};
 
+mod user_io;
+pub use user_io::{ImportCheck, ImportProblem, META_KEYS, differing_keys, is_meta_key};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Machine,
