@@ -121,6 +121,8 @@ pub struct PrinterModel {
     pub nozzles: Vec<Nozzle>,
     /// Типи столу, яких модель не підтримує (`not_support_bed_type`), уже як [`bed_type_key`].
     pub unsupported_beds: Vec<String>,
+    /// Власні (користувацькі) профілі цієї моделі — «Створити принтер», «Зберегти як…».
+    pub custom: Vec<String>,
 }
 
 /// Варіант моделі принтера: діаметр сопла (`printer_variant`: «0.4», «0.8HF») і профіль.
@@ -881,6 +883,19 @@ impl PresetStore {
         self.presets.get(&(kind, name.to_owned()))
     }
 
+    /// Найближчий системний профіль, який можна вибрати, у ланцюжку `inherits` (сам `name`,
+    /// якщо він системний): база для власного профілю на основі вибраного.
+    pub fn system_ancestor(&self, kind: Kind, name: &str) -> Option<String> {
+        let mut info = self.get(kind, name)?;
+        for _ in 0..32 {
+            if info.is_system() && info.instantiable {
+                return Some(info.name.clone());
+            }
+            info = self.parent_of(kind, info, info.inherits.as_deref()?)?;
+        }
+        None
+    }
+
     /// Профілі, які можна вибрати для цього принтера, за абеткою.
     pub fn compatible(&self, kind: Kind, machine: &str) -> Vec<&PresetInfo> {
         // Власний принтер сумісний з усім, з чим сумісні його системні предки.
@@ -1084,7 +1099,9 @@ impl PresetStore {
                     .unwrap_or_default();
                 let entries: Vec<(String, bool, Option<String>)> =
                     machines.iter().map(|(user, name, variant)| (name.clone(), !user, variant.clone())).collect();
+                let custom = machines.iter().filter(|(user, ..)| *user).map(|(_, name, _)| name.clone()).collect();
                 PrinterModel {
+                    custom,
                     cover: self.printer_cover_in(&vendor, &model, installed),
                     model_id,
                     nozzles: nozzle_variants(&entries),
@@ -1828,6 +1845,25 @@ mod tests {
         assert_eq!(catalog.model_of("Printer 0.4 nozzle").map(|m| m.model.as_str()), Some("Printer model"));
         assert!(catalog.model_of("Loose").is_none());
         assert!(catalog.model_of("common").is_none());
+        assert!(model.custom.is_empty());
+
+        // «Створити принтер»: власний профіль (`inherits`, `from: User`) — у тій самій моделі,
+        // окремо від сопел, а база для нього — системний предок.
+        let own = f.0.join("own/machine");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(
+            own.join("My printer.json"),
+            serde_json::json!({"name":"My printer", "from":"User", "inherits":"Printer 0.4 nozzle", "printable_height":"200"}).to_string(),
+        )
+        .unwrap();
+        let store = f.open();
+        let catalog = store.printer_catalog_in(&[]);
+        let model = &catalog.models[0];
+        assert_eq!(model.custom, ["My printer"]);
+        assert!(model.machines.contains(&"My printer".to_owned()));
+        assert_eq!(store.system_ancestor(Kind::Machine, "My printer").as_deref(), Some("Printer 0.4 nozzle"));
+        assert_eq!(store.system_ancestor(Kind::Machine, "Printer 0.2 nozzle").as_deref(), Some("Printer 0.2 nozzle"));
+        assert_eq!(store.system_ancestor(Kind::Machine, "nope"), None);
     }
 
     #[test]

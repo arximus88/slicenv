@@ -78,6 +78,9 @@ impl Workspace {
     }
 
     fn obn_fetch_release(&mut self, cx: &mut Context<Self>) {
+        if ui::offline() {
+            return;
+        }
         self.open_plugin.release = None;
         self.open_plugin.error = None;
         self.open_plugin.busy = true;
@@ -354,6 +357,9 @@ impl Workspace {
         match &s.release {
             None if s.busy && s.progress.is_none() => {
                 body = body.child(div().flex().items_center().gap(px(8.)).child(ui::spinner("obn-release")).child(small(tr("Запитую GitHub…"))));
+            }
+            None if ui::offline() => {
+                body = body.child(self.offline_note("obn-leave-offline", "Завантаження з GitHub вимкнено в режимі офлайн. Плагін, уже встановлений в OrcaSlicer чи Bambu Studio, можна використати.", cx));
             }
             None => {
                 body = body.child(

@@ -36,6 +36,8 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Step {
     Welcome,
+    /// «Повністю офлайн» — до рушія: від нього залежить, чи можна щось завантажувати.
+    Network,
     Engine,
     Printer,
     Filament,
@@ -44,8 +46,9 @@ pub enum Step {
 }
 
 impl Step {
-    const ALL: [Step; 6] = [
+    const ALL: [Step; 7] = [
         Step::Welcome,
+        Step::Network,
         Step::Engine,
         Step::Printer,
         Step::Filament,
@@ -55,6 +58,7 @@ impl Step {
     fn title(self) -> &'static str {
         match self {
             Step::Welcome => "Вітання",
+            Step::Network => "Мережа",
             Step::Engine => "Рушій нарізки",
             Step::Printer => "Принтер",
             Step::Filament => "Філаменти",
@@ -65,6 +69,7 @@ impl Step {
     fn icon(self) -> IconName {
         match self {
             Step::Welcome => IconName::Sparkles,
+            Step::Network => IconName::Globe,
             Step::Engine => IconName::Cpu,
             Step::Printer => IconName::Printer,
             Step::Filament => IconName::Spool,
@@ -131,6 +136,8 @@ enum CloudStage {
     Ready,
     /// Шиму до плагіна для цієї ОС немає ([`cloud::OS_SUPPORTED`]): лише LAN.
     UnsupportedOs,
+    /// Режим «Повністю офлайн»: хмару й плагін не перевіряємо.
+    Offline,
 }
 
 #[derive(Clone)]
@@ -273,6 +280,14 @@ impl Wizard {
             lan,
             cloud,
             _subs: subs,
+        }
+    }
+
+    /// Режим офлайн змінився: крок хмари перевіряється заново при показі.
+    pub(crate) fn reset_cloud_check(&mut self) {
+        if !self.cloud.busy && self.cloud.browser.is_none() {
+            self.cloud.generation += 1;
+            self.cloud.stage = CloudStage::Checking;
         }
     }
 
@@ -464,7 +479,9 @@ impl Workspace {
             Step::Filament => self.wizard_prepare_filaments(window, cx),
             Step::Connection => {
                 if self.wizard.as_ref().is_some_and(|w| {
-                    w.method == Method::Cloud && w.cloud.stage == CloudStage::Checking
+                    w.method == Method::Cloud
+                        && (w.cloud.stage == CloudStage::Checking
+                            || (w.cloud.stage == CloudStage::Offline) != ui::offline())
                 }) {
                     self.wizard_check_cloud(window, cx);
                 }
@@ -733,6 +750,12 @@ impl Workspace {
         w.cloud.error = None;
         w.cloud.enabled_cloud = false;
         w.cloud.generation += 1;
+        // Ні плагіна, ні сервера Bambu: перевіряти нічого.
+        if ui::offline() {
+            w.cloud.stage = CloudStage::Offline;
+            cx.notify();
+            return;
+        }
         let generation = w.cloud.generation;
         cx.spawn_in(window, async move |this, cx| {
             let (setup, sessions) = cx
@@ -1595,6 +1618,7 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
 
     let body = match step {
         Step::Welcome => welcome(),
+        Step::Network => network_step(ws, cx),
         Step::Engine => engine_step(ws, cx),
         Step::Printer => printer_step(ws, window, cx),
         Step::Filament => filament_step(ws, window, cx),
@@ -1707,6 +1731,10 @@ fn step_heading(step: Step) -> (&'static str, &'static str) {
         Step::Welcome => (
             "Вітаємо в Slicenv",
             "Кілька кроків — і можна нарізати модель та надіслати її на свій принтер.",
+        ),
+        Step::Network => (
+            "Мережа",
+            "Чи може Slicenv звертатися в інтернет. Змінити можна будь-коли в налаштуваннях.",
         ),
         Step::Engine => (
             "Рушій нарізки",
@@ -2020,6 +2048,11 @@ fn welcome() -> AnyElement {
             card()
                 .gap(px(14.))
                 .child(row(
+                    IconName::Globe,
+                    "Мережа",
+                    "Звичайний режим або повністю офлайн — без хмари й завантажень з інтернету.",
+                ))
+                .child(row(
                     IconName::Cpu,
                     "Рушій нарізки",
                     // Встановлення з Slicenv є лише там, де працює менеджер рушіїв.
@@ -2054,6 +2087,77 @@ fn welcome() -> AnyElement {
             z.accent,
             tr("Займе 2–3 хвилини. Кожен крок можна пропустити, а майстер — відкрити знову: Налаштування редактора → «Майстер налаштування»."),
         ))
+        .into_any_element()
+}
+
+/// Крок «Мережа»: один перемикач «Повністю офлайн» і два переліки — що працює без
+/// інтернету і що вимикається, щоб рішення було видно до кроків, які щось завантажують.
+fn network_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    let offline = ws.preferences.offline;
+    let item = |icon: IconName, color: gpui::Hsla, text: &str| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(div().pt(px(2.)).child(ui::icon(icon).text_color(color)))
+            .child(div().flex_1().min_w_0().text_sm().whitespace_normal().child(tr(text)))
+    };
+    let works = [
+        "Нарізка, прев’ю й експорт G-code",
+        "Принтери Bambu Lab у локальній мережі (LAN): стан, камера, друк",
+        "Принтери Klipper (Moonraker) у локальній мережі",
+        "Уже встановлені рушії й профілі принтерів",
+    ];
+    let needs = [
+        "Bambu Cloud і встановлення мережевого плагіна Bambu",
+        "Встановлення й оновлення рушіїв з GitHub",
+        "Завантаження профілів принтерів, яких немає в рушії",
+        "Відкритий плагін і Support Fins з GitHub",
+    ];
+    let mut need_list = card().gap(px(6.)).child(label(if offline { "Вимкнено" } else { "Потребує інтернету" }));
+    for text in needs {
+        need_list = need_list.child(if offline {
+            item(IconName::GlobeOff, z.text_placeholder, text).text_color(z.text_muted)
+        } else {
+            item(IconName::Globe, z.text_muted, text)
+        });
+    }
+    let mut work_list = card().gap(px(6.)).child(label("Працює без інтернету"));
+    for text in works {
+        work_list = work_list.child(item(IconName::CircleCheck, z.success, text));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            card()
+                .when(offline, |d| d.border_color(z.accent_border))
+                .child(
+                    div()
+                        .id("wizard-offline-row")
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .cursor_pointer()
+                        .child(ui::icon(if offline { IconName::GlobeOff } else { IconName::Globe }).text_color(if offline { z.accent } else { z.text_muted }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr("Повністю офлайн")))
+                                .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(tr(crate::preferences::OFFLINE_HINT))),
+                        )
+                        .child(widgets::switch("wizard-offline", offline))
+                        .on_click(cx.listener(move |ws, _, _, cx| ws.set_offline(!offline, cx))),
+                ),
+        )
+        .child(div().flex().gap(px(12.)).child(div().flex_1().min_w_0().child(work_list)).child(div().flex_1().min_w_0().child(need_list)))
+        .child(small("Перемикач також у Налаштуваннях редактора → «Плагіни й хмара». Посилання на сторінки (changelog, завантаження) відкриваються у вашому браузері — це не звернення Slicenv."))
         .into_any_element()
 }
 
@@ -2247,6 +2351,16 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                     dir = crate::shorten_home(&paths::data_dir())
                 ))),
         );
+    } else if ui::offline() {
+        body = body.child(ws.offline_note(
+            "wizard-engine-leave-offline",
+            if w.engines.is_empty() && ws.engine.is_none() {
+                "Рушія нарізки не знайдено, а встановлення з інтернету вимкнено в режимі офлайн. Встановіть Bambu Studio чи OrcaSlicer іншим способом або вимкніть режим офлайн."
+            } else {
+                "Встановлення й оновлення рушіїв вимкнено в режимі офлайн."
+            },
+            cx,
+        ));
     } else {
         let recommend = w.engines.is_empty() && ws.engine.is_none();
         let option = |id: &'static str, family: &'static str, title: &str, text: &str, primary: bool, cx: &mut Context<Workspace>| {
@@ -2967,6 +3081,14 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
     let c = &w.cloud;
     let mut body = div().flex().flex_col().gap(px(12.));
     match &c.stage {
+        CloudStage::Offline => {
+            body = body.child(ws.offline_note(
+                "wizard-cloud-leave-offline",
+                "Bambu Cloud і встановлення мережевого плагіна Bambu вимкнено в режимі офлайн. Принтер у локальній мережі можна додати без інтернету — вкладка «Bambu в мережі».",
+                cx,
+            ));
+            return body.into_any_element();
+        }
         CloudStage::Checking => {
             body = body.child(
                 div()
@@ -3560,6 +3682,11 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         },
     );
     let connection = connection_summary(ws);
+    let network = if ws.preferences.offline {
+        (true, tr("повністю офлайн — без хмари й завантажень; LAN і Klipper працюють"))
+    } else {
+        (true, tr("звичайний режим"))
+    };
     let _ = w;
     div()
         .flex()
@@ -3569,6 +3696,8 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             card()
                 .gap(px(0.))
                 .py(px(6.))
+                .child(row(IconName::Globe, network.0, "Мережа", network.1))
+                .child(ui::divider())
                 .child(row(IconName::Cpu, engine.0, "Рушій", engine.1))
                 .child(ui::divider())
                 .child(row(IconName::Printer, printer.0, "Принтер", printer.1))

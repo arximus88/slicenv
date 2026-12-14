@@ -37,6 +37,21 @@ Activation errors offer a Ukrainian download action in the settings panel;
 a successful fetch retries activation and reloads profiles. Nightlies require a
 published tag containing profiles; no cross-family substitution is attempted.
 
+## Custom printers
+
+“Create printer…” (printer list footer, “My printers”, editor settings) writes a user
+machine preset next to the other application-owned presets
+(`$XDG_DATA_HOME/slicenv/presets[/orca]/machine/<name>.json` + `.info`), in the same
+format as “Save as…” in OrcaSlicer / Bambu Studio: `inherits` = the system base,
+`from: User`, `printer_settings_id`, and only the changed keys (`printable_area`,
+`printable_height`, `nozzle_diameter`). Start/end G-code and everything else stay inherited.
+The preset joins its base model (`printer_model`), so it shows up in the printer list and on
+the model card in “My printers” (`PrinterModel::custom`).
+When slicing, `cli.rs` restores `inherits` (nearest system ancestor) in the flattened
+`machine.json`: without it Bambu Studio rejects a `from: User` printer with “The selected
+printer is not compatible with the 3mf” (−16). Checked with Bambu Studio 02.07.01.62 and
+OrcaSlicer 2.4.2 in `crates/slicer/tests/engine_presets.rs`.
+
 ## Acceptance check
 
 ```sh

@@ -201,6 +201,7 @@ pub(crate) fn parse_included(raw: &[u8]) -> Result<Response> {
 
 impl Transport for Curl {
     fn request(&self, request: &Request<'_>) -> Result<Response> {
+        paths::offline::ensure_online()?;
         let cfg = config(
             request.url,
             request.headers,
@@ -238,6 +239,7 @@ impl Transport for Curl {
         progress: &mut dyn FnMut(u64),
         cancel: &AtomicBool,
     ) -> Result<u64> {
+        paths::offline::ensure_online()?;
         let cfg = config(url, headers, None, None)?;
         let max = max_bytes.to_string();
         let mut child = curl(
@@ -286,6 +288,26 @@ impl Transport for Curl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Режим офлайн: `curl` не запускається, помилка — саме [`paths::offline::Offline`].
+    #[test]
+    fn offline_mode_blocks_requests_before_curl() {
+        let _offline = paths::offline::force_for_thread(true);
+        let error = Curl
+            .request(&Request::get("https://api.example.com/x", &[]))
+            .err()
+            .unwrap();
+        assert!(error.downcast_ref::<paths::offline::Offline>().is_some(), "{error:#}");
+        let mut sink = Vec::new();
+        let error = Curl
+            .download("https://x.example/a.zip", &[], 10, &mut sink, &mut |_| panic!("no bytes"), &AtomicBool::new(false))
+            .err()
+            .unwrap();
+        assert!(error.downcast_ref::<paths::offline::Offline>().is_some(), "{error:#}");
+        assert!(sink.is_empty());
+        let error = crate::cover::download_cover("https://x.example/c.png").err().unwrap();
+        assert!(error.downcast_ref::<paths::offline::Offline>().is_some(), "{error:#}");
+    }
     #[test]
     fn config_quotes_secrets_and_rejects_injection() {
         let cfg = config(

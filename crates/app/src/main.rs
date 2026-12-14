@@ -6,6 +6,7 @@ mod assembly;
 mod boolean_cache;
 mod assets;
 mod bed_look;
+mod create_printer;
 mod cut_tool;
 mod device;
 mod bambu_connect;
@@ -148,9 +149,10 @@ fn main() {
     // До будь-яких потоків: інакше REST-запити плагіна Bambu не бачать сертифікатів.
     unsafe { cloud::configure_tls_env() };
     // Мова — до потоків хмари й LAN: їхні перші повідомлення вже мають бути перекладені.
-    let language = preferences::Preferences::load()
-        .unwrap_or_default()
-        .language;
+    let startup_prefs = preferences::Preferences::load().unwrap_or_default();
+    // Режим офлайн — до потоку хмари: інакше він устиг би завантажити плагін.
+    paths::offline::set(startup_prefs.offline);
+    let language = startup_prefs.language;
     if let Err(e) = i18n::set_language(&language) {
         eprintln!("Language pack: {e:#}");
     }

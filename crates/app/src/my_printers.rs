@@ -327,6 +327,13 @@ fn render_row(
                 let is_primary = primary.is_some_and(|k| k.is(model));
                 let picker = picker.clone();
                 let full: SharedString = model.model.clone().into();
+                // Власні профілі моделі («Створити принтер») — у підказці поіменно.
+                let tip: SharedString = if model.custom.is_empty() {
+                    full.clone()
+                } else {
+                    format!("{full}\n{}: {}", tr("Власні"), model.custom.join(", ")).into()
+                };
+                let custom = model.custom.len();
                 let placeholder = move || {
                     div()
                         .flex()
@@ -403,7 +410,22 @@ fn render_row(
                                 .child(tr("поточний")),
                         )
                     })
-                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx))
+                    .when(custom > 0, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(5.))
+                                .right(px(5.))
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(z.accent_border)
+                                .text_color(z.accent)
+                                .text_xs()
+                                .child(crate::tr_format!("+{custom} власн.")),
+                        )
+                    })
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(move |_, _, cx| {
                         picker.update(cx, |p, cx| p.toggle(i, cx)).ok();
                     })
@@ -596,7 +618,17 @@ impl Workspace {
                     Some(
                         div()
                             .flex()
+                            .flex_1()
                             .gap(px(6.))
+                            // Побічна дія — у лівому куті: власний профіль на основі системного.
+                            .child(
+                                ui::ghost_button("my-printers-create", Some(IconName::CirclePlus), "Створити принтер…")
+                                    .on_click(cx.listener(|ws, _, window, cx| {
+                                        ws.close_modal(cx);
+                                        ws.open_create_printer(window, cx);
+                                    })),
+                            )
+                            .child(div().flex_1())
                             .child(
                                 ui::ghost_button("my-printers-cancel", None, "Скасувати")
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),

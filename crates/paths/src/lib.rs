@@ -209,6 +209,7 @@ mod tests {
 pub const PRODUCT: &str = "slicenv";
 pub mod fs_mode;
 pub mod host;
+pub mod offline;
 pub mod profile;
 
 fn xdg_home(value: Option<OsString>, home: PathBuf, fallback: &str) -> PathBuf {

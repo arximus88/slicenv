@@ -26,6 +26,7 @@ fn validate(url: &str) -> Result<()> {
 
 /// Блокує потік до 20 с; повертає байти зображення (PNG/JPEG) до 8 МБ. Помилки не містять URL.
 pub fn download_cover(url: &str) -> Result<Vec<u8>> {
+    paths::offline::ensure_online()?;
     validate(url)?;
     let mut child = paths::host::command("curl")
         .args([

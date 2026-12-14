@@ -551,6 +551,16 @@ pub fn slice_with_engine_cancellable(
     let flatten_span = paths::profile::Span::new("slice::flatten");
     let mut machine = store.flatten(Kind::Machine, &selection.machine)?;
     machine.extend(overrides.machine.clone());
+    // Власний принтер («Створити принтер», «Зберегти як…»): розгорнутий профіль має
+    // `from: User`, і рушій шукає його системну основу за `inherits` — без неї Bambu Studio
+    // відмовляє «The selected printer is not compatible with the 3mf» (код −16). Так само
+    // пишуть `inherits` самі Bambu Studio й OrcaSlicer у проєкт.
+    if let Some(base) = store
+        .system_ancestor(Kind::Machine, &selection.machine)
+        .filter(|base| *base != selection.machine)
+    {
+        machine.insert("inherits".into(), json!(base));
+    }
     let mut process = store.flatten(Kind::Process, &selection.process)?;
     process.extend(overrides.process.clone());
     process.insert("curr_bed_type".into(), json!(selection.bed_type));

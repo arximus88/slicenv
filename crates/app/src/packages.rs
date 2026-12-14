@@ -337,6 +337,12 @@ impl Workspace {
         {
             return;
         }
+        // Список випусків і встановлення — з GitHub; видалення локальне й лишається.
+        if ui::offline() && !matches!(op, crate::engine_manager::Op::Remove { .. }) {
+            self.packages.status = ui::OFFLINE_TIP.into();
+            cx.notify();
+            return;
+        }
         self.packages.busy = true;
         self.packages.error = None;
         self.packages.progress = None;
@@ -597,8 +603,10 @@ impl Workspace {
                             .child(ui::icon_button(SharedString::from(format!("package-remove-{ri}-{ai}")),IconName::Trash,if active {"Спочатку вибери інший рушій"} else {"Видалити цю версію"})
                                 .inert(active || ws.packages.busy).when(!active && !ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.remove_package(manifest.clone(),window,cx)))));
                     } else {
+                        let offline=ui::offline();
                         row=row.child(ui::ghost_button(SharedString::from(format!("package-install-{ri}-{ai}")),Some(IconName::Download),if valid {"Встановити"} else {"Немає SHA256"})
-                            .inert(!valid || ws.packages.busy).when(valid && !ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.install_asset(&release,&asset,window,cx)))));
+                            .when(offline,ui::offline_blocked)
+                            .inert(!valid || ws.packages.busy).when(valid && !ws.packages.busy && !offline,|d|d.on_click(cx.listener(move|this,_,window,cx|this.install_asset(&release,&asset,window,cx)))));
                     }
                     card=card.child(row);
                 }
@@ -620,11 +628,13 @@ impl Workspace {
                     .child(ui::icon_button(("package-other-remove",i),IconName::Trash,"Видалити").inert(is_active || ws.packages.busy)
                         .when(!is_active && !ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.remove_package(manifest.clone(),window,cx))))));
             }
+            let offline=ui::offline();
             let channels=div().flex().items_center().gap(px(4.)).children([("stable","Stable"),("beta","Beta / RC"),("nightly","Nightly"),("all","Усі")].into_iter().enumerate().map(|(i,(channel,label))|{
                 ui::ghost_button(("package-channel",i),None,label).toggled(ws.packages.channel==channel).inert(ws.packages.busy)
-                    .when(!ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.refresh_packages(channel,window,cx))))
-            })).child(div().flex_1()).child(ui::icon_button("package-refresh",IconName::RefreshCw,"Оновити список").inert(ws.packages.busy)
-                .when(!ws.packages.busy,|d|d.on_click(cx.listener(|this,_,window,cx|this.refresh_packages(this.packages.channel,window,cx)))));
+                    .when(offline,ui::offline_blocked)
+                    .when(!ws.packages.busy && !offline,|d|d.on_click(cx.listener(move|this,_,window,cx|this.refresh_packages(channel,window,cx))))
+            })).child(div().flex_1()).child(ui::icon_button("package-refresh",IconName::RefreshCw,if offline {ui::OFFLINE_TIP} else {"Оновити список"}).inert(ws.packages.busy || offline)
+                .when(!ws.packages.busy && !offline,|d|d.on_click(cx.listener(|this,_,window,cx|this.refresh_packages(this.packages.channel,window,cx)))));
             let mut status=div().flex().flex_col().gap(px(6.));
             if ws.packages.busy {
                 status=status.child(div().flex().items_center().gap(px(8.)).child(ui::spinner("package-operation"))
@@ -639,8 +649,9 @@ impl Workspace {
                     crate::engine_manager::Os::Mac => "Офіційні збірки для macOS (DMG). Нові версії встановлюються поруч; активний рушій обирається окремо.",
                     crate::engine_manager::Os::Linux => "Офіційні Linux x86_64 пакети. Нові версії встановлюються поруч; активний рушій обирається окремо.",
                 })))
+                .when(offline,|d|d.child(ws.offline_note("package-leave-offline","Список випусків і встановлення рушіїв потребують інтернету. Встановлені версії можна вибрати чи видалити.",cx)))
                 .child(channels).child(status).child(rows);
-            if ws.packages.releases.is_empty() && !ws.packages.busy {body=body.child(div().text_sm().child(crate::i18n::tr("У цьому каналі немає опублікованих збірок для цієї системи.")));}
+            if ws.packages.releases.is_empty() && !ws.packages.busy && !offline {body=body.child(div().text_sm().child(crate::i18n::tr("У цьому каналі немає опублікованих збірок для цієї системи.")));}
             // Bambu публікує portable-zip для Windows; якщо його в каналі немає — лише інсталятор.
             if cfg!(windows) && !ws.packages.busy && !ws.packages.releases.is_empty() && !ws.packages.releases.iter().any(|r| r["family"]=="bambu") {
                 body=body.child(div().flex().items_center().gap(px(8.)).p(px(10.)).rounded(px(6.)).border_1().border_color(z.border_variant)
@@ -654,6 +665,12 @@ impl Workspace {
         }),window,cx);
     }
     pub fn open_packages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Встановлені версії — локальний список; в офлайні він не приходить разом із випусками.
+        if ui::offline() && !self.packages.busy
+            && let Ok(managed) = crate::engine_manager::list_default()
+        {
+            self.packages.managed = managed.as_array().cloned().unwrap_or_default();
+        }
         self.show_packages(window, cx);
         if self.packages.releases.is_empty() && !self.packages.busy {
             self.refresh_packages(self.packages.channel, window, cx);

@@ -77,6 +77,10 @@ pub(crate) enum Op {
 pub(crate) type Events<'a> = &'a mut dyn FnMut(Value);
 
 pub(crate) fn run(op: &Op, events: Events<'_>, cancel: &AtomicBool) -> Result<Value> {
+    // Випуски й пакети — з GitHub; видалення локальне.
+    if !matches!(op, Op::Remove { .. }) {
+        paths::offline::ensure_online()?;
+    }
     let dirs = Dirs::default();
     match op {
         Op::ListReleases { channel, limit } => Ok(Value::Array(list_releases(channel, *limit)?)),
