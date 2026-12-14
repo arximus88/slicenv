@@ -119,11 +119,15 @@ pub struct Dropdown {
     icons: Vec<Option<SharedString>>,
     /// Мініатюри пунктів ([`Self::set_thumbs`]); порожньо — звичайний список.
     thumbs: Vec<Option<Thumb>>,
+    /// Приглушені позначки праворуч від підпису пункту ([`Self::set_notes`]), уже перекладені.
+    notes: Vec<Option<SharedString>>,
     /// Кеш картинок меню: живе, лише поки меню відкрите.
     thumb_cache: Option<Entity<RetainAllImageCache>>,
     menu_min_w: Pixels,
     /// Підказка на кнопці (лише поки меню закрите — інакше лягає на перші пункти).
     tooltip: Option<&'static str>,
+    /// Підказка, що залежить від стану (уже перекладена); має перевагу над `tooltip`.
+    tooltip_text: Option<SharedString>,
     selected: Option<usize>,
     open: bool,
     /// Підсвічений рядок серед відфільтрованих; рівний їх кількості — підвал ([`Self::with_footer`]).
@@ -186,9 +190,11 @@ impl Dropdown {
             labels: Vec::new(),
             icons: Vec::new(),
             thumbs: Vec::new(),
+            notes: Vec::new(),
             thumb_cache: None,
             menu_min_w: px(220.),
             tooltip: None,
+            tooltip_text: None,
             selected,
             open: false,
             highlighted: 0,
@@ -237,6 +243,22 @@ impl Dropdown {
     pub fn set_thumbs(&mut self, thumbs: Vec<Option<Thumb>>, cx: &mut Context<Self>) {
         if self.thumbs != thumbs {
             self.thumbs = thumbs;
+            cx.notify();
+        }
+    }
+
+    /// Підказка на кнопці, що змінюється разом зі станом («На основі …»).
+    pub fn set_tooltip_text(&mut self, text: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.tooltip_text != text {
+            self.tooltip_text = text;
+            cx.notify();
+        }
+    }
+
+    /// Приглушені позначки пунктів («власний»), паралельно до `items`.
+    pub fn set_notes(&mut self, notes: Vec<Option<SharedString>>, cx: &mut Context<Self>) {
+        if self.notes != notes {
+            self.notes = notes;
             cx.notify();
         }
     }
@@ -487,11 +509,15 @@ impl Render for Dropdown {
                     .child(crate::i18n::tr(&label)),
             )
             .child(ui::icon(IconName::ChevronsUpDown).text_color(z.text_placeholder))
-            .when_some(self.tooltip.filter(|_| !self.open), |d, tip| {
-                d.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(crate::i18n::tr(tip)).build(window, cx)
-                })
-            })
+            .when_some(
+                self.tooltip_text
+                    .clone()
+                    .or_else(|| self.tooltip.map(|t| crate::i18n::tr(t).into()))
+                    .filter(|_| !self.open),
+                |d, tip| {
+                    d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                },
+            )
             .child(
                 canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
                     .absolute()
@@ -545,6 +571,9 @@ impl Render for Dropdown {
                             .truncate()
                             .child(self.label(index)),
                     )
+                    .children(self.notes.get(index).cloned().flatten().map(|note| {
+                        div().flex_none().text_xs().text_color(z.text_placeholder).child(note)
+                    }))
                     .when_some(
                         self.labels.get(index).filter(|l| **l != self.items[index]).map(|_| self.items[index].clone()),
                         |d, full| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)),
@@ -1066,6 +1095,15 @@ pub fn progress_indeterminate(id: impl Into<gpui::ElementId>) -> gpui::AnyElemen
 
 /// Поле вводу в рамці Zed: без тіні й кілець, при фокусі межа синіє.
 pub fn field(state: &Entity<InputState>, input: Input, window: &Window, cx: &App) -> gpui::Div {
+    field_with(state, input.xsmall(), window, cx)
+}
+
+/// Поле з текстом `text_sm` — того самого розміру, що й `Dropdown` над ним у формі.
+pub fn field_sm(state: &Entity<InputState>, input: Input, window: &Window, cx: &App) -> gpui::Div {
+    field_with(state, input.small(), window, cx).overflow_hidden()
+}
+
+fn field_with(state: &Entity<InputState>, input: Input, window: &Window, cx: &App) -> gpui::Div {
     let z = zed();
     let focused = state.focus_handle(cx).is_focused(window);
     div()
@@ -1083,7 +1121,7 @@ pub fn field(state: &Entity<InputState>, input: Input, window: &Window, cx: &App
         } else {
             z.field_border
         })
-        .child(input.appearance(false).xsmall())
+        .child(input.appearance(false))
 }
 
 // ---- модалка ----
@@ -1338,6 +1376,7 @@ impl crate::workspace::Workspace {
         out.extend(crate::file_menu::render(self, cx));
         out.extend(crate::home::library_menu(self, window, cx));
         out.extend(self.scene_menu_overlay(window, cx));
+        out.extend(self.preset_menu_overlay(window, cx));
         if !self.toasts.is_empty() {
             let toasts = self.toasts.iter().map(|t| {
                 let (icon, color) = match t.kind {

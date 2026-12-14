@@ -149,11 +149,26 @@ impl Workspace {
                 }
             })
             .unzip();
+        // Власні профілі людини («Створити принтер», «Зберегти як…») — легка позначка в рядку.
+        let own: SharedString = crate::i18n::tr("власний").into();
+        let notes: Vec<Option<SharedString>> = entries
+            .iter()
+            .map(|e| match e {
+                MachineEntry::Profile { name, .. } => self
+                    .presets
+                    .as_ref()
+                    .and_then(|s| s.get(slicer::Kind::Machine, name))
+                    .filter(|p| !p.is_system())
+                    .map(|_| own.clone()),
+                MachineEntry::Model(_) => None,
+            })
+            .collect();
         let selected = entry_of(&entries, catalog, &machine);
         if !labels.is_empty() {
             self.machine_select.update(cx, |state, cx| {
                 state.set_items(labels, cx);
                 state.set_thumbs(thumbs, cx);
+                state.set_notes(notes, cx);
                 state.set_selected_index(selected, cx);
             });
         }
@@ -167,7 +182,14 @@ impl Workspace {
         };
         let current = nozzles.iter().position(|(_, m)| *m == machine);
         let labels: Vec<SharedString> = if nozzles.is_empty() {
-            vec!["—".into()]
+            // Власний чи окремий профіль: вибору немає, але діаметр видно з самого профілю
+            // (той самий `nozzle_diameter` отримує рушій під час нарізки).
+            let variant = self
+                .presets
+                .as_ref()
+                .and_then(|s| s.flatten(slicer::Kind::Machine, &machine).ok())
+                .and_then(|config| crate::create_printer::nozzle_variant(&config));
+            vec![variant.map_or_else(|| "—".to_string(), |v| nozzle_label(&v)).into()]
         } else {
             nozzles.iter().map(|(v, _)| nozzle_label(v).into()).collect()
         };

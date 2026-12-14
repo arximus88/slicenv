@@ -56,13 +56,32 @@ pub(crate) struct Lineage {
     pub overridden: BTreeSet<String>,
     /// Ключ → профіль ланцюжка, з якого прийшло збережене значення.
     pub origins: BTreeMap<String, String>,
+    /// Найближчий предок, якого видно в списках (не службовий `fdm_*` з `instantiation: false`).
+    pub visible_parent: Option<String>,
+    /// Службові профілі ланцюжка: людині їх назви нічого не кажуть.
+    pub hidden: BTreeSet<String>,
+}
+
+impl Lineage {
+    /// Звідки значення — для підказки рядка: сам пресет, видимий предок, а службовий
+    /// профіль підміняється найближчим видимим батьком або «базовим профілем».
+    pub(crate) fn origin_text(&self, from: &str) -> String {
+        if Some(from) == self.chain.first().map(String::as_str) {
+            return crate::i18n::tr("Задано в цьому пресеті");
+        }
+        let shown = if self.hidden.contains(from) { self.visible_parent.as_deref() } else { Some(from) };
+        match shown {
+            Some(name) => crate::tr_format!("Успадковано з «{name}»"),
+            None => crate::i18n::tr("Успадковано з базового профілю"),
+        }
+    }
 }
 
 impl Lineage {
     pub(crate) fn load(store: &PresetStore, kind: PresetType, name: &str) -> Self {
         let kind = slicer::Kind::from(kind);
+        let chain = store.inherits_chain(kind, name);
         Self {
-            chain: store.inherits_chain(kind, name),
             // Системний пресет людина не змінювала: його відмінності від службового шаблону
             // рушія у «Лише змінені» не потрапляють (порівняння з батьком їх показує).
             overridden: if store.get(kind, name).is_some_and(|p| !p.is_system()) {
@@ -74,6 +93,17 @@ impl Lineage {
                 BTreeSet::new()
             },
             origins: store.value_origins(kind, name),
+            visible_parent: chain
+                .iter()
+                .skip(1)
+                .find(|n| store.get(kind, n).is_some_and(|p| p.instantiable))
+                .cloned(),
+            hidden: chain
+                .iter()
+                .filter(|n| store.get(kind, n).is_none_or(|p| !p.instantiable))
+                .cloned()
+                .collect(),
+            chain,
         }
     }
 }
@@ -284,6 +314,16 @@ fn shown_page(selected: usize, visible: &[usize]) -> usize {
 }
 
 /// Підпис рядка з кількома полями (у Studio він задається в Tab.cpp, а не в описі опцій).
+/// Коротший підпис вкладки, щоб усі вкладки вміщалися в один рядок панелі (повна назва — у
+/// підказці). Ключ — англійська назва сторінки зі схеми, значення — ключ перекладу.
+pub(crate) fn short_page_title(title: &str) -> Option<&'static str> {
+    match title {
+        "Multimaterial" | "Multi Filament" => Some("Мульти"),
+        "Setting Overrides" => Some("Перевизначення"),
+        _ => None,
+    }
+}
+
 pub(crate) fn line_label(first_key: &str) -> Option<&'static str> {
     Some(match first_key {
         "overhang_1_4_speed" => "Швидкість на нависаннях",
@@ -722,6 +762,8 @@ impl Workspace {
         let query = editor.filter.text.clone();
         let changed = editor.changed_keys();
         let chain = editor.lineage.chain.clone();
+        let visible_parent = editor.lineage.visible_parent.clone();
+        let unsaved = editor.preset.dirty_keys().count();
         let app_owned = self
             .presets
             .as_ref()
@@ -826,13 +868,7 @@ impl Workspace {
                         origin: (chain.len() > 1 && !editor.preset.is_dirty(key))
                             .then(|| editor.lineage.origins.get(key.as_str()))
                             .flatten()
-                            .map(|from| {
-                                if Some(from) == chain.first() {
-                                    crate::i18n::tr("Задано в цьому пресеті")
-                                } else {
-                                    crate::tr_format!("Успадковано з «{from}»")
-                                }
-                            }),
+                            .map(|from| editor.lineage.origin_text(from)),
                     })
                 })
                 .collect();
@@ -910,6 +946,8 @@ impl Workspace {
                     .def
                     .map(|d| d.sidetext(crate::i18n::locale()).to_owned())
                     .unwrap_or_default();
+                // Значення вже з відсотком («25%») — без суфікса «%», інакше «25% %».
+                let sidetext = if row.value.trim_end().ends_with('%') { String::new() } else { sidetext };
 
                 let wide = text_kind(schema, key).is_wide() && row.overridden != Some(false);
                 let control = match row.def {
@@ -919,7 +957,7 @@ impl Workspace {
                             .inherited_value(key)
                             .map(|v| display_value(Some(&v)))
                             .unwrap_or_else(|| "—".into());
-                        let text = if sidetext.is_empty() {
+                        let text = if sidetext.is_empty() || inherited.trim_end().ends_with('%') {
                             inherited
                         } else {
                             format!("{inherited} {sidetext}")
@@ -1176,216 +1214,123 @@ impl Workspace {
             );
         }
 
+        // Вкладки — строго в один рядок: довгі назви скорочено (`short_page_title`), а якщо
+        // сторінок більше, ніж вміщує панель, рядок прокручується вбік, а не переноситься.
         let pages_row = div()
+            .id(SharedString::from(format!("pages-{kind:?}")))
             .flex()
-            .flex_wrap()
+            .flex_none()
             .gap(px(2.))
             .px(px(6.))
             .py(px(4.))
+            .overflow_x_scroll()
             .children(visible_pages.iter().map(|&i| (i, &pages[i])).map(|(i, p)| {
                 use crate::ui::Toggle as _;
-                crate::ui::ghost_button(
-                    SharedString::from(format!("page-{kind:?}-{i}")),
-                    None,
-                    p.title(crate::i18n::locale()).to_owned(),
-                )
-                .text_color(z.text_muted)
-                .toggled(i == page_index)
-                .children(page_marks.get_mut(i).and_then(Option::take))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(editor) = this.editor_mut(kind) {
-                        editor.page = i;
-                    }
-                    cx.notify();
-                }))
+                let full = p.title(crate::i18n::locale()).to_owned();
+                let short = short_page_title(&p.title).map(crate::i18n::tr);
+                let label = short.clone().unwrap_or_else(|| full.clone());
+                crate::ui::ghost_button(SharedString::from(format!("page-{kind:?}-{i}")), None, label)
+                    .text_color(z.text_muted)
+                    .toggled(i == page_index)
+                    .children(page_marks.get_mut(i).and_then(Option::take))
+                    .when(short.is_some(), |d| {
+                        let tip: SharedString = full.clone().into();
+                        d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(editor) = this.editor_mut(kind) {
+                            editor.page = i;
+                        }
+                        cx.notify();
+                    }))
             }));
 
-        // Імпорт, експорт і дублювання — для процесу й філаменту (#4); принтер — окремо.
-        let manage = matches!(kind, PresetType::Process | PresetType::Filament);
+        // Найближчий видимий батько — у підказці списку пресетів («На основі …»), а не
+        // окремим рядком з ланцюжком службових профілів `fdm_*`.
+        let based_on: Option<SharedString> = visible_parent
+            .as_ref()
+            .map(|parent| crate::tr_format!("На основі {parent}").into());
+        let select = match kind {
+            PresetType::Process => Some(self.process_select.clone()),
+            PresetType::Filament => Some(self.filament_select.clone()),
+            PresetType::Machine => None,
+        };
+        if let Some(select) = select {
+            select.update(cx, |s, cx| s.set_tooltip_text(based_on, cx));
+        }
+
+        // Ряд дій: основна дія й скидання ліворуч, «Розширені» й меню «⋯» праворуч. Без
+        // перенесення: компоновка однакова для всіх мов, решта дій — у меню.
         let actions = {
             use crate::ui::Toggle as _;
+            let primary = if app_owned {
+                crate::ui::ghost_button(SharedString::from(format!("save-{kind:?}")), Some(crate::ui::IconName::Save), "Зберегти")
+                    .text_xs()
+                    .inert(!dirty)
+                    .when(dirty, |d| {
+                        d.on_click(cx.listener(move |this, _, window, cx| this.open_overwrite_preset(kind, window, cx)))
+                    })
+            } else {
+                // Системний пресет не перезаписується: основна дія — копія.
+                crate::ui::ghost_button(SharedString::from(format!("save-as-{kind:?}")), Some(crate::ui::IconName::Save), "Зберегти як…")
+                    .text_xs()
+                    .inert(!dirty)
+                    .when(dirty, |d| {
+                        d.on_click(cx.listener(move |this, _, window, cx| this.open_save_preset_dialog(kind, window, cx)))
+                    })
+            };
+            let reset_tip: SharedString = if dirty {
+                crate::tr_format!("Скасувати незбережені правки ({unsaved})").into()
+            } else {
+                crate::i18n::tr("Незбережених правок немає").into()
+            };
             div()
                 .flex()
-                .flex_wrap()
                 .items_center()
                 .gap(px(2.))
                 .pl(px(6.))
-                .pr(px(10.))
+                .pr(px(6.))
                 .pt(px(4.))
                 .pb(px(4.))
-                .when(app_owned, |d| {
-                    d.child(
-                        crate::ui::ghost_button(
-                            SharedString::from(format!("save-{kind:?}")),
-                            Some(crate::ui::IconName::Save),
-                            "Зберегти",
-                        )
+                .child(primary)
+                .child(
+                    crate::ui::ghost_button(SharedString::from(format!("reset-all-{kind:?}")), Some(crate::ui::IconName::Undo2), "Скинути")
                         .text_xs()
                         .inert(!dirty)
+                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(reset_tip.clone()).build(window, cx))
                         .when(dirty, |d| {
                             d.on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_overwrite_preset(kind, window, cx)
-                            }))
-                        }),
-                    )
-                })
-                .child(
-                    crate::ui::ghost_button(
-                        SharedString::from(format!("save-as-{kind:?}")),
-                        Some(crate::ui::IconName::Save),
-                        "Зберегти як…",
-                    )
-                    .text_xs()
-                    .inert(!dirty)
-                    .when(dirty, |d| {
-                        d.on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_save_preset_dialog(kind, window, cx)
-                        }))
-                    }),
-                )
-                .child(
-                    crate::ui::ghost_button(
-                        SharedString::from(format!("reset-all-{kind:?}")),
-                        Some(crate::ui::IconName::Undo2),
-                        "Скинути все",
-                    )
-                    .text_xs()
-                    .inert(!dirty)
-                    .when(dirty, |d| {
-                        d.on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(editor) = this.editor_mut(kind) {
-                                let keys: Vec<String> =
-                                    editor.preset.dirty_keys().map(str::to_owned).collect();
-                                for key in keys {
-                                    this.reset_value(kind, &key, window, cx);
+                                if let Some(editor) = this.editor_mut(kind) {
+                                    let keys: Vec<String> = editor.preset.dirty_keys().map(str::to_owned).collect();
+                                    for key in keys {
+                                        this.reset_value(kind, &key, window, cx);
+                                    }
                                 }
-                            }
-                            this.cancel_slice();
-                        }))
-                    }),
+                                this.cancel_slice();
+                            }))
+                        }),
                 )
-                .when(manage, |d| {
-                    d.child(
-                        crate::ui::icon_button(
-                            SharedString::from(format!("duplicate-preset-{kind:?}")),
-                            crate::ui::IconName::Copy,
-                            if dirty {
-                                "Дублювати — спершу збережи або скинь зміни"
-                            } else {
-                                "Дублювати пресет"
-                            },
-                        )
-                        .inert(dirty)
-                        .when(!dirty, |d| {
-                            d.on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_duplicate_preset(kind, window, cx)
-                            }))
-                        }),
-                    )
-                })
-                .child(
-                    crate::ui::icon_button(
-                        SharedString::from(format!("compare-preset-{kind:?}")),
-                        crate::ui::IconName::GitCompare,
-                        "Порівняти з іншим пресетом",
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_compare_presets(kind, window, cx)
-                    })),
-                )
-                .when(manage && app_owned, |d| {
-                    d.child(
-                        crate::ui::icon_button(
-                            SharedString::from(format!("export-preset-{kind:?}")),
-                            crate::ui::IconName::FileOutput,
-                            if dirty {
-                                "Експорт — спершу збережи або скинь зміни"
-                            } else {
-                                "Експортувати в JSON для OrcaSlicer / Bambu Studio"
-                            },
-                        )
-                        .inert(dirty)
-                        .when(!dirty, |d| {
-                            d.on_click(cx.listener(move |this, _, window, cx| {
-                                this.export_preset(kind, window, cx)
-                            }))
-                        }),
-                    )
-                })
-                .when(manage, |d| {
-                    d.child(
-                        crate::ui::icon_button(
-                            SharedString::from(format!("import-preset-{kind:?}")),
-                            crate::ui::IconName::Import,
-                            "Імпортувати пресет із JSON",
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.import_preset(window, cx)
-                        })),
-                    )
-                })
-                .when(app_owned, |d| {
-                    d.child(
-                        crate::ui::icon_button(
-                            SharedString::from(format!("rename-preset-{kind:?}")),
-                            crate::ui::IconName::Pencil,
-                            "Перейменувати пресет",
-                        )
-                        .inert(dirty)
-                        .when(!dirty, |d| {
-                            d.on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_preset_management(kind, false, window, cx)
-                            }))
-                        }),
-                    )
-                    .child(
-                        crate::ui::danger_icon_button(
-                            SharedString::from(format!("delete-preset-{kind:?}")),
-                            crate::ui::IconName::Trash,
-                            "Видалити власний пресет",
-                        )
-                        .inert(dirty)
-                        .when(!dirty, |d| {
-                            d.on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_preset_management(kind, true, window, cx)
-                            }))
-                        }),
-                    )
-                })
                 .child(div().flex_1())
                 .child(
-                    crate::widgets::switch(
-                        SharedString::from(format!("advanced-{kind:?}")),
-                        advanced,
-                    )
-                    .text_xs()
-                    .text_color(z.text_muted)
-                    .child(crate::i18n::tr("Розширені"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(editor) = this.editor_mut(kind) {
-                            editor.advanced = !advanced;
-                        }
-                        cx.notify();
-                    })),
+                    crate::widgets::switch(SharedString::from(format!("advanced-{kind:?}")), advanced)
+                        .text_xs()
+                        .text_color(z.text_muted)
+                        .child(crate::i18n::tr("Розширені"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(editor) = this.editor_mut(kind) {
+                                editor.advanced = !advanced;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    crate::ui::icon_button(SharedString::from(format!("preset-menu-{kind:?}")), crate::ui::IconName::Ellipsis, "Інші дії з пресетом")
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                            this.open_preset_menu(kind, event.position(), cx)
+                        })),
                 )
         };
 
-        // Ланцюжок батьків власного чи успадкованого пресета: звідки значення.
-        let lineage_line = (chain.len() > 1).then(|| {
-            let parents = chain[1..].join(" → ");
-            let tip: SharedString = crate::tr_format!("Успадковує: {parents}").into();
-            div()
-                .id(SharedString::from(format!("lineage-{kind:?}")))
-                .px(px(10.))
-                .pb(px(4.))
-                .min_w_0()
-                .text_xs()
-                .text_color(z.text_placeholder)
-                .child(div().min_w_0().truncate().child(tip.clone()))
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
-        });
         let search = self.search_for(kind, window, cx);
         let changed_count = changed.len();
         let filter_bar = div()
@@ -1393,7 +1338,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .px(px(10.))
-            .pb(px(6.))
+            .pb(px(4.))
             .child(div().flex_1().min_w_0().children(search.map(|search| {
                 crate::widgets::field(
                     &search,
@@ -1405,16 +1350,27 @@ impl Workspace {
                 )
             })))
             .child(
-                crate::widgets::switch(SharedString::from(format!("changed-only-{kind:?}")), changed_only)
-                    .text_xs()
-                    .text_color(z.text_muted)
-                    .child(crate::tr_format!("Лише змінені · {changed_count}"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(editor) = this.editor_mut(kind) {
-                            editor.filter.changed_only = !changed_only;
-                        }
-                        cx.notify();
-                    })),
+                div()
+                    .id(SharedString::from(format!("changed-only-tip-{kind:?}")))
+                    .flex_none()
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(crate::i18n::tr(
+                            "Лише параметри, якими збережений пресет відрізняється від батьківського",
+                        ))
+                        .build(window, cx)
+                    })
+                    .child(
+                        crate::widgets::switch(SharedString::from(format!("changed-only-{kind:?}")), changed_only)
+                            .text_xs()
+                            .text_color(z.text_muted)
+                            .child(crate::tr_format!("Відмінності · {changed_count}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(editor) = this.editor_mut(kind) {
+                                    editor.filter.changed_only = !changed_only;
+                                }
+                                cx.notify();
+                            })),
+                    ),
             );
         let extra_group = (!extra.is_empty()).then(|| {
             div()
@@ -1466,7 +1422,6 @@ impl Workspace {
             // Дії й фільтр — над вкладками: вкладки ховаються під фільтром, і те, що вище,
             // не зсувається під вказівником.
             .child(actions)
-            .children(lineage_line)
             .child(filter_bar)
             .when(!filtering, |d| d.child(pages_row))
             .child(crate::ui::divider())
@@ -1488,7 +1443,7 @@ impl Workspace {
             return Some(search.clone());
         }
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::i18n::tr("Пошук параметра за назвою чи ключем"))
+            InputState::new(window, cx).placeholder(crate::i18n::tr("Пошук…"))
         });
         let sub = cx.subscribe_in(&search, window, move |this, search, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -1744,6 +1699,93 @@ impl Workspace {
     }
 }
 
+// ---- меню «⋯» панелі пресету ----
+
+impl Workspace {
+    fn open_preset_menu(&mut self, kind: PresetType, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.scene_menu = None;
+        self.preset_menu = Some((position, kind));
+        cx.notify();
+    }
+
+    pub(crate) fn close_preset_menu(&mut self, cx: &mut Context<Self>) {
+        if self.preset_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Пункти меню: недоступне не ховається — неактивне з поясненням чому.
+    fn preset_menu_entries(&self, kind: PresetType) -> Vec<crate::menu::Entry> {
+        use crate::menu::{Entry, Item};
+        use crate::ui::IconName;
+        let Some(editor) = self.editor(kind) else { return Vec::new() };
+        let dirty = editor.is_dirty();
+        let own = self
+            .presets
+            .as_ref()
+            .and_then(|s| s.get(kind.into(), editor.preset.parent()))
+            .is_some_and(|p| p.own);
+        // Імпорт, експорт і дублювання — для процесу й філаменту (#4); принтер — «Створити принтер».
+        let manage = matches!(kind, PresetType::Process | PresetType::Filament);
+        let busy = self.slicing();
+        const NEED_CLEAN: &str = "Спершу збережи або скинь незбережені правки";
+        const ONLY_OWN: &str = "Лише для власного пресета";
+        const NOT_MACHINE: &str = "Для принтера — «Створити принтер» у списку принтера";
+        let gate = |item: Item, reasons: &[(bool, &str)]| match reasons.iter().find(|(blocked, _)| *blocked) {
+            Some((_, why)) => item.disabled(why),
+            None => item,
+        };
+        vec![
+            gate(
+                Item::new("Зберегти як…").icon(IconName::Save).on(move |ws, window, cx| ws.open_save_preset_dialog(kind, window, cx)),
+                &[(!dirty, "Немає незбережених правок — для копії без змін вибери «Дублювати…»")],
+            )
+            .entry(),
+            gate(
+                Item::new("Дублювати…").icon(IconName::Copy).on(move |ws, window, cx| ws.open_duplicate_preset(kind, window, cx)),
+                &[(!manage, NOT_MACHINE), (dirty, NEED_CLEAN)],
+            )
+            .entry(),
+            Item::new("Порівняти…").icon(IconName::GitCompare).on(move |ws, window, cx| ws.open_compare_presets(kind, window, cx)).entry(),
+            gate(
+                Item::new("Імпортувати JSON…").icon(IconName::Import).on(|ws, window, cx| ws.import_preset(window, cx)),
+                &[(!manage, NOT_MACHINE)],
+            )
+            .entry(),
+            gate(
+                Item::new("Експортувати JSON…").icon(IconName::FileOutput).on(move |ws, window, cx| ws.export_preset(kind, window, cx)),
+                &[
+                    (!manage, NOT_MACHINE),
+                    (!own, "Лише власний пресет: системний уже є в OrcaSlicer і Bambu Studio"),
+                    (dirty, NEED_CLEAN),
+                ],
+            )
+            .entry(),
+            Entry::Separator,
+            gate(
+                Item::new("Перейменувати…").icon(IconName::Pencil).on(move |ws, window, cx| ws.open_preset_management(kind, false, window, cx)),
+                &[(!own, ONLY_OWN), (dirty, NEED_CLEAN), (busy, "Зачекай, поки закінчиться нарізка")],
+            )
+            .entry(),
+            gate(
+                Item::new("Видалити").icon(IconName::Trash).on(move |ws, window, cx| ws.open_preset_management(kind, true, window, cx)),
+                &[(!own, ONLY_OWN), (dirty, NEED_CLEAN), (busy, "Зачекай, поки закінчиться нарізка")],
+            )
+            .entry(),
+        ]
+    }
+
+    /// Шар меню для `Workspace::overlays`.
+    pub fn preset_menu_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let Some((position, kind)) = self.preset_menu else { return Vec::new() };
+        let entries = self.preset_menu_entries(kind);
+        if entries.is_empty() {
+            return Vec::new();
+        }
+        crate::menu::render("preset-menu", position, &entries, None, |ws, cx| ws.close_preset_menu(cx), |_, _, _| {}, window, cx)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1824,6 +1866,24 @@ mod tests {
         assert_eq!(kind, TextKind::PointGroups);
         let text = field_text(kind, Some(&groups));
         assert_eq!(value_from_text(kind, Some(&groups), &text), groups);
+    }
+
+    /// Службовий предок (`fdm_*`) у підказці замінюється найближчим видимим батьком.
+    #[test]
+    fn origin_names_the_nearest_visible_parent() {
+        let lineage = Lineage {
+            chain: vec!["Мій".into(), "0.20mm Standard @BBL A1".into(), "fdm_process_single_0.20".into()],
+            visible_parent: Some("0.20mm Standard @BBL A1".into()),
+            hidden: ["fdm_process_single_0.20".to_string()].into(),
+            ..Default::default()
+        };
+        assert_eq!(lineage.origin_text("Мій"), "Задано в цьому пресеті");
+        assert_eq!(lineage.origin_text("0.20mm Standard @BBL A1"), "Успадковано з «0.20mm Standard @BBL A1»");
+        assert_eq!(lineage.origin_text("fdm_process_single_0.20"), "Успадковано з «0.20mm Standard @BBL A1»");
+        let system = Lineage { visible_parent: None, ..lineage };
+        assert_eq!(system.origin_text("fdm_process_single_0.20"), "Успадковано з базового профілю");
+        assert_eq!(short_page_title("Multimaterial"), Some("Мульти"));
+        assert_eq!(short_page_title("Quality"), None);
     }
 
     #[test]

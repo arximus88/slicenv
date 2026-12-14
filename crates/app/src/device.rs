@@ -2119,38 +2119,52 @@ fn cloud_source_row(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::An
         .iter()
         .filter(|p| !cloud.lan.has(&p.dev_id) && !cloud.klipper.has(&p.dev_id))
         .count();
+    // Назва й стан — двома рядками, дія — під ними: у вузькій колонці кнопка праворуч
+    // стискала стан до трьох рядків.
     let text = if phase.connected() && cloud.connected && count > 0 {
-        crate::tr_format!("Bambu Cloud · підключено · {count}")
+        crate::tr_format!("підключено · {count}")
     } else {
-        format!("Bambu Cloud · {}", phase.text())
+        phase.text()
     };
     div()
         .id("cloud-source")
         .flex()
         .flex_none()
-        .items_center()
-        .gap(px(6.))
+        .items_start()
+        .gap(px(8.))
         .min_h(px(32.))
         .px(px(10.))
-        .py(px(4.))
+        .py(px(6.))
         .border_t_1()
         .border_color(z.border_variant)
         .text_xs()
         .text_color(z.text_muted)
-        .child(if phase.busy() {
+        .child(div().flex_none().pt(px(1.)).child(if phase.busy() {
             ui::spinner("cloud-source-spin")
         } else {
             ui::icon(if phase.problem() { IconName::CloudOff } else { IconName::Cloud })
                 .size(px(14.))
                 .text_color(color)
                 .into_any_element()
-        })
-        .child(div().flex_1().min_w_0().whitespace_normal().child(text))
-        .children(phase.action().map(|action| {
-            ui::ghost_button("cloud-source-action", None, action.label())
-                .text_xs()
-                .on_click(cx.listener(|this, _, window, cx| this.cloud_source_action(window, cx)))
         }))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_color(z.text).child("Bambu Cloud"))
+                .child(div().whitespace_normal().child(text))
+                .children(phase.action().map(|action| {
+                    div().flex().pt(px(4.)).child(
+                        ui::ghost_button("cloud-source-action", None, action.label())
+                            .text_xs()
+                            .border_1()
+                            .border_color(z.border_variant)
+                            .on_click(cx.listener(|this, _, window, cx| this.cloud_source_action(window, cx))),
+                    )
+                })),
+        )
         .into_any_element()
 }
 

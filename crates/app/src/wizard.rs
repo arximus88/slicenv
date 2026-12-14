@@ -2596,8 +2596,8 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
     // Місце під сітку: картка майстра мінус рейка, відступи, заголовок і підвал.
     let viewport = window.viewport_size();
     let card = (f32::from(viewport.width) - 64.).min(CARD_WIDTH);
-    // Рейка й межа картки, відступи тіла (24 + 24), рамка й відступи сітки (22).
-    let width = card - RAIL_WIDTH - 2. - 48. - 22.;
+    // Рейка й межа картки, відступи тіла (24 + 24); рамку сітки віднімає сам компонент.
+    let width = card - RAIL_WIDTH - 2. - 48.;
     let height = (f32::from(viewport.height) - 96.).clamp(460., 680.) - 206. - if has_network { 76. } else { 0. };
     picker.update(cx, |p, cx| p.set_frame(width, height.max(220.), cx));
     let current_model = ws
@@ -3629,6 +3629,10 @@ fn connection_summary(ws: &Workspace) -> (bool, String) {
             },
         );
     }
+    // Офлайн: хмари немає взагалі — не показувати її як налаштоване з’єднання.
+    if ws.preferences.offline || matches!(source, crate::device::source::Phase::Offline) {
+        return (false, tr("без принтера: нарізка й експорт G-code; хмару вимкнено в режимі офлайн"));
+    }
     let cloud_chosen = ws.wizard.as_ref().is_some_and(|w| w.method == Method::Cloud);
     match source {
         crate::device::source::Phase::NeedPlugin(None) | crate::device::source::Phase::Disabled
@@ -3637,7 +3641,16 @@ fn connection_summary(ws: &Workspace) -> (bool, String) {
             (false, tr("без принтера: нарізка й експорт G-code"))
         }
         _ if !cloud_chosen && signed_in.is_none() => (false, tr("без принтера: нарізка й експорт G-code")),
-        _ => (false, crate::tr_format!("Bambu Cloud — {state}", state = source.text())),
+        _ => (false, crate::tr_format!("Bambu Cloud — {state}", state = lower_first(&source.text()))),
+    }
+}
+
+/// Стан після тире — з малої: «Bambu Cloud — вимкнено…», навіть якщо текст помилки з великої.
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 

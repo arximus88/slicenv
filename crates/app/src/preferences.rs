@@ -586,7 +586,14 @@ impl Workspace {
                             .on_click(cx.listener(|this,_,window,cx| this.open_plugins(window,cx)))))
                     .child(section_gap())
                     .child(pref_title("Хмара Bambu"))
-                    .child(hint("Вхід в обліковий запис Bambu і друк через хмару — на сторінці «Пристрій». Мережевий плагін Bambu завантажується під час першого входу."));
+                    .child(if self.preferences.offline {
+                        // В офлайні плагін не вантажиться й вхід недоступний — не обіцяти цього.
+                        div().flex().items_center().gap(px(6.))
+                            .child(ui::icon(IconName::CloudOff).size(px(14.)).text_color(z.text_muted))
+                            .child(hint("Вимкнено в режимі офлайн: плагін Bambu не завантажується, вхід і друк через хмару недоступні.").flex_1().min_w_0().whitespace_normal())
+                    } else {
+                        hint("Вхід в обліковий запис Bambu і друк через хмару — на сторінці «Пристрій». Мережевий плагін Bambu завантажується під час першого входу.")
+                    });
                 if cloud::obn::SUPPORTED {
                     let status = match cloud::obn::choice() {
                         Some(c) if cloud::obn::active().is_some() => crate::tr_format!(
