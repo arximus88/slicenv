@@ -149,7 +149,7 @@ struct GpuMaterial {
     p3: [f32; 4],
     p4: [f32; 4],
     p5: [f32; 4],
-    /// Запас (x < 0) і світіння тонкого проти світла.
+    /// Другий колір двоколірної нитки (лінійний; x < 0 — однобарвна) і світіння тонкого.
     p6: [f32; 4],
 }
 
@@ -172,7 +172,13 @@ impl From<&PhotoMaterial> for GpuMaterial {
             // relief зі знаком «−» для анізотропних: шейдер бере обидва з одного числа
             // (`bead_shading`, ціна другого завантаження — ~5 % кадру).
             p5: [m.clarity, if m.anisotropy > 0.01 { -m.relief } else { m.relief }, m.pattern_density, m.pattern_stretch],
-            p6: [-1.0, -1.0, -1.0, m.thin_glow],
+            p6: match m.shading_color2() {
+                Some(c) => {
+                    let [r, g, b] = lin(c);
+                    [r, g, b, m.thin_glow]
+                }
+                None => [-1.0, -1.0, -1.0, m.thin_glow],
+            },
         }
     }
 }
@@ -401,11 +407,12 @@ pub(crate) struct Photo {
     shadow_pipeline: wgpu::RenderPipeline,
     /// Непрозорі валики, коли є й прозорі.
     bead_opaque_pipeline: wgpu::RenderPipeline,
-    /// Варіанти конвеєрів валиків з іскрами блискіток здалеку (`GLINTS` у photo.wgsl):
-    /// звичайний і для кадру з прозорими. Будуються, лише коли в налаштуваннях з’являється
-    /// Sparkle / Galaxy: решта пресетів так не платить ні регістрами (+3–4 % кадру на 780M),
-    /// ні часом входу в режим (+4 мс на модуль і два конвеєри).
-    glint_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    /// Варіанти конвеєрів валиків з рідкісними гілками шейдера: іскри блискіток здалеку
+    /// (`GLINTS` у photo.wgsl) і двоколірна нитка (`DUAL`) — звичайний і для кадру з
+    /// прозорими. Будуються, лише коли в налаштуваннях з’являється Sparkle / Galaxy чи другий
+    /// колір: решта пресетів так не платить ні регістрами (іскри +3–4 %, двоколірна +3.5 %
+    /// кадру на 780M), ні часом входу в режим (+4 мс на модуль і два конвеєри).
+    variant_pipelines: Vec<(Variant, [wgpu::RenderPipeline; 2])>,
     bead_layout: wgpu::PipelineLayout,
     /// Прозорі: колір найближчих зі змішуванням.
     clear_pipeline: wgpu::RenderPipeline,
@@ -767,8 +774,26 @@ fn depth_texture(device: &wgpu::Device, label: &str, size: u32) -> wgpu::Texture
         .create_view(&Default::default())
 }
 
-/// Рядок photo.wgsl, який вимикає іскри блискіток здалеку (`Photo::ensure_glints`).
+/// Рядок photo.wgsl, який вимикає іскри блискіток здалеку (`Photo::ensure_variant`).
 const GLINTS_OFF: &str = "const GLINTS: bool = false;";
+/// Рядок photo.wgsl, який вимикає двоколірну нитку (`Photo::ensure_variant`).
+const DUAL_OFF: &str = "const DUAL: bool = false;";
+
+/// Які рідкісні гілки шейдера валиків увімкнено в конвеєрі (`variant_pipelines`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Variant {
+    glints: bool,
+    dual: bool,
+}
+
+impl Variant {
+    fn of(materials: &[PhotoMaterial]) -> Self {
+        Self {
+            glints: materials.iter().any(|m| m.pattern == Pattern::Sparkle),
+            dual: materials.iter().any(|m| m.shading_color2().is_some()),
+        }
+    }
+}
 
 /// Опис кольорового конвеєра для `render_pipeline`.
 struct Spec<'a> {
@@ -1375,7 +1400,7 @@ impl Photo {
             line_pipeline,
             shadow_pipeline,
             bead_opaque_pipeline,
-            glint_pipelines: None,
+            variant_pipelines: Vec::new(),
             bead_layout,
             clear_pipeline,
             thickness_pipeline,
@@ -1415,20 +1440,28 @@ impl Photo {
             bake_time: started.elapsed(),
         };
         photo.write_materials(queue);
-        photo.ensure_glints(device);
+        photo.ensure_variant(device);
         photo
     }
 
-    /// Будує конвеєри з іскрами (`glint_pipelines`), коли в кадрі з’явилися блискітки.
-    fn ensure_glints(&mut self, device: &wgpu::Device) {
-        if self.glint_pipelines.is_some() || !self.settings.materials.iter().any(|m| m.pattern == Pattern::Sparkle) {
+    /// Будує конвеєри з рідкісними гілками (`variant_pipelines`), коли в кадрі з’явилися
+    /// блискітки чи двоколірна нитка.
+    fn ensure_variant(&mut self, device: &wgpu::Device) {
+        let want = Variant::of(&self.settings.materials);
+        if want == Variant::default() || self.variant_pipelines.iter().any(|(v, _)| *v == want) {
             return;
         }
-        // Окремий модуль зі сталою `GLINTS = true`, а не override-константа: з override naga
-        // переобробляє модуль для кожного конвеєра, і вхід у режим дорожчав на 6 мс усім.
-        let photo = include_str!("photo/photo.wgsl").replace(GLINTS_OFF, "const GLINTS: bool = true;");
-        let shader = module(device, "photo_glints", &[include_str!("photo/env.wgsl"), include_str!("photo/bead.wgsl"), &photo]);
-        let glint = |label, vs| {
+        // Окремий модуль зі сталими, а не override-константи: з override naga переобробляє
+        // модуль для кожного конвеєра, і вхід у режим дорожчав на 6 мс усім.
+        let mut photo = include_str!("photo/photo.wgsl").to_owned();
+        if want.glints {
+            photo = photo.replace(GLINTS_OFF, "const GLINTS: bool = true;");
+        }
+        if want.dual {
+            photo = photo.replace(DUAL_OFF, "const DUAL: bool = true;");
+        }
+        let shader = module(device, "photo_variant", &[include_str!("photo/env.wgsl"), include_str!("photo/bead.wgsl"), &photo]);
+        let variant = |label, vs| {
             render_pipeline(
                 device,
                 &shader,
@@ -1444,7 +1477,8 @@ impl Photo {
                 },
             )
         };
-        self.glint_pipelines = Some([glint("photo_bead_glints", "vs_bead"), glint("photo_bead_opaque_glints", "vs_bead_opaque")]);
+        let pipelines = [variant("photo_bead_variant", "vs_bead"), variant("photo_bead_opaque_variant", "vs_bead_opaque")];
+        self.variant_pipelines.push((want, pipelines));
     }
 
     pub(super) fn bake_time(&self) -> Duration {
@@ -1474,7 +1508,7 @@ impl Photo {
         }
         self.settings = settings;
         self.write_materials(queue);
-        self.ensure_glints(device);
+        self.ensure_variant(device);
     }
 
     /// Біт на кожен прозорий слот (`Segment::tool`); слоти без власного матеріалу беруть
@@ -2002,8 +2036,9 @@ impl Photo {
             pass.set_bind_group(2, &targets.bind, &[]);
         }
         if !frame.draws.is_empty() && targets.is_some() {
-            let glints = self.glint_pipelines.as_ref().filter(|_| self.settings.materials.iter().any(|m| m.pattern == Pattern::Sparkle));
-            pass.set_pipeline(match (clear.is_some(), glints) {
+            let want = Variant::of(&self.settings.materials);
+            let variant = self.variant_pipelines.iter().find(|(v, _)| *v == want).map(|(_, p)| p);
+            pass.set_pipeline(match (clear.is_some(), variant) {
                 (true, Some([_, opaque])) => opaque,
                 (false, Some([bead, _])) => bead,
                 (true, None) => &self.bead_opaque_pipeline,
@@ -2102,10 +2137,12 @@ impl Photo {
 mod tests {
     use super::*;
 
-    /// `ensure_glints` вмикає іскри заміною рядка: він має бути в photo.wgsl рівно один раз.
+    /// `ensure_variant` вмикає іскри й двоколірну нитку заміною рядків: кожен має бути в
+    /// photo.wgsl рівно один раз.
     #[test]
     fn glints_switch_is_in_shader() {
         assert_eq!(include_str!("photo/photo.wgsl").matches(GLINTS_OFF).count(), 1);
+        assert_eq!(include_str!("photo/photo.wgsl").matches(DUAL_OFF).count(), 1);
     }
 
     #[test]
@@ -2167,11 +2204,21 @@ mod tests {
         assert_eq!(gm.p2[0], Pattern::Marble.id() as f32);
         assert_eq!(gm.p5[1..], [marble.relief, marble.pattern_density, marble.pattern_stretch]);
         assert!(gm.p5[1] > 0.0 && gm.p5[3] > 3.0);
-        // p6.w — світіння тонкого проти світла (лише світлий Basic / Matte).
+        // p6: другий колір двоколірної нитки (лінійний, надрукований) — x < 0 без нього; w —
+        // світіння тонкого проти світла.
         assert_eq!(gpu.p6, [-1.0, -1.0, -1.0, 0.0]);
+        let mut dual = silk;
+        dual.color2 = Some([0.0, 0.5, 1.0]);
+        let gd = GpuMaterial::from(&dual);
+        assert!(gd.p6[0] >= 0.0 && (gd.p6[1] - 0.214).abs() < 0.01 && gd.p6[2] == 1.0, "{:?}", gd.p6);
+        assert_eq!(gd.base, gpu.base);
         let white = table.resolve(table.default, [1.0; 3]);
         assert!(white.thin_glow > 0.0);
         assert_eq!(GpuMaterial::from(&white).p6[3], white.thin_glow);
+        // Прозорим другий колір не діє (їхній колір — пропускання шляху).
+        let mut clear = table.resolve(table.index_of("translucent").unwrap(), [0.4, 0.7, 1.0]);
+        clear.color2 = Some([1.0, 0.0, 0.0]);
+        assert!(GpuMaterial::from(&clear).p6[0] < 0.0);
     }
 
     #[test]

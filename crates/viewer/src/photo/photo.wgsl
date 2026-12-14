@@ -41,6 +41,16 @@ struct Globals {
 
 const SPEC_MIPS: f32 = 5.0;
 
+// Двоколірна нитка: вісь у плані, вздовж якої стінка має другий колір (нормаль площини,
+// що ділить нитку на половини; на кубі стенда в ракурсі «три чверті» — різні грані), і
+// півширина переходу в косинусі азимуту.
+const DUAL_AXIS: vec2<f32> = vec2<f32>(0.70710678, 0.70710678);
+const DUAL_BLEND: f32 = 0.3;
+// Гілка двоколірної нитки — лише в окремому модулі валиків (photo.rs, `ensure_variant`), коли
+// в кадрі є другий колір: у спільному модулі вона коштувала +3.5 % кадру всім пресетам на 780M
+// (регістри), хоча виконувалась рідко. Рядок нижче photo.rs замінює дослівно.
+const DUAL: bool = false;
+
 const PATTERN_MARBLE: u32 = 1u;
 const PATTERN_SPARKLE: u32 = 2u;
 const PATTERN_CARBON: u32 = 3u;
@@ -965,6 +975,15 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     s.lobe = select(0.0, m.p3.w, m.p2.w <= 0.0);
     s.translucency = m.base.a;
     s.tangent = turn_z(fwd, turn);
+    // Двоколірна нитка (Dual / Multi-Color Silk): дві половини видавлені поруч, нитка в соплі
+    // не обертається, тож назовні дивиться то одна, то друга — колір залежить від азимуту
+    // зовнішньої нормалі стінки в плані. Бік — неперервний уздовж полілінії й поперек валика
+    // (на верху посередині лінії — суміш, як і злиті половини). Верх і заповнення здалеку
+    // (лінія — кілька пікселів) — середнє половин, інакше смуги ліній давали б муар.
+    if DUAL && m.p6.x >= 0.0 {
+        let out_dir = turn_z(in.side, turn).xy * clamp(hit.local.y / hw, -1.0, 1.0) * select(lod, 1.0, wall);
+        s.base = mix(s.base, m.p6.rgb, smoothstep(-DUAL_BLEND, DUAL_BLEND, dot(out_dir, DUAL_AXIS)));
+    }
 
     s.roughness = sqrt(min(s.roughness * s.roughness + kernel + relief_var, 1.0));
     // Аналітичне затінення канавки: лише біля стику й пропорційно її глибині.

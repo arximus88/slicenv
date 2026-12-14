@@ -2395,5 +2395,7 @@
   "Перезавантаження зміненого файлу": "Reload changed file",
   "Оновлено з диска: {} (Ctrl+Z — повернути)": "Updated from disk: {} (Ctrl+Z to undo)",
   "Перезавантажити": "Reload",
-  "у {} немає об’єкта {} / частини {}": "{} has no object {} / part {}"
+  "у {} немає об’єкта {} / частини {}": "{} has no object {} / part {}",
+  "Два кольори": "Two colors",
+  "Другий колір": "Second color"
 }

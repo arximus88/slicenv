@@ -6,7 +6,7 @@
 //! cargo run --release -p viewer --example photo_aa -- /tmp/aa [--size 1300x900] [--ss 2]
 //!     [--layer 0.08] [--views inside,wall,overview,medium,far] [--frames N] [--png]
 //!     [--tag назва] [--write-gcode tube.gcode] [--shape tube|flower]
-//!     [--material basic|translucent|petg|matte] [--color RRGGBB]
+//!     [--material basic|translucent|petg|matte] [--color RRGGBB] [--color2 RRGGBB]
 //! ```
 //! `--shape flower` — «квітка»: п’ять пелюсток із кривиною в плані, поворот за висотою й
 //! груба полілінія (хорди 0.5–2 мм, як дає рушій на органічних формах); між пелюстками —
@@ -201,6 +201,7 @@ fn main() -> Result<()> {
     let mut tag = String::from("base");
     let (mut shape, mut material) = (String::from("tube"), String::from("basic"));
     let mut color = [0.82f32, 0.82, 0.8];
+    let mut color2 = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--size" => {
@@ -217,6 +218,11 @@ fn main() -> Result<()> {
             "--color" => {
                 let hex = u32::from_str_radix(&args.next().context("--color RRGGBB")?, 16)?;
                 color = [16, 8, 0].map(|s| ((hex >> s) & 0xff) as f32 / 255.0);
+            }
+            // Другий колір двоколірної нитки (Dual Silk).
+            "--color2" => {
+                let hex = u32::from_str_radix(&args.next().context("--color2 RRGGBB")?, 16)?;
+                color2 = Some([16, 8, 0].map(|s| ((hex >> s) & 0xff) as f32 / 255.0));
             }
             "--write-gcode" => {
                 let path = args.next().context("--write-gcode шлях")?;
@@ -238,7 +244,7 @@ fn main() -> Result<()> {
     let table = MaterialTable::builtin();
     let preset = table.index_of(&material).with_context(|| format!("немає пресету {material}"))?;
     renderer.set_photo(Some(PhotoSettings {
-        materials: vec![table.resolve(preset, color)],
+        materials: vec![viewer::PhotoMaterial { color2, ..table.resolve(preset, color) }],
         stage: Stage::Floor,
         ..Default::default()
     }));

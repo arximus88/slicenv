@@ -84,6 +84,8 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|| table.select(&slot.kind, &slot.name));
             eprintln!("слот {i}: {} «{}» → {}", slot.kind, slot.name, table.presets[index].id);
             let mut m = table.resolve(index, color.or(slot.colour).unwrap_or([0.8; 3]));
+            // Двоколірна нитка — з `filament_multi_colour` профілю.
+            m.color2 = slot.colour2;
             if let Some(c) = clarity.filter(|_| edited) {
                 m.clarity = c;
             }

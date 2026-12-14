@@ -32,6 +32,8 @@ pub struct SlotMaterial {
     pub name: String,
     /// Колір профілю (`filament_colour`), sRGB.
     pub profile_color: [f32; 3],
+    /// Другий колір двоколірної нитки з профілю (`filament_multi_colour`), sRGB.
+    pub profile_color2: Option<[f32; 3]>,
     /// Пресет, визначений за профілем.
     pub auto: usize,
     pub preset: usize,
@@ -41,6 +43,8 @@ pub struct SlotMaterial {
     pub gloss: Option<f32>,
     /// «Прозорість» прозорого пресету (`PhotoMaterial::clarity`).
     pub clarity: Option<f32>,
+    /// Другий колір: `None` — як у профілю, `Some(None)` — однобарвна, `Some(Some(c))` — свій.
+    pub color2: Option<Option<[f32; 3]>>,
 }
 
 impl SlotMaterial {
@@ -50,13 +54,20 @@ impl SlotMaterial {
             kind: slot.kind.clone(),
             name: slot.name.clone(),
             profile_color: slot.colour.unwrap_or([0.85, 0.85, 0.85]),
+            profile_color2: slot.colour2,
             auto,
             preset: auto,
             color: None,
             roughness: None,
             gloss: None,
             clarity: None,
+            color2: None,
         }
+    }
+
+    /// Другий колір з правкою користувача (двоколірна нитка) або `None`.
+    pub fn second_color(&self) -> Option<[f32; 3]> {
+        self.color2.unwrap_or(self.profile_color2)
     }
 
     /// Параметри для шейдера: пресет + колір + правки. «Блиск» — сила відблиску (specular).
@@ -71,6 +82,7 @@ impl SlotMaterial {
         if let Some(c) = self.clarity {
             m.clarity = c;
         }
+        m.color2 = self.second_color();
         m
     }
 
@@ -80,6 +92,7 @@ impl SlotMaterial {
         self.roughness = None;
         self.gloss = None;
         self.clarity = None;
+        self.color2 = None;
     }
 }
 
@@ -131,6 +144,7 @@ impl PhotoMemory {
                 slot.roughness = old.roughness;
                 slot.gloss = old.gloss;
                 slot.clarity = old.clarity;
+                slot.color2 = old.color2;
             }
         }
     }
@@ -156,6 +170,7 @@ pub struct PhotoState {
     scene_picker: Entity<Dropdown>,
     support_picker: Entity<Dropdown>,
     color: Entity<ColorPickerState>,
+    color2: Entity<ColorPickerState>,
     roughness: Entity<SliderState>,
     gloss: Entity<SliderState>,
     clarity: Entity<SliderState>,
@@ -190,6 +205,14 @@ impl PhotoState {
 
 fn to_hsla([r, g, b]: [f32; 3]) -> Hsla {
     gpui::Rgba { r, g, b, a: 1.0 }.into()
+}
+
+/// Другий колір, який пропонує перемикач «Два кольори», коли профіль його не знає: відтінок
+/// зсунутий на 60° (синій → пурпуровий, червоний → жовтий — типові пари Dual Silk).
+fn suggested_color2(color: [f32; 3]) -> [f32; 3] {
+    let mut c = to_hsla(color);
+    c.h = (c.h + 1.0 / 6.0).fract();
+    from_hsla(c)
 }
 
 fn from_hsla(c: Hsla) -> [f32; 3] {
@@ -316,15 +339,18 @@ impl Workspace {
         let Some(slot) = photo.current() else { return };
         let m = slot.resolve(&photo.table);
         let (preset, color, roughness, gloss, clarity) = (slot.preset, m.color, m.roughness, m.specular, m.clarity);
-        let (preset_picker, color_state, rough_state, gloss_state, clarity_state) = (
+        let color2 = m.color2.unwrap_or_else(|| suggested_color2(m.color));
+        let (preset_picker, color_state, color2_state, rough_state, gloss_state, clarity_state) = (
             photo.preset_picker.clone(),
             photo.color.clone(),
+            photo.color2.clone(),
             photo.roughness.clone(),
             photo.gloss.clone(),
             photo.clarity.clone(),
         );
         preset_picker.update(cx, |d, cx| d.set_selected_index(Some(preset), cx));
         color_state.update(cx, |s, cx| s.set_value(to_hsla(color), window, cx));
+        color2_state.update(cx, |s, cx| s.set_value(to_hsla(color2), window, cx));
         rough_state.update(cx, |s, cx| s.set_value(roughness, window, cx));
         gloss_state.update(cx, |s, cx| s.set_value(gloss, window, cx));
         clarity_state.update(cx, |s, cx| s.set_value(clarity, window, cx));
@@ -446,6 +472,8 @@ fn new_state(
     let scene_picker = cx.new(|cx| Dropdown::new(SCENES.map(SharedString::from).to_vec(), Some(scene), cx));
     let support_picker = cx.new(|cx| Dropdown::new(SUPPORTS.map(SharedString::from).to_vec(), Some(support), cx));
     let color = cx.new(|cx| ColorPickerState::new(window, cx).default_value(to_hsla(first.color)));
+    let first_color2 = first.color2.unwrap_or_else(|| suggested_color2(first.color));
+    let color2 = cx.new(|cx| ColorPickerState::new(window, cx).default_value(to_hsla(first_color2)));
     let slider = |value: f32| SliderState::new().min(0.0).max(1.0).step(0.01).default_value(value);
     let roughness = cx.new(|_| slider(first.roughness));
     let gloss = cx.new(|_| slider(first.specular));
@@ -494,6 +522,11 @@ fn new_state(
             let rgb = from_hsla(*color);
             this.edit_photo_slot(cx, |s| s.color = Some(rgb));
         }),
+        cx.subscribe_in(&color2, window, |this, _, event: &ColorPickerEvent, _, cx| {
+            let ColorPickerEvent::Change(Some(color)) = event else { return };
+            let rgb = from_hsla(*color);
+            this.edit_photo_slot(cx, |s| s.color2 = Some(Some(rgb)));
+        }),
         cx.subscribe_in(&roughness, window, |this, _, event: &SliderEvent, _, cx| {
             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = event;
             let v = v.end();
@@ -524,6 +557,7 @@ fn new_state(
         scene_picker,
         support_picker,
         color,
+        color2,
         roughness,
         gloss,
         clarity,
@@ -628,6 +662,36 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
     }
     rows.push(ui::prop_row("Пресет", photo.preset_picker.clone()).into_any_element());
     rows.push(ui::prop_row("Колір", ColorSelect::new(&photo.color)).into_any_element());
+    // Двоколірна нитка (Dual / Multi-Color Silk): колір стінки — від того, куди вона дивиться.
+    // Перемикач — для пресетів, що знають другий колір, і для будь-якого слота, де він уже є.
+    if let Some(slot) = photo.current() {
+        let m = slot.resolve(&photo.table);
+        let dual = m.color2.is_some() && !m.is_transparent();
+        if dual || (photo.table.presets[slot.preset].dual_color && !m.is_transparent()) {
+            let picked = photo.color2.read(cx).value().map(from_hsla);
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(32.))
+                    .px(px(10.))
+                    .child(div().text_sm().child(crate::i18n::tr("Два кольори")))
+                    .child(crate::widgets::switch("photo-dual", dual).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let base = m.color;
+                            this.edit_photo_slot(cx, |s| {
+                                s.color2 = Some(if dual { None } else { Some(picked.unwrap_or_else(|| suggested_color2(base))) });
+                            });
+                        },
+                    )))
+                    .into_any_element(),
+            );
+            if dual {
+                rows.push(ui::prop_row("Другий колір", ColorSelect::new(&photo.color2)).into_any_element());
+            }
+        }
+    }
     rows.push(slider_row("Шорсткість", &photo.roughness, cx).into_any_element());
     rows.push(slider_row("Блиск", &photo.gloss, cx).into_any_element());
     // Лише прозорим: частка чіткого зображення крізь стінку (0 — матове скло, 1 — скло).
@@ -635,7 +699,12 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
         rows.push(slider_row("Прозорість", &photo.clarity, cx).into_any_element());
     }
     let edited = photo.current().is_some_and(|s| {
-        s.preset != s.auto || s.color.is_some() || s.roughness.is_some() || s.gloss.is_some() || s.clarity.is_some()
+        s.preset != s.auto
+            || s.color.is_some()
+            || s.roughness.is_some()
+            || s.gloss.is_some()
+            || s.clarity.is_some()
+            || s.color2.is_some()
     });
     rows.push(
         ui::ghost_button("photo-reset", Some(IconName::Undo), "Скинути до профілю")
@@ -736,6 +805,22 @@ mod tests {
         assert_eq!(slot.clarity, None);
         assert_eq!(slot.preset, slot.auto);
         assert_eq!(slot.resolve(&table), table.resolve(slot.auto, [1.0, 0.0, 0.0]));
+
+        // Двоколірна нитка: другий колір з профілю, перемикач вимикає, скидання повертає.
+        let dual = gcode::parse(
+            "; CONFIG_BLOCK_START\n; filament_colour = #1F4FBF\n; filament_multi_colour = #1F4FBFFF #B0258CFF\n; filament_settings_id = \"Bambu PLA Silk+ @BBL A1\"\n; filament_type = PLA\n; CONFIG_BLOCK_END\nG1 X1 E1\n",
+        )
+        .unwrap();
+        let mut slot = slots_of(&table, &dual).remove(0);
+        let purple = [0xB0 as f32 / 255.0, 0x25 as f32 / 255.0, 0x8C as f32 / 255.0];
+        assert_eq!(slot.resolve(&table).color2, Some(purple));
+        slot.color2 = Some(None);
+        assert_eq!(slot.resolve(&table).color2, None);
+        slot.reset();
+        assert_eq!(slot.resolve(&table).color2, Some(purple));
+        assert_eq!(slots[1].resolve(&table).color2, None);
+        let s2 = suggested_color2([0.0, 0.0, 1.0]);
+        assert!(s2[0] > 0.9 && s2[2] > 0.9 && s2[1] < 0.1, "синій → пурпуровий: {s2:?}");
 
         // Без конфігу — один слот із типовим пресетом.
         let plain = slots_of(&table, &gcode::parse("G1 X1 E1\n").unwrap());

@@ -51,6 +51,9 @@
 #                        крізь пластик — з тіньової карти); множиться на квадрат світлоти
 #                        кольору, як і translucency цього пресета: білий і пастельні — так,
 #                        темні — ні
+#   dual_color           true — пресет знає другий колір нитки (Dual / Multi-Color Silk): панель
+#                        показує «Два кольори», `filament_multi_colour` профілю підхоплюється;
+#                        колір стінки — від азимуту її зовнішньої нормалі в плані
 #   pattern              none | marble | sparkle | carbon | wood — процедурний шум у шейдері
 #   pattern_scale        масштаб візерунка (1 — типовий розмір)
 #   pattern_strength     сила візерунка
@@ -80,6 +83,9 @@ specular = 0.9
 anisotropy = 1.0
 relief = 1.4
 lobe = 1.0
+# Двоколірний Silk (Dual / Multi-Color): другий колір — `filament_multi_colour` профілю або
+# «Другий колір» у панелі.
+dual_color = true
 
 [[preset]]
 id = "translucent"

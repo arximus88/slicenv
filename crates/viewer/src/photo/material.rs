@@ -103,6 +103,10 @@ pub struct Preset {
     /// Товщина шляху — з тіньової карти (`thin_glow` у photo.wgsl). 0 — немає.
     #[serde(default)]
     pub thin_glow: f32,
+    /// Пресет знає другий колір нитки (двоколірний Silk, Dual / Multi-Color): панель показує
+    /// «Другий колір», `filament_multi_colour` профілю підхоплюється.
+    #[serde(default)]
+    pub dual_color: bool,
 }
 
 fn half() -> f32 {
@@ -601,6 +605,9 @@ pub struct PhotoMaterial {
     pub lobe: f32,
     /// Світіння тонкого проти світла, уже помножене на світлоту кольору ([`thin_glow`]).
     pub thin_glow: f32,
+    /// Другий колір двоколірної нитки (sRGB): колір стінки залежить від азимуту її зовнішньої
+    /// нормалі в плані (`dual_mix` у photo.wgsl). `None` — однобарвна.
+    pub color2: Option<[f32; 3]>,
 }
 
 impl PhotoMaterial {
@@ -628,6 +635,11 @@ impl PhotoMaterial {
         } else {
             printed_color(self.color, self.color_rule)
         }
+    }
+
+    /// Другий колір, яким шейдер фарбує поверхню (sRGB, [`printed_color`]); лише непрозорим.
+    pub fn shading_color2(&self) -> Option<[f32; 3]> {
+        self.color2.filter(|_| !self.is_transparent()).map(|c| printed_color(c, self.color_rule))
     }
 }
 
@@ -693,6 +705,7 @@ impl MaterialTable {
             pattern_stretch,
             lobe: p.lobe,
             thin_glow: p.thin_glow * glow,
+            color2: None,
         }
     }
 }
@@ -1068,6 +1081,10 @@ mod tests {
             assert!(pastel > 0.4 * p.thin_glow && blue < 0.25 * p.thin_glow && dark < 0.01, "{id}: {pastel} {blue} {dark}");
             assert!(t.resolve(i, [0.0; 3]).translucency < 0.001, "{id}");
         }
+        // Другий колір задає застосунок (профіль чи панель), не таблиця; пресет лише каже, що
+        // його знає.
+        assert!(t.presets.iter().filter(|p| p.dual_color).all(|p| p.id == "silk"));
+        assert_eq!(t.resolve(t.index_of("silk").unwrap(), [1.0; 3]).color2, None);
         // Дерево: волокна світліші й жовтіші за основу.
         let rose = t.resolve(t.index_of("wood").unwrap(), parse_hex("#4C241C").unwrap());
         assert!(rose.pattern_color.iter().zip(rose.color).all(|(f, c)| *f > c) && rose.pattern_stretch >= 3.0);
