@@ -98,7 +98,7 @@ impl Workspace {
             .collect()
     }
 
-    fn active_tab(&self) -> Option<usize> {
+    pub(crate) fn active_tab(&self) -> Option<usize> {
         self.tabs.iter().position(|t| matches!(t, Tab::Active))
     }
 
@@ -431,6 +431,26 @@ impl Workspace {
                             })),
                     )
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    // Картка з бібліотеки «Головної»: підсвітка, кидок — на пластину цього
+                    // проєкту, а якщо потримати — вкладка відкривається (кинути на стіл).
+                    .drag_over::<crate::home_panel::LibraryDrag>(|s, _, _, _| {
+                        crate::home_panel::drop_highlight(s)
+                    })
+                    .on_drag_move(cx.listener(
+                        move |this, e: &gpui::DragMoveEvent<crate::home_panel::LibraryDrag>, _, cx| {
+                            this.library_drag_over_tab(index, e, cx)
+                        },
+                    ))
+                    .on_drop(cx.listener(
+                        move |this, drag: &crate::home_panel::LibraryDrag, window, cx| {
+                            this.drop_library_model(
+                                drag.path.clone(),
+                                crate::home_panel::DropTarget::Tab(index),
+                                window,
+                                cx,
+                            )
+                        },
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| this.switch_tab(index, cx)))
                     .on_mouse_down(
                         gpui::MouseButton::Middle,

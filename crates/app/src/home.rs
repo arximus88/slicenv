@@ -20,7 +20,7 @@ use crate::file_menu::FileMenu as _;
 use crate::{
     library::{self, Entry},
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, Toggle as _},
     widgets::ToastKind,
     workspace::Workspace,
 };
@@ -39,6 +39,8 @@ pub enum MenuTarget {
     Root(usize),
     /// Підтека.
     Folder(PathBuf),
+    /// Кнопка сортування над картками.
+    Sort,
 }
 
 impl Workspace {
@@ -307,6 +309,13 @@ fn matching<'a>(ws: &'a Workspace, query: &str) -> Vec<(usize, &'a Entry)> {
         .collect()
 }
 
+/// Записи для сітки чи списку: пошук і вибраний порядок.
+fn sorted<'a>(ws: &'a Workspace, query: &str) -> Vec<(usize, &'a Entry)> {
+    let mut items = matching(ws, query);
+    library::sort_entries(&mut items, ws.preferences.library_sort);
+    items
+}
+
 pub fn render(
     ws: &mut Workspace,
     window: &mut Window,
@@ -315,7 +324,50 @@ pub fn render(
     let query = ws.library_search.read(cx).value().to_string();
     let left = tree(ws, &query, cx);
     let center = grid(ws, &query, window, cx);
-    crate::prepare::docked("home-docks", ws, Some(left), center, None, cx)
+    let right = crate::home_panel::panel(ws, cx);
+    crate::prepare::docked("home-docks", ws, Some(left), center, Some(right), cx)
+}
+
+impl Workspace {
+    /// Вигляд «сітка / список»; запам’ятовується в налаштуваннях.
+    fn set_library_view(&mut self, view: library::View, cx: &mut Context<Self>) {
+        if self.preferences.library_view == view {
+            return;
+        }
+        self.preferences.library_view = view;
+        self.save_preferences_quietly(cx);
+        cx.notify();
+    }
+
+    /// Порядок карток; запам’ятовується в налаштуваннях.
+    fn set_library_sort(&mut self, sort: library::Sort, cx: &mut Context<Self>) {
+        self.library_menu = None;
+        if self.preferences.library_sort != sort {
+            self.preferences.library_sort = sort;
+            self.save_preferences_quietly(cx);
+        }
+        cx.notify();
+    }
+
+    fn save_preferences_quietly(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = self.preferences.save() {
+            self.toast(ToastKind::Error, format!("{err:#}"), cx);
+        }
+    }
+
+    /// Клік по картці чи рядку: один — вибрати (деталі в бічній панелі), подвійний — відкрити.
+    fn click_library(
+        &mut self,
+        path: PathBuf,
+        event: &gpui::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_library(path.clone(), cx);
+        if event.click_count() >= 2 {
+            self.open(path, window, cx);
+        }
+    }
 }
 
 /// Тека дерева: підтеки за абеткою (ключ — назва в нижньому регістрі) і файли.
@@ -410,7 +462,7 @@ fn tree_rows(
         }
     }
     for &(i, entry) in &node.files {
-        let selected = ws.path.as_deref() == Some(entry.path.as_path());
+        let selected = ws.library_selected.as_deref() == Some(entry.path.as_path());
         let loading = ws.jobs.subject(crate::jobs::JobKind::Open) == Some(entry.path.as_path());
         let path = entry.path.clone();
         rows.push(
@@ -429,9 +481,13 @@ fn tree_rows(
                 )
                 .when(loading, |d| d.child(ui::spinner(("lib-spin", i))))
                 .file_menu(entry.path.clone(), cx)
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.open(path.clone(), window, cx)),
+                .on_drag(
+                    crate::home_panel::LibraryDrag::new(ws, entry),
+                    |drag, grab, _, cx| drag.ghost(grab, cx),
                 )
+                .on_click(cx.listener(move |this, e, window, cx| {
+                    this.click_library(path.clone(), e, window, cx)
+                }))
                 .into_any_element(),
         );
     }
@@ -690,11 +746,53 @@ pub fn library_menu(
                 }
             }
         }
+        MenuTarget::Sort => {
+            items.push(
+                div()
+                    .px(px(8.))
+                    .py(px(2.))
+                    .text_xs()
+                    .text_color(z.text_placeholder)
+                    .child(crate::i18n::tr("Сортування"))
+                    .into_any_element(),
+            );
+            let current = ws.preferences.library_sort;
+            for (i, sort) in library::Sort::ALL.into_iter().enumerate() {
+                let checked = sort == current;
+                items.push(
+                    div()
+                        .id(("lib-menu-sort", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(24.))
+                        .px(px(8.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .text_sm()
+                        .hover(|s| s.bg(z.element_hover))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .size(px(16.))
+                                .items_center()
+                                .justify_center()
+                                .when(checked, |d| {
+                                    d.child(ui::icon(IconName::Check).text_color(z.accent))
+                                }),
+                        )
+                        .child(crate::i18n::tr(sort.label()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_library_sort(sort, cx)))
+                        .into_any_element(),
+                );
+            }
+        }
         MenuTarget::Root(_) | MenuTarget::Folder(_) => {
             let path = match &target {
                 MenuTarget::Root(r) => ws.library_roots.get(*r)?.clone(),
                 MenuTarget::Folder(p) => p.clone(),
-                MenuTarget::Header => unreachable!(),
+                MenuTarget::Header | MenuTarget::Sort => unreachable!(),
             };
             let (open, reveal, copy) = (path.clone(), path.clone(), path.clone());
             items.push(
@@ -784,7 +882,225 @@ pub fn library_menu(
     )
 }
 
-/// Сітка карток із прев’ю; вибрана — з акцентною рамкою.
+/// Мініатюра або іконка типу файлу в рамці `size`.
+fn thumb(entry: &Entry, icon_size: f32) -> gpui::Div {
+    let z = zed();
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(z.editor)
+        .overflow_hidden()
+        .map(|d| match &entry.thumbnail {
+            Some(thumb) => d.child(
+                img(thumb.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            ),
+            None => d.child(
+                gpui_component::Icon::new(file_icon(&entry.path))
+                    .size(px(icon_size))
+                    .text_color(z.text_placeholder),
+            ),
+        })
+}
+
+/// Картка сітки; вибрана — з акцентною рамкою. Клік вибирає, подвійний — відкриває.
+fn card(ws: &Workspace, i: usize, entry: &Entry, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    let selected = ws.library_selected.as_deref() == Some(entry.path.as_path());
+    let loading = ws.jobs.subject(crate::jobs::JobKind::Open) == Some(entry.path.as_path());
+    let path = entry.path.clone();
+    div()
+        .id(("model-card", i))
+        .w(px(188.))
+        .flex()
+        .flex_col()
+        .rounded(px(6.))
+        .overflow_hidden()
+        .bg(z.panel)
+        .border_1()
+        .border_color(if selected { z.accent } else { z.border_variant })
+        .cursor_pointer()
+        .hover(|s| {
+            s.border_color(if selected { z.accent } else { z.border })
+                .bg(z.element_hover)
+        })
+        .file_menu(entry.path.clone(), cx)
+        .on_drag(
+            crate::home_panel::LibraryDrag::new(ws, entry),
+            |drag, grab, _, cx| drag.ghost(grab, cx),
+        )
+        .on_click(cx.listener(move |this, e, window, cx| {
+            this.click_library(path.clone(), e, window, cx)
+        }))
+        .child(
+            thumb(entry, 28.)
+                .h(px(140.))
+                .border_b_1()
+                .border_color(z.border_variant),
+        )
+        .child(
+            div()
+                .px(px(8.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_sm().truncate().child(entry.name.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_xs()
+                        .text_color(if loading {
+                            z.accent
+                        } else {
+                            z.text_placeholder
+                        })
+                        .when(loading, |d| d.child(ui::spinner(("card-spin", i))))
+                        .child(div().min_w_0().truncate().child(if loading {
+                            crate::i18n::tr("відкриваю…").into()
+                        } else {
+                            entry.details.clone()
+                        })),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Ширини колонок списку: дата зміни й розмір (шрифти Windows ширші — із запасом).
+const LIST_DATE_W: f32 = 96.;
+const LIST_SIZE_W: f32 = 80.;
+
+/// Заголовок списку: клік по колонці сортує за нею.
+fn list_header(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    let current = ws.preferences.library_sort;
+    let column = |id: &'static str, sort: library::Sort, cx: &mut Context<Workspace>| {
+        let active = sort == current;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .min_w_0()
+            .cursor_pointer()
+            .text_color(if active { z.text } else { z.text_muted })
+            .hover(|s| s.text_color(z.text))
+            .child(div().min_w_0().truncate().child(crate::i18n::tr(sort.label())))
+            .when(active, |d| {
+                d.child(ui::icon(IconName::ArrowDownWideNarrow).size(px(12.)).flex_none())
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.set_library_sort(sort, cx)))
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(12.))
+        .h(px(28.))
+        .px(px(8.))
+        .text_xs()
+        .border_b_1()
+        .border_color(z.border_variant)
+        .child(div().w(px(32.)).flex_none())
+        .child(column("lib-col-name", library::Sort::Name, cx).flex_1())
+        .child(
+            column("lib-col-date", library::Sort::Modified, cx)
+                .w(px(LIST_DATE_W))
+                .flex_none(),
+        )
+        .child(
+            column("lib-col-size", library::Sort::Size, cx)
+                .w(px(LIST_SIZE_W))
+                .flex_none()
+                .justify_end(),
+        )
+        .into_any_element()
+}
+
+/// Рядок списку: мініатюра, назва з текою, дата, розмір.
+fn list_row(ws: &Workspace, i: usize, entry: &Entry, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    let selected = ws.library_selected.as_deref() == Some(entry.path.as_path());
+    let loading = ws.jobs.subject(crate::jobs::JobKind::Open) == Some(entry.path.as_path());
+    let path = entry.path.clone();
+    let date = entry.modified.map(library::format_date).unwrap_or_default();
+    div()
+        .id(("model-row", i))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(12.))
+        .h(px(44.))
+        .px(px(8.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .border_1()
+        .map(|d| {
+            if selected {
+                d.bg(z.element_selected).border_color(z.border_focused)
+            } else {
+                d.border_color(gpui::transparent_black())
+                    .hover(|s| s.bg(z.element_hover))
+            }
+        })
+        .file_menu(entry.path.clone(), cx)
+        .on_drag(
+            crate::home_panel::LibraryDrag::new(ws, entry),
+            |drag, grab, _, cx| drag.ghost(grab, cx),
+        )
+        .on_click(cx.listener(move |this, e, window, cx| {
+            this.click_library(path.clone(), e, window, cx)
+        }))
+        .child(thumb(entry, 16.).flex_none().size(px(32.)).rounded(px(4.)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_sm().truncate().child(entry.name.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_xs()
+                        .text_color(if loading { z.accent } else { z.text_placeholder })
+                        .when(loading, |d| d.child(ui::spinner(("row-spin", i))))
+                        .child(div().min_w_0().truncate().child(if loading {
+                            crate::i18n::tr("відкриваю…").into()
+                        } else {
+                            entry.details.clone()
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .w(px(LIST_DATE_W))
+                .flex_none()
+                .truncate()
+                .text_xs()
+                .text_color(z.text_muted)
+                .child(date),
+        )
+        .child(
+            div()
+                .w(px(LIST_SIZE_W))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .text_xs()
+                .text_color(z.text_muted)
+                .child(library::format_size(entry.size)),
+        )
+        .into_any_element()
+}
+
+/// Центр «Головної»: пошук, сортування й вигляд, далі сітка карток або список.
 fn grid(
     ws: &Workspace,
     query: &str,
@@ -792,79 +1108,26 @@ fn grid(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let z = zed();
-    let items = matching(ws, query);
+    let items = sorted(ws, query);
     let count = items.len();
-    let cards = items.into_iter().map(|(i, entry)| {
-        let selected = ws.path.as_deref() == Some(entry.path.as_path());
-        let loading = ws.jobs.subject(crate::jobs::JobKind::Open) == Some(entry.path.as_path());
-        let path = entry.path.clone();
-        div()
-            .id(("model-card", i))
-            .w(px(188.))
+    let view = ws.preferences.library_view;
+    let sort = ws.preferences.library_sort;
+    let content: AnyElement = match view {
+        library::View::Grid => div()
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
+            .children(items.into_iter().map(|(i, entry)| card(ws, i, entry, cx)))
+            .into_any_element(),
+        library::View::List => div()
             .flex()
             .flex_col()
-            .rounded(px(6.))
-            .overflow_hidden()
-            .bg(z.panel)
-            .border_1()
-            .border_color(if selected { z.accent } else { z.border_variant })
-            .cursor_pointer()
-            .hover(|s| {
-                s.border_color(if selected { z.accent } else { z.border })
-                    .bg(z.element_hover)
-            })
-            .file_menu(entry.path.clone(), cx)
-            .on_click(cx.listener(move |this, _, window, cx| this.open(path.clone(), window, cx)))
-            .child(
-                div()
-                    .h(px(140.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(z.editor)
-                    .border_b_1()
-                    .border_color(z.border_variant)
-                    .map(|d| match &entry.thumbnail {
-                        Some(thumb) => d.child(
-                            img(thumb.clone())
-                                .size_full()
-                                .object_fit(ObjectFit::Contain),
-                        ),
-                        None => d.child(
-                            gpui_component::Icon::new(file_icon(&entry.path))
-                                .size(px(28.))
-                                .text_color(z.text_placeholder),
-                        ),
-                    }),
-            )
-            .child(
-                div()
-                    .px(px(8.))
-                    .py(px(6.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_sm().truncate().child(entry.name.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_xs()
-                            .text_color(if loading {
-                                z.accent
-                            } else {
-                                z.text_placeholder
-                            })
-                            .when(loading, |d| d.child(ui::spinner(("card-spin", i))))
-                            .child(div().truncate().child(if loading {
-                                crate::i18n::tr("відкриваю…").into()
-                            } else {
-                                entry.details.clone()
-                            })),
-                    ),
-            )
-    });
+            .gap(px(2.))
+            .children(items.into_iter().map(|(i, entry)| list_row(ws, i, entry, cx)))
+            .into_any_element(),
+    };
+    let sort_tip: SharedString =
+        crate::tr_format!("Сортування: {}", crate::i18n::tr(sort.label())).into();
 
     div()
         .flex()
@@ -883,45 +1146,84 @@ fn grid(
                 .border_b_1()
                 .border_color(z.border_variant)
                 .child(
-                    div().w(px(320.)).child(crate::widgets::field(
-                        &ws.library_search,
-                        Input::new(&ws.library_search)
-                            .cleanable(true)
-                            .prefix(ui::icon(IconName::Search).text_color(z.text_placeholder)),
-                        window,
-                        cx,
-                    )),
+                    div()
+                        .flex_1()
+                        .min_w(px(140.))
+                        .max_w(px(320.))
+                        .child(crate::widgets::field(
+                            &ws.library_search,
+                            Input::new(&ws.library_search)
+                                .cleanable(true)
+                                .prefix(ui::icon(IconName::Search).text_color(z.text_placeholder)),
+                            window,
+                            cx,
+                        )),
                 )
                 .child(
                     div()
+                        .flex_none()
                         .text_sm()
                         .text_color(z.text_muted)
                         .child(crate::tr_format!("{count} з {}", ws.library.len())),
                 )
+                .when(ws.library_roots.len() == 1, |d| {
+                    d.child(
+                        div()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(z.text_placeholder)
+                            .child(crate::shorten_home(&ws.library_dir)),
+                    )
+                })
                 .child(div().flex_1())
                 .child(
-                    ui::ghost_button("home-new", Some(IconName::Plus), "Новий проєкт")
-                        .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(crate::i18n::tr(
-                                "Порожня пластина з поточними профілями (Ctrl+N)",
-                            ))
-                            .build(window, cx)
-                        })
+                    // Без підказки: вона налізала б на меню, а поточний порядок видно в підписі.
+                    ui::ghost_button_bare("lib-sort", IconName::ArrowUpDown)
+                        .aria_label(sort_tip)
+                        .child(crate::i18n::tr(sort.label()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_library_menu(e.position, MenuTarget::Sort, cx);
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(
+                            ui::icon_button("lib-view-grid", IconName::LayoutGrid, "Сітка")
+                                .toggled(view == library::View::Grid)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_library_view(library::View::Grid, cx)
+                                })),
+                        )
+                        .child(
+                            ui::icon_button("lib-view-list", IconName::List, "Список")
+                                .toggled(view == library::View::List)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_library_view(library::View::List, cx)
+                                })),
+                        ),
+                )
+                .child(
+                    ui::icon_button("home-new", IconName::Plus, "Новий проєкт: порожня пластина з поточними профілями (Ctrl+N)")
                         .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
                 )
                 .child(
                     ui::ghost_button("home-open", Some(IconName::FolderOpen), "Відкрити модель…")
                         .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
-                )
-                .when(ws.library_roots.len() == 1, |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(z.text_placeholder)
-                            .child(crate::shorten_home(&ws.library_dir)),
-                    )
-                }),
+                ),
         )
+        .when(view == library::View::List && count > 0, |d| {
+            d.child(div().px(px(16.)).child(list_header(ws, cx)))
+        })
         .child(
             div()
                 .id("home-grid")
@@ -929,7 +1231,8 @@ fn grid(
                 .min_h_0()
                 .overflow_y_scroll()
                 .p(px(16.))
-                .child(div().flex().flex_wrap().gap(px(12.)).children(cards))
+                .when(view == library::View::List, |d| d.pt(px(4.)))
+                .child(content)
                 .when(count == 0, |d| {
                     d.child(ui::empty_state(
                         IconName::Search,

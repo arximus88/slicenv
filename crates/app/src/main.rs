@@ -19,6 +19,7 @@ mod geometry_import;
 mod guard_rails;
 mod history;
 mod home;
+mod home_panel;
 mod jobs;
 mod i18n;
 mod library;
