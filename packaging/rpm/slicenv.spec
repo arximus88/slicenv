@@ -54,7 +54,7 @@ rm -f %{buildroot}%{_docdir}/%{name}/LICENSE
 %doc %{_docdir}/%{name}
 
 %changelog
-* Mon Dec 14 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.8-1
+* Tue Dec 15 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.8-1
 - Model library with details panel and drag to plate, fully offline mode, custom printers, preset save/duplicate/compare/JSON import and export, Edit in SolidCraft with model reload, contour-aware arrange, dual-color Silk in Photo mode, system language on first start.
 * Sat Nov 28 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.7-1
 - My printers and My filaments, printer block and filament color on Prepare, settings checks before slicing, negative parts and group dragging, Photo preview materials, Windows "Open with", new MCP tools, new icon.
