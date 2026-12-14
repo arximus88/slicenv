@@ -480,6 +480,42 @@ fn dialog(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
 
 /// Таблиця відмінностей по групах: параметр, значення проєкту й профілю.
 fn diff_table(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
+    let sections = KINDS
+        .into_iter()
+        .map(|kind| {
+            let rows = diffs
+                .iter()
+                .filter(|d| d.kind == kind)
+                .map(|d| TableRow {
+                    key: d.key.clone(),
+                    left: Some(d.project.clone()),
+                    right: d.profile.clone(),
+                    badge: d.intended.then_some("свідома"),
+                })
+                .collect();
+            (Some(crate::engines::kind_title(kind)), rows)
+        })
+        .collect();
+    value_table(ws, "project-diff", ["Проєкт", "Профіль"], sections)
+}
+
+/// Рядок таблиці «параметр · ліве значення · праве значення».
+pub(crate) struct TableRow {
+    pub key: String,
+    pub left: Option<Value>,
+    pub right: Option<Value>,
+    /// Позначка біля назви параметра («свідома»).
+    pub badge: Option<&'static str>,
+}
+
+/// Таблиця значень по секціях: назва параметра, ліва колонка (виділена) і права (тиха).
+/// Спільна для діалогу значень проєкту й порівняння пресетів (`preset_manage`).
+pub(crate) fn value_table(
+    ws: &Workspace,
+    id: &'static str,
+    titles: [&'static str; 2],
+    sections: Vec<(Option<&'static str>, Vec<TableRow>)>,
+) -> AnyElement {
     let z = zed();
     // Ширини колонок однакові для заголовка й рядків.
     let name_col = |d: gpui::Div| d.w(relative(0.44)).flex_none().min_w_0();
@@ -494,40 +530,41 @@ fn diff_table(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
         .text_xs()
         .text_color(z.text_placeholder)
         .child(name_col(div()).child(crate::i18n::tr("Параметр")))
-        .child(value_col(div()).child(crate::i18n::tr("Проєкт")))
-        .child(value_col(div()).child(crate::i18n::tr("Профіль")));
+        .child(value_col(div()).child(crate::i18n::tr(titles[0])))
+        .child(value_col(div()).child(crate::i18n::tr(titles[1])));
     let mut list = div().flex().flex_col().pb(px(4.));
-    for kind in KINDS {
-        let group: Vec<_> = diffs.iter().filter(|d| d.kind == kind).collect();
-        if group.is_empty() {
+    for (section, (title, rows)) in sections.into_iter().enumerate() {
+        if rows.is_empty() {
             continue;
         }
-        list = list.child(
-            div()
-                .px(px(10.))
-                .pt(px(8.))
-                .pb(px(2.))
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(z.text_muted)
-                .child(crate::i18n::tr(crate::engines::kind_title(kind))),
-        );
-        for diff in group {
-            let label = crate::engines::option_label(ws.settings_schema, &diff.key);
-            let project = shown_value(ws, &diff.key, Some(&diff.project));
-            let profile = shown_value(ws, &diff.key, diff.profile.as_ref());
+        if let Some(title) = title {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .pt(px(8.))
+                    .pb(px(2.))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(z.text_muted)
+                    .child(crate::i18n::tr(title)),
+            );
+        }
+        for row in rows {
+            let label = crate::engines::option_label(ws.settings_schema, &row.key);
+            let left = shown_value(ws, &row.key, row.left.as_ref());
+            let right = shown_value(ws, &row.key, row.right.as_ref());
             let tip: SharedString = format!(
-                "{label} ({key})\n\n{project_title}:\n{project_full}\n\n{profile_title}:\n{profile_full}",
-                key = diff.key,
-                project_title = crate::i18n::tr("Проєкт"),
-                project_full = full_value(Some(&diff.project)),
-                profile_title = crate::i18n::tr("Профіль"),
-                profile_full = full_value(diff.profile.as_ref()),
+                "{label} ({key})\n\n{left_title}:\n{left_full}\n\n{right_title}:\n{right_full}",
+                key = row.key,
+                left_title = crate::i18n::tr(titles[0]),
+                left_full = full_value(row.left.as_ref()),
+                right_title = crate::i18n::tr(titles[1]),
+                right_full = full_value(row.right.as_ref()),
             )
             .into();
             list = list.child(
                 div()
-                    .id(SharedString::from(format!("project-diff-{kind:?}-{}", diff.key)))
+                    .id(SharedString::from(format!("{id}-{section}-{}", row.key)))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -541,7 +578,7 @@ fn diff_table(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
                             .items_center()
                             .gap(px(6.))
                             .child(div().flex_1().min_w_0().truncate().text_color(z.text).child(label))
-                            .when(diff.intended, |d| {
+                            .when_some(row.badge, |d, badge| {
                                 d.child(
                                     div()
                                         .flex_none()
@@ -551,12 +588,12 @@ fn diff_table(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
                                         .border_color(z.border_variant)
                                         .text_xs()
                                         .text_color(z.text_muted)
-                                        .child(crate::i18n::tr("свідома")),
+                                        .child(crate::i18n::tr(badge)),
                                 )
                             }),
                     )
-                    .child(value_col(div()).text_color(z.warning).child(project))
-                    .child(value_col(div()).text_color(z.text_muted).child(profile))
+                    .child(value_col(div()).text_color(z.warning).child(left))
+                    .child(value_col(div()).text_color(z.text_muted).child(right))
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
             );
         }
@@ -570,7 +607,7 @@ fn diff_table(ws: &Workspace, diffs: &[Diff]) -> AnyElement {
         .border_color(z.border_variant)
         .bg(z.editor)
         .child(header)
-        .child(div().id("project-diff-rows").max_h(px(400.)).overflow_y_scrollbar().child(list))
+        .child(div().id(SharedString::from(format!("{id}-rows"))).max_h(px(400.)).overflow_y_scrollbar().child(list))
         .into_any_element()
 }
 

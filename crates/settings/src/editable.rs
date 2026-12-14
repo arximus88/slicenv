@@ -152,6 +152,22 @@ impl<'a> EditablePreset<'a> {
             .map(|page| PageView { page, preset: self })
     }
 
+    /// Правки у формі файлу пресета: перевірені, векторні ключі — масивом.
+    pub fn file_edits(&self) -> Result<Map<String, Value>> {
+        let mut out = Map::new();
+        for (key, value) in &self.edits {
+            self.schema.validate(key, value)?;
+            let value = if self.schema.options[key].vector && !value.is_array() {
+                self.schema
+                    .format(key, self.schema.parse(key, value)?.typed())?
+            } else {
+                value.clone()
+            };
+            out.insert(key.clone(), value);
+        }
+        Ok(out)
+    }
+
     /// Новий пресет у переданій теці `user/<id>/<kind>`; наявні файли не перезаписуємо.
     pub fn save_user(
         &self,
@@ -191,16 +207,7 @@ impl<'a> EditablePreset<'a> {
         delta.insert("version".into(), json!(version));
         delta.insert("name".into(), json!(name));
         delta.insert("from".into(), json!("User"));
-        for (key, value) in &self.edits {
-            self.schema.validate(key, value)?;
-            let value = if self.schema.options[key].vector && !value.is_array() {
-                self.schema
-                    .format(key, self.schema.parse(key, value)?.typed())?
-            } else {
-                value.clone()
-            };
-            delta.insert(key.clone(), value);
-        }
+        delta.extend(self.file_edits()?);
         delta.insert("inherits".into(), json!(self.parent));
         let id_key = self.kind.settings_id();
         let id = if self.kind == PresetType::Filament {

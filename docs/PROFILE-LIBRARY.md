@@ -47,3 +47,42 @@ The real `v2.5.0-beta` BBL fetch produced 2497 JSON files. Loading through
 `PresetStore::open_for_engine` selected the independent Orca catalog and found
 `Bambu Lab A1 0.4 nozzle`, 10 compatible processes and 86 filaments. Flattening
 resolved `include` templates to 12310 bytes of `machine_start_gcode`.
+
+## Custom presets (process and filament)
+
+Custom presets live in `$XDG_DATA_HOME/slicenv/presets/` (`orca/` for OrcaSlicer) as
+`<kind>/<name>.json` plus an `.info` sidecar — the same delta format OrcaSlicer and Bambu
+Studio write for user presets (`Preset::save`): `inherits`, `from: "User"`, `version`,
+`name`, `<kind>_settings_id` and only the keys that differ. System presets of the engine
+are never written. File operations: `crates/slicer/src/presets/user_io.rs`; UI:
+`crates/app/src/preset_editor.rs` (filter, lineage) and `crates/app/src/preset_manage.rs`
+(dialogs).
+
+| Action | What happens |
+|---|---|
+| **Save** (custom preset, unsaved changes) | Confirmation, then the changed keys are written into the existing file (`PresetStore::update_user`, atomic rename). `inherits` and the identity keys stay. System presets offer only **Save as…**. |
+| **Duplicate** | New name, same saved values and the same parent. A custom preset is copied file to file; a system preset becomes an empty delta inheriting from it. |
+| **Export** | One custom preset → one JSON for OrcaSlicer / Bambu Studio *Import configs*. A chain of custom presets is folded into one delta against the nearest system ancestor, so the other slicer only needs its own system profiles. Adds `type` (OrcaSlicer CLI needs it, the GUI ignores it). |
+| **Import** | A single preset JSON. The kind comes from `*_settings_id` (process or filament; printer presets are refused). The parent named by `inherits` must exist in the active engine's profiles, otherwise the dialog explains and import is disabled. The name is editable and checked live; a taken name (system or custom) blocks import — nothing is overwritten. |
+| **Compare** | Table of keys whose values differ between the current preset (including unsaved edits) and another preset of the same kind; the parent is offered first. |
+| **Changed only** / search | Changed only = keys the saved custom preset overrides relative to its parent plus unsaved edits — the same function (`slicer::differing_keys`) as the comparison, so comparing a custom preset with its parent lists exactly these keys. For a system preset it shows only unsaved edits. Search matches the setting label or key; both search all pages. |
+| **Inherited from** | The row tooltip says whether the value is set in this preset or inherited from which profile of the `inherits` chain; the chain itself is shown under the actions. |
+
+Not yet: importing bundles (`.orca_printer`, `.bbscfg`), reading the user folder of an
+installed slicer, saving project overrides into a preset (planned for 0.1.9).
+
+### Engine check
+
+`crates/slicer/tests/preset_export_engine.rs` (opt-in, needs a real OrcaSlicer):
+
+```sh
+cargo test -p slicer --test preset_export_engine -- --ignored --nocapture
+```
+
+The test creates custom presets, exports them, places the JSON where OrcaSlicer's own import
+puts it (`<datadir>/user/default/<kind>/`) and slices with the engine CLI directly
+(`--datadir`); the overridden values reach the G-code and the rest comes from the parent.
+The same file imported back into Slicenv slices with the same values. Checked on
+OrcaSlicer 2.5.0. OrcaSlicer 2.4.2 CLI does not resolve `inherits` of a user preset given
+on the command line (it reports the process as incompatible, code −17); its GUI import is
+the supported path there.
