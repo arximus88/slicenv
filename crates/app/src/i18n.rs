@@ -191,6 +191,9 @@ fn format_into(source: &str, translated: &str, rendered: &str) -> Option<String>
             Token::Text(text) => rest = rest.strip_prefix(text)?,
             Token::Field(key) => {
                 let end = match source.get(i + 1) {
+                    // Хвіст шаблону («.» після назви рушія «OrcaSlicer 2.5.0») — з кінця: значення
+                    // саме може містити цей текст, і перший збіг обрізав би його.
+                    Some(Token::Text(next)) if i + 2 == source.len() => rest.strip_suffix(next.as_str())?.len(),
                     Some(Token::Text(next)) => rest.find(next)?,
                     Some(Token::Field(_)) => return None,
                     None => rest.len(),
@@ -293,6 +296,20 @@ mod tests {
             "Name: my Ukrainian файл"
         );
         assert!(format_into("{a}{b}", "{b}{a}", "ab").is_none());
+        // Значення з крапкою перед крапкою в кінці шаблону.
+        assert_eq!(
+            format_into(
+                "Файл створено в {}, а нарізатиме {}.",
+                "The file was made in {}, but {} will slice it.",
+                "Файл створено в BambuStudio-02.07.01.62, а нарізатиме OrcaSlicer 2.5.0."
+            )
+            .unwrap(),
+            "The file was made in BambuStudio-02.07.01.62, but OrcaSlicer 2.5.0 will slice it."
+        );
+        assert_eq!(
+            format_into("профілів: {}.", "profiles: {}.", "профілів: Bambu Lab A1 0.4 nozzle, 0.20mm Standard @BBL A1.").unwrap(),
+            "profiles: Bambu Lab A1 0.4 nozzle, 0.20mm Standard @BBL A1."
+        );
         assert!(format_into("{x}", "{unknown}", "user filename").is_none());
         assert_eq!(
             format_into("Модуль {other:02X}", "Module {other:02X}", "Модуль 0A").unwrap(),
