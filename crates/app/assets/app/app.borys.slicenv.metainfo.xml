@@ -157,6 +157,13 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.8" date="2026-12-14" type="stable">
+      <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.1.8</url>
+      <description>
+        <p>The Home page is a model library with a details panel: plate previews, whether a model fits your printer, and drag and drop onto a project. A single switch makes the app fully offline, and custom printers can be created from built-in ones.</p>
+        <p>Process and filament presets can be saved, duplicated, compared, searched and exchanged as JSON with OrcaSlicer and Bambu Studio. Objects can be edited in SolidCraft and reload when their file changes, arrange follows real outlines, and Photo mode shows dual-color Silk.</p>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-11-28" type="stable">
       <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.1.7</url>
       <description>
