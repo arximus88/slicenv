@@ -49,10 +49,12 @@ for f in LICENSE THIRD-PARTY-NOTICES.md; do
   install -m644 "$ROOT/$f" "$APP/Contents/Resources/$f"
 done
 
-# Іконка: SVG → PNG (rsvg-convert з brew librsvg) → .iconset → .icns. Без конвертера —
-# bundle без іконки (Finder покаже стандартну), але збірка не падає.
+# Іконка: SVG → PNG (resvg — `cargo install resvg`, або rsvg-convert з brew librsvg) →
+# .iconset → .icns. Без конвертера — bundle без іконки (Finder покаже стандартну), але збірка
+# не падає.
 render_png() { # svg size out
-  if have rsvg-convert; then rsvg-convert -w "$2" -h "$2" "$1" -o "$3"
+  if have resvg; then resvg -w "$2" -h "$2" "$1" "$3"
+  elif have rsvg-convert; then rsvg-convert -w "$2" -h "$2" "$1" -o "$3"
   elif have magick; then magick -background none -density 384 "$1" -resize "$2x$2" "$3"
   else return 1; fi
 }

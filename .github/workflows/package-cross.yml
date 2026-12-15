@@ -33,6 +33,8 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
+    # Зазвичай ~25 хв; без межі завислий крок тримає job 6 год.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # Не нижче 1.99.1: gpui-pre-macos 0.3.10 викликає Option::map_or_default, нестабільний
@@ -40,10 +42,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: ${{ matrix.target }}
-      - name: Інструменти (cmake для manifold, librsvg для іконки)
+      # resvg з crates.io (та сама версія, що в Cargo.lock через gpui), а не brew librsvg: на
+      # macos-15-intel brew збирав librsvg з вихідного коду й висів 4 год (v0.1.8).
+      - name: Інструменти (cmake для manifold, resvg для іконки)
+        timeout-minutes: 15
         run: |
           command -v cmake || brew install cmake
-          brew install librsvg
+          cargo install resvg --version 0.46.0 --locked
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: macos-${{ matrix.target }}

@@ -302,7 +302,7 @@ windows-latest. Rust 1.100.0, як у CI (gpui-pre-macos потребує ≥ 1.
 - **Bundle:** `Slicenv.app/Contents/MacOS/{slicenv,slicenv-mcp}`, `Info.plist`
   (`CFBundleIdentifier` = `app.borys.slicenv`, `LSMinimumSystemVersion` 11.0,
   `NSLocalNetworkUsageDescription` для LAN-принтерів), `Resources/slicenv.icns` з
-  `crates/app/assets/app/slicenv.svg` (rsvg-convert → `iconutil`), LICENSE і
+  `crates/app/assets/app/slicenv.svg` (resvg або rsvg-convert → `iconutil`), LICENSE і
   THIRD-PARTY-NOTICES. DMG — `hdiutil create -format UDZO` з посиланням на `/Applications`.
 - **Windows:** `slicenv.exe` у release зібрано з `windows_subsystem = "windows"` (без
   консольного вікна); `--version` видно лише з перенаправленим stdout. Іконки в `.exe` поки
