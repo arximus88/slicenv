@@ -29,6 +29,9 @@ const BIAS_GRID: f64 = 0.01;
 const BIAS_EDGE: f64 = 0.005;
 /// Наскільки ближче мусить бути фрагмент, щоб перекрити наявний (мм).
 const Z_EPS: f64 = 1e-9;
+/// Допуск барицентричних ваг: піксель рівно на спільному ребрі двох трикутників (діагональ
+/// столу в кадрі згори) інакше через округлення відкидають обидва — лишається шов.
+const EDGE_EPS: f64 = 1e-9;
 
 const AMBIENT: f64 = 0.32;
 const DIFFUSE: f64 = 0.68;
@@ -303,15 +306,15 @@ impl Frame {
                 // Барицентричні ваги: центр пікселя всередині трикутника. Вага `l0` належить
                 // вершині 2 (ребро v0→v1 навпроти неї), `l1` — вершині 0, залишок — вершині 1.
                 let l0 = ((v1.0 - v0.0) * (cy - v0.1) - (v1.1 - v0.1) * (cx - v0.0)) * inv;
-                if l0 < 0.0 {
+                if l0 < -EDGE_EPS {
                     continue;
                 }
                 let l1 = ((v2.0 - v1.0) * (cy - v1.1) - (v2.1 - v1.1) * (cx - v1.0)) * inv;
-                if l1 < 0.0 {
+                if l1 < -EDGE_EPS {
                     continue;
                 }
                 let l2 = 1.0 - l0 - l1;
-                if l2 < 0.0 {
+                if l2 < -EDGE_EPS {
                     continue;
                 }
                 let depth = l0 * v2.2 + l1 * v0.2 + l2 * v1.2;
@@ -376,7 +379,10 @@ impl Frame {
             }
             let depth = za + (zb - za) * t;
             let idx = py as usize * w + px as usize;
-            if depth + depth_bias < self.depth[idx] - Z_EPS {
+            // Там, де під пікселем лише стіл (ID 0), лінія лягає завжди: округлення до пікселя
+            // зсуває глибину на півпікселя, а в похилому ракурсі це більше за зсув сітки, і від
+            // ліній лишались штрихи. Над об’єктами — звичайний тест глибини.
+            if self.id[idx] == 0 || depth + depth_bias < self.depth[idx] - Z_EPS {
                 let o = idx * 3;
                 self.rgb[o..o + 3].copy_from_slice(&color);
             }
@@ -661,6 +667,36 @@ mod tests {
         assert_eq!(at(grid_px.0 as usize, grid_px.1 as usize), &BED_GRID);
         let edge_px = camera.project(DVec3::new(0.0, 50.0, 0.0));
         assert_eq!(at(edge_px.0 as usize, edge_px.1 as usize), &BED_EDGE);
+    }
+
+    #[test]
+    fn bed_has_no_seam_and_iso_grid_is_solid() {
+        let bed = ([0.0, 0.0], [100.0, 100.0]);
+        let bounds = Bounds { min: DVec3::ZERO, max: DVec3::new(100.0, 100.0, 0.0) };
+        // Згори: діагональ між двома трикутниками столу не лишає пікселів тла.
+        let camera = camera_for(ViewSpec { azimuth_deg: 0.0, elevation_deg: 90.0 }, bounds, 200);
+        let mut frame = Frame::new(200);
+        frame.draw_bed(&camera, bed);
+        for k in 1..99 {
+            let (x, y, _) = camera.project(DVec3::new(f64::from(k), f64::from(k), 0.0));
+            let i = (y as usize) * 200 + x as usize;
+            assert_ne!(&frame.rgb[i * 3..i * 3 + 3], &BACKGROUND, "шов столу в ({x}, {y})");
+        }
+        // Похилий ракурс: лінія сітки суцільна, а не штрихи.
+        let camera = camera_for(ViewSpec { azimuth_deg: -100.0, elevation_deg: 35.0 }, bounds, 400);
+        let mut frame = Frame::new(400);
+        frame.draw_bed(&camera, bed);
+        frame.draw_grid(&camera, bed);
+        let mut on_line = 0;
+        for k in 5..95 {
+            let (x, y, _) = camera.project(DVec3::new(30.0, f64::from(k), 0.0));
+            let i = (y.round() as usize) * 400 + x.round() as usize;
+            if frame.rgb[i * 3..i * 3 + 3] == BED_GRID {
+                on_line += 1;
+            }
+        }
+        // Відбір по мм і крок DDA по пікселях округлюються по-різному: кілька промахів — норма.
+        assert!(on_line >= 80, "лінія x = 30 мм у кадрі iso: {on_line} з 90");
     }
 
     #[test]
