@@ -22,7 +22,9 @@ pub type Action = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>
 const ROW: f32 = 24.;
 const SEPARATOR: f32 = 9.;
 const PAD: f32 = 4.;
-const ROOT_WIDTH: f32 = 248.;
+// 272: «Пересунути пластину праворуч» з іконкою не вміщалася в 248 (обрізано, п. 32);
+// шрифти Windows ширші, тож із запасом.
+const ROOT_WIDTH: f32 = 272.;
 const SUB_WIDTH: f32 = 216.;
 const MARGIN: f32 = 4.;
 
