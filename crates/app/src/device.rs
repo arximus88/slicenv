@@ -3688,7 +3688,12 @@ impl Workspace {
                 crate::widgets::modal(
                     "Надіслати на друк",
                     560.,
+                    // Тіло прокручується: з кількома порадами preflight діалог вищий за
+                    // `modal` (720 px), і футер інакше перекривав «Перед друком».
                     div()
+                        .id("print-dialog-body")
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
                         .p(px(14.))
