@@ -37,7 +37,7 @@
 | # | Задача | Стан |
 |---|---|---|
 | 1 | Пресет «Фото» переживає перенарізку | ✅ у main; рецензія Codex знайшла 3 вади → п. 1a |
-| 1a | Виправлення п. 1 за рецензією Codex (тік ~03:40) | делегат працює (agy Gemini 4 Carbon medium) |
+| 1a | Виправлення п. 1 за рецензією Codex (тік ~03:40) | делегат працює (Vibe GLM 5.3 max) |
 | 2 | Колір нитки з 3MF | ✅ у main |
 | 3 | Двоколірний Silk: азимут `DUAL_AXIS`, автоматичний другий колір | чекає |
 | 4 | Описи параметрів українською; ключ `bottom_color_penetration_layers` | чекає (тексти — Gemini 4 Neon, рецензія — Opus) |
@@ -101,3 +101,6 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 - agy Opus 5.5 упав на п’ятигодинному ліміті («Resets in 4h29m», приблизно о 09:00), WIP
   немає. П. 1a передано agy Gemini 4 Carbon medium (окрема квота Gemini). Рецензія потім —
   не Gemini (Opus або Codex).
+- Gemini 4 Carbon теж уперся в квоту agy («Individual quota reached», відновлення ≈ 05:45), WIP
+  немає. П. 1a передано Vibe GLM 5.3 (max). **Квоти agy:** Opus ≈ до 09:00, Gemini ≈ до 05:45 —
+  до того на agy не делегувати; рецензія GLM — Opus (я) або Codex.
