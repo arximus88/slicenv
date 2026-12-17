@@ -26,6 +26,19 @@ use crate::{
     workspace::{Page, Workspace},
 };
 
+/// Заголовок вікна ОС за підписом активної вкладки: `• ім’я — Slicenv` для незбережених
+/// змін, `ім’я — Slicenv` для збереженого файлу, `Slicenv` — на «Головній» чи без проєкту.
+pub(crate) fn window_title(name: Option<&str>, edited: bool) -> String {
+    let Some(name) = name else {
+        return "Slicenv".to_owned();
+    };
+    if edited {
+        format!("• {name} — Slicenv")
+    } else {
+        format!("{name} — Slicenv")
+    }
+}
+
 /// Стан припаркованого документа: усе, що `Workspace` тримає про відкритий проєкт.
 pub(crate) struct Doc {
     path: PathBuf,
@@ -100,6 +113,30 @@ impl Workspace {
 
     pub(crate) fn active_tab(&self) -> Option<usize> {
         self.tabs.iter().position(|t| matches!(t, Tab::Active))
+    }
+
+    /// Підпис і ознака змін активної вкладки — ті самі, що їх бачить людина на вкладці.
+    /// `None`, якщо активного документа немає (демо-кубик, «Головна»).
+    pub(crate) fn active_tab_label(&self) -> Option<(&str, bool)> {
+        self.tabs.iter().find(|t| matches!(t, Tab::Active))?;
+        self.path.as_ref()?;
+        Some((self.model_name.as_ref(), self.edited))
+    }
+
+    /// Оновлює назву вікна ОС, лише коли змінився рядок (не щокадру).
+    pub(crate) fn sync_window_title(&mut self, window: &mut Window) {
+        let title = if self.page == Page::Home {
+            window_title(None, false)
+        } else {
+            match self.active_tab_label() {
+                Some((name, edited)) => window_title(Some(name), edited),
+                None => window_title(None, false),
+            }
+        };
+        if self.last_window_title != title {
+            window.set_window_title(&title);
+            self.last_window_title = title;
+        }
     }
 
     /// Вкладка припаркованого документа з цим файлом. Безіменні проєкти файлу не мають.
@@ -491,5 +528,32 @@ impl Workspace {
                     .when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
                     .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
             )
+    }
+}
+
+#[cfg(test)]
+mod window_title_tests {
+    use super::window_title;
+
+    #[test]
+    fn home_or_no_project_is_plain_app_name() {
+        assert_eq!(window_title(None, false), "Slicenv");
+        assert_eq!(window_title(None, true), "Slicenv");
+    }
+
+    #[test]
+    fn saved_file_shows_name_without_dot() {
+        assert_eq!(window_title(Some("кубик.3mf"), false), "кубик.3mf — Slicenv");
+    }
+
+    #[test]
+    fn edited_file_has_unsaved_dot() {
+        assert_eq!(window_title(Some("кубик.3mf"), true), "• кубик.3mf — Slicenv");
+    }
+
+    #[test]
+    fn untitled_project_uses_tab_name() {
+        assert_eq!(window_title(Some("Без назви"), true), "• Без назви — Slicenv");
+        assert_eq!(window_title(Some("Без назви"), false), "Без назви — Slicenv");
     }
 }

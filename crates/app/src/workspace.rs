@@ -253,6 +253,8 @@ pub struct Workspace {
     pub plate_press: Option<viewer::PlateButton>,
     /// Є незбережені зміни розміщення.
     pub edited: bool,
+    /// Останній рядок, виставлений у заголовок вікна ОС (`tabs::sync_window_title`).
+    pub(crate) last_window_title: String,
     /// Новий проєкт «Без назви»: `path` — лише запропоноване ім’я в теці бібліотеки, файлу
     /// ще немає. Перше збереження питає шлях.
     pub untitled: bool,
@@ -559,6 +561,7 @@ impl Workspace {
             plate_hover: None,
             plate_press: None,
             edited: false,
+            last_window_title: "Slicenv".to_owned(),
             untitled: false,
             save_target: None,
             transform_inputs: None,
@@ -1741,6 +1744,7 @@ impl Render for Workspace {
         let z = zed();
         self.project_bar.window.set(f32::from(window.viewport_size().width));
         self.sync_source_watch(cx);
+        self.sync_window_title(window);
         let content = match self.page {
             Page::Home => crate::home::render(self, window, cx).into_any_element(),
             Page::Prepare => crate::prepare::render(self, window, cx).into_any_element(),
