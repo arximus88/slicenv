@@ -38,6 +38,9 @@ pub struct PlateSlice {
     state: SliceState,
     exhausted: bool,
     stamp: SliceStamp,
+    /// Філамент по слотах з фонового розбору G-code цієї нарізки; `None` — ще не
+    /// обчислено, у зведення по слотах пластина тоді не входить.
+    stats: Option<Vec<gcode::ToolRow>>,
 }
 
 #[derive(Default)]
@@ -60,6 +63,8 @@ pub struct PlateSlicing {
     /// Мініатюри: ключ (документ, вміст, колір) і зображення (`None` — пластина порожня).
     thumbs: HashMap<u32, (u64, Option<Arc<Image>>)>,
     thumbs_task: Option<Task<()>>,
+    /// Фоновий розбір G-code для зведення проєкту: по одному завданню на пластину.
+    stats_tasks: HashMap<u32, Task<()>>,
     /// Прокрутка колонки: переживає перебудову сцени при зміні пластини.
     scroll: gpui::ScrollHandle,
 }
@@ -249,6 +254,7 @@ impl Workspace {
                 state,
                 exhausted,
                 stamp,
+                stats: None,
             },
         );
     }
@@ -286,6 +292,72 @@ impl Workspace {
 
     pub(crate) fn slice_batch_running(&self) -> bool {
         self.plate_slicing.batch.is_some()
+    }
+
+    /// Фоновий розбір G-code чинних нарізок: філамент по слотах для зведення по всіх
+    /// пластинах. Без кешу на диску — число живе в результаті нарізки (`PlateSlice::stats`)
+    /// і вмирає разом з ним. Один розбір на пластину; повторна нарізка починає новий.
+    pub(crate) fn ensure_plate_stats(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<(u32, PathBuf, SliceStamp)> = self
+            .plates
+            .iter()
+            .map(|p| p.number)
+            .filter(|n| *n > 0 && !self.plate_slicing.stats_tasks.contains_key(n))
+            .filter(|n| self.plate_status(*n) == PlateStatus::Sliced)
+            .filter(|n| self.plate_slicing.results.get(n).is_some_and(|r| r.stats.is_none()))
+            .filter_map(|n| Some((n, self.plate_gcode(n)?, self.slice_stamp(n))))
+            .collect();
+        for (number, gcode, stamp) in wanted {
+            let task = cx.spawn(async move |this, cx| {
+                let tools = cx
+                    .background_executor()
+                    .spawn(async move {
+                        gcode::parse_file(&gcode)
+                            .ok()
+                            .map(|toolpath| toolpath.report(None).tools)
+                    })
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.plate_slicing.stats_tasks.remove(&number);
+                    // Лише та сама нарізка: перенарізка чи нова епоха вже замінили результат.
+                    if let Some(result) = this.plate_slicing.results.get_mut(&number)
+                        && result.stamp == stamp
+                        && let Some(tools) = tools
+                    {
+                        result.stats = Some(tools);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            });
+            self.plate_slicing.stats_tasks.insert(number, task);
+        }
+    }
+
+    /// Зведення проєкту по всіх пластинах: філамент по слотах і час нарізаних, решта
+    /// — «ненарізані». Час — з результату нарізки рушія, філамент — з фонового
+    /// розбору G-code (`ensure_plate_stats`).
+    pub(crate) fn project_summary(&self) -> gcode::ProjectSummary {
+        let mut sliced = Vec::new();
+        let mut unsliced = Vec::new();
+        for plate in self.plates.iter().filter(|p| p.number > 0) {
+            let entry = self
+                .plate_result(plate.number)
+                .filter(|_| self.plate_status(plate.number) == PlateStatus::Sliced)
+                .and_then(|r| match &r.state {
+                    SliceState::Done(out) => Some(gcode::SlicedPlate {
+                        plate: plate.number,
+                        time_s: out.print_time.as_secs_f32(),
+                        tools: r.stats.clone(),
+                    }),
+                    _ => None,
+                });
+            match entry {
+                Some(sliced_plate) => sliced.push(sliced_plate),
+                None => unsliced.push(plate.number),
+            }
+        }
+        gcode::summarize(&sliced, &unsliced)
     }
 
     /// «Нарізати всі»: черга з пластин без чинної нарізки, показана — першою.

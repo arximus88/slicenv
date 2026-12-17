@@ -1260,6 +1260,8 @@ impl Workspace {
                     }
                     let gcode = out.gcode_3mf.with_file_name(format!("plate_{plate}.gcode"));
                     this.record_plate_slice(plate, SliceState::Done(out.clone()), false, stamp);
+                    // Фонова статистика для зведення по всіх пластинах (філамент по слотах).
+                    this.ensure_plate_stats(cx);
                     if active {
                         this.slice_state = SliceState::Done(out);
                         // Окрема нарізка відкриває «Перегляд»; черга — лише якщо він уже відкритий.

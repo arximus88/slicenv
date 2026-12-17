@@ -450,7 +450,32 @@ impl Workspace {
         if name == "project_summary" {
             result["can_undo"] = serde_json::json!(self.history.undo_label());
             result["can_redo"] = serde_json::json!(self.history.redo_label());
+            // Зведення нарізок — ті самі числа, що в «Усіх пластинах» Перегляду:
+            // філамент по слотах, час кожної пластини і ненарізані. Розбір G-code
+            // фоновий: `filament_pending` каже агенту перепитати пізніше.
+            self.ensure_plate_stats(cx);
+            result["slicing"] = self.slicing_summary_value();
         }
         Ok(result)
+    }
+
+    /// Розділ `slicing` для `project_summary` (застосунок; stdio-сесія проєкт лише
+    /// читає з диску, нарізок у неї нема).
+    fn slicing_summary_value(&self) -> Value {
+        let summary = self.project_summary();
+        serde_json::json!({
+            "plates": summary.plates.iter().map(|p| serde_json::json!({
+                "plate": p.plate,
+                "time_s": p.time_s,
+                "filament_g": p.total_g(),
+            })).collect::<Vec<_>>(),
+            "time_s": summary.time_s,
+            "tools": summary.tools.iter().map(|t| serde_json::json!({
+                "slot": t.tool, "m": t.m, "g": t.g, "cost": t.cost,
+            })).collect::<Vec<_>>(),
+            "cost": summary.cost(),
+            "filament_pending": summary.filament_pending,
+            "unsliced": summary.unsliced,
+        })
     }
 }
