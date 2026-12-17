@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
+use crate::render;
 use glam::{DQuat, DVec3, EulerRot};
 use project::{
     InstanceRef, Project,
@@ -199,6 +200,119 @@ impl RenderArgs {
         ensure!((128..=2048).contains(&size), "size — від 128 до 2048 пікселів (отримано {size})");
         Ok(size)
     }
+}
+
+/// Ракурси `render_view` / `pick`: іменовані (як у застосунку) або азимут/елевація.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NamedView {
+    /// Ракурс мініатюри пластини (як камера застосунку за замовчуванням).
+    #[default]
+    Iso,
+    /// Згори: видно розкладку по XY.
+    Top,
+    /// Спереду (з −Y): X вправо, Z догори.
+    Front,
+    /// Зліва (з −X).
+    Left,
+    /// Справа (з +X).
+    Right,
+}
+
+impl NamedView {
+    fn spec(self) -> render::ViewSpec {
+        match self {
+            // Ракурс в’юпорта застосунку: yaw −100°, pitch 35° (`viewer::Camera::default`).
+            Self::Iso => render::ViewSpec { azimuth_deg: -100.0, elevation_deg: 35.0 },
+            Self::Top => render::ViewSpec { azimuth_deg: 0.0, elevation_deg: 90.0 },
+            Self::Front => render::ViewSpec { azimuth_deg: -90.0, elevation_deg: 0.0 },
+            Self::Left => render::ViewSpec { azimuth_deg: 180.0, elevation_deg: 0.0 },
+            Self::Right => render::ViewSpec { azimuth_deg: 0.0, elevation_deg: 0.0 },
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Iso => "iso",
+            Self::Top => "top",
+            Self::Front => "front",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+}
+
+/// Загальні параметри кадру `render_view` і `pick` — однакові, тож `pick` бачить той самий
+/// піксель, що й зображення.
+fn frame_params(
+    plate: Option<u32>,
+    view: Option<NamedView>,
+    azimuth_deg: Option<f64>,
+    elevation_deg: Option<f64>,
+    size: Option<u32>,
+) -> Result<(u32, render::ViewSpec, String, u32)> {
+    let size = size.unwrap_or(RenderArgs::DEFAULT_SIZE);
+    ensure!(
+        (render::MIN_SIZE..=render::MAX_SIZE).contains(&size),
+        "size — від {} до {} пікселів (отримано {size})",
+        render::MIN_SIZE,
+        render::MAX_SIZE
+    );
+    let (spec, name) = match (view, azimuth_deg, elevation_deg) {
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+            bail!("передай або view, або azimuth_deg/elevation_deg, не разом")
+        }
+        (Some(named), None, None) => (named.spec(), named.name().into()),
+        (None, Some(azimuth), elevation) => (
+            render::ViewSpec { azimuth_deg: azimuth, elevation_deg: elevation.unwrap_or(0.0) },
+            "free".into(),
+        ),
+        (None, None, Some(elevation)) => (
+            render::ViewSpec { azimuth_deg: 0.0, elevation_deg: elevation },
+            "free".into(),
+        ),
+        (None, None, None) => (NamedView::Iso.spec(), "iso".into()),
+    };
+    Ok((plate.unwrap_or(1), spec.validate()?, name, size))
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RenderViewArgs {
+    /// Шлях до `.3mf`/`.stl` для кадру; без нього — відкритий проєкт. Тільки читання:
+    /// відкритий проєкт і undo не змінюються.
+    pub path: Option<String>,
+    /// Номер пластини з 1 (за замовчуванням 1).
+    pub plate: Option<u32>,
+    /// Ракурс: `iso` (за замовчуванням), `top`, `front`, `left` чи `right`.
+    pub view: Option<NamedView>,
+    /// Довільний ракурс замість `view`: азимут у градусах навколо Z
+    /// (0 — збоку +X, −90 — спереду, 180 — зліва).
+    pub azimuth_deg: Option<f64>,
+    /// Елевація в градусах (0 — збоку, 90 — згори; від −90 до 90). За замовчуванням 0.
+    pub elevation_deg: Option<f64>,
+    /// Сторона квадратного PNG у пікселях, 64–1024 (за замовчуванням 768).
+    pub size: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PickArgs {
+    /// X пікселя кадру `render_view` (0 — лівий край).
+    pub x: u32,
+    /// Y пікселя кадру (0 — верхній край).
+    pub y: u32,
+    /// Шлях до `.3mf`/`.stl`; без нього — відкритий проєкт. Передай ті самі параметри
+    /// кадру, що й у `render_view`, — промінь будується з них.
+    pub path: Option<String>,
+    /// Номер пластини з 1 (за замовчуванням 1).
+    pub plate: Option<u32>,
+    /// Ракурс кадру: `iso` (за замовчуванням), `top`, `front`, `left` чи `right`.
+    pub view: Option<NamedView>,
+    /// Азимут довільного ракурсу в градусах (замість `view`).
+    pub azimuth_deg: Option<f64>,
+    /// Елевація довільного ракурсу в градусах (замість `view`).
+    pub elevation_deg: Option<f64>,
+    /// Сторона кадру в пікселях, 64–1024 (за замовчуванням 768) — як у `render_view`.
+    pub size: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -700,6 +814,172 @@ impl Session {
         crate::status::printer_status(args.printer.as_deref())
     }
 
+    // ---------- CPU-рендер (render_view / pick, IDEAS п. 15) ----------
+
+    /// Стіл для кадру: з профілю принтера цього проєкту (каталог профілів), інакше
+    /// `printable_area` конфігу проєкту, інакше 256 мм.
+    fn bed_for_view(
+        &mut self,
+        path: &Path,
+        printable: Option<([f64; 2], [f64; 2])>,
+    ) -> Result<([f64; 2], [f64; 2])> {
+        if let Some(machine) = slicer::project_selection(path).map(|s| s.machine) {
+            if let Some(bed) = self.presets().ok().and_then(|p| p.store.bed_bounds(&machine)) {
+                return Ok(bed);
+            }
+        }
+        Ok(printable.unwrap_or(([0.0; 2], [project::BED_SIZE; 2])))
+    }
+
+    /// Растеризує пластину для render_view/pick: проєкт із шляху (лише читання) або відкритий.
+    /// Позичка проєкту живе в поверненому кадрі, тож стіл шукається до неї.
+    fn view_frame(
+        &mut self,
+        path: Option<&str>,
+        plate: u32,
+        spec: render::ViewSpec,
+        size: u32,
+    ) -> Result<RenderFrame<'_>> {
+        let (loaded, printable, file) = match path {
+            Some(p) => {
+                let file = check_ext(p, &["3mf", "stl"])?;
+                let project = Project::load(&file)
+                    .with_context(|| format!("не вдалося відкрити {}", file.display()))?;
+                let printable = render::printable_area(&project.config);
+                (Some(project), printable, file)
+            }
+            None => {
+                let l = self.loaded()?;
+                (
+                    None,
+                    render::printable_area(&l.project.config),
+                    l.path.clone(),
+                )
+            }
+        };
+        let bed = self.bed_for_view(&file, printable)?;
+        let project = match loaded {
+            Some(p) => RenderProject::Loaded(Box::new(p)),
+            None => RenderProject::Open(&self.loaded()?.project),
+        };
+        let rendered = render::render_plate(project.get(), plate, bed, spec, size)?;
+        Ok(RenderFrame {
+            project,
+            rendered,
+            bed,
+            file,
+        })
+    }
+
+    /// Кадр пластини на CPU: PNG (у `image_base64`, з нього сервер робить image-контент) і
+    /// JSON із камерою, щоб `pick` — чи сам агент — відтворив промінь будь-якого пікселя.
+    pub fn render_view(&mut self, args: RenderViewArgs) -> Result<Value> {
+        let (plate, spec, view, size) = frame_params(
+            args.plate,
+            args.view,
+            args.azimuth_deg,
+            args.elevation_deg,
+            args.size,
+        )?;
+        let started = std::time::Instant::now();
+        let frame = self.view_frame(args.path.as_deref(), plate, spec, size)?;
+        let RenderFrame { project, rendered, bed, file } = frame;
+        let png = render::png_bytes(&rendered.frame)?;
+        let mut objects = Vec::new();
+        for (n, key) in rendered.instances.iter().enumerate() {
+            let mut info = instance_info(project.get(), *key)?;
+            info["color"] = json!(rendered.colors[n]);
+            objects.push(info);
+        }
+        use base64::Engine as _;
+        Ok(json!({
+            "image_base64": base64::engine::general_purpose::STANDARD.encode(png),
+            "plate": plate, "size_px": size, "view": view,
+            "azimuth_deg": spec.azimuth_deg, "elevation_deg": spec.elevation_deg,
+            "camera": rendered.camera.json(),
+            "bed_mm": {"min": bed.0, "max": bed.1},
+            "objects": objects, "triangles": rendered.triangles,
+            "render_ms": started.elapsed().as_millis() as u64,
+            "source": file,
+        }))
+    }
+
+    /// Що під пікселем кадру `render_view`: об’єкт/частина й точка в мм на видимій
+    /// поверхні (той самий растеризатор, буфер ID), або «порожньо».
+    pub fn pick(&mut self, args: PickArgs) -> Result<Value> {
+        let (plate, spec, view, size) = frame_params(
+            args.plate,
+            args.view,
+            args.azimuth_deg,
+            args.elevation_deg,
+            args.size,
+        )?;
+        ensure!(
+            args.x < size && args.y < size,
+            "піксель ({}, {}) поза кадром {size}×{size}",
+            args.x,
+            args.y
+        );
+        let frame = self.view_frame(args.path.as_deref(), plate, spec, size)?;
+        let RenderFrame { project, rendered, bed, .. } = frame;
+        let p = project.get();
+        let (origin, dir) = rendered.camera.pixel_ray(args.x, args.y);
+        let mut out = json!({
+            "x": args.x, "y": args.y, "plate": plate, "size_px": size, "view": view,
+            "camera": rendered.camera.json(),
+        });
+        let id = rendered.frame.id[(args.y * size + args.x) as usize];
+        // Буфер ID каже, який інстанс під пікселем; перетин променя з ним — точку в мм.
+        let hit = (id > 0)
+            .then(|| rendered.instances[id as usize - 1])
+            .and_then(|key| {
+                p.raycast(key, origin, dir)
+                    .ok()
+                    .flatten()
+                    .map(|(t, volume, triangle)| (key, t, volume, triangle))
+            });
+        let Some((key, t, volume, triangle)) = hit else {
+            // Порожньо або сітка не перетнулась (відкрита поверхня): підказка про стіл.
+            if dir.z.abs() > 1e-9 && -origin.z / dir.z > 0.0 {
+                let hit = origin + dir * (-origin.z / dir.z);
+                if (bed.0[0]..=bed.1[0].max(bed.0[0])).contains(&hit.x)
+                    && (bed.0[1]..=bed.1[1].max(bed.0[1])).contains(&hit.y)
+                {
+                    out["bed_point_mm"] = vec3_precise(hit);
+                }
+            }
+            out["hit"] = json!(false);
+            return Ok(out);
+        };
+        let object = p.object(key.object)?;
+        let instance = p.instance(key)?;
+        let vol = &object.volumes[volume];
+        let tr = vol.mesh.triangles[triangle];
+        let transform = instance.transform * vol.transform;
+        let point = |i: u32| {
+            vol.mesh
+                .positions
+                .get(i as usize)
+                .map(|q| transform.transform_point3(DVec3::from(*q)))
+        };
+        let (Some(a), Some(b), Some(c)) = (point(tr[0]), point(tr[1]), point(tr[2])) else {
+            bail!("зламана сітка: індекс вершини поза сіткою");
+        };
+        let normal = (b - a).cross(c - a).normalize_or_zero();
+        out["hit"] = json!(true);
+        out["object"] = json!(key.object);
+        out["instance"] = json!(key.instance);
+        out["name"] = json!(object.name);
+        if !vol.name.is_empty() {
+            out["part"] = json!(vol.name);
+        }
+        out["part_index"] = json!(volume);
+        out["triangle"] = json!(triangle);
+        out["point_mm"] = vec3_precise(origin + dir * t);
+        out["normal"] = vec3_precise(normal);
+        Ok(out)
+    }
+
     /// Схема параметрів: хоста, інакше — рушія каталогу профілів (OrcaSlicer має свої ключі).
     fn settings_schema(&mut self) -> Result<&'static Schema> {
         if let Some(schema) = self.schema {
@@ -1113,6 +1393,29 @@ impl Session {
         l.dirty = false;
         Ok(json!({"saved": path}))
     }
+}
+
+/// Проєкт кадру `render_view`/`pick`: відкритий (позичка) або завантажений із шляху.
+enum RenderProject<'a> {
+    Open(&'a Project),
+    Loaded(Box<Project>),
+}
+
+impl RenderProject<'_> {
+    fn get(&self) -> &Project {
+        match self {
+            Self::Open(p) => p,
+            Self::Loaded(p) => p,
+        }
+    }
+}
+
+/// Растеризований кадр із проєктом для мети/pick і стіл, з якого кадр будувався.
+struct RenderFrame<'a> {
+    project: RenderProject<'a>,
+    rendered: render::RenderedPlate,
+    bed: ([f64; 2], [f64; 2]),
+    file: PathBuf,
 }
 
 pub struct SliceJob {

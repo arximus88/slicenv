@@ -62,7 +62,7 @@ PrusaLink / Prusa Connect, самооновлювач, Docker / Selkies
 | III.12 | Повна авто-орієнтація (Tweaker-3, Orca Orient.cpp) | зроблено (спрощена) | `project::orient::best_rotation` (`crates/project/src/orient.rs`), з 0.1.0 (`03ade6f`), [AUTO-ORIENT.md](../AUTO-ORIENT.md): оцінка Orca `Orient.cpp` без повного `target_function` і оптимізації охолодження | середня | 3–5 д |
 | III.13 | Фарбування поверхні (колір/підтримки/шов, TriangleSelector) | не зроблено | не знайдено; `cut.rs`/`support_fins.rs` — інше | середня | 10–15 д |
 | III.14 | Вибір руху під курсором (ID-буфер); схеми прискорення | частково | схеми `Speed`, `LayerTime`, `Flow`, `Fan`, `Temperature` є (`crates/gcode/src/view.rs:7-18`); схеми прискорення та ID-буфера нема | середня | 2–4 д |
-| III.15 | MCP `render_view` / `pick` (CPU-рендер для агента) | частково | `render_plate` — знімок пластини як image-контент (`mcp/src/server.rs:294`, `2ad5703` + `293efba`, 2026-11-16; рендер через запущений застосунок, у stdio `slicenv-mcp` рендерера нема); `pick` нема | середня | 1–2 д |
+| III.15 | MCP `render_view` / `pick` (CPU-рендер для агента) | зроблено | CPU-растеризатор у крейті `mcp` (`mcp/src/render.rs`: ортографічна камера, z-буфер, буфер ID, ламберт, сітка столу, PNG), інструменти `render_view`/`pick` у stdio й HTTP (`session.rs`, `server.rs`), тести `mcp/tests/render.rs`, [MCP.md](../MCP.md) (2026-12-17); `render_plate` (GPU, лише застосунок) лишився окремим (`2ad5703` + `293efba`, 2026-11-16) | — | — |
 | III.16 | Monkey-тест GUI з інваріантами | не зроблено | не знайдено | середня | 3–5 д |
 | UX.1 | Банер «Using this project’s settings» → діалог значень | зроблено | `crates/app/src/project_values.rs` (1050 р.), `c2dbe11` (2026-11-16) | — | — |
 | UX.2 | Блок принтера: бейдж «Orca rules», сопло, стіл | частково | блок принтера зроблено (див. II.6); бейджа правил рушія біля назви нема — попередження рушія йдуть у зауваження (`engine_warnings.rs:1-20`) | низька | 1 д |
@@ -110,7 +110,8 @@ PrusaLink / Prusa Connect, самооновлювач, Docker / Selkies
    власні принтери, банер значень, бібліотека, SolidCraft обидва напрями).
 2. Майстер описано як ідею, а він працює з 0.1.0 (`wizard.rs`, 7 кроків).
 3. Авто-орієнтація (III.12) не позначена, хоча існує з 0.1.0.
-4. `render_plate` у MCP (III.15) існує з 2026-11-16, IDEAS про нього не знає.
+4. `render_plate` у MCP (III.15) існує з 2026-11-16; з 2026-12-17 IDEAS п. 15 знає і про нього,
+   і про закриті `render_view`/`pick`.
 5. Камери A1/P1 (III.6) працюють з 0.1.0, IDEAS подає пункт як повністю відкритий.
 6. Розкладання (III.11) закрито власним контурним алгоритмом (0.1.8), не NFP —
    формулювання пункту подає роботу як майбутню.

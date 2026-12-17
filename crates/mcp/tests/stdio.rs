@@ -153,6 +153,8 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         "printer_status",
         "get_overrides",
         "render_plate",
+        "render_view",
+        "pick",
         "list_faces",
     ] {
         assert!(names.contains(&read.to_owned()), "немає {read}: {names:?}");
@@ -195,6 +197,49 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     let text = reply["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("лише в застосунку"), "{text}");
+
+    // render_view же рендерить на CPU сам: image-контент і камера кадру.
+    let reply = c.call(
+        "render_view",
+        json!({"plate": 1, "view": "top", "size": 128}),
+    );
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(reply["result"]["content"][0]["type"], "image", "{reply}");
+    assert_eq!(reply["result"]["content"][0]["mimeType"], "image/png");
+    let structured = &reply["result"]["structuredContent"];
+    assert_eq!(structured["size_px"], 128);
+    assert_eq!(structured["view"], "top");
+    assert_eq!(structured["objects"].as_array().unwrap().len(), 2);
+    assert!(structured["image_base64"].is_null(), "base64 лишається в image-контенті");
+    // Pick за камерою кадру влучає в куб 1 (центр 40, 50, 10 у світі).
+    let camera = &structured["camera"];
+    let axis = |key: &str| {
+        let a = camera[key].as_array().unwrap();
+        (
+            a[0].as_f64().unwrap(),
+            a[1].as_f64().unwrap(),
+            a[2].as_f64().unwrap(),
+        )
+    };
+    let (t, r, u) = (axis("target_mm"), axis("right"), axis("up"));
+    let point = [40.0, 50.0, 10.0];
+    let ppm = camera["px_per_mm"].as_f64().unwrap();
+    let size = camera["size_px"].as_f64().unwrap();
+    let d = [point[0] - t.0, point[1] - t.1, point[2] - t.2];
+    let dv = |a: (f64, f64, f64)| a.0 * d[0] + a.1 * d[1] + a.2 * d[2];
+    let (x, y) = (
+        (dv(r) * ppm + size / 2.0).floor() as u32,
+        (size / 2.0 - dv(u) * ppm).floor() as u32,
+    );
+    let reply = c.call(
+        "pick",
+        json!({"x": x, "y": y, "plate": 1, "view": "top", "size": 128}),
+    );
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let pick = &reply["result"]["structuredContent"];
+    assert_eq!(pick["hit"], true, "{pick}");
+    assert_eq!(pick["object"], 1);
+    assert_eq!(pick["point_mm"][2], 20.0, "згори найближча поверхня — верх куба");
 
     // Виклик відсутнього інструмента (зміни) — помилка протоколу, не виконання.
     let reply = c.call(

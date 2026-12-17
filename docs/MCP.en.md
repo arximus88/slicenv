@@ -27,6 +27,9 @@ the selected profiles and the window's edits: the agent slices what the person s
 (`viewer::plate_snapshot`, the same background renderer as thumbnails) run on the HTTP thread. The `mcp` crate does not depend
 on wgpu/GPUI (CI checks `cargo tree`), so `slicenv-mcp` has no renderer and no proxy to the window: the tool is listed
 in `tools/list` of both servers, but stdio returns an error advising to connect to the app over HTTP.
+`render_view` and `pick` (IDEAS item 15) close this gap: a CPU rasterizer right inside the `mcp` crate
+(the `render.rs` module: an orthographic camera, a z-buffer, an ID buffer), with no GPU dependencies at all —
+they work the same over stdio and in the app, so the agent sees the picture and "what is under the pixel" even headless.
 
 The native cloud plugin in the stdio process does not write to the protocol stdout: `main.rs` keeps a private
 copy of fd 1 and redirects the plugin's output to `/dev/null`.
@@ -62,6 +65,8 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `get_overrides` | `scope?`, `object?`, `plate?` | without `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (non-empty only); with `scope` — one scope |
 | `printer_status` | `printer?` | state, progress, temperatures, layers (needs a Bambu Studio session) |
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | app only: a PNG of the plate with the bed (`image` content) + JSON `{plate, size_px, view, bed_mm, objects}` (objects as in `project_summary`); `slicenv-mcp` answers with an "app only" error |
+| `render_view` | `path?` (`.3mf`/`.stl`, read-only), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` or `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | a PNG of the frame (`image` content) + JSON: `camera`, `bed_mm`, `objects` (with `color`), `triangles`, `render_ms`; CPU rendering, works over stdio too ([below](#cpu-rendering-render_view-and-pick)) |
+| `pick` | `x`, `y` + the same frame parameters as `render_view` | what is under a pixel of the frame: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` or `hit: false` (+ `bed_point_mm` when the ray crosses the bed) |
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | the updated object; operations are relative and applied in this order |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | the plate’s objects after contour nesting (bed size from the printer profile) |
@@ -89,6 +94,41 @@ so the number is stable until the orientation changes); `lay_on_face {normal: [x
 normal (`[0, 0, 1]` — upside down; it does not have to be a unit vector). In the app the hull is computed as a background job, like
 `orient_plate`. Live (Phone Stand, app): `list_faces` → 6 faces, the largest 5954.7 mm² with normal
 `[0, −0.99, 0.16]`; `lay_on_face {face: 0}` → 95.23 × 80.75 × 98 mm — the same result as `orient_plate`.
+
+### CPU rendering: `render_view` and `pick`
+
+`render_plate` needs the running app (the wgpu offscreen renderer), so headless `slicenv-mcp` has none.
+`render_view` draws by itself, on the CPU (`crates/mcp/src/render.rs`, IDEAS item 15): an orthographic camera,
+a z-buffer, an ID buffer and flat Lambert shading (ambient + diffuse), a 10 mm bed grid and the printable_area
+outline. No GPU dependencies, so the tool works identically over stdio and over HTTP in the app; stdio is where
+it is meant for.
+
+* **Frame.** Parameters: `path` (`.3mf`/`.stl`; without it — the open project; the file is only read, the session
+  and undo are untouched), `plate` (default 1), `view` — `iso` (the viewport's angle: azimuth −100°, elevation
+  35°), `top`, `front` (from −Y), `left`, `right` — or free `azimuth_deg` (0 — from +X, −90 — from the front,
+  180 — from the left) and `elevation_deg` (−90…90; 0 — from the side, 90 — from above), `size` 64–1024 (768).
+  The frame fits the bed together with the objects; the bed comes from the project's printer profile, else from
+  the project config's `printable_area`, else 256 mm.
+* **Result.** `image` content PNG + JSON: `camera` (orthographic: `target_mm`, `eye_mm`, `forward`, `right`,
+  `up`, `px_per_mm`), `bed_mm`, `objects` (as in `project_summary`, plus `color` — the object's extruder
+  filament colour from `filament_colour`, or the default `#00AE42`), `triangles`, `render_ms`.
+  Projection: `px = (p − target)·right·px_per_mm + size/2`, `py = size/2 − (p − target)·up·px_per_mm`;
+  a pixel's ray starts at `eye_mm` in the `forward` direction (orthographic — the rays are parallel).
+* **`pick`.** The same frame parameters plus `x`, `y` (0 — top left). The same rasterizer builds the ID buffer
+  and the ray through the pixel centre: `hit: true` with `object`, `instance`, `name`, `part` (the part's name),
+  `part_index`, `triangle`, the surface `point_mm` and `normal` — or `hit: false` (empty; `bed_point_mm` —
+  where the ray crosses the bed plane, if it does). The ID buffer guarantees the answer matches the picture:
+  the nearer object overshadows the farther one.
+* **Limits and safety.** `size` 64–1024; at most 1 000 000 triangles per plate (a clear error instead of
+  hanging); `.3mf`/`.stl` only; read-only — the tool does not need `--allow-edit` and writes nothing.
+* **Speed** (release, this machine): a 100 000 △ sphere in a 768 px frame — ≈15 ms; the real Capybara
+  (42 496 △) — 56 ms including PNG and base64.
+
+Live (the real `slicenv-mcp` stdio process, `~/Documents/3d-models/Easier_Supports_Sleepy_Fat_Capybara.3mf`,
+read-only): `render_view {plate: 1, view: "iso"}` → a 768×768 PNG, 42 496 △, 56 ms (the model's colours — grey
+and white, from the 3MF's own `filament_colour`); `pick` at the centre of the top view → `hit: true`,
+`sleepy_fat_capybara.stl`, `point_mm [90.14, 89.86, 23.75]`. Artifacts: `/tmp/render-capybara-iso.png`,
+`/tmp/render-capybara-top.png`.
 
 ### Setting overrides (`set_overrides`)
 
@@ -234,12 +274,18 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 * **No adding models to a plate (`add_model` / `new_project`):** every `open_project` replaces the current project. To slice multiple parts together without a GUI, export them from SolidCraft as one multi-body `.3mf`.
 * **No in-place mesh reload (`reload_mesh`):** calling `open_project` on an updated export resets transforms (`transform_object`, `orient_plate`, `lay_on_face`), undo history, and `object`/`plate` overrides (`process`/`filament`/`machine` overrides stay in the session). The Slicenv window already reloads in place — «Edit in SolidCraft» and file watching ([SOLIDCRAFT.md](SOLIDCRAFT.md)); there is no MCP tool for it yet.
 * **No slicer profiles in CAD exports:** a `.3mf`/`.stl` from SolidCraft has `profiles: null`, so in headless mode without a Bambu Studio config pass `machine`, `process`, and `filament` explicitly to `slice_plate` (discover names with `list_profiles`).
-* **`.3mf` and `.stl` only:** `slicenv-mcp` does not open STEP/OBJ, and `render_plate` requires connecting over HTTP to the Slicenv desktop window.
+* **`.3mf` and `.stl` only:** `slicenv-mcp` does not open STEP/OBJ, and the GPU plate render (`render_plate`)
+  requires connecting over HTTP to the Slicenv desktop window — `render_view`, in contrast, renders on the CPU, headless.
 
 ## Tests
 
 `cargo test -p mcp`: `tests/tools.rs` covers the tool layer on a 3MF with two cubes (edits, undo/redo, atomicity,
 arranging, saving, profiles from a fake directory, G-code, validation and reset of `set_overrides`, `list_faces` / `lay_on_face` with undo);
+`tests/render.rs` covers the `render_view`/`pick` CPU render without a GPU: a cube at a known position (a coverage
+pixel, the green model against the dark background), `pick` at the centre returns the top face in mm, an empty
+corner is empty with a bed hint, of two objects the nearer one overshadows (from above and from the front), the
+top/front/left/right views give the expected faces, free azimuth/elevation, rendering by path leaves the session
+untouched, size/triangle/extension limits, and a 100 000 △ sphere (a timing measurement);
 `tests/slice_mock.rs` covers `slice_plate` with a fake engine: `set_overrides` edits reach `process.json`,
 `filament.json` and the 3MF the engine slices; `tests/stdio.rs` runs the real process:
 initialize → tools/list → tools/call (including the absence of editing tools without `--allow-edit`, a clean stdout, and the real
