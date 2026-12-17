@@ -287,6 +287,7 @@
 | 23 | Дослідження: порожній `compatible_printers` — правило рушіїв проти нашого, підрахунок на профілях, варіанти | у main (документ + скрипт) |
 | 24 | Інтерпретатор `compatible_printers_condition` (`slicer/src/condition.rs`) + окрема `compatible_with_conditions`; `compatible` не міняється | у main (`4db1904`), у UI не підключено |
 | 25 | Оновлення аудиту IDEAS (`ideas-audit.md`) за поточним main і гілками | у main: 18 зроблено, 18 частково, 6 ні, 1 не перевірено |
+| 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | делегат працює (Gemini 4 Neon medium) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -666,3 +667,6 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   `use_ams=false`) — збігаються. Злиття без cargo verify (лише документи).
 - Незроблене, що лишилось у топі, — або UI без огляду вікна, або гілки, які чекають рішення
   власника, або потрібне залізо (AMS, X1/P2S для RTSPS).
+- Наступне — п. 26: RTSPS-камери, №2 у топі — лише дослідження (протокол, крейти Rust,
+  ліцензії H.264, безпека access code, план перевірки на P2S для власника). Без підключень
+  до принтерів. Тексти й веб-пошук → Gemini 4 Neon.
