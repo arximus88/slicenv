@@ -324,6 +324,7 @@
 | 24 | Інтерпретатор `compatible_printers_condition` (`slicer/src/condition.rs`) + окрема `compatible_with_conditions`; `compatible` не міняється | у main (`4db1904`), у UI не підключено |
 | 25 | Оновлення аудиту IDEAS (`ideas-audit.md`) за поточним main і гілками | у main: 18 зроблено, 18 частково, 6 ні, 1 не перевірено |
 | 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
+| 33 | Огляд діалогу «Надіслати на друк» з порадами (п. 13) на екрані — фіктивні preflight/маршрут | ⏳ Freehand (знімки), огляд — Opus |
 | 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
 | 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | у main (`7a4b4db`): медіана 0,18 %, макс 0,35 % |
 | 29 | Точність оцінки часу для Klipper (Orca 2.4.2, `MyKlipper 0.4 nozzle`, `SET_VELOCITY_LIMIT`) | у main (`4533022`): медіана 0,10 %, макс 0,29 % |
@@ -798,3 +799,4 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   checkout, worktree і гілку прибрано. Вільно 33 ГБ.
 - Наступне: так само оглянути діалог «Надіслати на друк» з порадами (п. 13, фіктивні
   preflight/маршрут) — ще один пункт «Чекає на власника», який можна закрити знімками.
+- П. 33 (знімки діалогу друку з порадами, п. 13) делеговано Freehand.
