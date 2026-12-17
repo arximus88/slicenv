@@ -9,9 +9,9 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs::File,
     hash::{Hash, Hasher},
-    io::{BufReader, Read, Write},
+    io::{BufReader, Read, Seek, Write},
     path::Path,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -103,6 +103,31 @@ pub struct MeshSource {
 struct ModelFile {
     tree: XmlNode,
     meshes: HashMap<u32, IndexedMesh>,
+    /// Обʼєкти `resources` за id. Індекс будується при першому запиті: лінійний пошук
+    /// на кожен build-item чи компонент — квадратичний час, і ворожий 3MF із
+    /// тисячами обʼєктів розбирався б хвилини (docs/IDEAS.md, п. III.2).
+    objects: OnceLock<HashMap<u32, XmlNode>>,
+}
+
+impl ModelFile {
+    fn object(&self, id: u32) -> Option<&XmlNode> {
+        let index = self.objects.get_or_init(|| {
+            let mut index = HashMap::new();
+            for node in self
+                .tree
+                .element("resources")
+                .into_iter()
+                .flat_map(|resources| resources.elements())
+                .filter(|n| n.local_name() == "object")
+            {
+                if let Some(id) = node.attr("id").and_then(|s| s.parse::<u32>().ok()) {
+                    index.entry(id).or_insert_with(|| node.clone());
+                }
+            }
+            index
+        });
+        index.get(&id)
+    }
 }
 
 /// Межі розпакування 3MF: файл на кілька КБ може розпакуватися в гігабайти (zip-бомба),
@@ -175,8 +200,18 @@ impl Project {
     }
 
     pub fn load_3mf(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref();
-        let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
+        let zip = ZipArchive::new(BufReader::new(File::open(path.as_ref())?))?;
+        Self::load_3mf_zip(zip)
+    }
+
+    /// 3MF із байтів у памʼяті — той самий шлях парсера, що й [`Self::load_3mf`]:
+    /// для тестів і фазингу, без тимчасових файлів.
+    pub fn load_3mf_bytes(bytes: &[u8]) -> Result<Self> {
+        let zip = ZipArchive::new(std::io::Cursor::new(bytes))?;
+        Self::load_3mf_zip(zip)
+    }
+
+    fn load_3mf_zip(mut zip: ZipArchive<impl Read + Seek>) -> Result<Self> {
         ensure!(
             zip.len() <= MAX_ARCHIVE_ENTRIES,
             "3MF має {} записів — більше за межу {MAX_ARCHIVE_ENTRIES}",
@@ -262,30 +297,56 @@ impl Project {
         let build = root.tree.element("build").context("немає build")?.clone();
         project.root = Some(root.tree.clone());
         let mut files = HashMap::from([(ROOT.to_owned(), root)]);
+        // Обʼєкт налаштувань, член пластини й assemble-елемент шукаються на кожен
+        // build-item: без індексів це квадратичний час — ворожий 3MF із тисячами
+        // обʼєктів і інстансів зависав би на десятки секунд (docs/IDEAS.md, п. III.2).
+        let mut settings_objects: HashMap<u32, XmlNode> = HashMap::new();
+        if let Some(settings) = project.settings.as_ref() {
+            for node in settings.elements().filter(|n| n.local_name() == "object") {
+                if let Some(id) = node.attr("id").and_then(|s| s.parse::<u32>().ok()) {
+                    settings_objects.entry(id).or_insert_with(|| node.clone());
+                }
+            }
+        }
+        let mut memberships: HashMap<(u32, usize), (u32, XmlNode)> = HashMap::new();
+        for plate in &project.plates {
+            for node in plate
+                .metadata
+                .iter()
+                .flat_map(|metadata| metadata.elements())
+                .filter(|n| n.local_name() == "model_instance")
+            {
+                let m = node.metadata();
+                if let (Some(object), Some(instance)) = (
+                    m.get("object_id").and_then(|s| s.parse::<u32>().ok()),
+                    m.get("instance_id").and_then(|s| s.parse::<usize>().ok()),
+                ) {
+                    memberships
+                        .entry((object, instance))
+                        .or_insert_with(|| (plate.index, node.clone()));
+                }
+            }
+        }
+        let mut assemble_items: HashMap<(u32, usize), Vec<XmlNode>> = HashMap::new();
+        if let Some(assemble) = project.settings.as_ref().and_then(|s| s.element("assemble")) {
+            for node in assemble.elements().filter(|n| n.local_name() == "assemble_item") {
+                if let (Some(object), Some(instance)) = (
+                    node.attr("object_id").and_then(|v| v.parse::<u32>().ok()),
+                    node.attr("instance_id").and_then(|v| v.parse::<usize>().ok()),
+                ) {
+                    assemble_items.entry((object, instance)).or_default().push(node.clone());
+                }
+            }
+        }
+        let mut loaded_ids = std::collections::HashSet::new();
         for item in build.elements().filter(|n| n.local_name() == "item") {
             let id = parse_id(item, "objectid")?;
-            if !project.objects.iter().any(|o| o.id == id) {
+            if loaded_ids.insert(id) {
                 let model = files[ROOT]
-                    .tree
-                    .element("resources")
-                    .context("немає resources")?
-                    .elements()
-                    .find(|n| {
-                        n.local_name() == "object"
-                            && n.attr("id").and_then(|s| s.parse::<u32>().ok()) == Some(id)
-                    })
+                    .object(id)
                     .context("build посилається на відсутній обʼєкт")?
                     .clone();
-                let metadata = project
-                    .settings
-                    .as_ref()
-                    .and_then(|s| {
-                        s.elements().find(|n| {
-                            n.local_name() == "object"
-                                && n.attr("id").and_then(|s| s.parse::<u32>().ok()) == Some(id)
-                        })
-                    })
-                    .cloned();
+                let metadata = settings_objects.get(&id).cloned();
                 let mut config = metadata.as_ref().map(XmlNode::metadata).unwrap_or_default();
                 let name = config
                     .remove("name")
@@ -388,19 +449,7 @@ impl Project {
                 .position(|o| o.id == id)
                 .context("немає обʼєкта")?;
             let instance_index = project.objects[object_index].instances.len();
-            let membership = project.plates.iter().find_map(|p| {
-                p.metadata
-                    .as_ref()?
-                    .elements()
-                    .filter(|n| n.local_name() == "model_instance")
-                    .find_map(|n| {
-                        let m = n.metadata();
-                        (m.get("object_id").and_then(|s| s.parse::<u32>().ok()) == Some(id)
-                            && m.get("instance_id").and_then(|s| s.parse::<usize>().ok())
-                                == Some(instance_index))
-                        .then_some((p.index, n.clone()))
-                    })
-            });
+            let membership = memberships.get(&(id, instance_index)).cloned();
             let plate = if explicit_plates {
                 membership.as_ref().map(|(i, _)| *i)
             } else {
@@ -416,21 +465,14 @@ impl Project {
                 .map(|(_, n)| n)
                 .unwrap_or_else(|| XmlNode::new("model_instance"));
             // Build-атрибути тримаємо окремим дочірнім вузлом.
-            if let Some(assemble) = project
-                .settings
-                .as_ref()
-                .and_then(|s| s.element("assemble"))
+            for n in assemble_items
+                .get(&(id, instance_index))
+                .into_iter()
+                .flatten()
             {
-                for n in assemble.elements().filter(|n| {
-                    n.local_name() == "assemble_item"
-                        && n.attr("object_id").and_then(|v| v.parse::<u32>().ok()) == Some(id)
-                        && n.attr("instance_id").and_then(|v| v.parse::<usize>().ok())
-                            == Some(instance_index)
-                }) {
-                    let mut n = n.clone();
-                    n.name = "project:assemble_item".into();
-                    metadata.push(n);
-                }
+                let mut n = n.clone();
+                n.name = "project:assemble_item".into();
+                metadata.push(n);
             }
             let mut original = item.clone();
             original.name = "project:build_item".into();
@@ -646,7 +688,11 @@ fn read_model(bytes: &[u8]) -> Result<ModelFile> {
             _ => {}
         }
     }
-    Ok(ModelFile { tree, meshes })
+    Ok(ModelFile {
+        tree,
+        meshes,
+        objects: OnceLock::new(),
+    })
 }
 
 fn resolve_path(parent: &str, path: &str) -> Result<String> {
@@ -685,15 +731,12 @@ fn collect_volumes(
         );
     }
     let file = &files[path];
+    ensure!(
+        file.tree.element("resources").is_some(),
+        "немає resources"
+    );
     let node = file
-        .tree
-        .element("resources")
-        .context("немає resources")?
-        .elements()
-        .find(|n| {
-            n.local_name() == "object"
-                && n.attr("id").and_then(|s| s.parse::<u32>().ok()) == Some(id)
-        })
+        .object(id)
         .with_context(|| format!("немає object {id} у {path}"))?
         .clone();
     let mesh = file.meshes.get(&id).context("немає сітки")?;

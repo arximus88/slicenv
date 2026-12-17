@@ -104,6 +104,12 @@
 **Безпека й якість, без чужого коду:**
 1. ✅ **Ліміти при читанні 3MF проти zip-бомб.** Зроблено: `crates/project/src/threemf.rs` — `MAX_ARCHIVE_BYTES` (2 GiB), `MAX_ARCHIVE_ENTRIES` (65 536), читання через `read_limited` (`Read::take`).
 2. **Фазинг парсера 3MF** (cargo-fuzz, щотижневий CI).
+   Стан (2026-12-17): частково — мутаційний фазинг на stable без нових toolchain:
+   `crates/project/tests/threemf_fuzz.rs` (синтетичний корпус + мутації байтів zip,
+   записів, XML і JSON; паніки ловить `catch_unwind`, зависання — таймаут на ітерацію;
+   короткий прогін — звичайний тест, довгий — `#[ignore]` з
+   `SLICENV_3MF_FUZZ_ITERATIONS`, див. [docs/TESTING.md](TESTING.md)).
+   cargo-fuzz на nightly і щотижневий CI — ще ні.
 
 **Принтер:**
 
