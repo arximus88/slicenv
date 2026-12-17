@@ -1095,9 +1095,9 @@ mod tests {
             for k in 1..=96 {
                 let a = k as f32 / 96.0 * std::f32::consts::TAU;
                 e += 0.05;
-                write!(
+                writeln!(
                     text,
-                    "G1 X{:.4} Y{:.4} E{:.3}\n",
+                    "G1 X{:.4} Y{:.4} E{:.3}",
                     20.0 * a.cos(),
                     20.0 * a.sin(),
                     e
