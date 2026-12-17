@@ -225,6 +225,8 @@
   слот 1 у копії 3MF для нарізки. Підтверджено тестом на синтетичному 3MF (той самий шлях, що відкриття).
 
 **Чекає на власника:**
+- **CLAUDE.local.md застарів:** рядок «Системний рушій `/usr/bin/bambustudio` (AppImage)» —
+  файлу на машині немає (перевірено 17.12). Файл приватний, його не правлю.
 - **Жива перевірка камери P2S (п. 26)** — 7 кроків у `docs/research/rtsps-cameras.md`, розділ 5
   (увімкнути «LAN Only Liveview», `openssl s_client` на 322, `probe --camera` на 6000, `ffprobe`
   профілю H.264, 5-секундний дамп). Без неї вибір декодера — здогадка.
@@ -309,6 +311,7 @@
 | 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
 | 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
 | 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | у main (`7a4b4db`): медіана 0,18 %, макс 0,35 % |
+| 29 | Точність оцінки часу для Klipper (Orca 2.4.2, `MyKlipper 0.4 nozzle`, `SET_VELOCITY_LIMIT`) | делегат працює (Freehand) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -726,3 +729,5 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   `"$ENGINE_VAR=…"` без `env` у `own()` — це ім’я команди, не присвоєння; виправив.
 - G-code перенесено в `dist/` основного checkout до прибирання worktree. Злиття без cargo
   verify (документ і shell-скрипт; `bash -n` проходить).
+- Наступне — п. 29: звірка часу для Klipper-профілю Orca (інший flavor, `SET_VELOCITY_LIMIT`)
+  — тепер можливо, бо п. 22 показав, що MyKlipper нарізається з CLI. Freehand.
