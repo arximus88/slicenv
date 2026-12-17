@@ -179,3 +179,51 @@ cargo run --release -p gcode --example time_vs_engine -- dist/prototypes/materia
 Проти `model printing time` після виправлення: медіана 0,6 с (0,04 %), найбільший 0,24 %, >3 % — 0 з 27. Жоден файл стенда не погіршився; всі 27 були із заниженням, стали в межах ±0,2 %.
 
 Що Preview показує зараз: повний час береться з шапки рушія (`Engine`), власна оцінка йде лише на частки рядків. Тому залишкову похибку видно тільки в розподілі за типами ліній.
+
+## Точність проти Bambu Studio 02.07
+
+Заміряно 2026-12-17 на тих самих синтетичних тілах стенда матеріалів: Bambu Studio 02.07.01.62, A1 0.4, 0.08 / 0.20 мм шару. Моделі власника для Bambu не нарізались (лише синтетичні тіла — 24 G-code). Гілка вибору рушія — `ENGINE=bambu` у `tools/material-stand/slice.sh` (типово `orca`, поведінка Orca не змінилась). Повторити:
+
+```sh
+ENGINE=bambu bash tools/material-stand/slice.sh dist/prototypes/material-stand/gcode-bambu
+cargo run --release -p gcode --example time_vs_engine -- dist/prototypes/material-stand/gcode-bambu
+```
+
+Приклад читає шапку Bambu (`; model printing time: …; total estimated time: …`) без змін. Таблиця — за `total estimated time`:
+
+| Файл | Рушій (с) | Slicenv (с) | Розрив (%) |
+|---|---|---|---|
+| box-008-w2.gcode | 2026.0 | 2028.2 | +0.11% |
+| box-020-w1.gcode | 1070.0 | 1072.0 | +0.18% |
+| box-020-w2.gcode | 1069.0 | 1070.9 | +0.18% |
+| box-020-w4.gcode | 1080.0 | 1082.1 | +0.20% |
+| cube-008.gcode | 2497.0 | 2499.0 | +0.08% |
+| cube-020.gcode | 1251.0 | 1253.5 | +0.20% |
+| cylinder-008.gcode | 2604.0 | 2606.5 | +0.10% |
+| cylinder-020.gcode | 1295.0 | 1297.2 | +0.17% |
+| overhang-008.gcode | 2502.0 | 2504.2 | +0.09% |
+| overhang-020.gcode | 1279.0 | 1281.5 | +0.20% |
+| relief-008.gcode | 1063.0 | 1064.9 | +0.18% |
+| relief-020.gcode | 727.0 | 729.0 | +0.28% |
+| slopes-008.gcode | 2149.0 | 2151.3 | +0.11% |
+| slopes-020.gcode | 1120.0 | 1122.2 | +0.19% |
+| sphere-008.gcode | 2301.0 | 2303.4 | +0.10% |
+| sphere-020.gcode | 1160.0 | 1162.8 | +0.24% |
+| swatch-008.gcode | 1079.0 | 1081.7 | +0.25% |
+| swatch-020.gcode | 764.0 | 766.7 | +0.35% |
+| tower-008.gcode | 3605.0 | 3605.8 | +0.02% |
+| tower-020.gcode | 1724.0 | 1726.1 | +0.12% |
+| vase-008.gcode | 2212.0 | 2214.0 | +0.09% |
+| vase-020.gcode | 1128.0 | 1130.0 | +0.18% |
+| wedge-008.gcode | 2176.0 | 2176.4 | +0.02% |
+| wedge-020.gcode | 1111.0 | 1112.2 | +0.11% |
+
+Підсумок за `total estimated time`:
+
+- Files compared: 24
+- Median |diff|: 2.2 s (0.18%)
+- Max |diff|: 2.8 s (0.35%)
+- Files with |diff| > 1%: 0 / 24
+- Files with |diff| > 3%: 0 / 24
+
+Проти `model printing time`: медіана 2.4 s (0.22%), найбільший 2.8 s (0.69%), >1% — 0 з 24, >3% — 0 з 24. Розривів понад 1 % немає, тож `time.rs` / `parser.rs` не змінювались.
