@@ -24,6 +24,22 @@ use crate::{
 /// Найдовша сторона збереженого зображення, px.
 const EXPORT_LONG_SIDE: f32 = 3840.0;
 
+/// Другий колір двоколірної нитки: звідки його брати. Явний стан замість вгадування за
+/// RGB, чи був колір запропонований перемикачем чи вибраний вручну: запропонований має
+/// йти за основним кольором, вибраний — лишатися.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Color2 {
+    /// Як у профілю G-code (`filament_multi_colour`); однобарвний, якщо профіль його не знає.
+    Profile,
+    /// «Два кольори» вимкнено: однобарвна нитка.
+    Off,
+    /// Пара від чинного основного кольору (`suggested_color2`): перераховується сама,
+    /// коли основний колір змінюється.
+    Auto,
+    /// Вибраний у піпетці «Другий колір».
+    Picked([f32; 3]),
+}
+
 /// Матеріал одного слота філаменту.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlotMaterial {
@@ -43,8 +59,8 @@ pub struct SlotMaterial {
     pub gloss: Option<f32>,
     /// «Прозорість» прозорого пресету (`PhotoMaterial::clarity`).
     pub clarity: Option<f32>,
-    /// Другий колір: `None` — як у профілю, `Some(None)` — однобарвна, `Some(Some(c))` — свій.
-    pub color2: Option<Option<[f32; 3]>>,
+    /// Другий колір двоколірної нитки: стан «Два кольори» (`Color2`).
+    pub color2: Color2,
 }
 
 impl SlotMaterial {
@@ -61,13 +77,8 @@ impl SlotMaterial {
             roughness: None,
             gloss: None,
             clarity: None,
-            color2: None,
+            color2: Color2::Profile,
         }
-    }
-
-    /// Другий колір з правкою користувача (двоколірна нитка) або `None`.
-    pub fn second_color(&self) -> Option<[f32; 3]> {
-        self.color2.unwrap_or(self.profile_color2)
     }
 
     /// Параметри для шейдера: пресет + колір + правки. «Блиск» — сила відблиску (specular).
@@ -82,7 +93,15 @@ impl SlotMaterial {
         if let Some(c) = self.clarity {
             m.clarity = c;
         }
-        m.color2 = self.second_color();
+        // «Авто»-пара йде за чинним основним кольором — тим самим, що бачить панель,
+        // вже після таблиці (Silk Copper `#5E4B3C` → `#C06A34` у `catalog_fix`), тому
+        // рахується тут, а не зберігається числом.
+        m.color2 = match self.color2 {
+            Color2::Profile => self.profile_color2,
+            Color2::Off => None,
+            Color2::Auto => Some(suggested_color2(m.color)),
+            Color2::Picked(c) => Some(c),
+        };
         m
     }
 
@@ -92,7 +111,7 @@ impl SlotMaterial {
         self.roughness = None;
         self.gloss = None;
         self.clarity = None;
-        self.color2 = None;
+        self.color2 = Color2::Profile;
     }
 }
 
@@ -135,12 +154,18 @@ pub struct PhotoMemory {
 
 impl PhotoMemory {
     /// Переносить правки на слоти нової траєкторії: лише той самий філамент (тип і профіль)
-    /// у тому самому слоті. Пресет, повзунки й «Два кольори» переживають зміну кольору нитки;
-    /// ручний колір — лише за того самого кольору профілю: щойно змінений колір нитки
-    /// перемагає стару правку.
+    /// у тому самому слоті. Колір профілю визначає, чи переноситься ручний основний колір:
+    /// лише за того самого — щойно змінений колір нитки перемагає стару правку. Другий
+    /// колір — явний стан (`Color2`): «авто»-пара завжди йде за чинним кольором у
+    /// `resolve`, вибраний вручну — лишається, тож у `apply` його перераховувати нічого.
+    /// Профіль без назви (`filament_type`/`filament_settings_id` немає) у будь-яких двох
+    /// файлах однаковий — такий розпізнаємо ще й за кольором профілю.
     pub fn apply(&self, slots: &mut [SlotMaterial]) {
         for (slot, old) in slots.iter_mut().zip(&self.slots) {
             if (&slot.kind, &slot.name) != (&old.kind, &old.name) {
+                continue;
+            }
+            if slot.name.is_empty() && slot.profile_color != old.profile_color {
                 continue;
             }
             slot.preset = old.preset;
@@ -150,16 +175,6 @@ impl PhotoMemory {
             slot.color2 = old.color2;
             if slot.profile_color == old.profile_color {
                 slot.color = old.color;
-                continue;
-            }
-            // Колір нитки змінився. Другий колір, який перемикач «Два кольори» запропонував
-            // від старого кольору й користувач не чіпав, рахується від нового: інакше лишилась
-            // би пара до кольору, якого вже немає. Вибраний вручну — лишається.
-            let old_base = old.color.unwrap_or(old.profile_color);
-            if let Some(Some(c2)) = old.color2
-                && close(c2, suggested_color2(old_base))
-            {
-                slot.color2 = Some(Some(suggested_color2(slot.profile_color)));
             }
         }
     }
@@ -228,11 +243,6 @@ fn suggested_color2(color: [f32; 3]) -> [f32; 3] {
     let mut c = to_hsla(color);
     c.h = (c.h + 1.0 / 6.0).fract();
     from_hsla(c)
-}
-
-/// Кольори однакові з точністю до округлення в піпетці (HSLA ↔ RGB).
-fn close(a: [f32; 3], b: [f32; 3]) -> bool {
-    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-3)
 }
 
 fn from_hsla(c: Hsla) -> [f32; 3] {
@@ -545,7 +555,7 @@ fn new_state(
         cx.subscribe_in(&color2, window, |this, _, event: &ColorPickerEvent, _, cx| {
             let ColorPickerEvent::Change(Some(color)) = event else { return };
             let rgb = from_hsla(*color);
-            this.edit_photo_slot(cx, |s| s.color2 = Some(Some(rgb)));
+            this.edit_photo_slot(cx, |s| s.color2 = Color2::Picked(rgb));
         }),
         cx.subscribe_in(&roughness, window, |this, _, event: &SliderEvent, _, cx| {
             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = event;
@@ -688,7 +698,6 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
         let m = slot.resolve(&photo.table);
         let dual = m.color2.is_some() && !m.is_transparent();
         if dual || (photo.table.presets[slot.preset].dual_color && !m.is_transparent()) {
-            let picked = photo.color2.read(cx).value().map(from_hsla);
             rows.push(
                 div()
                     .flex()
@@ -698,11 +707,22 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
                     .px(px(10.))
                     .child(div().text_sm().child(crate::i18n::tr("Два кольори")))
                     .child(crate::widgets::switch("photo-dual", dual).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let base = m.color;
+                        move |this, _, window, cx| {
                             this.edit_photo_slot(cx, |s| {
-                                s.color2 = Some(if dual { None } else { Some(picked.unwrap_or_else(|| suggested_color2(base))) });
+                                s.color2 = if dual {
+                                    Color2::Off
+                                } else if s.profile_color2.is_some() {
+                                    // Профіль знає другий колір — увімкнути саме його.
+                                    Color2::Profile
+                                } else {
+                                    // Без нього в піпетці ще не було ручного вибору — авто-пара
+                                    // від чинного основного кольору, перераховується сама.
+                                    Color2::Auto
+                                };
                             });
+                            // Піпетка «Другий колір» показує стан слота, а не своє минуле
+                            // значення; set_value не емітить Change, стан не зашкодить.
+                            this.refresh_photo_controls(window, cx);
                         },
                     )))
                     .into_any_element(),
@@ -724,7 +744,7 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
             || s.roughness.is_some()
             || s.gloss.is_some()
             || s.clarity.is_some()
-            || s.color2.is_some()
+            || !matches!(s.color2, Color2::Profile)
     });
     rows.push(
         ui::ghost_button("photo-reset", Some(IconName::Undo), "Скинути до профілю")
@@ -834,7 +854,7 @@ mod tests {
         let mut slot = slots_of(&table, &dual).remove(0);
         let purple = [0xB0 as f32 / 255.0, 0x25 as f32 / 255.0, 0x8C as f32 / 255.0];
         assert_eq!(slot.resolve(&table).color2, Some(purple));
-        slot.color2 = Some(None);
+        slot.color2 = Color2::Off;
         assert_eq!(slot.resolve(&table).color2, None);
         slot.reset();
         assert_eq!(slot.resolve(&table).color2, Some(purple));
@@ -898,6 +918,7 @@ mod tests {
         old[0].color = Some([0.8, 0.1, 0.1]);
         old[0].roughness = Some(0.3);
         old[1].preset = table.index_of("silk").unwrap();
+        old[1].color2 = Color2::Off;
         let memory = PhotoMemory {
             slots: old.clone(),
             supports: SupportView::Hidden,
@@ -909,13 +930,15 @@ mod tests {
         memory.apply(&mut same);
         assert_eq!(same, old);
         // Інший колір профілю (змінили колір нитки): пресет, повзунки й другий колір
-        // переносяться, ручний колір — ні, перемагає новий колір профілю.
+        // (стан «Два кольори») переносяться, ручний колір — ні, перемагає новий колір
+        // профілю.
         let mut recolored = slots_of(&table, &config("#00FF00;#00FF00"));
         memory.apply(&mut recolored);
         assert_eq!(recolored[0].roughness, Some(0.3));
         assert_eq!(recolored[0].color, None);
         assert_eq!(recolored[0].resolve(&table).color, [0.0, 1.0, 0.0]);
         assert_eq!(recolored[1].preset, table.index_of("silk").unwrap());
+        assert_eq!(recolored[1].color2, Color2::Off);
         // Інший профіль у слоті 2 — це вже інший філамент: нічого не переноситься.
         let other_profile = gcode::parse(
             "; CONFIG_BLOCK_START\n; filament_colour = #FFFFFF;#000000\n; filament_settings_id = \"Bambu PLA Marble @BBL A1\";\"Bambu PETG HF @BBL A1\"\n; filament_type = PLA;PETG\n; CONFIG_BLOCK_END\nG1 X1 E1\n",
@@ -941,15 +964,12 @@ mod tests {
             .unwrap()
         };
         let silk = table.index_of("silk").unwrap();
-        let blue = [0.0, 0.0, 1.0];
         let red = [1.0, 0.0, 0.0];
         let mut old = slots_of(&table, &config("#0000FF"));
         assert_ne!(old[0].auto, silk);
         old[0].preset = silk;
-        // Перемикач «Два кольори» бере колір із піпетки — запропонований від основного
-        // (з округленням HSLA ↔ RGB).
-        let picked = from_hsla(to_hsla(suggested_color2(blue)));
-        old[0].color2 = Some(Some(picked));
+        // Перемикач «Два кольори» без ручного вибору в піпетці ставить «авто».
+        old[0].color2 = Color2::Auto;
         let memory = |slots: &[SlotMaterial]| PhotoMemory {
             slots: slots.to_vec(),
             supports: SupportView::Dimmed,
@@ -961,21 +981,141 @@ mod tests {
         let mut new = slots_of(&table, &config("#FF0000"));
         memory(&old).apply(&mut new);
         assert_eq!(new[0].preset, silk);
+        assert_eq!(new[0].color2, Color2::Auto);
         let m = new[0].resolve(&table);
         assert_eq!(m.color, red);
-        // Запропонований другий колір іде за новим основним: червоний → жовтий.
+        // «Авто»-пара йде за новим основним: червоний → жовтий.
         assert_eq!(m.color2, Some(suggested_color2(red)));
 
         // Вибраний вручну другий колір лишається.
         let white = [1.0, 1.0, 1.0];
-        old[0].color2 = Some(Some(white));
+        old[0].color2 = Color2::Picked(white);
         let mut new = slots_of(&table, &config("#FF0000"));
         memory(&old).apply(&mut new);
         assert_eq!(new[0].resolve(&table).color2, Some(white));
         // Вимкнені «Два кольори» теж лишаються вимкненими.
-        old[0].color2 = Some(None);
+        old[0].color2 = Color2::Off;
         let mut new = slots_of(&table, &config("#FF0000"));
         memory(&old).apply(&mut new);
-        assert_eq!(new[0].color2, Some(None));
+        assert_eq!(new[0].color2, Color2::Off);
+        assert_eq!(new[0].resolve(&table).color2, None);
+    }
+
+    /// Регрес: у G-code без `filament_type`/`filament_settings_id` пара (тип, профіль) —
+    /// порожні рядки, однакові у будь-яких двох файлах. До розділення умови перенесення
+    /// блокував різний колір профілю; тепер порожній профіль розпізнається ще й за кольором:
+    /// чужий файл з іншим кольором нічого не отримує.
+    #[test]
+    fn photo_memory_empty_profile_needs_matching_color() {
+        let table = MaterialTable::builtin();
+        let config = |colour: &str| {
+            gcode::parse(&format!(
+                "; CONFIG_BLOCK_START\n; filament_colour = {colour}\n; CONFIG_BLOCK_END\nG1 X1 E1\n"
+            ))
+            .unwrap()
+        };
+        let mut old = slots_of(&table, &config("#0000FF"));
+        assert_eq!((old[0].kind.as_str(), old[0].name.as_str()), ("", ""));
+        let silk = table.index_of("silk").unwrap();
+        old[0].preset = silk;
+        old[0].roughness = Some(0.3);
+        old[0].color2 = Color2::Auto;
+        let memory = |slots: &[SlotMaterial]| PhotoMemory {
+            slots: slots.to_vec(),
+            supports: SupportView::Dimmed,
+            stage: Stage::Bed,
+            travel: false,
+            resume: false,
+        };
+
+        // Інший колір у файлі з порожнім профілем — вже чужий філамент: нічого не
+        // переноситься.
+        let mut new = slots_of(&table, &config("#FF0000"));
+        let fresh = new.clone();
+        memory(&old).apply(&mut new);
+        assert_eq!(new, fresh);
+
+        // Той самий колір — правки переносяться і за порожнього профілю.
+        let mut same = slots_of(&table, &config("#0000FF"));
+        memory(&old).apply(&mut same);
+        assert_eq!(same[0].preset, silk);
+        assert_eq!(same[0].roughness, Some(0.3));
+        assert_eq!(same[0].color2, Color2::Auto);
+    }
+
+    /// Регрес: вибір у піпетці, що збігся із запропонованим відтінком, евристика за RGB
+    /// приймала за «авто» і після зміни кольору нитки замінювала. Явний `Picked` лишається,
+    /// збіг із пропозицією нічого не міняє.
+    #[test]
+    fn photo_picked_second_color_equal_to_suggested_stays() {
+        let table = MaterialTable::builtin();
+        let config = |colour: &str| {
+            gcode::parse(&format!(
+                "; CONFIG_BLOCK_START\n; filament_colour = {colour}\n; filament_settings_id = \"Bambu PLA Basic @BBL A1\"\n; filament_type = PLA\n; CONFIG_BLOCK_END\nG1 X1 E1\n"
+            ))
+            .unwrap()
+        };
+        let blue = [0.0, 0.0, 1.0];
+        let red = [1.0, 0.0, 0.0];
+        // Ручний вибір піпетки — той самий відтінок, що й запропонований (з округленням
+        // HSLA ↔ RGB).
+        let picked = from_hsla(to_hsla(suggested_color2(blue)));
+        let mut old = slots_of(&table, &config("#0000FF"));
+        old[0].color2 = Color2::Picked(picked);
+        let memory = |slots: &[SlotMaterial]| PhotoMemory {
+            slots: slots.to_vec(),
+            supports: SupportView::Dimmed,
+            stage: Stage::Bed,
+            travel: false,
+            resume: false,
+        };
+
+        let mut new = slots_of(&table, &config("#FF0000"));
+        memory(&old).apply(&mut new);
+        let m = new[0].resolve(&table);
+        assert_eq!(m.color, red);
+        assert_eq!(m.color2, Some(picked));
+        assert_ne!(m.color2, Some(suggested_color2(red)));
+    }
+
+    /// «Авто»-пара другого кольору йде за чинним основним кольором: змінили основний колір
+    /// у «Фото» — другий перерахувався сам, без перенарізки.
+    #[test]
+    fn photo_auto_second_color_follows_edited_main_color() {
+        let table = MaterialTable::builtin();
+        let t = gcode::parse(
+            "; CONFIG_BLOCK_START\n; filament_colour = #0000FF\n; filament_settings_id = \"Bambu PLA Basic @BBL A1\"\n; filament_type = PLA\n; CONFIG_BLOCK_END\nG1 X1 E1\n",
+        )
+        .unwrap();
+        let mut slot = slots_of(&table, &t).remove(0);
+        slot.color2 = Color2::Auto;
+        // Basic не змінює колір: «авто»-пара від синього — пурпуровий.
+        let m = slot.resolve(&table);
+        assert_eq!(m.color, [0.0, 0.0, 1.0]);
+        assert_eq!(m.color2, Some(suggested_color2([0.0, 0.0, 1.0])));
+        // Змінили основний колір у «Фото» — пара йде вже від нового кольору.
+        slot.color = Some([1.0, 0.0, 0.0]);
+        assert_eq!(slot.resolve(&table).color2, Some(suggested_color2([1.0, 0.0, 0.0])));
+    }
+
+    /// Регрес: «авто»-пара рахувалась від сирового кольору профілю, а панель і шейдер
+    /// бачать колір після `MaterialTable::resolve` (`catalog_fix`: Silk Copper
+    /// `#5E4B3C` → `#C06A34`). Тепер пара — від того самого кольору, що й панель.
+    #[test]
+    fn photo_auto_second_color_follows_resolved_silk_copper() {
+        let table = MaterialTable::builtin();
+        let t = gcode::parse(
+            "; CONFIG_BLOCK_START\n; filament_colour = #5E4B3C\n; filament_settings_id = \"Bambu PLA Silk Copper\"\n; filament_type = PLA\n; CONFIG_BLOCK_END\nG1 X1 E1\n",
+        )
+        .unwrap();
+        let mut slot = slots_of(&table, &t).remove(0);
+        assert_eq!(table.presets[slot.preset].id, "silk");
+        slot.color2 = Color2::Auto;
+        let m = slot.resolve(&table);
+        let fixed = [0xC0 as f32 / 255.0, 0x6A as f32 / 255.0, 0x34 as f32 / 255.0];
+        let raw = [0x5E as f32 / 255.0, 0x4B as f32 / 255.0, 0x3C as f32 / 255.0];
+        assert_eq!(m.color, fixed);
+        assert_eq!(m.color2, Some(suggested_color2(fixed)));
+        assert_ne!(m.color2, Some(suggested_color2(raw)));
     }
 }
