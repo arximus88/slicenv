@@ -89,6 +89,13 @@ struct Bead {
     // x — слот філаменту, y — прапорці (`FLAG_*`, зокрема `FLAG_WALL`), z — довжина нитки до
     // початку сегмента, 16 біт за модулем `ALONG_PERIOD` (photo/bead.rs, `encode`).
     material: vec3<u32>,
+    // Товщина стінки за нормаллю, мм: біти 6–13 `caps` (1/16 мм, 0 — невідома). Рахує CPU
+    // у побудові траєкторії (`photo::bead::wall_depths`, сітка шару в площині XY) — наскільки
+    // глибоко за видимою поверхнею валика лежить суцільний пластик у площині його шару.
+    // Світіння тонкого проти світла (`thin_glow` у photo.wgsl) йде з неї, а не з тіньової
+    // карти: шлях уздовж променя світла міряв і порожнину всередині, і на скрученій вазі
+    // давав світлі плями-розводи замість світіння тонкої стінки.
+    wall_depth: f32,
 }
 
 // `eye.w` = 0: перспективне око в точці eye.xyz; 1 — ортогональна камера, eye.xyz — напрямок
@@ -107,6 +114,7 @@ fn bead_vertex(vertex: u32, view_proj: mat4x4<f32>, eye: vec4<f32>, view: vec4<u
     let side_to = unpack2x16snorm(segments[base + 9u]) * 2.0;
     let wall = select(0u, FLAG_WALL, (caps & 4u) != 0u);
     out.material = vec3<u32>(packed & 0xffu, ((packed >> 8u) & 0xffu) | wall, packed >> 16u);
+    out.wall_depth = f32((caps >> 6u) & 0xffu) * 0.0625;
 
     let clear = ((pick.y >> min(out.material.x, MAX_MATERIALS - 1u)) & 1u) == 1u;
     let skipped = (pick.x == BEADS_OPAQUE && clear) || (pick.x == BEADS_CLEAR && !clear);

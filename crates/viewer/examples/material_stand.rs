@@ -440,6 +440,17 @@ fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Ca
                 out.push(("thin".into(), v));
             }
         }
+        // Ваза проти світла: плями-розводи на одинарній стінці (світіння тонкого, `thin_glow`):
+        // рівномірне світіння стінки не дає локальних плям, товщина вздовж променя світла з
+        // тіньової карти — давала великі світлі розмиті сіячі. Ті самі `fl_*`, що й зблизька.
+        ("vase", "back") => {
+            if let Some([area, count, diam, elong, ..]) = blobs(img, mask, false) {
+                out.push(("fl_area".into(), area));
+                out.push(("fl_n".into(), count));
+                out.push(("fl_d".into(), diam));
+                out.push(("fl_el".into(), elong));
+            }
+        }
         // Вежа: перекриття поверху проти дна ніші вікна на фронтальній грані (−Y).
         ("tower", "three") | ("tower", "side") => {
             let mut slabs = Vec::new();

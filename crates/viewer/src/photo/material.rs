@@ -100,7 +100,7 @@ pub struct Preset {
     /// Світіння тонкого проти світла (світлий непрозорий PLA): частка ключового світла, що
     /// проходить крізь одинарну стінку чи кромку й виходить з боку камери. Множиться на
     /// квадрат світлоти кольору ([`thin_glow`]): білий і пастельні світяться, темні — ні.
-    /// Товщина шляху — з тіньової карти (`thin_glow` у photo.wgsl). 0 — немає.
+    /// Товщина стінки — атрибут валика з CPU (`wall_depth` у photo.wgsl). 0 — немає.
     #[serde(default)]
     pub thin_glow: f32,
     /// Пресет знає другий колір нитки (двоколірний Silk, Dual / Multi-Color): панель показує
@@ -1069,14 +1069,10 @@ mod tests {
         assert_eq!(t.resolve(petg, [1.0; 3]).thin_glow, 0.0);
         // Світлий PLA (Basic, Matte) проти світла світиться на тонкому, темний — ні: і світіння,
         // і обгортка дифузу — від квадрата світлоти надрукованого кольору (білий — повні).
-        // У таблиці thin_glow поки 0 (плями на вазі), тож множник перевіряється на копії з 0.5.
-        let mut g = t.clone();
         for id in ["basic", "matte"] {
-            let i = g.index_of(id).unwrap();
-            assert_eq!(t.presets[i].thin_glow, 0.0, "{id}");
-            g.presets[i].thin_glow = 0.5;
+            let i = t.index_of(id).unwrap();
+            assert!((t.presets[i].thin_glow - 0.5).abs() < 1e-6, "{id}");
         }
-        let t = g;
         for id in ["basic", "matte"] {
             let i = t.index_of(id).unwrap();
             let p = &t.presets[i];

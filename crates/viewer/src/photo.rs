@@ -1750,7 +1750,8 @@ impl Photo {
         ];
         let mut globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
-            // w — мм на одиницю глибини тіньової карти (товщина проти світла, `thin_glow`).
+            // w — мм на одиницю глибини тіньової карти (залишено: раніше звідси брався
+            // шлях проти світла для `thin_glow`; тепер товщина — атрибут валика з CPU).
             eye: [eye.x, eye.y, eye.z, rig.shadow_depth_mm],
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             shadow: rig.shadow.to_cols_array_2d(),
