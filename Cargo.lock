@@ -6520,6 +6520,7 @@ name = "slicer"
 version = "0.1.8"
 dependencies = [
  "anyhow",
+ "gcode",
  "md-5",
  "paths",
  "quick-xml 0.42.0",
