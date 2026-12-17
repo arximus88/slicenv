@@ -461,6 +461,110 @@ fn ukrainian_metadata_and_english_fallback() -> Result<()> {
 }
 
 #[test]
+fn own_uk_file_entries_exist_and_keep_placeholders() {
+    use std::collections::BTreeMap;
+    use settings::{LocalizedOption, OptionDef, Schema};
+
+    let own: BTreeMap<String, LocalizedOption> =
+        serde_json::from_str(include_str!("../schema/uk-slicenv.json")).unwrap();
+    assert!(!own.is_empty(), "власний файл перекладів порожній");
+    let (bambu, orca) = (Schema::load().unwrap(), Schema::load_orca().unwrap());
+    // Плейсхолдери printf/boost (`%s`, `%d`, `%.2f`, `%1%`, `%%`) як впорядкований список.
+    let placeholders = |text: &str| {
+        let chars: Vec<char> = text.chars().collect();
+        let mut found = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] != '%' {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            while i < chars.len() && "0123456789.+-# ".contains(chars[i]) {
+                i += 1;
+            }
+            if i < chars.len() && "sdifeEgGxXouc%".contains(chars[i]) {
+                found.push(chars[start..=i].iter().collect::<String>());
+                i += 1;
+            }
+        }
+        found.sort();
+        found
+    };
+    for (key, entry) in &own {
+        let defs = [bambu.options.get(key), orca.options.get(key)];
+        assert!(
+            defs.iter().any(|d| d.is_some()),
+            "ключ {key} немає в жодній схемі"
+        );
+        for def in defs.into_iter().flatten() {
+            for (field, (english, translated)) in [
+                ("label", (&def.label, &entry.label)),
+                ("full_label", (&def.full_label, &entry.full_label)),
+                ("tooltip", (&def.tooltip, &entry.tooltip)),
+                ("sidetext", (&def.sidetext, &entry.sidetext)),
+                ("category", (&def.category, &entry.category)),
+            ] {
+                if english.is_empty() {
+                    continue;
+                }
+                assert_eq!(
+                    placeholders(english),
+                    placeholders(translated),
+                    "{key}.{field}: інші плейсхолдери, ніж в англійському"
+                );
+                assert_eq!(
+                    english.matches('\n').count(),
+                    translated.matches('\n').count(),
+                    "{key}.{field}: інша кількість рядків, ніж в англійському"
+                );
+            }
+            assert!(
+                entry.enum_labels.len() <= def.enum_labels.len(),
+                "{key}: більше варіантів переліку, ніж у схемі"
+            );
+            for (i, translated) in entry.enum_labels.iter().enumerate() {
+                let english = def.enum_labels.get(i).map(String::as_str).unwrap_or_default();
+                assert_eq!(
+                    placeholders(english),
+                    placeholders(translated),
+                    "{key}.enum_labels[{i}]: інші плейсхолдери, ніж в англійському"
+                );
+            }
+        }
+        // Кожне поле запису має перекладати щось наявне хоча б в одній схемі.
+        for (field, translated) in [
+            ("label", &entry.label),
+            ("full_label", &entry.full_label),
+            ("tooltip", &entry.tooltip),
+            ("sidetext", &entry.sidetext),
+            ("category", &entry.category),
+        ] {
+            if translated.is_empty() {
+                continue;
+            }
+            let translated_somewhere = [bambu.options.get(key), orca.options.get(key)]
+                .into_iter()
+                .flatten()
+                .any(|d| !field_of(d, field).is_empty());
+            assert!(translated_somewhere, "{key}.{field}: переклад без англійського джерела");
+        }
+    }
+
+    fn field_of<'a>(def: &'a OptionDef, field: &str) -> &'a str {
+        match field {
+            "label" => &def.label,
+            "full_label" => &def.full_label,
+            "tooltip" => &def.tooltip,
+            "sidetext" => &def.sidetext,
+            "category" => &def.category,
+            _ => "",
+        }
+    }
+}
+
+#[test]
 fn scopes_and_metadata_classification() -> Result<()> {
     use settings::{Scope, is_metadata_key};
     let schema = Schema::load()?;

@@ -2521,10 +2521,5 @@
   "Зачекай, поки закінчиться нарізка": "Wait until slicing finishes",
   "Мульти": "Multi",
   "Перевизначення": "Overrides",
-  "Щільність заповнення скелета": "Skeleton infill density",
-  "Щільність заповнення оболонки": "Skin infill density",
-  "Ширина лінії скелета": "Skeleton line width",
-  "Ширина лінії оболонки": "Skin line width",
-  "Глибина оболонки": "Skin infill depth",
-  "Глибина фіксації заповнення": "Infill lock depth"
+  "schema/uk-slicenv.json — власний файл перекладів Slicenv": "schema/uk-slicenv.json — Slicenv’s own translation file"
 }

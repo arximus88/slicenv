@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slicer::Kind;
@@ -132,9 +132,18 @@ pub struct LocalizedOption {
     pub enum_labels: Vec<String>,
 }
 
-fn localized<'a>(english: &'a str, ukrainian: &'a str, locale: Locale) -> &'a str {
-    if locale == Locale::Uk && !ukrainian.is_empty() {
-        ukrainian
+/// Ланцюжок мов поля: вивірений переклад схеми → власний переклад Slicenv → англійська.
+/// Каталог `.mo` установленого рушія потрапляє в першу ланку: `fill_ukrainian` заповнює
+/// лише порожні `uk`-поля, а `own_uk` читається лише тоді, коли `uk` досі порожній.
+fn localized<'a>(english: &'a str, ukrainian: &'a str, own: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::Uk {
+        if !ukrainian.is_empty() {
+            ukrainian
+        } else if !own.is_empty() {
+            own
+        } else {
+            english
+        }
     } else {
         english
     }
@@ -165,6 +174,12 @@ pub struct OptionDef {
     pub scope: Scope,
     #[serde(default)]
     pub uk: LocalizedOption,
+    /// Власний переклад Slicenv (`schema/uk-slicenv.json`): третє джерело української
+    /// після вивіреного `uk` схеми й каталогу `.mo` установленого рушія, останнє перед
+    /// англійською. `Schema::load*` заповнює його лише там, де `uk` порожній, і лише
+    /// з непорожнього англійського джерела (переклад перекладає щось наявне).
+    #[serde(default)]
+    pub own_uk: LocalizedOption,
     /// `print_config_def` or `bambu_compatibility`; the latter is preserved legacy data.
     #[serde(default)]
     pub origin: String,
@@ -176,25 +191,30 @@ pub struct OptionDef {
 
 impl OptionDef {
     pub fn label(&self, locale: Locale) -> &str {
-        localized(&self.label, &self.uk.label, locale)
+        localized(&self.label, &self.uk.label, &self.own_uk.label, locale)
     }
     pub fn full_label(&self, locale: Locale) -> &str {
-        localized(&self.full_label, &self.uk.full_label, locale)
+        localized(&self.full_label, &self.uk.full_label, &self.own_uk.full_label, locale)
     }
     pub fn tooltip(&self, locale: Locale) -> &str {
-        localized(&self.tooltip, &self.uk.tooltip, locale)
+        localized(&self.tooltip, &self.uk.tooltip, &self.own_uk.tooltip, locale)
     }
     pub fn sidetext(&self, locale: Locale) -> &str {
-        localized(&self.sidetext, &self.uk.sidetext, locale)
+        localized(&self.sidetext, &self.uk.sidetext, &self.own_uk.sidetext, locale)
     }
     pub fn category(&self, locale: Locale) -> &str {
-        localized(&self.category, &self.uk.category, locale)
+        localized(&self.category, &self.uk.category, &self.own_uk.category, locale)
     }
     pub fn enum_label(&self, index: usize, locale: Locale) -> Option<&str> {
         self.enum_labels.get(index).map(|english| {
             localized(
                 english,
                 self.uk
+                    .enum_labels
+                    .get(index)
+                    .map(String::as_str)
+                    .unwrap_or_default(),
+                self.own_uk
                     .enum_labels
                     .get(index)
                     .map(String::as_str)
@@ -265,13 +285,13 @@ pub struct Group {
 
 impl Page {
     pub fn title(&self, locale: Locale) -> &str {
-        localized(&self.title, &self.title_uk, locale)
+        localized(&self.title, &self.title_uk, "", locale)
     }
 }
 
 impl Group {
     pub fn title(&self, locale: Locale) -> &str {
-        localized(&self.title, &self.title_uk, locale)
+        localized(&self.title, &self.title_uk, "", locale)
     }
 }
 
@@ -288,20 +308,53 @@ pub struct Schema {
 
 impl Schema {
     pub fn load() -> Result<Self> {
-        Ok(Self {
-            options: serde_json::from_str(include_str!("../schema/options.json"))?,
-            layout: serde_json::from_str(include_str!("../schema/layout.json"))?,
-        })
+        Self::build(
+            serde_json::from_str(include_str!("../schema/options.json"))?,
+            serde_json::from_str(include_str!("../schema/layout.json"))?,
+        )
     }
 
     pub fn load_orca() -> Result<Self> {
         let mut options: BTreeMap<String, OptionDef> =
             serde_json::from_str(include_str!("../schema-orca/options.json"))?;
         add_orca_legacy_filament_keys(&mut options);
-        Ok(Self {
+        Self::build(
             options,
-            layout: serde_json::from_str(include_str!("../schema-orca/layout.json"))?,
-        })
+            serde_json::from_str(include_str!("../schema-orca/layout.json"))?,
+        )
+    }
+
+    /// Українські джерела поля, від сильнішого до слабшого:
+    /// 1. вивірений `uk` схеми (BambuStudio_uk.po, `tools/generate.py`);
+    /// 2. каталог `.mo` установленого рушія (`fill_ukrainian`) — слова самого рушія
+    ///    його власної версії, тому він вище за наш файл;
+    /// 3. власний файл Slicenv `schema/uk-slicenv.json` → `own_uk`;
+    /// 4. англійська.
+    fn build(
+        mut options: BTreeMap<String, OptionDef>,
+        layout: BTreeMap<PresetType, Vec<Page>>,
+    ) -> Result<Self> {
+        let own: BTreeMap<String, LocalizedOption> =
+            serde_json::from_str(include_str!("../schema/uk-slicenv.json"))
+                .context("schema/uk-slicenv.json — власний файл перекладів Slicenv")?;
+        for (key, entry) in &own {
+            let Some(def) = options.get_mut(key) else { continue };
+            take_own(&mut def.own_uk.label, &def.label, &def.uk.label, &entry.label);
+            take_own(&mut def.own_uk.full_label, &def.full_label, &def.uk.full_label, &entry.full_label);
+            take_own(&mut def.own_uk.tooltip, &def.tooltip, &def.uk.tooltip, &entry.tooltip);
+            take_own(&mut def.own_uk.sidetext, &def.sidetext, &def.uk.sidetext, &entry.sidetext);
+            take_own(&mut def.own_uk.category, &def.category, &def.uk.category, &entry.category);
+            if def.own_uk.enum_labels.len() < def.enum_labels.len() {
+                def.own_uk.enum_labels.resize(def.enum_labels.len(), String::new());
+            }
+            for (i, english) in def.enum_labels.iter().enumerate() {
+                let uk = def.uk.enum_labels.get(i).map(String::as_str).unwrap_or_default();
+                if let Some(translated) = entry.enum_labels.get(i) {
+                    take_own(&mut def.own_uk.enum_labels[i], english, uk, translated);
+                }
+            }
+        }
+        Ok(Self { options, layout })
     }
 
     pub fn pages(&self, kind: PresetType) -> &[Page] {
@@ -335,6 +388,14 @@ impl Schema {
         keys.sort_unstable();
         keys.dedup();
         keys
+    }
+}
+
+/// Заповнює поле `own_uk` з власного файла Slicenv лише там, де вивіреного `uk` немає,
+/// і лише з непорожнього англійського джерела: переклад без джерела ніколи не показався б.
+fn take_own(slot: &mut String, english: &str, uk: &str, translated: &str) {
+    if !english.is_empty() && uk.is_empty() && !translated.is_empty() {
+        *slot = translated.to_owned();
     }
 }
 

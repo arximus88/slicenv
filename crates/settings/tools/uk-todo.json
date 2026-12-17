@@ -1,0 +1,2568 @@
+{
+  "bambu": {
+    "adaptive_layer_height": {
+      "label": {
+        "en": "Adaptive layer height",
+        "uk": ""
+      }
+    },
+    "additional_fan_full_speed_layer": {
+      "tooltip": {
+        "en": "Auxiliary fan speed will be ramped up linearly from layer \"For the first\" to maximum at layer \"Full fan speed at layer\". \"Full fan speed at layer\" will be ignored if lower than \"For the first\", in which case the fan will be running at maximum allowed speed at layer \"For the first\" + 1.",
+        "uk": ""
+      }
+    },
+    "alternate_extra_wall": {
+      "label": {
+        "en": "Alternate extra wall",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Add an extra wall on alternating layers to improve layer bonding and part strength without the full cost of a permanent extra wall.",
+        "uk": ""
+      }
+    },
+    "avoid_crossing_wall_includes_support": {
+      "label": {
+        "en": "Avoid crossing wall - Includes support",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Including support while avoiding crossing wall.",
+        "uk": ""
+      }
+    },
+    "bed_temperature_formula": {
+      "enum_labels": [
+        {
+          "en": "By First filament",
+          "uk": ""
+        },
+        {
+          "en": "By Highest Temp",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Bed temperature type",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "This option determines how the bed temperature is set during slicing: based on the temperature of the first filament or the highest temperature of the printed filaments.",
+        "uk": ""
+      }
+    },
+    "bottom_surface_density": {
+      "label": {
+        "en": "Bottom surface density",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Density of bottom surface infill, 100% means a fully solid filled top layer.Lower values create a textured bottom surface, Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.WARNING: Lowering this value may negatively affect bed adhesion.",
+        "uk": ""
+      }
+    },
+    "bottom_surface_pattern": {
+      "enum_labels": [
+        {
+          "en": "Global monotonic line",
+          "uk": ""
+        }
+      ]
+    },
+    "circle_compensation_manual_offset": {
+      "label": {
+        "en": "User Customized Offset",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "If you want to have tighter or looser assemble, you can set this value. When it is positive, it indicates tightening, otherwise, it indicates loosening",
+        "uk": ""
+      }
+    },
+    "circle_compensation_speed": {
+      "label": {
+        "en": "Circle Compensation Speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "circle_compensation_speed",
+        "uk": ""
+      }
+    },
+    "close_additional_fan_first_x_layers": {
+      "label": {
+        "en": "For the first",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Set special auxiliary cooling fan for the first certain layers.",
+        "uk": ""
+      }
+    },
+    "close_fan_the_first_x_layers": {
+      "label": {
+        "en": "For the first",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Set special cooling fan for the first certain layers.The part cooling fan of the first layer used to be closed to get better build plate adhesion and used for auto cooling function",
+        "uk": ""
+      }
+    },
+    "conformal_hub_radius": {
+      "label": {
+        "en": "Center region radius",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Radius of the center region that uses ordinary rectilinear infill; outside this circle the infill stays radial. 0 chooses the radius automatically. A positive value is in millimeters.",
+        "uk": ""
+      }
+    },
+    "conformal_infill": {
+      "label": {
+        "en": "Conformal infill",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Make sparse infill follow each layer's outline instead of using one set of parallel lines. On elongated or curved shapes, lines radiate from a center. Applies to Zig Zag, Cross Zag, Rectilinear, Aligned Rectilinear, and Locked Zag skin.",
+        "uk": ""
+      }
+    },
+    "conformal_link_flip_layers": {
+      "label": {
+        "en": "Reverse layers",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Number of consecutive layers that reverse the zigzag (start from the opposite rim). 0 disables reversing. Forward 1 and Reverse 1 reverses every other layer.",
+        "uk": ""
+      }
+    },
+    "conformal_link_keep_layers": {
+      "label": {
+        "en": "Forward layers",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Number of consecutive layers that keep the forward zigzag. Together with Reverse layers this repeats: N forward, then M reversed. 0 means reverse from the first layer.",
+        "uk": ""
+      }
+    },
+    "conformal_pole": {
+      "enum_labels": [
+        {
+          "en": "Each layer",
+          "uk": ""
+        },
+        {
+          "en": "Axis",
+          "uk": ""
+        },
+        {
+          "en": "Smooth curve",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Radial center",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Where the radial center comes from. Each layer picks a center on that slice. Axis fits one 3D line through those centers. Smooth curve fits a curve so the center does not jump between layers.",
+        "uk": ""
+      }
+    },
+    "conformal_ray_count": {
+      "label": {
+        "en": "Radial line count",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "How many radial lines around the center. 0 uses the count from sparse infill density. A positive value is the radial line count, rounded up to an even number of at least 4.",
+        "uk": ""
+      }
+    },
+    "conformal_stagger": {
+      "enum_labels": [
+        {
+          "en": "Alternate",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Layer stagger",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "How neighboring layers are offset. Off stacks the same layout. Alternate keeps the same line directions but connects each line to the neighboring one on the opposite side, which improves interlayer bonding.",
+        "uk": ""
+      }
+    },
+    "cooling_filter_enabled": {
+      "label": {
+        "en": "Use cooling filter",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Enable this if printer support cooling filter",
+        "uk": ""
+      }
+    },
+    "cooling_perimeter_transition_distance": {
+      "label": {
+        "en": "Perimeter transition distance",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Distance in millimeters before the end of slowed perimeters where the original print speed is gradually restored. This reduces quality issues when transitioning from slowed features to fast external perimeter printing.\n\nOnly applies when 'Consistent surface' cooling logic is selected.\nRecommended value: 5-10mm. Set to 0 to disable.",
+        "uk": ""
+      }
+    },
+    "cooling_slowdown_logic": {
+      "enum_labels": [
+        {
+          "en": "Uniform cooling",
+          "uk": ""
+        },
+        {
+          "en": "Consistent surface",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Cooling slowdown logic",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Determines how the printer slows down when minimum layer time isn't reached.\n\n'Uniform cooling' slows down all print features equally (current default behavior).\n\n'Consistent surface' prioritizes slowing infill and internal perimeters first, preserving external perimeter speed for better surface finish on glossy filaments. This helps reduce VFA (Vertical Fine Artifacts) and maintains consistent surface shine.",
+        "uk": ""
+      }
+    },
+    "counter_coef_1": {
+      "label": {
+        "en": "Counter Coef 1",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "counter_coef_1",
+        "uk": ""
+      }
+    },
+    "counter_coef_2": {
+      "label": {
+        "en": "Contour Coef 2",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "counter_coef_2",
+        "uk": ""
+      }
+    },
+    "counter_coef_3": {
+      "label": {
+        "en": "Contour Coef 3",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "counter_coef_3",
+        "uk": ""
+      }
+    },
+    "counter_limit_max": {
+      "label": {
+        "en": "Contour limit max",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "counter_limit_max",
+        "uk": ""
+      }
+    },
+    "counter_limit_min": {
+      "label": {
+        "en": "Contour limit min",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "counter_limit_min",
+        "uk": ""
+      }
+    },
+    "counterbore_hole_bridging": {
+      "enum_labels": [
+        {
+          "en": "Partially bridged",
+          "uk": ""
+        },
+        {
+          "en": "Sacrificial layer",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Bridge counterbore holes",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "This option creates bridges for counterbore holes, allowing them to be printed without support. Available modes include:\n1. None: No bridge is created\n2. Partially Bridged: Only a part of the unsupported area will be bridged\n3. Sacrificial Layer: A full sacrificial bridge layer is created",
+        "uk": ""
+      }
+    },
+    "default_nozzle_volume_type": {
+      "enum_labels": [
+        {
+          "en": "High Flow",
+          "uk": ""
+        },
+        {
+          "en": "Hybrid",
+          "uk": ""
+        },
+        {
+          "en": "TPU High Flow",
+          "uk": ""
+        },
+        {
+          "en": "E3D High Flow",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Default Nozzle Volume Type",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Default Nozzle volume type for extruders in this printer",
+        "uk": ""
+      }
+    },
+    "detect_floating_vertical_shell": {
+      "label": {
+        "en": "Detect floating vertical shells",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Detect overhang paths in vertical shells and slow them by bridge speed.",
+        "uk": ""
+      }
+    },
+    "diameter_limit": {
+      "label": {
+        "en": "Diameter limit",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "diameter_limit",
+        "uk": ""
+      }
+    },
+    "draft_shield": {
+      "enum_labels": [
+        {
+          "en": "Limited",
+          "uk": ""
+        },
+        {
+          "en": "Enabled",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Draft shield",
+        "uk": ""
+      }
+    },
+    "embedding_wall_into_infill": {
+      "label": {
+        "en": "Embedding the wall into the infill",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Embedding the wall into parts where the wall loops are absent ensures that the wall connects seamlessly to the infill.",
+        "uk": ""
+      }
+    },
+    "enable_circle_compensation": {
+      "label": {
+        "en": "Auto circle contour-hole compensation",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Expirment feature to compensate the circle holes and circle contour. This feature is used to improve the accuracy of the circle holes and contour within the diameter below 50mm. Only support PLA Basic, PLA CF, PET CF, PETG CF and PETG HF.",
+        "uk": ""
+      }
+    },
+    "enable_height_slowdown": {
+      "label": {
+        "en": "Slow down by height",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Enable this option to slow printing down by height",
+        "uk": ""
+      }
+    },
+    "enable_mixed_color_sublayer": {
+      "label": {
+        "en": "Mixed color sublayer",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Enable mixed color sublayer splitting. When enabled, layers containing mixed color filaments will be split into sub-layers to achieve color mixing effects.",
+        "uk": ""
+      }
+    },
+    "enable_order_independent_overlap_carving": {
+      "label": {
+        "en": "Order-independent overlap carving",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "When enabled, overlapping model parts are carved by bounding-box size so smaller embedded parts are not removed by larger parts due to volume order.",
+        "uk": ""
+      }
+    },
+    "enable_pressure_advance": {
+      "tooltip": {
+        "en": "Enable pressure advance, auto calibration result will be overwritten once enabled. Useless for Bambu Printer",
+        "uk": ""
+      }
+    },
+    "enable_support_ironing": {
+      "label": {
+        "en": "Enable ironing support interface",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Ironing is using small flow to print on same height of surface again to make flat surface more smooth. This setting controls whether support interface or raft interface will be ironned.Support ironing could only works on solid interface,that is, support_interface_spacing was zero and support_interface_pattern was't grid",
+        "uk": ""
+      }
+    },
+    "enable_tower_interface_features": {
+      "label": {
+        "en": "Enable tower interface features",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "When enabled, use dedicated temperature, pre-extrusion and purge settings for prime tower interface layers (where different materials meet), to improve multi-material tool change quality.",
+        "uk": ""
+      }
+    },
+    "enable_wrapping_detection": {
+      "label": {
+        "en": "Enable clumping detection",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Enable clumping detection",
+        "uk": ""
+      }
+    },
+    "ensure_vertical_shell_thickness": {
+      "enum_labels": [
+        {
+          "en": "Partial",
+          "uk": ""
+        },
+        {
+          "en": "Enabled",
+          "uk": ""
+        }
+      ]
+    },
+    "extruder_clearance_dist_to_rod": {
+      "label": {
+        "en": "Distance to rod",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Horizontal distance of the nozzle tip to the rod's farther edge. Used for collision avoidance in by-object printing.",
+        "uk": ""
+      }
+    },
+    "extruder_clearance_radius": {
+      "label": {
+        "en": "Extruder clearance radius",
+        "uk": ""
+      }
+    },
+    "extruder_height_gap": {
+      "label": {
+        "en": "Extruder height gap",
+        "uk": ""
+      }
+    },
+    "extruder_printable_area": {
+      "label": {
+        "en": "Extruder printable area",
+        "uk": ""
+      }
+    },
+    "extruder_type": {
+      "enum_labels": [
+        {
+          "en": "Direct Drive",
+          "uk": ""
+        }
+      ],
+      "tooltip": {
+        "en": "This setting is only used for initial value of manual calibration of pressure advance. Bowden extruder usually has larger pa value. This setting doesn't influence normal slicing",
+        "uk": ""
+      }
+    },
+    "extruder_variant_list": {
+      "label": {
+        "en": "Extruder variant list",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Extruder variant list",
+        "uk": ""
+      }
+    },
+    "fan_direction": {
+      "enum_labels": [
+        {
+          "en": "Both",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Fan direction",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Cooling fan direction of the printer",
+        "uk": ""
+      }
+    },
+    "filament_adaptive_volumetric_speed": {
+      "label": {
+        "en": "Adaptive volumetric speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "When enabled, the extrusion flow is limited by the smaller of the fitted value (calculated from line width and layer height) and the user-defined maximum flow. When disabled, only the user-defined maximum flow is applied.",
+        "uk": ""
+      }
+    },
+    "filament_adhesiveness_category": {
+      "label": {
+        "en": "Adhesiveness Category",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Filament category",
+        "uk": ""
+      }
+    },
+    "filament_change_length": {
+      "label": {
+        "en": "Extruder change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "When changing the extruder, it is recommended to extrude a certain length of filament from the original extruder. This helps minimize nozzle oozing.",
+        "uk": ""
+      }
+    },
+    "filament_change_length_nc": {
+      "label": {
+        "en": "Hotend change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "When changing the hotend, it is recommended to extrude a certain length of filament from the original nozzle. This helps minimize nozzle oozing.",
+        "uk": ""
+      }
+    },
+    "filament_cooling_before_tower": {
+      "label": {
+        "en": "Wipe tower cooling",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Temperature drop before entering filament tower",
+        "uk": ""
+      }
+    },
+    "filament_extruder_compatibility": {
+      "label": {
+        "en": "Filament-extruder compatibility",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "A single 32-bit int encoding the compatibility level of a filament across all extruders (up to 10). Every 3 bits represent one extruder (bits [3*i, 3*i+2] for extruder i). 0: printable, 1: error, 2: critical warning, 3: warning, 4-7: reserved",
+        "uk": ""
+      }
+    },
+    "filament_extruder_variant": {
+      "label": {
+        "en": "Filament's extruder variant",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Filament's extruder variant",
+        "uk": ""
+      }
+    },
+    "filament_flush_temp": {
+      "label": {
+        "en": "Flush temperature",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "temperature when flushing filament. 0 indicates the upper bound of the recommended nozzle temperature range",
+        "uk": ""
+      }
+    },
+    "filament_flush_temp_fast": {
+      "label": {
+        "en": "Flush temperature",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Flush temperature used in fast purge mode.",
+        "uk": ""
+      }
+    },
+    "filament_flush_volumetric_speed": {
+      "label": {
+        "en": "Flush volumetric speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Volumetric speed when flushing filament. 0 indicates the max volumetric speed",
+        "uk": ""
+      }
+    },
+    "filament_long_retractions_when_ec": {
+      "label": {
+        "en": "Long retraction when extruder changes",
+        "uk": ""
+      }
+    },
+    "filament_metal_stickiness": {
+      "label": {
+        "en": "Metal stickiness",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Indicates how strongly the filament tends to stick to the metal nozzle and leave residue. \"None\" means untested or custom filament, behaves the same as Low. Low: e.g. PLA - retraction can be safely skipped in infill areas. Medium: moderate stickiness - use with caution. High: e.g. PETG - retraction should not be skipped to avoid oozing artifacts on outer walls.",
+        "uk": ""
+      }
+    },
+    "filament_overhang_1_4_speed": {
+      "label": {
+        "en": "10%",
+        "uk": ""
+      }
+    },
+    "filament_overhang_2_4_speed": {
+      "label": {
+        "en": "25%",
+        "uk": ""
+      }
+    },
+    "filament_overhang_3_4_speed": {
+      "label": {
+        "en": "50%",
+        "uk": ""
+      }
+    },
+    "filament_overhang_4_4_speed": {
+      "label": {
+        "en": "75%",
+        "uk": ""
+      }
+    },
+    "filament_overhang_totally_speed": {
+      "tooltip": {
+        "en": "Speed of 100% overhang wall which has 0 overlap with the lower layer.",
+        "uk": ""
+      }
+    },
+    "filament_pre_cooling_temperature": {
+      "label": {
+        "en": "Extruder change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled.",
+        "uk": ""
+      }
+    },
+    "filament_pre_cooling_temperature_nc": {
+      "label": {
+        "en": "Hotend change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "To prevent oozing, the nozzle temperature will be cooled during ramming. Note: only a cooldown command and fan activation are triggered, reaching the target temperature is not guaranteed. 0 means disabled.",
+        "uk": ""
+      }
+    },
+    "filament_preheat_temperature_delta": {
+      "label": {
+        "en": "Preheat temperature delta",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Temperature delta applied during pre-heating before tool change.",
+        "uk": ""
+      }
+    },
+    "filament_prime_volume": {
+      "label": {
+        "en": "Filament change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The volume of material required to prime the extruder on the tower, excluding a hotend change.",
+        "uk": ""
+      }
+    },
+    "filament_prime_volume_nc": {
+      "label": {
+        "en": "Hotend change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The volume of material required to prime the extruder for a hotend change on the tower.",
+        "uk": ""
+      }
+    },
+    "filament_printable": {
+      "label": {
+        "en": "Filament printable",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The filament is printable in extruder",
+        "uk": ""
+      }
+    },
+    "filament_ramming_travel_time": {
+      "label": {
+        "en": "Extruder change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting define the travel time.",
+        "uk": ""
+      }
+    },
+    "filament_ramming_travel_time_nc": {
+      "label": {
+        "en": "Hotend change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting define the travel time.",
+        "uk": ""
+      }
+    },
+    "filament_ramming_volumetric_speed": {
+      "label": {
+        "en": "Extruder change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The maximum volumetric speed for ramming before extruder change, where -1 means using the maximum volumetric speed.",
+        "uk": ""
+      }
+    },
+    "filament_ramming_volumetric_speed_nc": {
+      "label": {
+        "en": "Hotend change",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The maximum volumetric speed for ramming before a hotend change, where -1 means using the maximum volumetric speed.",
+        "uk": ""
+      }
+    },
+    "filament_retract_length_nc": {
+      "label": {
+        "en": "length when change hotend",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "When this retraction value is modified, it will be used as the amount of filament retracted inside the hotend before changing hotends.",
+        "uk": ""
+      }
+    },
+    "filament_retract_restart_extra": {
+      "tooltip": {
+        "en": "When the retraction is compensated after the travel move, the extruder will push this additional amount of filament. This setting is rarely needed.",
+        "uk": ""
+      }
+    },
+    "filament_retraction_distances_when_ec": {
+      "label": {
+        "en": "Retraction distance when extruder changes",
+        "uk": ""
+      }
+    },
+    "filament_tower_interface_pre_extrusion_dist": {
+      "label": {
+        "en": "Interface layer pre-extrusion distance",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Pre-extrusion distance for prime tower interface layer (where different materials meet).",
+        "uk": ""
+      }
+    },
+    "filament_tower_interface_pre_extrusion_length": {
+      "label": {
+        "en": "Interface layer pre-extrusion length",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Pre-extrusion length for prime tower interface layer (where different materials meet).",
+        "uk": ""
+      }
+    },
+    "filament_tower_interface_print_temp": {
+      "label": {
+        "en": "Interface layer print temperature",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Print temperature for prime tower interface layer (where different materials meet). If set to -1, use max recommended nozzle temperature.",
+        "uk": ""
+      }
+    },
+    "filament_tower_interface_purge_volume": {
+      "label": {
+        "en": "Interface layer purge length",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Purge length for prime tower interface layer (where different materials meet).",
+        "uk": ""
+      }
+    },
+    "filament_tower_ironing_area": {
+      "label": {
+        "en": "Tower ironing area",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Ironing area for prime tower interface layer (where different materials meet).",
+        "uk": ""
+      }
+    },
+    "filament_velocity_adaptation_factor": {
+      "label": {
+        "en": "Velocity Adaptation Factor",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "This parameter reflects the speed at which a material transitions from one state to another. It, along with the smooth coefficient, determines the final length of the transition zone. A larger value: requires a shorter transition zone. A smaller value: requires a longer transition zone to avoid flow instability.",
+        "uk": ""
+      }
+    },
+    "fill_multiline": {
+      "label": {
+        "en": "Fill multiline",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Using multiple lines for the infill pattern, if supported by infill pattern.",
+        "uk": ""
+      }
+    },
+    "filter_out_gap_fill": {
+      "tooltip": {
+        "en": "Filter out gaps smaller than the threshold specified. Gaps smaller than this threshold will be ignored",
+        "uk": ""
+      }
+    },
+    "first_x_layer_fan_speed": {
+      "tooltip": {
+        "en": "Special auxiliary cooling fan speed, effective only for the first x layers",
+        "uk": ""
+      }
+    },
+    "first_x_layer_part_fan_speed": {
+      "tooltip": {
+        "en": "Part cooling fan speed for the first few layers. Set to 0 to disable the part cooling fan on the initial layers for better bed adhesion",
+        "uk": ""
+      }
+    },
+    "fuzzy_skin": {
+      "enum_labels": [
+        {
+          "en": "None(allow paint)",
+          "uk": ""
+        }
+      ]
+    },
+    "fuzzy_skin_first_layer": {
+      "label": {
+        "en": "Apply fuzzy skin to first layer",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Whether to apply fuzzy skin on the first layer.",
+        "uk": ""
+      }
+    },
+    "fuzzy_skin_mode": {
+      "enum_labels": [
+        {
+          "en": "Displacement",
+          "uk": ""
+        },
+        {
+          "en": "Extrusion",
+          "uk": ""
+        },
+        {
+          "en": "Combined",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Fuzzy skin generator mode",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Displacement: Pattern is formed by shifting the nozzle sideways from the original path.\nExtrusion: Pattern is formed by varying the amount of extruded plastic (nozzle path stays straight).\nCombined: Displacement + Extrusion. Similar look to Displacement but fills gaps between perimeters.\nNote: Extrusion and Combined only work when fuzzy skin thickness is not greater than the printed line width.",
+        "uk": ""
+      }
+    },
+    "fuzzy_skin_noise_type": {
+      "enum_labels": [
+        {
+          "en": "Perlin",
+          "uk": ""
+        },
+        {
+          "en": "Billow",
+          "uk": ""
+        },
+        {
+          "en": "Ridged Multifractal",
+          "uk": ""
+        },
+        {
+          "en": "Voronoi",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Fuzzy skin noise type",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Noise type to use for fuzzy skin generation:\nClassic: Classic uniform random noise.\nPerlin: Perlin noise, which gives a more consistent texture.\nBillow: Similar to perlin noise, but clumpier.\nRidged Multifractal: Ridged noise with sharp, jagged features. Creates marble-like textures.\nVoronoi: Divides the surface into voronoi cells, and displaces each one by a random amount. Creates a patchwork texture.",
+        "uk": ""
+      }
+    },
+    "fuzzy_skin_octaves": {
+      "label": {
+        "en": "Fuzzy skin noise octaves",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The number of octaves of coherent noise to use. Higher values increase the detail of the noise, but also increase computation time.",
+        "uk": ""
+      }
+    },
+    "fuzzy_skin_persistence": {
+      "label": {
+        "en": "Fuzzy skin noise persistence",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The decay rate for higher octaves of the coherent noise. Lower values will result in smoother noise.",
+        "uk": ""
+      }
+    },
+    "fuzzy_skin_scale": {
+      "label": {
+        "en": "Fuzzy skin feature size",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The base size of the coherent noise features, in mm. Higher values will result in larger features.",
+        "uk": ""
+      }
+    },
+    "gcode_flavor": {
+      "enum_labels": [
+        {
+          "en": "Marlin(legacy)",
+          "uk": ""
+        },
+        {
+          "en": "Klipper",
+          "uk": ""
+        }
+      ]
+    },
+    "grab_length": {
+      "label": {
+        "en": "Grab length",
+        "uk": ""
+      }
+    },
+    "head_wrap_detect_zone": {
+      "label": {
+        "en": "Head wrap detect zone",
+        "uk": ""
+      }
+    },
+    "hole_coef_1": {
+      "label": {
+        "en": "Hole Coef 1",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "hole_coef_1",
+        "uk": ""
+      }
+    },
+    "hole_coef_2": {
+      "label": {
+        "en": "Hole Coef 2",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "hole_coef_2",
+        "uk": ""
+      }
+    },
+    "hole_coef_3": {
+      "label": {
+        "en": "Hole Coef 3",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "hole_coef_3",
+        "uk": ""
+      }
+    },
+    "hole_limit_max": {
+      "label": {
+        "en": "Hole limit max",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "hole_limit_max",
+        "uk": ""
+      }
+    },
+    "hole_limit_min": {
+      "label": {
+        "en": "Hole limit min",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "hole_limit_min",
+        "uk": ""
+      }
+    },
+    "host_type": {
+      "enum_labels": [
+        {
+          "en": "PrusaLink",
+          "uk": ""
+        },
+        {
+          "en": "OctoPrint",
+          "uk": ""
+        },
+        {
+          "en": "Duet",
+          "uk": ""
+        },
+        {
+          "en": "FlashAir",
+          "uk": ""
+        },
+        {
+          "en": "AstroBox",
+          "uk": ""
+        },
+        {
+          "en": "Repetier",
+          "uk": ""
+        },
+        {
+          "en": "MKS",
+          "uk": ""
+        }
+      ]
+    },
+    "impact_strength_z": {
+      "label": {
+        "en": "Impact Strength Z",
+        "uk": ""
+      }
+    },
+    "infill_instead_top_bottom_surfaces": {
+      "label": {
+        "en": "Use infill instead of top and bottom surfaces",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Using infill instead of top and bottom surfaces.",
+        "uk": ""
+      }
+    },
+    "infill_lock_depth": {
+      "tooltip": {
+        "en": "The parameter sets the overlapping depth between the interior and skin.",
+        "uk": ""
+      }
+    },
+    "infill_rotate_step": {
+      "label": {
+        "en": "Infill rotate step",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "This parameter adds a slight rotation to each layer of infill to create a cross texture.",
+        "uk": ""
+      }
+    },
+    "infill_shift_step": {
+      "label": {
+        "en": "Infill shift step",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "This parameter adds a slight displacement to each layer of infill to create a cross texture.",
+        "uk": ""
+      }
+    },
+    "inherits": {
+      "label": {
+        "en": "Inherits profile",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Name of parent profile",
+        "uk": ""
+      }
+    },
+    "initial_layer_infill_line_width": {
+      "tooltip": {
+        "en": "Line width of the infill of initial layer, including sparse infill, solid infill and top surface. Walls, support and everything else of the initial layer are not affected and keep using the line width of initial layer. Zero means to use the line width of initial layer.",
+        "uk": ""
+      }
+    },
+    "initial_layer_travel_acceleration": {
+      "label": {
+        "en": "Initial layer travel",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The acceleration of travel of initial layer",
+        "uk": ""
+      }
+    },
+    "interlocking_beam": {
+      "label": {
+        "en": "Use beam interlocking",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Generate interlocking beam structure at the locations where different filaments touch. This improves the adhesion between filaments, especially models printed in different materials.",
+        "uk": ""
+      }
+    },
+    "interlocking_beam_layer_count": {
+      "label": {
+        "en": "Interlocking beam layers",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The height of the beams of the interlocking structure, measured in number of layers. Less layers is stronger, but more prone to defects.",
+        "uk": ""
+      }
+    },
+    "interlocking_beam_width": {
+      "label": {
+        "en": "Interlocking beam width",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The width of the interlocking structure beams.",
+        "uk": ""
+      }
+    },
+    "interlocking_boundary_avoidance": {
+      "label": {
+        "en": "Interlocking boundary avoidance",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The distance from the outside of a model where interlocking structures will not be generated, measured in cells.",
+        "uk": ""
+      }
+    },
+    "interlocking_depth": {
+      "label": {
+        "en": "Interlocking depth",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The distance from the boundary between filaments to generate interlocking structure, measured in cells. Too few cells will result in poor adhesion.",
+        "uk": ""
+      }
+    },
+    "interlocking_orientation": {
+      "label": {
+        "en": "Interlocking direction",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Orientation of interlock beams.",
+        "uk": ""
+      }
+    },
+    "internal_solid_infill_pattern": {
+      "enum_labels": [
+        {
+          "en": "Global monotonic line",
+          "uk": ""
+        }
+      ]
+    },
+    "ironing_fan_speed": {
+      "label": {
+        "en": "Ironing fan speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "This part cooling fan speed is applied when ironing. Setting this parameter to a lower than regular speed reduces possible nozzle clogging due to the low volumetric flow rate, making the interface smoother. Set to -1 to disable it.",
+        "uk": ""
+      }
+    },
+    "layer_time_smoothing": {
+      "label": {
+        "en": "Layer time smoothing",
+        "uk": ""
+      }
+    },
+    "layer_time_smoothing_threshold": {
+      "label": {
+        "en": "Layer time smoothing threshold",
+        "uk": ""
+      }
+    },
+    "locked_skeleton_infill_pattern": {
+      "enum_labels": [
+        {
+          "en": "Zig Zag",
+          "uk": ""
+        },
+        {
+          "en": "Cross Zag",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Skeleton infill pattern",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Line pattern for skeleton",
+        "uk": ""
+      }
+    },
+    "locked_skin_infill_pattern": {
+      "enum_labels": [
+        {
+          "en": "Zig Zag",
+          "uk": ""
+        },
+        {
+          "en": "Cross Zag",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Skin infill pattern",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Line pattern for skin",
+        "uk": ""
+      }
+    },
+    "long_retractions_when_ec": {
+      "label": {
+        "en": "Long retraction when extruder change",
+        "uk": ""
+      }
+    },
+    "machine_bed_mass_Y": {
+      "sidetext": {
+        "en": "g",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The machine bed mass load of Y axis",
+        "uk": ""
+      }
+    },
+    "machine_hotend_change_time": {
+      "label": {
+        "en": "Hotend change time",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Time to change hotend.",
+        "uk": ""
+      }
+    },
+    "machine_max_force_Y": {
+      "sidetext": {
+        "en": "N",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The allowed maximum output force of Y axis",
+        "uk": ""
+      }
+    },
+    "machine_max_printed_mass": {
+      "sidetext": {
+        "en": "g",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The allowed max printed mass on a plate",
+        "uk": ""
+      }
+    },
+    "machine_max_speed_e": {
+      "tooltip": {
+        "en": "Maximum speed of E axis",
+        "uk": ""
+      }
+    },
+    "machine_max_speed_x": {
+      "tooltip": {
+        "en": "Maximum speed of X axis",
+        "uk": ""
+      }
+    },
+    "machine_max_speed_y": {
+      "tooltip": {
+        "en": "Maximum speed of Y axis",
+        "uk": ""
+      }
+    },
+    "machine_max_speed_z": {
+      "tooltip": {
+        "en": "Maximum speed of Z axis",
+        "uk": ""
+      }
+    },
+    "machine_switch_extruder_time": {
+      "label": {
+        "en": "Extruder switch time",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Time to switch extruder. For statistics only",
+        "uk": ""
+      }
+    },
+    "master_extruder_id": {
+      "label": {
+        "en": "Master extruder id",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Default extruder id to place filament",
+        "uk": ""
+      }
+    },
+    "monotonic_travel_into_wall": {
+      "label": {
+        "en": "Monotonic line travel extend",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Enable this option to extend the travel distance between lines, improving the adhesion between the monotonic line infill and the walls.(percent to line width)",
+        "uk": ""
+      }
+    },
+    "no_slow_down_for_cooling_on_outwalls": {
+      "label": {
+        "en": "Don't slow down outer walls",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "If enabled, this setting will ensure external perimeters are not slowed down to meet the minimum layer time. This is particularly helpful in the below scenarios:\n1. To avoid changes in shine when printing glossy filaments\n2. To avoid changes in external wall speed which may create slight wall artifacts that appear like Z banding\n3. To avoid printing at speeds which cause VFAs (fine artifacts) on the external walls",
+        "uk": ""
+      }
+    },
+    "overhang_1_4_speed": {
+      "label": {
+        "en": "10%",
+        "uk": ""
+      }
+    },
+    "overhang_2_4_speed": {
+      "label": {
+        "en": "25%",
+        "uk": ""
+      }
+    },
+    "overhang_3_4_speed": {
+      "label": {
+        "en": "50%",
+        "uk": ""
+      }
+    },
+    "overhang_4_4_speed": {
+      "label": {
+        "en": "75%",
+        "uk": ""
+      }
+    },
+    "overhang_fan_threshold": {
+      "enum_labels": [
+        {
+          "en": "0%",
+          "uk": ""
+        },
+        {
+          "en": "10%",
+          "uk": ""
+        },
+        {
+          "en": "25%",
+          "uk": ""
+        },
+        {
+          "en": "50%",
+          "uk": ""
+        },
+        {
+          "en": "75%",
+          "uk": ""
+        },
+        {
+          "en": "95%",
+          "uk": ""
+        }
+      ]
+    },
+    "overhang_threshold_participating_cooling": {
+      "enum_labels": [
+        {
+          "en": "0%",
+          "uk": ""
+        },
+        {
+          "en": "10%",
+          "uk": ""
+        },
+        {
+          "en": "25%",
+          "uk": ""
+        },
+        {
+          "en": "50%",
+          "uk": ""
+        },
+        {
+          "en": "75%",
+          "uk": ""
+        }
+      ]
+    },
+    "overhang_totally_speed": {
+      "tooltip": {
+        "en": "Speed of 100% overhang wall which has 0 overlap with the lower layer.",
+        "uk": ""
+      }
+    },
+    "override_filament_scarf_seam_setting": {
+      "label": {
+        "en": "Override filament scarf seam setting",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Overrider filament scarf seam setting and could control settings by modifier.",
+        "uk": ""
+      }
+    },
+    "override_process_overhang_speed": {
+      "label": {
+        "en": "Override overhang speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Override the overhang speed in process page",
+        "uk": ""
+      }
+    },
+    "physical_extruder_map": {
+      "label": {
+        "en": "Map the logical extruder to physical extruder",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Map the logical extruder to physical extruder",
+        "uk": ""
+      }
+    },
+    "pre_start_fan_time": {
+      "label": {
+        "en": "Pre start fan time",
+        "uk": ""
+      }
+    },
+    "precise_outer_wall": {
+      "label": {
+        "en": "Precise wall",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Improve shell precision by adjusting outer wall spacing. This also improves layer consistency.",
+        "uk": ""
+      }
+    },
+    "prime_tower_brim_width": {
+      "tooltip": {
+        "en": "Brim width of prime tower, negative number means auto calculated width based on the height of prime tower.",
+        "uk": ""
+      }
+    },
+    "prime_tower_enable_framework": {
+      "label": {
+        "en": "Internal ribs",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Enable internal ribs to increase the stability of the prime tower.",
+        "uk": ""
+      }
+    },
+    "prime_tower_extra_rib_length": {
+      "label": {
+        "en": "Extra rib length",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Positive values can increase the size of the rib wall, while negative values can reduce the size.However, the size of the rib wall can not be smaller than that determined by the cleaning volume.",
+        "uk": ""
+      }
+    },
+    "prime_tower_fillet_wall": {
+      "label": {
+        "en": "Fillet wall",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The wall of prime tower will fillet",
+        "uk": ""
+      }
+    },
+    "prime_tower_infill_gap": {
+      "label": {
+        "en": "Infill gap",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Infill gap",
+        "uk": ""
+      }
+    },
+    "prime_tower_max_speed": {
+      "label": {
+        "en": "Max speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The maximum printing speed on the prime tower excluding ramming.",
+        "uk": ""
+      }
+    },
+    "prime_tower_rib_wall": {
+      "label": {
+        "en": "Rib wall",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The wall of prime tower will add four ribs and make its cross-section as close to a square as possible, so the width will be fixed.",
+        "uk": ""
+      }
+    },
+    "prime_tower_rib_width": {
+      "label": {
+        "en": "Rib width",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Rib width is always less than half the prime tower side length.",
+        "uk": ""
+      }
+    },
+    "prime_tower_skip_points": {
+      "label": {
+        "en": "Skip points",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The wall of prime tower will skip the start points of wipe path",
+        "uk": ""
+      }
+    },
+    "print_extruder_id": {
+      "label": {
+        "en": "Print extruder id",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Print extruder id",
+        "uk": ""
+      }
+    },
+    "print_extruder_variant": {
+      "label": {
+        "en": "Print's extruder variant",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Print's extruder variant",
+        "uk": ""
+      }
+    },
+    "print_in_clockwise": {
+      "label": {
+        "en": "Print loops in clockwise",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Print in clockwise when enabled, or counterclockwise when not enabled, not work for spiral vase mode",
+        "uk": ""
+      }
+    },
+    "printer_extruder_id": {
+      "label": {
+        "en": "Printer extruder id",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Printer extruder id",
+        "uk": ""
+      }
+    },
+    "printer_extruder_variant": {
+      "label": {
+        "en": "Printer's extruder variant",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Printer's extruder variant",
+        "uk": ""
+      }
+    },
+    "printer_model": {
+      "label": {
+        "en": "Printer type",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Type of the printer",
+        "uk": ""
+      }
+    },
+    "printer_structure": {
+      "enum_labels": [
+        {
+          "en": "CoreXY",
+          "uk": ""
+        },
+        {
+          "en": "I3",
+          "uk": ""
+        },
+        {
+          "en": "Hbot",
+          "uk": ""
+        },
+        {
+          "en": "Delta",
+          "uk": ""
+        }
+      ]
+    },
+    "printer_technology": {
+      "label": {
+        "en": "Printer technology",
+        "uk": ""
+      }
+    },
+    "printer_variant": {
+      "label": {
+        "en": "Printer variant",
+        "uk": ""
+      }
+    },
+    "raft_first_layer_expansion": {
+      "tooltip": {
+        "en": "Expand the first raft or support layer to improve bed plate adhesion, -1 means auto",
+        "uk": ""
+      }
+    },
+    "reduce_crossing_wall": {
+      "tooltip": {
+        "en": "Detour and avoid traveling across wall which may cause blob on surface (when travel length greater than Travel distance threshold)",
+        "uk": ""
+      }
+    },
+    "reduce_infill_retraction_mode": {
+      "enum_labels": [
+        {
+          "en": "Enabled",
+          "uk": ""
+        }
+      ],
+      "tooltip": {
+        "en": "Controls whether retraction is skipped when traveling within the infill area. \"Auto\" enables this optimization for filaments with low metal stickiness (e.g. PLA) and disables it for medium/high metal stickiness filaments (e.g. PETG) to avoid oozing artifacts. \"Enabled\" always skips retraction in infill areas regardless of filament type. \"Disabled\" always retracts normally.",
+        "uk": ""
+      }
+    },
+    "retract_restart_extra": {
+      "tooltip": {
+        "en": "When the retraction is compensated after the travel move, the extruder will push this additional amount of filament. This setting is rarely needed.",
+        "uk": ""
+      }
+    },
+    "retract_restart_extra_toolchange": {
+      "tooltip": {
+        "en": "When the retraction is compensated after changing tool, the extruder will push this additional amount of filament.",
+        "uk": ""
+      }
+    },
+    "retraction_distances_when_ec": {
+      "label": {
+        "en": "Retraction distance when extruder change",
+        "uk": ""
+      }
+    },
+    "role_base_wipe_speed": {
+      "label": {
+        "en": "Role-based wipe speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The wipe speed is determined by speed of current extrusion role. e.g if a wipe action is executed immediately following an outer wall extrusion, the speed of the outer wall extrusion will be utilized for the wipe action.",
+        "uk": ""
+      }
+    },
+    "scarf_angle_threshold": {
+      "label": {
+        "en": "Scarf application angle threshold",
+        "uk": ""
+      }
+    },
+    "seam_placement_away_from_overhangs": {
+      "label": {
+        "en": "Seam placement away from overhangs(experimental)",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Ensure seam placement away from overhangs for alignment and backing modes.",
+        "uk": ""
+      }
+    },
+    "seam_slope_conditional": {
+      "label": {
+        "en": "Smart scarf seam application",
+        "uk": ""
+      }
+    },
+    "skeleton_infill_density": {
+      "tooltip": {
+        "en": "The remaining part of the model contour after removing a certain depth from the surface is called the skeleton. This parameter is used to adjust the density of this section.When two regions have the same sparse infill settings but different skeleton densities, their skeleton areas will develop overlapping sections.default is as same as infill density.",
+        "uk": ""
+      }
+    },
+    "skeleton_infill_line_width": {
+      "tooltip": {
+        "en": "Adjust the line width of the selected skeleton paths.",
+        "uk": ""
+      }
+    },
+    "skin_infill_density": {
+      "tooltip": {
+        "en": "The portion of the model's outer surface within a certain depth range is called the skin. This parameter is used to adjust the density of this section.When two regions have the same sparse infill settings but different skin densities, This area will not be split into two separate regions.default is as same as infill density.",
+        "uk": ""
+      }
+    },
+    "skin_infill_depth": {
+      "tooltip": {
+        "en": "The parameter sets the depth of skin.",
+        "uk": ""
+      }
+    },
+    "skin_infill_line_width": {
+      "tooltip": {
+        "en": "Adjust the line width of the selected skin paths.",
+        "uk": ""
+      }
+    },
+    "skirt_per_object": {
+      "label": {
+        "en": "Skirt per object",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Generate independent skirt around each object in sequential printing mode. When disabled, a single skirt is drawn around all objects.",
+        "uk": ""
+      }
+    },
+    "slowdown_end_acc": {
+      "label": {
+        "en": "Acceleration at ending height",
+        "uk": ""
+      }
+    },
+    "slowdown_end_height": {
+      "label": {
+        "en": "Ending height",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The height finishes slowing down, Ending height should be larger than Starting height, or the slowing down will not work!",
+        "uk": ""
+      }
+    },
+    "slowdown_end_speed": {
+      "label": {
+        "en": "Speed at ending height",
+        "uk": ""
+      }
+    },
+    "slowdown_start_acc": {
+      "label": {
+        "en": "Acceleration at starting height",
+        "uk": ""
+      }
+    },
+    "slowdown_start_height": {
+      "label": {
+        "en": "Starting height",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The height starts to slow down",
+        "uk": ""
+      }
+    },
+    "slowdown_start_speed": {
+      "label": {
+        "en": "Speed at starting height",
+        "uk": ""
+      }
+    },
+    "small_perimeter_threshold": {
+      "label": {
+        "en": "Small perimeter threshold",
+        "uk": ""
+      }
+    },
+    "smooth_coefficient": {
+      "tooltip": {
+        "en": "The smaller the number, the longer the speed transition path. 0 means not apply.",
+        "uk": ""
+      }
+    },
+    "solid_infill_filament": {
+      "label": {
+        "en": "Solid infill filament",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Filament to print solid infill",
+        "uk": ""
+      }
+    },
+    "sparse_infill_anchor": {
+      "enum_labels": [
+        {
+          "en": "1 mm",
+          "uk": ""
+        },
+        {
+          "en": "2 mm",
+          "uk": ""
+        },
+        {
+          "en": "5 mm",
+          "uk": ""
+        },
+        {
+          "en": "10 mm",
+          "uk": ""
+        }
+      ]
+    },
+    "sparse_infill_anchor_max": {
+      "enum_labels": [
+        {
+          "en": "1 mm",
+          "uk": ""
+        },
+        {
+          "en": "2 mm",
+          "uk": ""
+        },
+        {
+          "en": "5 mm",
+          "uk": ""
+        },
+        {
+          "en": "10 mm",
+          "uk": ""
+        }
+      ]
+    },
+    "sparse_infill_filament": {
+      "label": {
+        "en": "Sparse infill filament",
+        "uk": ""
+      }
+    },
+    "sparse_infill_lattice_angle_1": {
+      "label": {
+        "en": "Lattice angle 1",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The angle of the first set of 2D lattice elements in the Z direction. Zero is vertical.",
+        "uk": ""
+      }
+    },
+    "sparse_infill_lattice_angle_2": {
+      "label": {
+        "en": "Lattice angle 2",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "The angle of the second set of 2D lattice elements in the Z direction. Zero is vertical.",
+        "uk": ""
+      }
+    },
+    "sparse_infill_pattern": {
+      "enum_labels": [
+        {
+          "en": "Zig Zag",
+          "uk": ""
+        },
+        {
+          "en": "Cross Zag",
+          "uk": ""
+        },
+        {
+          "en": "Locked Zag",
+          "uk": ""
+        },
+        {
+          "en": "2D Lattice",
+          "uk": ""
+        }
+      ]
+    },
+    "standby_temperature_delta": {
+      "sidetext": {
+        "en": "∆°C",
+        "uk": ""
+      }
+    },
+    "sub_top_surface_pattern": {
+      "enum_labels": [
+        {
+          "en": "Global monotonic line",
+          "uk": ""
+        }
+      ],
+      "label": {
+        "en": "Sub-top surface pattern",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Line pattern of the solid layer that supports a visible top surface. Its lines can print through and mark the top, so a monotonic pattern gives the smoothest result. The whole solid area that a top surface reaches uses this pattern, not only the part directly beneath it.",
+        "uk": ""
+      }
+    },
+    "support_fast_purge_mode": {
+      "label": {
+        "en": "Support fast purge mode",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Whether this printer supports fast purge mode with optimized temperature and multiplier.",
+        "uk": ""
+      }
+    },
+    "support_interface_pattern": {
+      "tooltip": {
+        "en": "Line pattern of support interface. Default pattern for support interface is Rectilinear Interlaced",
+        "uk": ""
+      }
+    },
+    "support_interface_spacing": {
+      "tooltip": {
+        "en": "Spacing of interface lines. Zero means solid interface.And zero spacing is required to access the enable_support_ironing option",
+        "uk": ""
+      }
+    },
+    "support_interface_top_layers": {
+      "enum_labels": [
+        {
+          "en": "1",
+          "uk": ""
+        },
+        {
+          "en": "2",
+          "uk": ""
+        },
+        {
+          "en": "3",
+          "uk": ""
+        }
+      ]
+    },
+    "support_ironing_direction": {
+      "label": {
+        "en": "Support ironing direction",
+        "uk": ""
+      }
+    },
+    "support_ironing_flow": {
+      "label": {
+        "en": "Support ironing flow",
+        "uk": ""
+      }
+    },
+    "support_ironing_inset": {
+      "label": {
+        "en": "Support ironing inset",
+        "uk": ""
+      }
+    },
+    "support_ironing_pattern": {
+      "label": {
+        "en": "Support ironing pattern",
+        "uk": ""
+      }
+    },
+    "support_ironing_spacing": {
+      "label": {
+        "en": "Support ironing line spacing",
+        "uk": ""
+      }
+    },
+    "support_ironing_speed": {
+      "label": {
+        "en": "Support ironing speed",
+        "uk": ""
+      }
+    },
+    "support_style": {
+      "tooltip": {
+        "en": "Style and shape of the support. For normal support, projecting the supports into a regular grid will create more stable supports (default), while snug support towers will save material and reduce object scarring.\nFor tree support, slim style will merge branches more aggressively and save a lot of material, strong style will make larger and stronger support structure and use more materials, while hybrid style is the combination of slim tree and normal support with normal nodes under large flat overhangs. Organic style will produce more organic shaped tree structure and less interfaces which makes it easer to be removed. The default style is organic tree for most cases, and hybrid tree if adaptive layer height or soluble interface is enabled.",
+        "uk": ""
+      }
+    },
+    "symmetric_infill_y_axis": {
+      "label": {
+        "en": "Symmetric infill y axis",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "If the model has two parts that are symmetric about the y-axis, and you want these parts to have symmetric textures, please click this option on one of the parts.",
+        "uk": ""
+      }
+    },
+    "timelapse_type": {
+      "enum_labels": [
+        {
+          "en": "Instant",
+          "uk": ""
+        }
+      ],
+      "tooltip": {
+        "en": "If smooth or instant mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the chamber camera. All of these snapshots are composed into a timelapse video when printing completes. If smooth mode is selected, the toolhead will move to the excess chute after each layer is printed and then take a snapshot. Since the melt filament may leak from the nozzle during the process of taking a snapshot, prime tower is required for smooth mode to wipe nozzle.",
+        "uk": ""
+      }
+    },
+    "top_area_threshold": {
+      "tooltip": {
+        "en": "The min width of top areas in percentage of perimeter line width.",
+        "uk": ""
+      }
+    },
+    "top_color_penetration_layers": {
+      "label": {
+        "en": "Top paint penetration layers",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "This is  the number of layers of top paint penetration.",
+        "uk": ""
+      }
+    },
+    "top_surface_density": {
+      "label": {
+        "en": "Top surface density",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Density of top surface infill, 100% means a fully solid filled top layer.Lower values create a textured top surface, at 0%, only the walls are created on the top layer.Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.",
+        "uk": ""
+      }
+    },
+    "top_surface_pattern": {
+      "enum_labels": [
+        {
+          "en": "Global monotonic line",
+          "uk": ""
+        }
+      ]
+    },
+    "top_z_overrides_xy_distance": {
+      "label": {
+        "en": "Z overrides X/Y",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "When top z distance overrides support/object xy distance, give priority to ensuring that supports are generated beneath overhangs, and a gap of the same size as top z distance is leaved with the model. Whereas in the opposite case, the gap between supports and the model follows support/object xy distance all the time. Only recommended to enable when using HybridTree.",
+        "uk": ""
+      }
+    },
+    "travel_acceleration": {
+      "tooltip": {
+        "en": "The acceleration of travel except initial layer",
+        "uk": ""
+      }
+    },
+    "travel_short_distance_acceleration": {
+      "label": {
+        "en": "Short travel",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Acceleration used for short travel moves near external perimeters. Short travels are moves shorter than the 'Retraction minimum travel' distance.\n\nLower values (e.g., 250-500 mm/s²) reduce ringing artifacts on sharp corners without significantly impacting print time.\n\nSet to 0 to disable (uses normal travel acceleration).",
+        "uk": ""
+      }
+    },
+    "tree_support_wall_count": {
+      "tooltip": {
+        "en": "This setting specifies the count of support walls in the range of [-1,2]. -1 means auto, and 0 means allowing infill-only mode where support is thick enough.",
+        "uk": ""
+      }
+    },
+    "vertical_shell_speed": {
+      "label": {
+        "en": "Vertical shell speed",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Speed for vertical shells with overhang regions. If expressed as percentage (for example: 80%) it will be calculated onthe internal solid infill speed above",
+        "uk": ""
+      }
+    },
+    "volumetric_speed_coefficients": {
+      "label": {
+        "en": "Max volumetric speed multinomial coefficients",
+        "uk": ""
+      }
+    },
+    "wall_filament": {
+      "label": {
+        "en": "Walls filament",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Filament to print walls",
+        "uk": ""
+      }
+    },
+    "wall_infill_order": {
+      "label": {
+        "en": "Wall and infill order",
+        "uk": ""
+      }
+    },
+    "wipe_tower_no_sparse_layers": {
+      "label": {
+        "en": "No sparse layers (experimental)",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "If enabled, the wipe tower will not be printed on layers with no toolchanges. On layers with a toolchange, extruder will travel downward to print the wipe tower. User is responsible for ensuring there is no collision with the print.",
+        "uk": ""
+      }
+    },
+    "wrapping_detection_gcode": {
+      "label": {
+        "en": "Clumping detection G-code",
+        "uk": ""
+      }
+    },
+    "wrapping_exclude_area": {
+      "label": {
+        "en": "Probing exclude area of clumping",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Probing exclude area of clumping.",
+        "uk": ""
+      }
+    },
+    "z_direction_outwall_speed_continuous": {
+      "tooltip": {
+        "en": "Smoothing outwall speed in z direction to get better surface quality. Print time will increases. This does not work on spiral vase mode.",
+        "uk": ""
+      }
+    }
+  },
+  "orca": {
+    "default_nozzle_volume_type": {
+      "label": {
+        "en": "Default Nozzle Volume Type.",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Default Nozzle volume type for extruders in this printer.",
+        "uk": ""
+      }
+    },
+    "extruder_type": {
+      "tooltip": {
+        "en": "This setting is only used for initial value of manual calibration of pressure advance. Bowden extruder usually has larger PA value. This setting doesn't influence normal slicing.",
+        "uk": ""
+      }
+    },
+    "extruder_variant_list": {
+      "label": {
+        "en": "Extruder variant list",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Extruder variant list.",
+        "uk": ""
+      }
+    },
+    "filament_extruder_variant": {
+      "label": {
+        "en": "Filament's extruder variant",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Filament's extruder variant.",
+        "uk": ""
+      }
+    },
+    "gcode_flavor": {
+      "enum_labels": [
+        {
+          "en": "RepRapFirmware",
+          "uk": ""
+        },
+        {
+          "en": "Repetier",
+          "uk": ""
+        },
+        {
+          "en": "Marlin 2",
+          "uk": ""
+        }
+      ]
+    },
+    "head_wrap_detect_zone": {
+      "label": {
+        "en": "Head wrap detect zone",
+        "uk": ""
+      }
+    },
+    "high_precision_gcode": {
+      "tooltip": {
+        "en": "Write X, Y, Z, I and J with 4 decimal places instead of 3, and E with 6 instead of 5, to reduce rounding errors in the G-code. With relative E distances, the rounding error of each move is also carried over to the next one. Supports are removed after printing, so they keep the standard precision. This may help stabilize extrusion with small nozzles (e.g. 0.2 mm) and thin layers (e.g. 0.08 mm or less), where each move extrudes so little material that rounding errors matter most. The effect depends strongly on how well the rest of the settings are tuned and may be hard to notice unless the print profile is well calibrated. The G-code file becomes about 10 percent larger, which may slow down printers that parse G-code slowly.",
+        "uk": ""
+      }
+    },
+    "host_type": {
+      "enum_labels": [
+        {
+          "en": "PrusaLink",
+          "uk": ""
+        },
+        {
+          "en": "PrusaConnect",
+          "uk": ""
+        },
+        {
+          "en": "Octo/Klipper",
+          "uk": ""
+        },
+        {
+          "en": "Duet",
+          "uk": ""
+        },
+        {
+          "en": "UltiMaker",
+          "uk": ""
+        },
+        {
+          "en": "FlashAir",
+          "uk": ""
+        },
+        {
+          "en": "AstroBox",
+          "uk": ""
+        },
+        {
+          "en": "Repetier",
+          "uk": ""
+        },
+        {
+          "en": "MKS",
+          "uk": ""
+        },
+        {
+          "en": "ESP3D",
+          "uk": ""
+        },
+        {
+          "en": "CrealityPrint",
+          "uk": ""
+        },
+        {
+          "en": "Obico",
+          "uk": ""
+        },
+        {
+          "en": "Flashforge",
+          "uk": ""
+        },
+        {
+          "en": "SimplyPrint",
+          "uk": ""
+        },
+        {
+          "en": "Elegoo Link",
+          "uk": ""
+        },
+        {
+          "en": "3DPrinterOS",
+          "uk": ""
+        },
+        {
+          "en": "Moonraker (Klipper)",
+          "uk": ""
+        }
+      ]
+    },
+    "infill_anchor": {
+      "enum_labels": [
+        {
+          "en": "1 mm",
+          "uk": ""
+        },
+        {
+          "en": "2 mm",
+          "uk": ""
+        },
+        {
+          "en": "5 mm",
+          "uk": ""
+        },
+        {
+          "en": "10 mm",
+          "uk": ""
+        }
+      ]
+    },
+    "infill_anchor_max": {
+      "enum_labels": [
+        {
+          "en": "1 mm",
+          "uk": ""
+        },
+        {
+          "en": "2 mm",
+          "uk": ""
+        },
+        {
+          "en": "5 mm",
+          "uk": ""
+        },
+        {
+          "en": "10 mm",
+          "uk": ""
+        }
+      ]
+    },
+    "master_extruder_id": {
+      "label": {
+        "en": "Master extruder id",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Default extruder id to place filament.",
+        "uk": ""
+      }
+    },
+    "overhang_1_4_speed": {
+      "label": {
+        "en": "10%",
+        "uk": ""
+      }
+    },
+    "overhang_2_4_speed": {
+      "label": {
+        "en": "25%",
+        "uk": ""
+      }
+    },
+    "overhang_3_4_speed": {
+      "label": {
+        "en": "50%",
+        "uk": ""
+      }
+    },
+    "overhang_4_4_speed": {
+      "label": {
+        "en": "75%",
+        "uk": ""
+      }
+    },
+    "overhang_fan_threshold": {
+      "enum_labels": [
+        {
+          "en": "0%",
+          "uk": ""
+        },
+        {
+          "en": "10%",
+          "uk": ""
+        },
+        {
+          "en": "25%",
+          "uk": ""
+        },
+        {
+          "en": "50%",
+          "uk": ""
+        },
+        {
+          "en": "75%",
+          "uk": ""
+        },
+        {
+          "en": "95%",
+          "uk": ""
+        }
+      ]
+    },
+    "physical_extruder_map": {
+      "label": {
+        "en": "Map the logical extruder to physical extruder",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Map the logical extruder to physical extruder.",
+        "uk": ""
+      }
+    },
+    "print_extruder_id": {
+      "label": {
+        "en": "Print extruder id",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Print extruder id.",
+        "uk": ""
+      }
+    },
+    "print_extruder_variant": {
+      "label": {
+        "en": "Print's extruder variant",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Print's extruder variant.",
+        "uk": ""
+      }
+    },
+    "printer_extruder_id": {
+      "label": {
+        "en": "Printer extruder id",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Printer extruder id.",
+        "uk": ""
+      }
+    },
+    "printer_extruder_variant": {
+      "label": {
+        "en": "Printer's extruder variant",
+        "uk": ""
+      },
+      "tooltip": {
+        "en": "Printer's extruder variant.",
+        "uk": ""
+      }
+    },
+    "support_interface_top_layers": {
+      "enum_labels": [
+        {
+          "en": "1",
+          "uk": ""
+        },
+        {
+          "en": "2",
+          "uk": ""
+        },
+        {
+          "en": "3",
+          "uk": ""
+        }
+      ]
+    },
+    "thumbnails_format": {
+      "enum_labels": [
+        {
+          "en": "PNG",
+          "uk": ""
+        },
+        {
+          "en": "JPG",
+          "uk": ""
+        },
+        {
+          "en": "QOI",
+          "uk": ""
+        },
+        {
+          "en": "BTT TT",
+          "uk": ""
+        },
+        {
+          "en": "ColPic",
+          "uk": ""
+        }
+      ]
+    }
+  }
+}

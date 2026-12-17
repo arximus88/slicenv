@@ -92,7 +92,8 @@ An absent/empty translation falls back to the corresponding English string;
 `enum_label` returns `None` for an invalid index. Original public string fields
 remain English. `uk`, `title_uk`, and `LocalizedOption` expose translated data.
 
-Translations come only from `bbl/i18n/uk/BambuStudio_uk.po`. The parser preserves
+Translations in the generated catalog come only from `bbl/i18n/uk/BambuStudio_uk.po`.
+The parser preserves
 `msgctxt`, multiline strings, Unicode and quoted escapes; fuzzy, obsolete, empty
 and plural entries are excluded. Contextual translations never substitute for a
 different context. Coverage counts nonblank source fields per option/title,
@@ -107,6 +108,49 @@ including repeated occurrences and compatibility entries:
 | Enum label | 195 / 289 | 67.47% |
 | Page title | 15 / 16 | 93.75% |
 | Group title | 62 / 66 | 93.94% |
+
+## Own Ukrainian overlay (`schema/uk-slicenv.json`)
+
+`schema/uk-slicenv.json` is Slicenv's own Ukrainian translation file for engine
+options: `key → {label, tooltip, sidetext, full_label, category, enum_labels}`,
+every field optional. `Schema::load` and `Schema::load_orca` apply it in
+`Schema::build` to `OptionDef::own_uk` — only for fields whose curated `uk` is
+empty and whose English source is nonempty. Ukrainian sources for a field,
+strongest first:
+
+1. the curated `uk` of the generated catalog (`BambuStudio_uk.po`);
+2. the installed engine's `.mo` catalog ([`src/mo.rs`](src/mo.rs),
+   `fill_ukrainian` / `fill_ukrainian_from`) — the engine's own words for its
+   own version, which is why they outrank our file;
+3. `uk-slicenv.json` (`own_uk`);
+4. English.
+
+The locale accessors (`label(Locale::Uk)` and friends) resolve that chain, so
+an engine catalog can never be overwritten by our file, and our file still
+shows when neither schema nor engine has the words. The generator is not
+involved: `tools/generate.py` keeps writing only the generated catalogs.
+
+### Adding a translation
+
+1. List the gaps: `python3 -I crates/settings/tools/uk_todo.py` writes
+   [`tools/uk-todo.json`](tools/uk-todo.json) — every parameter visible in the
+   UI (layout keys of both schemas plus keys that occur in preset comparison)
+   whose `label` / `tooltip` / `sidetext` / `enum_labels` remain English after
+   the schema and the `.mo` catalogs of the installed engines, with the English
+   text and an empty `uk` slot.
+2. Copy the needed entries into `schema/uk-slicenv.json` and fill in `uk`.
+3. Keep placeholders (`%s`, `%1%`, `\n`) identical to the English source and use
+   existing keys only: the `own_uk_file_entries_exist_and_keep_placeholders`
+   test rejects mismatched placeholders, extra enum labels and keys missing
+   from both schemas.
+4. Run `cargo test -p settings` (temporary HOME, see CLAUDE.md).
+
+Preset comparison in the app also reads this overlay: when the installed
+binary does not export a key (OrcaSlicer 2.4.2 has no
+`bottom_color_penetration_layers` in its defaults, while its presets carry the
+key), `option_label` in `crates/app/src/engines.rs` falls back to the builtin
+schema of the same engine — translated label, then English, and only then the
+raw key.
 
 ## Object and part overrides
 
