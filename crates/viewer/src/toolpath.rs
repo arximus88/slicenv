@@ -19,6 +19,8 @@ pub struct ToolpathInstance {
     pub side_to: [f32; 2],
     /// Біт 0 — заокруглити початок, біт 1 — кінець; біт 2 (`WALL`) — лінія стінки: такі
     /// лінії лежать стосом по висоті, тож здалеку поверхня — бік валика, а не верх.
+    /// Біти 6–13 — товщина стінки за нормаллю («Фото», [`Self::wall_depth`]); прапорці
+    /// читаються лише через маски, тож зверху лежить ще одне поле.
     pub caps: u32,
 }
 
@@ -36,6 +38,23 @@ impl ToolpathInstance {
     /// Лише «Фото»: заокруглений кінець збігається з початком наступної лінії (див.
     /// [`Self::JOINT_START`]) — півкулю за кінцем повністю містить її початок.
     pub const JOINT_END: u32 = 32;
+    /// Біти 6–13 `caps` — товщина стінки за нормаллю, 1/16 мм (див. [`Self::wall_depth`]).
+    pub const DEPTH_SHIFT: u32 = 6;
+    pub const DEPTH_MASK: u32 = 0xff << Self::DEPTH_SHIFT;
+
+    /// Товщина стінки за нормаллю, мм: наскільки глибоко за видимою поверхнею валика
+    /// лежить суцільний пластик у площині його шару («Фото», `photo::bead::wall_depths`;
+    /// світіння тонкого проти світла — `thin_glow`). 0 — невідома (не світиться).
+    pub fn wall_depth(&self) -> f32 {
+        ((self.caps & Self::DEPTH_MASK) >> Self::DEPTH_SHIFT) as f32 / 16.0
+    }
+
+    /// Записати товщину стінки, мм (квант 1/16 мм, більше 15.9 — «товсто»); прапорці
+    /// бітів 0–5 не чіпає.
+    pub fn set_wall_depth(&mut self, mm: f32) {
+        let q = (mm * 16.0).round().clamp(0.0, 255.0) as u32;
+        self.caps = (self.caps & !Self::DEPTH_MASK) | (q << Self::DEPTH_SHIFT);
+    }
 
     /// Маркер-куля діаметра `diameter` з центром у `center`.
     pub fn dot(center: Vec3, color: [f32; 4], diameter: f32) -> Self {
@@ -485,6 +504,13 @@ mod tests {
         assert!((snorm(p.side_to & 0xffff) - 1.9).abs() < 1e-4);
         assert!((snorm(p.side_to >> 16) + 1.2).abs() < 1e-4);
         assert!((snorm(p.side_from >> 16) - i.side_from[1]).abs() < 1e-4);
+        // Товщина стінки — біти 6–13 `caps` поверх прапорців 0–5 (без нового слова).
+        i.caps = ToolpathInstance::CAP_START | ToolpathInstance::WALL;
+        i.set_wall_depth(15.9);
+        let p = GpuInstance::pack(&i);
+        assert_eq!(p.caps & 0x3f, ToolpathInstance::CAP_START | ToolpathInstance::WALL);
+        assert_eq!(p.caps >> 6, 254);
+        assert!((i.wall_depth() - 15.875).abs() < 1e-3);
         assert_eq!(f16_bits(1.0), 0x3c00);
         assert_eq!(f16_bits(-2.0), 0xc000);
     }
