@@ -443,12 +443,38 @@ fn special(body: &str, view_name: &str, img: &RgbaImage, mask: &[bool], cam: &Ca
         // Ваза проти світла: плями-розводи на одинарній стінці (світіння тонкого, `thin_glow`):
         // рівномірне світіння стінки не дає локальних плям, товщина вздовж променя світла з
         // тіньової карти — давала великі світлі розмиті сіячі. Ті самі `fl_*`, що й зблизька.
-        ("vase", "back") => {
-            if let Some([area, count, diam, elong, ..]) = blobs(img, mask, false) {
-                out.push(("fl_area".into(), area));
-                out.push(("fl_n".into(), count));
-                out.push(("fl_d".into(), diam));
-                out.push(("fl_el".into(), elong));
+        ("vase", "back") | ("vase", "three") => {
+            if view_name == "back" {
+                if let Some([area, count, diam, elong, ..]) = blobs(img, mask, false) {
+                    out.push(("fl_area".into(), area));
+                    out.push(("fl_n".into(), count));
+                    out.push(("fl_d".into(), diam));
+                    out.push(("fl_el".into(), elong));
+                }
+            }
+            // Дрібне рване зерно на стінці (шум оцінки товщини між сусідніми валиками й
+            // шарами — `wall_depth`) і читабельність форми (ребра, канавки): стандартне
+            // відхилення яскравості після high-pass (яскравість мінус box-розмиття) у масці
+            // деталі. Зерно — 3 px (крок валика), форма — 8 px (масштаб ребер): світіння
+            // плато піднімало тіло, не відрізняючи ребро від западини, і рельєф сплющувався.
+            // Канавки між шарами — у всіх станах; різниця між станами — це зерно і форма.
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let l: Vec<f32> = img.pixels().map(luma).collect();
+            for (name, r) in [("grain", 3usize), ("form", 8usize)] {
+                let bl = box_mean(&l, w, h, r);
+                let (mut sum, mut sum2, mut n) = (0.0f32, 0.0f32, 0.0f32);
+                for i in 0..w * h {
+                    if mask[i] {
+                        let d = l[i] - bl[i];
+                        sum += d;
+                        sum2 += d * d;
+                        n += 1.0;
+                    }
+                }
+                if n > 0.0 {
+                    let mean = sum / n;
+                    out.push((name.into(), (sum2 / n - mean * mean).max(0.0).sqrt()));
+                }
             }
         }
         // Вежа: перекриття поверху проти дна ніші вікна на фронтальній грані (−Y).
