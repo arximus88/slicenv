@@ -134,17 +134,32 @@ pub struct PhotoMemory {
 }
 
 impl PhotoMemory {
-    /// Переносить правки на слоти нової траєкторії: лише той самий філамент у тому самому
-    /// слоті (тип, профіль і колір профілю).
+    /// Переносить правки на слоти нової траєкторії: лише той самий філамент (тип і профіль)
+    /// у тому самому слоті. Пресет, повзунки й «Два кольори» переживають зміну кольору нитки;
+    /// ручний колір — лише за того самого кольору профілю: щойно змінений колір нитки
+    /// перемагає стару правку.
     pub fn apply(&self, slots: &mut [SlotMaterial]) {
         for (slot, old) in slots.iter_mut().zip(&self.slots) {
-            if (&slot.kind, &slot.name, slot.profile_color) == (&old.kind, &old.name, old.profile_color) {
-                slot.preset = old.preset;
+            if (&slot.kind, &slot.name) != (&old.kind, &old.name) {
+                continue;
+            }
+            slot.preset = old.preset;
+            slot.roughness = old.roughness;
+            slot.gloss = old.gloss;
+            slot.clarity = old.clarity;
+            slot.color2 = old.color2;
+            if slot.profile_color == old.profile_color {
                 slot.color = old.color;
-                slot.roughness = old.roughness;
-                slot.gloss = old.gloss;
-                slot.clarity = old.clarity;
-                slot.color2 = old.color2;
+                continue;
+            }
+            // Колір нитки змінився. Другий колір, який перемикач «Два кольори» запропонував
+            // від старого кольору й користувач не чіпав, рахується від нового: інакше лишилась
+            // би пара до кольору, якого вже немає. Вибраний вручну — лишається.
+            let old_base = old.color.unwrap_or(old.profile_color);
+            if let Some(Some(c2)) = old.color2
+                && close(c2, suggested_color2(old_base))
+            {
+                slot.color2 = Some(Some(suggested_color2(slot.profile_color)));
             }
         }
     }
@@ -213,6 +228,11 @@ fn suggested_color2(color: [f32; 3]) -> [f32; 3] {
     let mut c = to_hsla(color);
     c.h = (c.h + 1.0 / 6.0).fract();
     from_hsla(c)
+}
+
+/// Кольори однакові з точністю до округлення в піпетці (HSLA ↔ RGB).
+fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 2e-3)
 }
 
 fn from_hsla(c: Hsla) -> [f32; 3] {
@@ -888,10 +908,74 @@ mod tests {
         let mut same = slots_of(&table, &config("#FFFFFF;#000000"));
         memory.apply(&mut same);
         assert_eq!(same, old);
-        // Інший колір профілю в слоті 2 — це вже інший філамент: правка не переноситься.
-        let mut other = slots_of(&table, &config("#FFFFFF;#00FF00"));
+        // Інший колір профілю (змінили колір нитки): пресет, повзунки й другий колір
+        // переносяться, ручний колір — ні, перемагає новий колір профілю.
+        let mut recolored = slots_of(&table, &config("#00FF00;#00FF00"));
+        memory.apply(&mut recolored);
+        assert_eq!(recolored[0].roughness, Some(0.3));
+        assert_eq!(recolored[0].color, None);
+        assert_eq!(recolored[0].resolve(&table).color, [0.0, 1.0, 0.0]);
+        assert_eq!(recolored[1].preset, table.index_of("silk").unwrap());
+        // Інший профіль у слоті 2 — це вже інший філамент: нічого не переноситься.
+        let other_profile = gcode::parse(
+            "; CONFIG_BLOCK_START\n; filament_colour = #FFFFFF;#000000\n; filament_settings_id = \"Bambu PLA Marble @BBL A1\";\"Bambu PETG HF @BBL A1\"\n; filament_type = PLA;PETG\n; CONFIG_BLOCK_END\nG1 X1 E1\n",
+        )
+        .unwrap();
+        let mut other = slots_of(&table, &other_profile);
+        let fresh = other.clone();
         memory.apply(&mut other);
         assert_eq!(other[0], old[0]);
-        assert_eq!(other[1].preset, other[1].auto);
+        assert_eq!(other[1], fresh[1]);
+    }
+
+    /// Регрес: вибрали Silk замість автоматичного Basic PLA, увімкнули «Два кольори»,
+    /// змінили колір нитки й перенарізали — пресет повертався на автоматичний, а «Два
+    /// кольори» вимикались: правка відкидалась цілком, бо змінився колір профілю.
+    #[test]
+    fn photo_preset_and_dual_color_survive_filament_recolor() {
+        let table = MaterialTable::builtin();
+        let config = |colour: &str| {
+            gcode::parse(&format!(
+                "; CONFIG_BLOCK_START\n; filament_colour = {colour}\n; filament_settings_id = \"Bambu PLA Basic @BBL A1\"\n; filament_type = PLA\n; CONFIG_BLOCK_END\nG1 X1 E1\n"
+            ))
+            .unwrap()
+        };
+        let silk = table.index_of("silk").unwrap();
+        let blue = [0.0, 0.0, 1.0];
+        let red = [1.0, 0.0, 0.0];
+        let mut old = slots_of(&table, &config("#0000FF"));
+        assert_ne!(old[0].auto, silk);
+        old[0].preset = silk;
+        // Перемикач «Два кольори» бере колір із піпетки — запропонований від основного
+        // (з округленням HSLA ↔ RGB).
+        let picked = from_hsla(to_hsla(suggested_color2(blue)));
+        old[0].color2 = Some(Some(picked));
+        let memory = |slots: &[SlotMaterial]| PhotoMemory {
+            slots: slots.to_vec(),
+            supports: SupportView::Dimmed,
+            stage: Stage::Bed,
+            travel: false,
+            resume: false,
+        };
+
+        let mut new = slots_of(&table, &config("#FF0000"));
+        memory(&old).apply(&mut new);
+        assert_eq!(new[0].preset, silk);
+        let m = new[0].resolve(&table);
+        assert_eq!(m.color, red);
+        // Запропонований другий колір іде за новим основним: червоний → жовтий.
+        assert_eq!(m.color2, Some(suggested_color2(red)));
+
+        // Вибраний вручну другий колір лишається.
+        let white = [1.0, 1.0, 1.0];
+        old[0].color2 = Some(Some(white));
+        let mut new = slots_of(&table, &config("#FF0000"));
+        memory(&old).apply(&mut new);
+        assert_eq!(new[0].resolve(&table).color2, Some(white));
+        // Вимкнені «Два кольори» теж лишаються вимкненими.
+        old[0].color2 = Some(None);
+        let mut new = slots_of(&table, &config("#FF0000"));
+        memory(&old).apply(&mut new);
+        assert_eq!(new[0].color2, Some(None));
     }
 }
