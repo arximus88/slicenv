@@ -3,6 +3,12 @@
 //! швидкість з’єднань за jerk, прямий і зворотний прохід планувальника, черга 64/256 блоків
 //! і синхронізації (M400 S/P, G4) з додатковим часом. Повторює і дивацтва оригіналу
 //! (наприклад, jerk рахується по різниці одиничних напрямків), бо мета — ті самі числа.
+//!
+//! Для G-code від OrcaSlicer стики рахуються як у `process_G1` Orca (прапорець
+//! `junction_orca`): jerk береться з векторів швидкостей із масштабуванням меншої
+//! подачі та прогресивним множенням, окремо обмежується вісь E. Bambu рахує стик
+//! спрощено по одиничних напрямках — на стиках із розгоном Orca виходить повільнішим,
+//! що найпомітніше на ланцюжках коротких сегментів дуг G2/G3.
 
 use std::collections::HashMap;
 
@@ -238,6 +244,8 @@ impl TimeTotals {
 
 pub(crate) struct TimeMachine {
     limits: Limits,
+    /// Чи рахувати стики по моделі Orca (jerk по векторах швидкостей), а не Bambu.
+    junction_orca: bool,
     acceleration: f32,
     retract_acceleration: f32,
     travel_acceleration: f32,
@@ -266,9 +274,10 @@ pub(crate) struct Motion {
 }
 
 impl TimeMachine {
-    pub(crate) fn new(limits: Limits) -> Self {
+    pub(crate) fn new(limits: Limits, junction_orca: bool) -> Self {
         let pick = |max: f32, default: f32| if max > 0.0 { max } else { default };
         Self {
+            junction_orca,
             acceleration: pick(limits.max_acceleration, DEFAULT_ACCELERATION),
             retract_acceleration: pick(
                 limits.max_retract_acceleration,
@@ -506,20 +515,82 @@ impl TimeMachine {
 
         let mut vmax_junction = curr.safe_feedrate;
         if !self.blocks.is_empty() && self.prev.feedrate > 0.0001 {
-            vmax_junction = self.prev.feedrate.min(cruise);
-            let exit = self.prev.exit_direction;
-            let enter = curr.enter_direction;
-            let jerk_v = (enter - exit).abs();
+            let prev_speed_larger = self.prev.feedrate > cruise;
+            let smaller_speed_factor = if prev_speed_larger {
+                cruise / self.prev.feedrate
+            } else {
+                self.prev.feedrate / cruise
+            };
+            vmax_junction = if prev_speed_larger {
+                cruise
+            } else {
+                self.prev.feedrate
+            };
             let mut limited = false;
-            let mut k_min = 10000.0f32;
-            for i in 0..3 {
-                if jerk_v[i] > 0.0 {
+            let mut v_factor = 1.0f32;
+            if self.junction_orca {
+                // Orca: jerk по векторах швидкостей (process_G1 у GCodeProcessor.cpp):
+                // вихід масштабується до меншої подачі, вхід — у своїй подачі, тож на
+                // стиках із розгоном стик виходить нижчим, ніж марлінівська межа
+                // jerk/|Δнапрямок|. Кожне порушення множить v_factor і зменшує
+                // решту компонентів (jerk_v *= v_factor).
+                let mut exit_v = self.prev.exit_direction * self.prev.feedrate;
+                if prev_speed_larger {
+                    exit_v *= smaller_speed_factor;
+                }
+                let entry_v = curr.enter_direction * cruise;
+                let mut jerk_v = (entry_v - exit_v).abs();
+                for i in 0..3 {
+                    if jerk_v[i] > self.limits.max_jerk[i] {
+                        v_factor *= self.limits.max_jerk[i] / jerk_v[i];
+                        jerk_v *= v_factor;
+                        limited = true;
+                    }
+                }
+                // Вісь E: окремий jerk із розрізненням coasting (тотожні знаки)
+                // та реверсу (протилежні знаки) — Bambu вісь E не обмежує.
+                let mut v_exit_e = self.prev.axis_feedrate[3];
+                let mut v_entry_e = curr.axis_feedrate[3];
+                if prev_speed_larger {
+                    v_exit_e *= smaller_speed_factor;
+                }
+                if limited {
+                    v_exit_e *= v_factor;
+                    v_entry_e *= v_factor;
+                }
+                let jerk_e = if v_exit_e > v_entry_e {
+                    if v_entry_e > 0.0 || v_exit_e < 0.0 {
+                        v_exit_e - v_entry_e
+                    } else {
+                        v_exit_e.max(-v_entry_e)
+                    }
+                } else if v_entry_e < 0.0 || v_exit_e > 0.0 {
+                    v_entry_e - v_exit_e
+                } else {
+                    (-v_exit_e).max(v_entry_e)
+                };
+                if jerk_e > self.limits.max_jerk[3] {
+                    v_factor *= self.limits.max_jerk[3] / jerk_e;
                     limited = true;
-                    k_min = k_min.min(self.limits.max_jerk[i] / jerk_v[i]);
+                }
+            } else {
+                // Bambu: jerk по різниці одиничних напрямків, стик = k_min.
+                let exit = self.prev.exit_direction;
+                let enter = curr.enter_direction;
+                let jerk_v = (enter - exit).abs();
+                let mut k_min = 10000.0f32;
+                for i in 0..3 {
+                    if jerk_v[i] > 0.0 {
+                        limited = true;
+                        k_min = k_min.min(self.limits.max_jerk[i] / jerk_v[i]);
+                    }
+                }
+                if limited {
+                    vmax_junction = k_min;
                 }
             }
             if limited {
-                vmax_junction = k_min;
+                vmax_junction *= v_factor;
             }
             let threshold = vmax_junction * 0.99;
             if self.prev.safe_feedrate > threshold && curr.safe_feedrate > threshold {
@@ -716,7 +787,7 @@ mod tests {
     use super::*;
     #[test]
     fn axis_commands_preserve_explicit_y_and_defaults() {
-        let mut t = TimeMachine::new(Limits::from_config(&HashMap::new()));
+        let mut t = TimeMachine::new(Limits::from_config(&HashMap::new()), false);
         assert_eq!(t.limits.max_jerk, [10.0, 10.0, 0.2, 2.5]);
         t.set_axes(201, [Some(2000.0), Some(3000.0), None, None]);
         assert_eq!(t.limits.max_acc, [2000.0, 3000.0, 500.0, 5000.0]);
