@@ -9,6 +9,7 @@ mod klipper;
 mod klipper_controls;
 mod lan;
 mod pages;
+mod preflight;
 pub mod print_paths;
 pub mod source;
 
@@ -2434,6 +2435,18 @@ fn temp(current: Option<f64>, target: Option<f64>) -> String {
     }
 }
 
+/// Код типу столу з назви вибору пластини на «Підготовці» («Cool Plate» → "cool_plate").
+/// Код лишається собою; невідома назва — текстурований PEI, як і раніше.
+fn bed_code(label: &str) -> &str {
+    match label {
+        "High Temp Plate" => "hot_plate",
+        "Cool Plate" => "cool_plate",
+        "Engineering Plate" => "engineering_plate",
+        "Supertack Plate" => "supertack_plate",
+        _ => "textured_plate",
+    }
+}
+
 /// Тип пластини в термінах завдання друку ("textured_plate"…) з нарізаного 3MF.
 fn plate_bed_type(gcode_3mf: &std::path::Path, plate: u32, fallback: &str) -> String {
     use std::io::Read as _;
@@ -2447,16 +2460,7 @@ fn plate_bed_type(gcode_3mf: &std::path::Path, plate: u32, fallback: &str) -> St
         let json: serde_json::Value = serde_json::from_str(&text).ok()?;
         json.get("bed_type")?.as_str().map(str::to_owned)
     })();
-    from_archive.unwrap_or_else(|| {
-        match fallback {
-            "High Temp Plate" => "hot_plate",
-            "Cool Plate" => "cool_plate",
-            "Engineering Plate" => "engineering_plate",
-            "Supertack Plate" => "supertack_plate",
-            _ => "textured_plate",
-        }
-        .into()
-    })
+    from_archive.unwrap_or_else(|| bed_code(fallback).into())
 }
 
 /// Тип пластини із завдання друку ("textured_plate") — так, як його називає вибір пластини на
@@ -2490,18 +2494,71 @@ fn print_failure(error: &anyhow::Error) -> String {
 
 /// Код моделі принтера, для якої нарізано файл (`printer_model_id` у slice_info), напр. `N2S`.
 fn sliced_model_id(gcode_3mf: &std::path::Path) -> Option<String> {
+    slice_info_text(gcode_3mf).and_then(|text| slice_info_model(&text))
+}
+
+/// Вміст `Metadata/slice_info.config` з нарізаного `.gcode.3mf`.
+fn slice_info_text(gcode_3mf: &std::path::Path) -> Option<String> {
     use std::io::Read as _;
     let mut zip = zip::ZipArchive::new(std::fs::File::open(gcode_3mf).ok()?).ok()?;
     let mut text = String::new();
-    zip.by_name("Metadata/slice_info.config").ok()?.read_to_string(&mut text).ok()?;
-    slice_info_model(&text)
+    zip.by_name("Metadata/slice_info.config")
+        .ok()?
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
 }
 
 fn slice_info_model(text: &str) -> Option<String> {
-    let rest = &text[text.find(r#"key="printer_model_id""#)?..];
+    slice_info_value(text, "printer_model_id")
+}
+
+/// Значення метаданих `slice_info.config` нарізаної пластини: `key="…" value="…"`,
+/// порожнє — як відсутнє.
+fn slice_info_value(text: &str, key: &str) -> Option<String> {
+    let rest = &text[text.find(&format!(r#"key="{key}""#))?..];
     let rest = &rest[rest.find("value=\"")? + 7..];
     let value = rest[..rest.find('"')?].trim();
     (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Діаметр сопла, для якого нарізано файл (`nozzle_diameters` у slice_info), напр. `0.4`.
+/// У багатосоплових береться перше значення рядка.
+fn sliced_nozzle_diameter(gcode_3mf: &std::path::Path) -> Option<String> {
+    slice_info_text(gcode_3mf).and_then(|text| slice_info_value(&text, "nozzle_diameters"))
+}
+
+/// Максимальна температура столу нарізки (°C) для її типу, як розв’язує рушій
+/// (`get_bed_temp_key`): з `project_settings.config` беруться масиви температури
+/// відповідного типу пластини (`cool_plate_temp`…). Потрібна лише для
+/// низькотемпературних пластин (Cool Plate); решта — `None`: їхніх меж не знаємо.
+fn plate_bed_temp(gcode_3mf: &std::path::Path, bed_code: &str) -> Option<f64> {
+    let keys = match bed_code {
+        "cool_plate" => ["cool_plate_temp", "cool_plate_temp_initial_layer"].as_slice(),
+        "textured_cool_plate" => {
+            ["textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer"].as_slice()
+        }
+        _ => return None,
+    };
+    use std::io::Read as _;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(gcode_3mf).ok()?).ok()?;
+    let mut text = String::new();
+    zip.by_name("Metadata/project_settings.config")
+        .ok()?
+        .read_to_string(&mut text)
+        .ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let temps: Vec<f64> = keys
+        .iter()
+        .filter_map(|k| json.get(k)?.as_array())
+        .flatten()
+        .filter_map(|v| {
+            v.as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| v.as_f64())
+        })
+        .collect();
+    (!temps.is_empty()).then(|| temps.iter().copied().fold(f64::NEG_INFINITY, f64::max))
 }
 
 /// Типи філаменту з нарізаного `.gcode.3mf` (`filament_type` у project_settings).
@@ -2922,7 +2979,18 @@ impl Workspace {
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "model".into());
-        let bed_type = plate_bed_type(&gcode_3mf, plate, &self.selection.bed_type);
+        // `SLICENV_FAKE_PREFLIGHT=1` разом із `SLICENV_FAKE_PRINTER` — діалог з усіма
+        // порадами перед відправкою на вигаданих даних (сопло 0.6 проти 0.4, Cool Plate
+        // 65 °C, PETG проти котушки PLA). Лише перевірка інтерфейсу, як `+abs` у
+        // `SLICENV_FAKE_PRINT_ROUTE`; стан зайнятості бере фіктивний принтер.
+        let demo_preflight = paths::env("SLICENV_FAKE_PRINTER")
+            .and(paths::env("SLICENV_FAKE_PREFLIGHT"))
+            .is_some();
+        let bed_type = if demo_preflight {
+            "cool_plate".into()
+        } else {
+            plate_bed_type(&gcode_3mf, plate, &self.selection.bed_type)
+        };
         let minutes = out.print_time.as_secs() / 60;
         let model_id = self
             .cloud
@@ -2951,7 +3019,13 @@ impl Workspace {
             .and_then(|v| v.to_str().map(str::to_owned));
         let fake_abs = fake_route.as_deref().is_some_and(|v| v.ends_with("+abs"));
         let fake_route: Option<String> = fake_route.map(|v| v.trim_end_matches("+abs").to_owned());
-        let types = if fake_abs { vec!["ABS".to_owned()] } else { filament_types(&gcode_3mf) };
+        let types = if fake_abs {
+            vec!["ABS".to_owned()]
+        } else if demo_preflight {
+            vec!["PETG".to_owned()]
+        } else {
+            filament_types(&gcode_3mf)
+        };
         // Нарізано для іншої моделі, ніж вибраний принтер: мережею й хмарою такий файл не
         // надсилається — діалог каже чому й дає вибрати інший принтер. Bambu Connect лишається:
         // принтер вибирають уже там. `SLICENV_FAKE_PRINT_MODEL=<код>` підставляє модель нарізки.
@@ -2964,6 +3038,33 @@ impl Workspace {
             .as_deref()
             .filter(|sliced| print_paths::model_mismatch(sliced, &model_id))
             .map(|sliced| (model_name(sliced).to_owned(), model_name(&model_id).to_owned()));
+        // Поради перед відправкою (IDEAS, «Preflight перед відправкою»): лише поради,
+        // «Друкувати» лишається доступною. Дані — лише вже відомі: метадані нарізки,
+        // вибір користувача і останній знімок стану принтера, без нових запитів до нього.
+        // Копії для замикання: стан принтера модалка читає свіжим під час малювання.
+        let advice_sliced_model = sliced_model.clone();
+        let advice_printer_model = model_id.clone();
+        let advice_sliced_nozzle = if demo_preflight {
+            Some("0.6".to_owned())
+        } else {
+            sliced_nozzle_diameter(&gcode_3mf)
+        };
+        let advice_selected_nozzle = if demo_preflight {
+            Some("0.4".to_owned())
+        } else {
+            self.presets
+                .as_ref()
+                .and_then(|s| s.flatten(slicer::Kind::Machine, &self.selection.machine).ok())
+                .and_then(|config| crate::create_printer::nozzle_variant(&config))
+        };
+        let advice_sliced_bed = bed_type.clone();
+        let advice_selected_bed = bed_code(&self.selection.bed_type).to_owned();
+        let advice_bed_temp = if demo_preflight {
+            Some(65.)
+        } else {
+            plate_bed_temp(&gcode_3mf, &bed_type)
+        };
+        let advice_filament_types = types.clone();
         let caps = print_paths::caps(&model_id);
         // Кілька принтерів — велике поле з фото, що розкривається списком таких самих карток
         // (Klipper має власний діалог). Фото моделі — з профілів рушія; немає файла — іконка.
@@ -3388,6 +3489,36 @@ impl Workspace {
                         )))
                 });
 
+                // Поради перед відправкою — стиль попередження про матеріал: іконка й
+                // текст без рамки; зайнятий принтер — іконка годинника, а не тривоги.
+                // Стан принтера береться з останнього знімка при кожному малюванні.
+                let advice_inputs = preflight::Inputs {
+                    status: ws.cloud.status.as_ref(),
+                    sliced_model: advice_sliced_model.as_deref(),
+                    printer_model: &advice_printer_model,
+                    sliced_nozzle: advice_sliced_nozzle.as_deref(),
+                    selected_nozzle: advice_selected_nozzle.as_deref(),
+                    sliced_bed: &advice_sliced_bed,
+                    selected_bed: &advice_selected_bed,
+                    bed_temp: advice_bed_temp,
+                    filament_types: &advice_filament_types,
+                };
+                let advices = preflight::preflight(&advice_inputs)
+                    .into_iter()
+                    .map(|a| {
+                        let icon = match a.kind {
+                            preflight::Kind::Busy => IconName::Clock,
+                            _ => IconName::TriangleAlert,
+                        };
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(6.))
+                            .child(ui::icon(icon).flex_none().text_color(z.warning))
+                            .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(a.text))
+                    })
+                    .collect::<Vec<_>>();
+
                 // Як: усі маршрути видно одразу, кожен зі станом. Вибраний розгорнуто: що
                 // станеться або чого бракує й одна дія. Порядок рядків не змінюється.
                 let options = plan.options();
@@ -3557,7 +3688,12 @@ impl Workspace {
                 crate::widgets::modal(
                     "Надіслати на друк",
                     560.,
+                    // Тіло прокручується: з кількома порадами preflight діалог вищий за
+                    // `modal` (720 px), і футер інакше перекривав «Перед друком».
                     div()
+                        .id("print-dialog-body")
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
                         .p(px(14.))
@@ -3566,6 +3702,7 @@ impl Workspace {
                         .child(section("Принтер"))
                         .child(target)
                         .children(mismatch_note)
+                        .children(advices)
                         .child(section("Як надіслати"))
                         .children(rows)
                         .children(notice)
@@ -3649,6 +3786,72 @@ mod print_dialog_tests {
         assert_eq!(slice_info_model(text).as_deref(), Some("N2S"));
         assert_eq!(slice_info_model(r#"<metadata key="printer_model_id" value=""/>"#), None);
         assert_eq!(slice_info_model("<config/>"), None);
+    }
+
+    #[test]
+    fn slice_info_value_reads_any_metadata_key() {
+        let text = r#"<config><plate><metadata key="printer_model_id" value="N2S"/><metadata key="nozzle_diameters" value="0.6"/></plate></config>"#;
+        assert_eq!(slice_info_value(text, "nozzle_diameters").as_deref(), Some("0.6"));
+        assert_eq!(slice_info_value(text, "printer_model_id").as_deref(), Some("N2S"));
+        assert_eq!(slice_info_value(text, "outside"), None);
+        // Порожнє значення — як відсутнє.
+        assert_eq!(slice_info_value(r#"<metadata key="x" value=""/>"#, "x"), None);
+    }
+
+    #[test]
+    fn bed_code_matches_the_plate_picker_labels() {
+        for (label, code) in [
+            ("Textured PEI Plate", "textured_plate"),
+            ("High Temp Plate", "hot_plate"),
+            ("Cool Plate", "cool_plate"),
+            ("Engineering Plate", "engineering_plate"),
+            ("Supertack Plate", "supertack_plate"),
+        ] {
+            assert_eq!(bed_code(label), code, "{label}");
+        }
+        // Невідома назва — текстурований PEI, як і раніше у виборі пластини.
+        assert_eq!(bed_code("Custom Plate"), "textured_plate");
+        // Файл не читається — тип столу береться з вибору користувача.
+        let missing = std::path::Path::new("/nonexistent/slicenv-preflight.3mf");
+        assert_eq!(plate_bed_type(missing, 1, "High Temp Plate"), "hot_plate");
+        assert_eq!(plate_bed_type(missing, 1, "Custom"), "textured_plate");
+    }
+
+    #[test]
+    fn nozzle_and_bed_temp_come_from_the_sliced_3mf() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plate.gcode.3mf");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (name, text) in [
+                (
+                    "Metadata/slice_info.config",
+                    r#"<config><plate><metadata key="printer_model_id" value="N2S"/><metadata key="nozzle_diameters" value="0.4"/></plate></config>"#,
+                ),
+                (
+                    "Metadata/project_settings.config",
+                    r#"{"filament_type":["PETG"],"cool_plate_temp":["65"],"cool_plate_temp_initial_layer":["70"],"textured_plate_temp":["45"]}"#,
+                ),
+            ] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        assert_eq!(sliced_model_id(&path).as_deref(), Some("N2S"));
+        assert_eq!(sliced_nozzle_diameter(&path).as_deref(), Some("0.4"));
+        // Температура Cool Plate — максимум звичайної й першого шару.
+        assert_eq!(plate_bed_temp(&path, "cool_plate"), Some(70.));
+        // Не Cool Plate — межів не знаємо, поради про температуру нема.
+        assert_eq!(plate_bed_temp(&path, "textured_plate"), None);
+        assert_eq!(plate_bed_temp(&path, "supertack_plate"), None);
+        // Битий файл — мовчить, як і всі читачі діалогу.
+        let broken = dir.path().join("broken.gcode.3mf");
+        std::fs::write(&broken, b"not a zip").unwrap();
+        assert_eq!(sliced_model_id(&broken), None);
+        assert_eq!(sliced_nozzle_diameter(&broken), None);
+        assert_eq!(plate_bed_temp(&broken, "cool_plate"), None);
     }
 
     #[test]
