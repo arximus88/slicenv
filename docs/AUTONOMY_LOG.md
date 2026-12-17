@@ -194,6 +194,19 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 гілки в main — `git worktree remove` її worktree (якщо чистий) і `git branch -d` (лише `-d`).
 Незлиті, брудні й ті, де ще працює делегат, не чіпати; після — `git worktree prune`.
 
+**Дешеві виконавці (вказівка власника через наглядовий тред, 17.12):** механічне й добре
+перевірюване — тести, парсери з еталонними файлами, довідки з IDEAS, дрібні правки за рецензією —
+віддавати насамперед їм, щоб берегти квоти Claude/agy:
+- `opencode` — free-моделі Zen на максимальному variant (`opencode/deepseek-v4.1-flash-free`
+  `max`, `opencode/nemotron-3.5-super-vl-free` `xhigh`; stealth `big-pickle` тощо — репозиторій
+  відкритий, секретів у коді нема);
+- `pi` — OpenRouter `:free` і NVIDIA, `thinking: high`, ~50 запитів на день;
+- `acpLocal_freehand` — DeepSeek V4.1 Flash через OpenRouter, ліміт ключа $2, sandbox нема —
+  лише вузькі задачі у worktree.
+Делегатам не давати `CLAUDE.local.md`, токени й дані хмари Bambu. Шейдери, рендер і рецензії —
+як раніше (Vibe / Opus / Codex). Слабкі моделі вигадують: diff, `cargo test`, clippy — завжди
+самому. Маршрут вичерпано — наступний, а не пауза.
+
 ## Тіки
 
 ### 17.12 02:41 — старт
@@ -410,3 +423,8 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   `t3/slice-result-content-cache` (п. 8), `t3/engine-compare-prototype` (п. 11),
   `t3/create-release-image` (не з цієї сесії) і `t3/audit-cloud-connection-flow` (брудний worktree
   від 10.11 — не чіпаю). `/home` 39 ГБ.
+
+### 17.12 08:55 — маршрути дешевих виконавців
+- Нове правило вище. Перевірено в `orchestrator_capabilities`: `opencode`, `pi`,
+  `acpLocal_freehand` доступні. Паралельно з п. 14 нічого не запускаю — правило однієї збірки;
+  наступні механічні задачі з черги аудиту підуть уже на ці маршрути.
