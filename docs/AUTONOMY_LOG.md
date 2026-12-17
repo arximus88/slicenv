@@ -112,6 +112,12 @@
   0,18 %, найбільший 0,35 %, понад 1 % — 0; правок у `time.rs` не треба. `slice.sh` отримав
   `ENGINE=bambu|orca`. Автор Freehand (`4a8643e`), рецензія Opus: перепрогнав приклад — збіглося;
   виправив `own()` без `env` (`922f715`). G-code — у `dist/…/gcode-bambu`. Злиття `7a4b4db`.
+- П. 29 — Klipper (Orca 2.4.2, `MyKlipper 0.4 nozzle`, 24 тіла): медіана 0,10 %, найбільший
+  0,29 %, понад 1 % — 0. Orca для не-BBL принтерів пише час не в шапку, а у футер
+  (`; estimated printing time (normal mode) =`) — парсер тепер його читає, тож Preview для
+  Klipper-G-code показує час рушія, як для A1. `SET_VELOCITY_LIMIT ACCEL_TO_DECEL` не
+  обробляється, але на розрив не впливає. Автор Freehand (`b964779`, `59c346d`), рецензія Opus
+  (перепрогін збігся). Злиття `4533022`, verify на main зелений.
 - П. 24 — обчислення `compatible_printers_condition` (`crates/slicer/src/condition.rs`:
   `and/or/not`, порівняння, `=~`/`!~` як `boost::regex_match`, індекси масивів; невідоме → `None`)
   і окрема `PresetStore::compatible_with_conditions`. Наявна `compatible` не змінена, у UI не
@@ -311,7 +317,7 @@
 | 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
 | 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
 | 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | у main (`7a4b4db`): медіана 0,18 %, макс 0,35 % |
-| 29 | Точність оцінки часу для Klipper (Orca 2.4.2, `MyKlipper 0.4 nozzle`, `SET_VELOCITY_LIMIT`) | делегат працює (Freehand) |
+| 29 | Точність оцінки часу для Klipper (Orca 2.4.2, `MyKlipper 0.4 nozzle`, `SET_VELOCITY_LIMIT`) | у main (`4533022`): медіана 0,10 %, макс 0,29 % |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -731,3 +737,10 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   verify (документ і shell-скрипт; `bash -n` проходить).
 - Наступне — п. 29: звірка часу для Klipper-профілю Orca (інший flavor, `SET_VELOCITY_LIMIT`)
   — тепер можливо, бо п. 22 показав, що MyKlipper нарізається з CLI. Freehand.
+
+### 17.12 14:17 — п. 29 у main
+- Freehand за ~25 хв. Перепрогнав: 24 файли, `gcode_flavor = klipper`, медіана 0,10 %. Зміна
+  парсера (футерний час Orca) зачіпає Preview — узгоджено з поведінкою для A1 (загальний час
+  від рушія); тест закріплює, що шапка має пріоритет над футером.
+- Злиття, verify на main, `cargo clean` (−22,6 ГБ); worktree і гілку прибрано, G-code перенесено
+  в `dist/…/gcode-klipper`; спільний кеш (21 ГБ, гілки 27–29) видалено. `/home` 37 ГБ.
