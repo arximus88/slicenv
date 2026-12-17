@@ -108,6 +108,10 @@
   кінця, round-trip 3MF кожні 25 кроків. Короткий прогін 400 кроків у звичайних тестах, довгий
   20 тис. під `#[ignore]` (≈6 с). Порушень не знайдено. Автор Freehand (`3655251`), рецензія
   Opus (свій прогін з іншим seed: кожна операція має сотні ok і err). Злиття `90f8834`.
+- П. 28 — оцінка часу проти Bambu Studio 02.07 на 24 синтетичних тілах стенда: медіана
+  0,18 %, найбільший 0,35 %, понад 1 % — 0; правок у `time.rs` не треба. `slice.sh` отримав
+  `ENGINE=bambu|orca`. Автор Freehand (`4a8643e`), рецензія Opus: перепрогнав приклад — збіглося;
+  виправив `own()` без `env` (`922f715`). G-code — у `dist/…/gcode-bambu`. Злиття `7a4b4db`.
 - П. 24 — обчислення `compatible_printers_condition` (`crates/slicer/src/condition.rs`:
   `and/or/not`, порівняння, `=~`/`!~` як `boost::regex_match`, індекси масивів; невідоме → `None`)
   і окрема `PresetStore::compatible_with_conditions`. Наявна `compatible` не змінена, у UI не
@@ -304,7 +308,7 @@
 | 25 | Оновлення аудиту IDEAS (`ideas-audit.md`) за поточним main і гілками | у main: 18 зроблено, 18 частково, 6 ні, 1 не перевірено |
 | 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
 | 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
-| 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | делегат працює (Freehand) |
+| 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | у main (`7a4b4db`): медіана 0,18 %, макс 0,35 % |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -715,3 +719,10 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 - У main не зливаю: прототип, без живого потоку не перевірити. `target/` прибрано.
 - Наступне — п. 28: та сама звірка часу, що п. 19–20, але для Bambu Studio (зараз лише одна
   еталонна пара). Нарізка справжнім рушієм у тимчасовому HOME, без моделей власника → Freehand.
+
+### 17.12 14:05 — п. 28 у main
+- Freehand за ~25 хв: 24 G-code Bambu Studio, жодного понад 1 %. Перевірив шапку
+  (`; BambuStudio 02.07.01.62`) і перепрогнав приклад — ті самі числа. Знайшов у `slice.sh`
+  `"$ENGINE_VAR=…"` без `env` у `own()` — це ім’я команди, не присвоєння; виправив.
+- G-code перенесено в `dist/` основного checkout до прибирання worktree. Злиття без cargo
+  verify (документ і shell-скрипт; `bash -n` проходить).
