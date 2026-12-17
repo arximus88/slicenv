@@ -235,6 +235,12 @@ pub struct GcodeStats {
     pub total_filament_length_mm: Option<f64>,
     pub total_filament_volume_cm3: Option<f64>,
     pub total_filament_weight_g: Option<f64>,
+    /// Значення по слотах із рядків OrcaSlicer `; filament used [mm] = a, b, …` (індекс — слот).
+    pub filament_used_mm: Vec<f64>,
+    pub filament_used_cm3: Vec<f64>,
+    pub filament_used_g: Vec<f64>,
+    /// `; total filament change = N` — кількість змін філаменту (OrcaSlicer).
+    pub total_filament_changes: Option<u32>,
     pub max_z_height: Option<f32>,
     pub filament_density: Vec<f32>,
     pub filament_diameter: Vec<f32>,

@@ -1464,13 +1464,22 @@ fn gcode_stats_value(path: &Path) -> Result<Value> {
     let bounds = tp
         .bounds()
         .map(|(min, max)| json!({"min": point(min), "max": point(max)}));
-    Ok(json!({
+    let mut out = json!({
         "layers": tp.layer_count(), "segments": tp.segment_count(),
         "print_time_s": duration_json(s.total_estimated_time), "model_time_s": duration_json(s.model_printing_time),
         "filament_g": s.total_filament_weight_g, "filament_m": s.total_filament_length_mm.map(|mm| r2(mm / 1000.0)),
         "filament_cm3": s.total_filament_volume_cm3, "max_z_mm": s.max_z_height,
+        "filament_changes": s.total_filament_changes,
         "extrusion_bounds_mm": bounds, "extrusion_mm_by_role": roles,
-    }))
+    });
+    // По слотах — лише для формату OrcaSlicer (`; filament used [mm] = a, b, …`).
+    if !s.filament_used_mm.is_empty() {
+        let r2s = |v: &[f64]| json!(v.iter().map(|x| r2(*x)).collect::<Vec<_>>());
+        out["filament_used_mm"] = r2s(&s.filament_used_mm);
+        out["filament_used_cm3"] = r2s(&s.filament_used_cm3);
+        out["filament_used_g"] = r2s(&s.filament_used_g);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
