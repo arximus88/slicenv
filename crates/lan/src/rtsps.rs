@@ -2,7 +2,15 @@
 //! будь-якого `Read + Write`, interleaved RTP (RFC 2326 §10.12) і депакетизатор H.264
 //! за RFC 6184. Без декодера й без GPU/tokio — лише Annex-B кадри.
 use std::collections::VecDeque;
-use std::io::BufRead;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::{
+    error::{LanError, Result},
+    mqtt::USERNAME,
+    store::AccessCode,
+};
 
 /// Стартовий код Annex-B, яким розділяються NAL-юніти у [`H264Frame::annexb`].
 pub const START_CODE: [u8; 4] = [0, 0, 0, 1];
@@ -543,9 +551,452 @@ pub fn control_url(base: &str, control: Option<&str>) -> String {
     format!("{}/{}", base.trim_end_matches('/'), control.trim_start_matches('/'))
 }
 
+
+/// Рядок `Session: <id>;timeout=<сек>` → ідентифікатор сесії й таймаут.
+fn parse_session_header(value: &str) -> (String, Option<u64>) {
+    let mut parts = value.split(';');
+    let id = parts.next().unwrap_or_default().trim().to_owned();
+    let mut timeout = None;
+    for part in parts {
+        if let Some((key, val)) = part.split_once('=') {
+            if key.trim().eq_ignore_ascii_case("timeout") {
+                timeout = val.trim().parse().ok();
+            }
+        }
+    }
+    (id, timeout)
+}
+
+/// Виклик автентифікації з `WWW-Authenticate`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AuthChallenge {
+    Basic,
+    Digest {
+        realm: String,
+        nonce: String,
+        qop: Option<String>,
+        opaque: Option<String>,
+        algorithm: Option<String>,
+    },
+}
+
+fn parse_challenge(value: &str) -> Option<AuthChallenge> {
+    let value = value.trim();
+    let (scheme, rest) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+    if scheme.eq_ignore_ascii_case("basic") {
+        return Some(AuthChallenge::Basic);
+    }
+    if !scheme.eq_ignore_ascii_case("digest") {
+        return None;
+    }
+    let mut params: Vec<(String, String)> = Vec::new();
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i] == b',' || bytes[i].is_ascii_whitespace()) {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let key_start = i;
+        while i < bytes.len() && bytes[i] != b'=' && bytes[i] != b',' {
+            i += 1;
+        }
+        let key = rest[key_start..i].trim().to_ascii_lowercase();
+        if i >= bytes.len() || bytes[i] != b'=' {
+            break;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let val = if i < bytes.len() && bytes[i] == b'"' {
+            i += 1;
+            let mut val = String::new();
+            while i < bytes.len() && bytes[i] != b'"' {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 1;
+                }
+                let ch = rest[i..].chars().next()?;
+                val.push(ch);
+                i += ch.len_utf8();
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            val
+        } else {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b',' {
+                i += 1;
+            }
+            rest[start..i].trim().to_owned()
+        };
+        params.push((key, val));
+    }
+    let get = |name: &str| {
+        params
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+    Some(AuthChallenge::Digest {
+        realm: get("realm")?,
+        nonce: get("nonce")?,
+        qop: get("qop"),
+        opaque: get("opaque"),
+        algorithm: get("algorithm"),
+    })
+}
+
+fn md5_hex(input: &str) -> String {
+    use md5::Digest as _;
+    let digest = md5::Md5::digest(input.as_bytes());
+    let mut out = String::with_capacity(32);
+    for byte in digest.iter() {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn quote(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn cnonce() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    format!("{:08x}{:08x}", nanos, n as u32)
+}
+
+/// Заголовок `Authorization` для Basic або Digest (RFC 2617, MD5).
+fn authorization(
+    challenge: &AuthChallenge,
+    method: &str,
+    uri: &str,
+    username: &str,
+    password: &str,
+    nonce_count: u32,
+) -> String {
+    match challenge {
+        AuthChallenge::Basic => {
+            format!("Basic {}", b64_encode(format!("{username}:{password}").as_bytes()))
+        }
+        AuthChallenge::Digest {
+            realm,
+            nonce,
+            qop,
+            opaque,
+            algorithm,
+        } => {
+            let ha1 = md5_hex(&format!("{username}:{realm}:{password}"));
+            let ha2 = md5_hex(&format!("{method}:{uri}"));
+            let mut out = format!(
+                "Digest username=\"{}\", realm=\"{}\", nonce=\"{}\", uri=\"{}\"",
+                quote(username),
+                quote(realm),
+                quote(nonce),
+                quote(uri)
+            );
+            let use_qop = qop
+                .as_deref()
+                .is_some_and(|q| q.split(',').any(|part| part.trim().eq_ignore_ascii_case("auth")));
+            if use_qop {
+                let nc = format!("{nonce_count:08x}");
+                let cn = cnonce();
+                let response = md5_hex(&format!("{ha1}:{nonce}:{nc}:{cn}:auth:{ha2}"));
+                out.push_str(&format!(
+                    ", qop=auth, nc={nc}, cnonce=\"{cn}\", response=\"{response}\""
+                ));
+            } else {
+                let response = md5_hex(&format!("{ha1}:{nonce}:{ha2}"));
+                out.push_str(&format!(", response=\"{response}\""));
+            }
+            if let Some(opaque) = opaque {
+                out.push_str(&format!(", opaque=\"{}\"", quote(opaque)));
+            }
+            if let Some(algorithm) = algorithm {
+                out.push_str(&format!(", algorithm={algorithm}"));
+            }
+            out
+        }
+    }
+}
+
+fn map_io(error: std::io::Error) -> LanError {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => LanError::Timeout("RTSPS"),
+        std::io::ErrorKind::UnexpectedEof
+        | std::io::ErrorKind::ConnectionReset
+        | std::io::ErrorKind::BrokenPipe => LanError::Io("RTSP-з’єднання закрито".into()),
+        _ => LanError::Io(error.to_string()),
+    }
+}
+
+fn check_ok(resp: &RtspResponse, what: &str) -> Result<()> {
+    if (200..300).contains(&resp.status) {
+        Ok(())
+    } else {
+        // Ні URL, ні заголовків у помилці — лише статус.
+        Err(LanError::Protocol(format!("RTSP {what}: {}", resp.status)))
+    }
+}
+
+fn url_has_credentials(url: &str) -> bool {
+    url.split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or_default())
+        .is_some_and(|authority| authority.contains('@'))
+}
+
+/// Синхронна RTSP-сесія поверх будь-якого `Read + Write` (TLS-потік інжектується).
+/// Послідовність: `OPTIONS` → `DESCRIBE` → `SETUP` → `PLAY`, далі [`Self::next_frame`].
+pub struct RtspsSession<S: Read + Write> {
+    stream: BufReader<S>,
+    url: String,
+    code: AccessCode,
+    cseq: u32,
+    challenge: Option<AuthChallenge>,
+    nonce_count: u32,
+    session_id: Option<String>,
+    session_timeout: Option<Duration>,
+    last_activity: Instant,
+    depacketizer: H264Depacketizer,
+    pending: VecDeque<H264Frame>,
+}
+
+impl<S: Read + Write> RtspsSession<S> {
+    /// Запускає RTSP-діалог поверх готового потоку. `url` — без облікових даних;
+    /// пароль береться з [`AccessCode`] і потрапляє лише в заголовок `Authorization`.
+    pub fn connect_stream(stream: S, url: &str, code: &AccessCode) -> Result<Self> {
+        if url_has_credentials(url) {
+            return Err(LanError::Invalid("URL RTSPS без облікових даних"));
+        }
+        let mut session = Self {
+            stream: BufReader::new(stream),
+            url: url.to_owned(),
+            code: code.clone(),
+            cseq: 0,
+            challenge: None,
+            nonce_count: 0,
+            session_id: None,
+            session_timeout: None,
+            last_activity: Instant::now(),
+            depacketizer: H264Depacketizer::new(),
+            pending: VecDeque::new(),
+        };
+        session.handshake()?;
+        Ok(session)
+    }
+
+    fn handshake(&mut self) -> Result<()> {
+        let url = self.url.clone();
+        let resp = self.request("OPTIONS", &url, &[])?;
+        check_ok(&resp, "OPTIONS")?;
+
+        let resp = self.request(
+            "DESCRIBE",
+            &url,
+            &[("Accept", "application/sdp".to_owned())],
+        )?;
+        check_ok(&resp, "DESCRIBE")?;
+        let sdp = String::from_utf8_lossy(&resp.body);
+        let media = parse_sdp(&sdp);
+        if let Some(sprop) = &media.sprop_parameter_sets {
+            self.depacketizer.set_sprop_parameter_sets(sprop);
+        }
+        let track = control_url(&url, media.control.as_deref());
+
+        let resp = self.request(
+            "SETUP",
+            &track,
+            &[(
+                "Transport",
+                "RTP/AVP/TCP;unicast;interleaved=0-1".to_owned(),
+            )],
+        )?;
+        check_ok(&resp, "SETUP")?;
+        self.take_session(&resp);
+
+        let mut play_headers = Vec::new();
+        if let Some(id) = &self.session_id {
+            play_headers.push(("Session", id.clone()));
+        }
+        play_headers.push(("Range", "npt=0.000-".to_owned()));
+        let resp = self.request("PLAY", &url, &play_headers)?;
+        check_ok(&resp, "PLAY")?;
+        self.take_session(&resp);
+        self.last_activity = Instant::now();
+        Ok(())
+    }
+
+    fn take_session(&mut self, resp: &RtspResponse) {
+        if let Some(value) = resp.header("Session") {
+            let (id, timeout) = parse_session_header(value);
+            if !id.is_empty() {
+                self.session_id = Some(id);
+            }
+            if let Some(secs) = timeout {
+                self.session_timeout = Some(Duration::from_secs(secs));
+            }
+        }
+    }
+
+    /// Надсилає запит; на `401` один раз бере `WWW-Authenticate`, будує `Authorization`
+    /// і повторює. Другий `401` — [`LanError::BadAccessCode`] без жодних заголовків.
+    fn request(
+        &mut self,
+        method: &str,
+        uri: &str,
+        headers: &[(&str, String)],
+    ) -> Result<RtspResponse> {
+        let mut retried = false;
+        loop {
+            self.cseq = self.cseq.wrapping_add(1);
+            let cseq = self.cseq;
+            let mut message = format!(
+                "{method} {uri} RTSP/1.0\r\nCSeq: {cseq}\r\nUser-Agent: Slicenv\r\n"
+            );
+            for (name, value) in headers {
+                message.push_str(&format!("{name}: {value}\r\n"));
+            }
+            if let Some(challenge) = &self.challenge {
+                self.nonce_count = self.nonce_count.wrapping_add(1);
+                let auth = authorization(
+                    challenge,
+                    method,
+                    uri,
+                    USERNAME,
+                    self.code.expose(),
+                    self.nonce_count,
+                );
+                message.push_str(&format!("Authorization: {auth}\r\n"));
+            }
+            message.push_str("\r\n");
+            let written = {
+                let stream = self.stream.get_mut();
+                stream
+                    .write_all(message.as_bytes())
+                    .and_then(|()| stream.flush())
+            };
+            written.map_err(map_io)?;
+
+            let resp = self.read_response()?;
+            if resp.status == 401 {
+                if retried {
+                    return Err(LanError::BadAccessCode);
+                }
+                let challenge = resp.header("WWW-Authenticate").and_then(parse_challenge);
+                match challenge {
+                    Some(challenge) => {
+                        self.challenge = Some(challenge);
+                        retried = true;
+                        continue;
+                    }
+                    None => return Err(LanError::BadAccessCode),
+                }
+            }
+            return Ok(resp);
+        }
+    }
+
+    fn read_response(&mut self) -> Result<RtspResponse> {
+        loop {
+            match read_item(&mut self.stream) {
+                Ok(Some(RtspItem::Response(resp))) => return Ok(resp),
+                Ok(Some(RtspItem::Interleaved { channel, payload })) => {
+                    self.on_interleaved(channel, &payload);
+                }
+                Ok(None) => return Err(LanError::Io("RTSP-з’єднання закрито".into())),
+                Err(error) => return Err(map_io(error)),
+            }
+        }
+    }
+
+    fn on_interleaved(&mut self, channel: u8, payload: &[u8]) {
+        if channel == 0 {
+            for frame in self.depacketizer.push_rtp(payload) {
+                self.pending.push_back(frame);
+            }
+        }
+    }
+
+    fn keepalive(&mut self) -> Result<()> {
+        let Some(timeout) = self.session_timeout else {
+            return Ok(());
+        };
+        let interval = Duration::from_secs((timeout.as_secs() / 2).max(1));
+        if self.last_activity.elapsed() < interval {
+            return Ok(());
+        }
+        let url = self.url.clone();
+        let mut headers = Vec::new();
+        if let Some(id) = &self.session_id {
+            headers.push(("Session", id.clone()));
+        }
+        let resp = self.request("GET_PARAMETER", &url, &headers)?;
+        check_ok(&resp, "GET_PARAMETER")?;
+        self.last_activity = Instant::now();
+        Ok(())
+    }
+
+    /// Наступний готовий кадр H.264 (Annex-B). Відповіді RTSP і RTCP-канал 1
+    /// пропускаються; за таймером сесії надсилається `GET_PARAMETER`.
+    pub fn next_frame(&mut self) -> Result<H264Frame> {
+        loop {
+            if let Some(frame) = self.pending.pop_front() {
+                return Ok(frame);
+            }
+            self.keepalive()?;
+            match read_item(&mut self.stream) {
+                Ok(Some(RtspItem::Interleaved { channel, payload })) => {
+                    self.on_interleaved(channel, &payload);
+                    self.last_activity = Instant::now();
+                }
+                Ok(Some(RtspItem::Response(_))) => {
+                    self.last_activity = Instant::now();
+                }
+                Ok(None) => return Err(LanError::Io("RTSP-з’єднання закрито".into())),
+                Err(error) => return Err(map_io(error)),
+            }
+        }
+    }
+}
+
+/// Мінімальний base64 (RFC 4648), щоб не тягнути крейт у `lan`.
+fn b64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).map_or(0, |&b| u32::from(b));
+        let b2 = chunk.get(2).map_or(0, |&b| u32::from(b));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(n >> 6) as usize & 63] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[n as usize & 63] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::{TcpListener, TcpStream};
 
     /// RTP-пакет версії 2 без розширень/CSRC: заголовок 12 байт + payload.
     fn rtp(marker: bool, seq: u16, ts: u32, payload: &[u8]) -> Vec<u8> {
@@ -770,27 +1221,431 @@ a=control:trackID=0\r\n";
         assert_eq!(media.packetization_mode, None);
     }
 
-    fn b64_encode(data: &[u8]) -> String {
-        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::new();
-        for chunk in data.chunks(3) {
-            let b0 = u32::from(chunk[0]);
-            let b1 = chunk.get(1).map_or(0, |&b| u32::from(b));
-            let b2 = chunk.get(2).map_or(0, |&b| u32::from(b));
-            let n = (b0 << 16) | (b1 << 8) | b2;
-            out.push(TABLE[(n >> 18) as usize & 63] as char);
-            out.push(TABLE[(n >> 12) as usize & 63] as char);
-            if chunk.len() > 1 {
-                out.push(TABLE[(n >> 6) as usize & 63] as char);
-            } else {
-                out.push('=');
+
+    #[derive(Clone, Copy)]
+    enum FakeAuth {
+        Basic,
+        Digest,
+    }
+
+    #[derive(Default, Debug)]
+    struct ServerSummary {
+        challenge_sent: bool,
+        auth_valid: bool,
+        auth_attempts: u32,
+        setup_transport_ok: bool,
+        play_session_ok: bool,
+        uri_clean: bool,
+    }
+
+    fn test_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn test_md5_hex(input: &str) -> String {
+        use md5::Digest as _;
+        let digest = md5::Md5::digest(input.as_bytes());
+        digest.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn parse_auth_header(header: &str) -> Option<Vec<(String, String)>> {
+        let (scheme, rest) = header.split_once(' ')?;
+        if !scheme.eq_ignore_ascii_case("digest") {
+            return None;
+        }
+        let mut params = Vec::new();
+        for part in rest.split(',') {
+            let (key, value) = part.split_once('=')?;
+            params.push((
+                key.trim().to_ascii_lowercase(),
+                value.trim().trim_matches('"').to_owned(),
+            ));
+        }
+        Some(params)
+    }
+
+    fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        params
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn verify_auth(
+        auth: FakeAuth,
+        expected_code: &str,
+        method: &str,
+        uri: &str,
+        header: &str,
+    ) -> bool {
+        match auth {
+            FakeAuth::Basic => {
+                header == format!("Basic {}", b64_encode(format!("bblp:{expected_code}").as_bytes()))
             }
-            if chunk.len() > 2 {
-                out.push(TABLE[n as usize & 63] as char);
-            } else {
-                out.push('=');
+            FakeAuth::Digest => {
+                let Some(params) = parse_auth_header(header) else {
+                    return false;
+                };
+                let (Some(username), Some(realm), Some(nonce), Some(auth_uri), Some(response)) = (
+                    param(&params, "username"),
+                    param(&params, "realm"),
+                    param(&params, "nonce"),
+                    param(&params, "uri"),
+                    param(&params, "response"),
+                ) else {
+                    return false;
+                };
+                if username != "bblp"
+                    || realm != "bambu"
+                    || nonce != "n0nce42"
+                    || auth_uri != uri
+                {
+                    return false;
+                }
+                let ha1 = test_md5_hex(&format!("bblp:{realm}:{expected_code}"));
+                let ha2 = test_md5_hex(&format!("{method}:{auth_uri}"));
+                let expected = match param(&params, "qop") {
+                    Some(qop) => {
+                        let (Some(nc), Some(cnonce)) =
+                            (param(&params, "nc"), param(&params, "cnonce"))
+                        else {
+                            return false;
+                        };
+                        if qop != "auth" {
+                            return false;
+                        }
+                        test_md5_hex(&format!("{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}"))
+                    }
+                    None => test_md5_hex(&format!("{ha1}:{nonce}:{ha2}")),
+                };
+                expected == response
             }
         }
-        out
     }
+
+    fn test_read_request(
+        reader: &mut BufReader<TcpStream>,
+    ) -> Option<(String, String, Vec<(String, String)>)> {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let mut parts = line.split_whitespace();
+        let method = parts.next()?.to_owned();
+        let uri = parts.next()?.to_owned();
+        let mut headers = Vec::new();
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).ok()? == 0 {
+                return None;
+            }
+            let header = header.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            if let Some((key, value)) = header.split_once(':') {
+                headers.push((key.trim().to_ascii_lowercase(), value.trim().to_owned()));
+            }
+        }
+        let content_length = headers
+            .iter()
+            .find(|(key, _)| key == "content-length")
+            .and_then(|(_, value)| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        if content_length > 0 {
+            let mut body = vec![0u8; content_length];
+            reader.read_exact(&mut body).ok()?;
+        }
+        Some((method, uri, headers))
+    }
+
+    fn send_response(
+        stream: &mut TcpStream,
+        status: u16,
+        reason: &str,
+        headers: &[(&str, String)],
+        body: &[u8],
+    ) {
+        let mut out = format!("RTSP/1.0 {status} {reason}\r\n");
+        for (key, value) in headers {
+            out.push_str(&format!("{key}: {value}\r\n"));
+        }
+        if !body.is_empty() {
+            out.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        }
+        out.push_str("\r\n");
+        stream.write_all(out.as_bytes()).unwrap();
+        stream.write_all(body).unwrap();
+        stream.flush().unwrap();
+    }
+
+    fn send_interleaved(stream: &mut TcpStream, channel: u8, payload: &[u8]) {
+        let mut out = Vec::with_capacity(4 + payload.len());
+        out.push(b'$');
+        out.push(channel);
+        out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        out.extend_from_slice(payload);
+        stream.write_all(&out).unwrap();
+        stream.flush().unwrap();
+    }
+
+    fn send_synthetic_stream(stream: &mut TcpStream) {
+        // FU-A несе лише дані NAL після заголовка; заголовок відновлюється з FU header.
+        let idr_payload = [0x88u8, 0x11, 0x22, 0x33, 0x44, 0x55];
+        send_interleaved(
+            stream,
+            0,
+            &rtp(false, 1, 90_000, &fu_a(0x7c, 5, true, false, &idr_payload[..2])),
+        );
+        send_interleaved(
+            stream,
+            0,
+            &rtp(false, 2, 90_000, &fu_a(0x7c, 5, false, false, &idr_payload[2..4])),
+        );
+        send_interleaved(
+            stream,
+            0,
+            &rtp(true, 3, 90_000, &fu_a(0x7c, 5, false, true, &idr_payload[4..])),
+        );
+        // RTCP каналом 1 між кадрами — його треба пропустити.
+        send_interleaved(stream, 1, &[0x80, 0xc8, 0x00, 0x06, 0, 0, 0, 1]);
+        let p = [0x41u8, 0x9a, 0x01, 0x02];
+        send_interleaved(stream, 0, &rtp(true, 4, 93_000, &p));
+    }
+
+    /// Фейковий RTSP-сервер на 127.0.0.1:0 (без TLS): виклик на DESCRIBE, перевірка
+    /// Digest/Basic власним MD5, SDP зі sprop, SETUP/PLAY і синтетичний H.264.
+    fn fake_server(
+        listener: TcpListener,
+        expected_code: &'static str,
+        auth: FakeAuth,
+    ) -> std::thread::JoinHandle<ServerSummary> {
+        std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(tcp);
+            let mut summary = ServerSummary {
+                auth_valid: true,
+                uri_clean: true,
+                ..Default::default()
+            };
+            let sps = [0x67u8, 0x42, 0x00, 0x1f];
+            let pps = [0x68u8, 0xce, 0x3c, 0x80];
+            let challenge = match auth {
+                FakeAuth::Basic => "Basic realm=\"bambu\"".to_owned(),
+                FakeAuth::Digest => {
+                    "Digest realm=\"bambu\", nonce=\"n0nce42\", qop=\"auth\", opaque=\"op4que\", algorithm=MD5"
+                        .to_owned()
+                }
+            };
+            while let Some((method, uri, headers)) = test_read_request(&mut reader) {
+                let cseq = test_header(&headers, "cseq").unwrap_or("0").to_owned();
+                if uri.contains("bblp") || uri.contains(expected_code) || uri.contains('@') {
+                    summary.uri_clean = false;
+                }
+                if method == "OPTIONS" {
+                    send_response(
+                        reader.get_mut(),
+                        200,
+                        "OK",
+                        &[
+                            ("CSeq", cseq),
+                            (
+                                "Public",
+                                "OPTIONS, DESCRIBE, SETUP, PLAY, GET_PARAMETER".into(),
+                            ),
+                        ],
+                        b"",
+                    );
+                    continue;
+                }
+                let auth_header = test_header(&headers, "authorization");
+                let valid = auth_header
+                    .is_some_and(|h| verify_auth(auth, expected_code, &method, &uri, h));
+                if !valid {
+                    if auth_header.is_none() {
+                        summary.challenge_sent = true;
+                    } else {
+                        summary.auth_attempts += 1;
+                        summary.auth_valid = false;
+                    }
+                    send_response(
+                        reader.get_mut(),
+                        401,
+                        "Unauthorized",
+                        &[("CSeq", cseq), ("WWW-Authenticate", challenge.clone())],
+                        b"",
+                    );
+                    continue;
+                }
+                summary.auth_attempts += 1;
+                match method.as_str() {
+                    "DESCRIBE" => {
+                        let sprop = format!("{},{}", b64_encode(&sps), b64_encode(&pps));
+                        let sdp = format!(
+                            "v=0\r\n\
+o=- 0 0 IN IP4 127.0.0.1\r\n\
+s=Media Presentation\r\n\
+m=video 0 RTP/AVP 96\r\n\
+a=rtpmap:96 H264/90000\r\n\
+a=fmtp:96 packetization-mode=1; sprop-parameter-sets={sprop}\r\n\
+a=control:trackID=0\r\n"
+                        );
+                        send_response(
+                            reader.get_mut(),
+                            200,
+                            "OK",
+                            &[("CSeq", cseq), ("Content-Type", "application/sdp".into())],
+                            sdp.as_bytes(),
+                        );
+                    }
+                    "SETUP" => {
+                        summary.setup_transport_ok = test_header(&headers, "transport")
+                            == Some("RTP/AVP/TCP;unicast;interleaved=0-1");
+                        send_response(
+                            reader.get_mut(),
+                            200,
+                            "OK",
+                            &[
+                                ("CSeq", cseq),
+                                ("Session", "12345678;timeout=60".into()),
+                                ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1".into()),
+                            ],
+                            b"",
+                        );
+                    }
+                    "PLAY" => {
+                        summary.play_session_ok =
+                            test_header(&headers, "session") == Some("12345678");
+                        send_response(
+                            reader.get_mut(),
+                            200,
+                            "OK",
+                            &[("CSeq", cseq), ("Session", "12345678;timeout=60".into())],
+                            b"",
+                        );
+                        send_synthetic_stream(reader.get_mut());
+                    }
+                    "GET_PARAMETER" => {
+                        send_response(
+                            reader.get_mut(),
+                            200,
+                            "OK",
+                            &[("CSeq", cseq), ("Session", "12345678".into())],
+                            b"",
+                        );
+                    }
+                    _ => send_response(
+                        reader.get_mut(),
+                        405,
+                        "Method Not Allowed",
+                        &[("CSeq", cseq)],
+                        b"",
+                    ),
+                }
+            }
+            summary
+        })
+    }
+
+    fn run_streaming_session(auth: FakeAuth, client_code: &'static str) -> ServerSummary {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = fake_server(listener, "RIGHTCODE", auth);
+        let stream = TcpStream::connect(addr).unwrap();
+        let code = AccessCode::new(client_code).unwrap();
+        let url = format!("rtsp://127.0.0.1:{}/streaming/live/1", addr.port());
+        let mut session = RtspsSession::connect_stream(stream, &url, &code).unwrap();
+        let sps = [0x67u8, 0x42, 0x00, 0x1f];
+        let pps = [0x68u8, 0xce, 0x3c, 0x80];
+        let idr = [0x65u8, 0x88, 0x11, 0x22, 0x33, 0x44, 0x55];
+        let first = session.next_frame().unwrap();
+        assert!(first.is_keyframe);
+        assert_eq!(first.timestamp, 90_000);
+        assert_eq!(
+            annexb_nals(&first),
+            vec![sps.as_slice(), pps.as_slice(), idr.as_slice()]
+        );
+        let second = session.next_frame().unwrap();
+        assert!(!second.is_keyframe);
+        assert_eq!(second.timestamp, 93_000);
+        assert_eq!(annexb_nals(&second), vec![[0x41u8, 0x9a, 0x01, 0x02].as_slice()]);
+        drop(session);
+        handle.join().unwrap()
+    }
+
+    #[test]
+    fn digest_auth_streams_expected_frames() {
+        let summary = run_streaming_session(FakeAuth::Digest, "RIGHTCODE");
+        assert!(summary.challenge_sent, "сервер мав надіслати 401-виклик");
+        assert!(summary.auth_valid, "Digest-відповідь має збігтися");
+        assert!(summary.auth_attempts >= 3, "Authorization у DESCRIBE, SETUP і PLAY");
+        assert!(summary.setup_transport_ok);
+        assert!(summary.play_session_ok);
+        assert!(summary.uri_clean, "URL у запитах без облікових даних");
+    }
+
+    #[test]
+    fn basic_auth_streams_expected_frames() {
+        let summary = run_streaming_session(FakeAuth::Basic, "RIGHTCODE");
+        assert!(summary.challenge_sent);
+        assert!(summary.auth_valid);
+        assert!(summary.setup_transport_ok);
+        assert!(summary.play_session_ok);
+        assert!(summary.uri_clean);
+    }
+
+    #[test]
+    fn bad_access_code_error_never_contains_secret_or_authorization() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = fake_server(listener, "RIGHTCODE", FakeAuth::Digest);
+        let stream = TcpStream::connect(addr).unwrap();
+        let secret = "WR0NG999";
+        let code = AccessCode::new(secret).unwrap();
+        let url = format!("rtsp://127.0.0.1:{}/streaming/live/1", addr.port());
+        let err = RtspsSession::connect_stream(stream, &url, &code)
+            .err()
+            .expect("невірний код має дати помилку");
+        assert_eq!(err, LanError::BadAccessCode);
+        let text = format!("{err} {err:?} {}", err.detail());
+        assert!(!text.contains(secret), "помилка містить код: {text}");
+        assert!(
+            !text.to_ascii_lowercase().contains("authorization"),
+            "помилка містить заголовок Authorization: {text}"
+        );
+        assert!(!text.contains("bblp"));
+        let summary = handle.join().unwrap();
+        assert!(!summary.auth_valid, "сервер мав відхилити неправильний Digest");
+    }
+
+    #[test]
+    fn challenge_and_session_headers_parse() {
+        let challenge = parse_challenge(
+            "Digest realm=\"bambu\", nonce=\"abc\", qop=\"auth\", opaque=\"xyz\", algorithm=MD5",
+        )
+        .unwrap();
+        assert_eq!(
+            challenge,
+            AuthChallenge::Digest {
+                realm: "bambu".into(),
+                nonce: "abc".into(),
+                qop: Some("auth".into()),
+                opaque: Some("xyz".into()),
+                algorithm: Some("MD5".into()),
+            }
+        );
+        assert_eq!(parse_challenge("Basic realm=\"bambu\""), Some(AuthChallenge::Basic));
+        assert_eq!(parse_challenge("Bearer x"), None);
+        assert_eq!(
+            parse_session_header("12345678;timeout=60"),
+            ("12345678".into(), Some(60))
+        );
+        assert_eq!(parse_session_header("abc"), ("abc".into(), None));
+        assert!(url_has_credentials("rtsps://bblp:secret@1.2.3.4:322/x"));
+        assert!(!url_has_credentials("rtsps://1.2.3.4:322/x"));
+    }
+
 }
