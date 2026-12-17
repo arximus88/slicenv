@@ -190,6 +190,10 @@
 target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv` чистити лише тоді, коли
 жоден cargo не працює (`ps -eo pid,args | rg cargo`). Інше в домівці не видаляти.
 
+**Гілки й worktree (прохання власника через наглядовий тред, 17.12):** одразу після злиття
+гілки в main — `git worktree remove` її worktree (якщо чистий) і `git branch -d` (лише `-d`).
+Незлиті, брудні й ті, де ще працює делегат, не чіпати; після — `git worktree prune`.
+
 ## Тіки
 
 ### 17.12 02:41 — старт
@@ -399,3 +403,10 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   `slicenv-mcp` нема рендерера (`render_plate` працює лише через запущений застосунок). CPU-рендер
   без wgpu (гігієна крейтів забороняє GPU в `mcp`) + `pick` — що під пікселем. GLM 5.3 max.
 - ≈09:10 повертається квота agy — тоді чернетка нотаток релізу (Gemini 4 Neon).
+
+### 17.12 08:46 — прибирання злитих гілок
+- За правилом вище прибрано 20 злитих сьогоднішніх гілок `t3/*` разом із worktree, `git worktree
+  prune`. Лишилися: `t3/mcp-cpu-render-pick` (працює делегат п. 14), незлиті
+  `t3/slice-result-content-cache` (п. 8), `t3/engine-compare-prototype` (п. 11),
+  `t3/create-release-image` (не з цієї сесії) і `t3/audit-cloud-connection-flow` (брудний worktree
+  від 10.11 — не чіпаю). `/home` 39 ГБ.
