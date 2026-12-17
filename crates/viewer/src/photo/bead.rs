@@ -6,7 +6,7 @@
 //! байт R — номер слота філаменту, байт G — прапорці [`FLAG_SUPPORT`], [`FLAG_SEAM`],
 //! байти B і A — довжина нитки до початку сегмента ([`ALONG_PERIOD`]).
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use crate::{FlatVertex, ToolpathInstance};
 
@@ -159,7 +159,176 @@ pub fn instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
     ToolpathInstance::unjoin_crossing(&mut out.instances, &closed);
     // Пари заокруглених торців в одній точці — для проходів, що сумують товщину прозорого.
     mark_round_joints(&mut out.instances, &closed);
+    // Товщина стінки за нормаллю кожного валика (світіння тонкого проти світла, `thin_glow`).
+    wall_depths(&mut out.instances, &out.layer_ranges);
     out
+}
+
+/// Крок сітки зайнятості шару, мм: у ширині типової лінії (0.42 мм) — дві клітинки,
+/// сусідні паралельні лінії, що стикаються краями, не лишають у ній щілин.
+const DEPTH_CELL: f32 = 0.2;
+/// Крок променя товщини, мм: половина клітинки — перпендикулярний перетин лінії дає
+/// щонайменше чотири вибірки всередині її матеріалу, косий — більше.
+const DEPTH_STEP: f32 = DEPTH_CELL * 0.5;
+/// Дальше за стільки мм пластику за поверхнею світіння вже немає (e^(−8/0.6) < 1e−5);
+/// у суцільному тілі промінь далі й не йде.
+const DEPTH_MAX: f32 = 8.0;
+/// Запас сітки навколо траєкторії, мм.
+const DEPTH_MARGIN: f32 = 1.0;
+
+/// Сітка зайнятості шару в площині XY: клітинка `u32` — (епоха шару << 1) | 1, де пластик
+/// є. Сітка одна на всю траєкторію, епоха — номер шару, тож між шарами чистити нічого.
+struct LayerCells {
+    lo: Vec2,
+    w: i32,
+    h: i32,
+    /// 1/[`DEPTH_CELL`] — клітинка точки: `(p − lo)·inv`.
+    inv: f32,
+    cells: Vec<u32>,
+    epoch: u32,
+}
+
+impl LayerCells {
+    fn new(lo: Vec2, hi: Vec2) -> Self {
+        let inv = 1.0 / DEPTH_CELL;
+        let size = ((hi - lo) * inv).ceil() + Vec2::splat(1.0);
+        let (w, h) = ((size.x as i32).max(1), (size.y as i32).max(1));
+        Self {
+            lo,
+            w,
+            h,
+            inv,
+            cells: vec![0; (w * h) as usize],
+            epoch: 0,
+        }
+    }
+
+    /// Позначає клітинки, чиї центри лежать у капсулі `a…b` радіуса `r`: диски вздовж
+    /// осі з кроком у клітинку (об'єднання покриває капсулу: сусідні диски перекриваються,
+    /// а щілина між ними ≈ крок²/8r ≪ клітинки), вікно по Y для кожного стовпця X — з
+    /// кола, без тестів у кутах.
+    fn mark_capsule(&mut self, a: Vec2, b: Vec2, r: f32) {
+        let len = (b - a).length();
+        let steps = ((len * self.inv).ceil() as i32).max(1);
+        let full = self.epoch << 1 | 1;
+        let r2 = r * r;
+        for k in 0..=steps {
+            let p = a.lerp(b, k as f32 / steps as f32);
+            let x0 = ((p.x - r - self.lo.x) * self.inv).floor() as i32;
+            let x1 = ((p.x + r - self.lo.x) * self.inv).floor() as i32;
+            for cx in x0.max(0)..=x1.min(self.w - 1) {
+                let dx = self.lo.x + (cx as f32 + 0.5) * DEPTH_CELL - p.x;
+                let dy = (r2 - dx * dx).max(0.0).sqrt();
+                let y0 = ((p.y - dy - self.lo.y) * self.inv).floor() as i32;
+                let y1 = ((p.y + dy - self.lo.y) * self.inv).floor() as i32;
+                for cy in y0.max(0)..=y1.min(self.h - 1) {
+                    self.cells[(cy * self.w + cx) as usize] = full;
+                }
+            }
+        }
+    }
+
+    fn occupied(&self, p: Vec2) -> bool {
+        let c = (p - self.lo) * self.inv;
+        if c.x < 0.0 || c.y < 0.0 || c.x >= self.w as f32 || c.y >= self.h as f32 {
+            return false;
+        }
+        self.cells[(c.y as i32 * self.w + c.x as i32) as usize] == self.epoch << 1 | 1
+    }
+
+    /// Відстань від `p` у напрямку `dir` (одиничний) до першої порожньої клітинки, мм:
+    /// крок [`DEPTH_STEP`], між останньою зайнятою й першою порожньою — середина.
+    fn depth_to_air(&self, p: Vec2, dir: Vec2) -> f32 {
+        let steps = (DEPTH_MAX / DEPTH_STEP) as i32;
+        for k in 1..=steps {
+            if !self.occupied(p + dir * (k as f32 * DEPTH_STEP)) {
+                return (k as f32 - 0.5) * DEPTH_STEP;
+            }
+        }
+        DEPTH_MAX
+    }
+}
+
+/// Товщина стінки за нормаллю кожного валика шару — [`ToolpathInstance::wall_depth`]
+/// (1/16 мм): наскільки глибоко за видимою поверхнею лежить суцільний пластик у площині
+/// шару. Для валика — промінь із середини осі в обидва боки поперек напрямку (⊥ осі,
+/// у площині XY) по сітці зайнятості шару до першої порожнини, плюс пів ширини самого
+/// валика; береться глибший бік: видимий бік валика звернений до порожнини, матеріал за
+/// ним лежить вглиб стінки, а напрямок світла в розрахунку не бере участі — тому на
+/// скрученій вазі немає плям, які давала товщина вздовж променя світла з тіньової карти.
+/// Одинарна стінка — ≈ ширина лінії (0.45 мм), кілька периметрів — пропорційно більше,
+/// суцільне тіло — [`DEPTH_MAX`]; напрямок шва (нульовий валик) — найближчої лінії шару.
+pub fn wall_depths(instances: &mut [ToolpathInstance], layer_ranges: &[std::ops::Range<u32>]) {
+    if instances.is_empty() {
+        return;
+    }
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for i in instances.iter() {
+        for p in [Vec3::from(i.from).truncate(), Vec3::from(i.to).truncate()] {
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+    }
+    let mut grid = LayerCells::new(lo - Vec2::splat(DEPTH_MARGIN), hi + Vec2::splat(DEPTH_MARGIN));
+    for (epoch, range) in layer_ranges.iter().enumerate() {
+        let layer = &mut instances[range.start as usize..range.end as usize];
+        grid.epoch = epoch as u32 + 1;
+        // Мітки — злитими ланцюжками: суміжні колінеарні лінії одного перерізу як одна
+        // капсула (струна відхиляється від шляху не більш як на півклітинки). Коло з сотень
+        // хорд — це кілька капсул замість сотень: мітки — основна ціна побудови траєкторії.
+        let mut run = Vec2::splat(f32::NAN);
+        let mut run_end = Vec2::splat(f32::NAN);
+        let mut run_r = 0.0f32;
+        let flush = |grid: &mut LayerCells, run: Vec2, end: Vec2, r: f32| {
+            if run.x.is_finite() {
+                grid.mark_capsule(run, end, r);
+            }
+        };
+        for i in layer.iter() {
+            let (a, b) = (Vec3::from(i.from).truncate(), Vec3::from(i.to).truncate());
+            let r = i.width.max(0.02) * 0.5;
+            let joins = run_end.distance_squared(a) < 1e-6 && (r - run_r).abs() < 0.02;
+            // Нова точка продовжує струну: проєкція на пряму струни не початкова
+            // (t > 1 — подовження), а відхилення кінця від прямої — півклітинки.
+            let straight = joins && {
+                let d = run_end - run;
+                let len2 = d.length_squared().max(1e-12);
+                let t = (b - run).dot(d) / len2;
+                t >= 0.0 && (run + d * t).distance_squared(b) <= (DEPTH_CELL * 0.5).powi(2)
+            };
+            if !straight {
+                flush(&mut grid, run, run_end, run_r);
+                run = a;
+                run_end = b;
+                run_r = r;
+            } else {
+                run_end = b;
+            }
+        }
+        flush(&mut grid, run, run_end, run_r);
+        for idx in 0..layer.len() {
+            let (a, b, width) = {
+                let i = &layer[idx];
+                (Vec3::from(i.from).truncate(), Vec3::from(i.to).truncate(), i.width)
+            };
+            let mut dir = b - a;
+            if dir.length_squared() < 1e-10 {
+                // Шов стоїть на стінці: напрямок — найближчої лінії шару (власного нема).
+                dir = layer
+                    .iter()
+                    .filter(|j| (Vec3::from(j.to) - Vec3::from(j.from)).length_squared() > 1e-10)
+                    .min_by(|j, k| {
+                        a.distance_squared(Vec3::from(j.from).truncate())
+                            .total_cmp(&a.distance_squared(Vec3::from(k.from).truncate()))
+                    })
+                    .map_or(Vec2::X, |j| (Vec3::from(j.to) - Vec3::from(j.from)).truncate());
+            }
+            let perp = Vec2::new(-dir.y, dir.x).normalize_or_zero();
+            let mid = (a + b) * 0.5;
+            let deep = grid.depth_to_air(mid, perp).max(grid.depth_to_air(mid, -perp));
+            layer[idx].set_wall_depth(width.max(0.02) * 0.5 + deep);
+        }
+    }
 }
 
 /// Стики, де обидва кінці заокруглені й лежать в одній точці (поворот понад 60°, косий
@@ -635,5 +804,59 @@ mod tests {
             let len = (Vec3::from(w[0].to) - Vec3::from(w[0].from)).length();
             assert!((along(&w[1]) - (along(&w[0]) + len).rem_euclid(ALONG_PERIOD)).abs() < 2e-3);
         }
+    }
+
+    /// Товщина стінки за нормаллю (`wall_depths`): самотня лінія — власна ширина,
+    /// пара поруч — подвійна, щільний пакет — ще глибше, шари не перетікають.
+    #[test]
+    fn wall_depth_follows_lines_in_layer_plane() {
+        let t = parse(concat!(
+            "; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.2\nG1 Z0.2\n",
+            "; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\n",
+            "G0 X0 Y0\nG1 X10 E1\n",
+            "G0 X0 Y5\nG1 X10 E2\nG0 X0 Y5.42\nG1 X10 E3\n",
+            "G0 X0 Y10\nG1 X10 E4\nG0 X0 Y10.42\nG1 X10 E5\n",
+            "G0 X0 Y10.84\nG1 X10 E6\nG0 X0 Y11.26\nG1 X10 E7\n",
+            // Другий шар: самотня ліния там, де в першому нічого немає (епоха сітки).
+            "; CHANGE_LAYER\n; Z_HEIGHT: 0.4\n; LAYER_HEIGHT: 0.2\nG1 Z0.4\n",
+            "; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\n",
+            "G0 X0 Y20\nG1 X10 E8\n",
+        ));
+        let built = instances(&t);
+        let d = |i: usize| built.instances[i].wall_depth();
+        // Самотня лінія: обидва боки — повітря одразу за власним валиком (квант 1/16 мм,
+        // сітка шару 0.2 мм дає похибку до клітинки).
+        assert!((d(0) - 0.42).abs() < 0.16, "самотня: {}", d(0));
+        // Пара: за валиком — ще одна лінія, глибина подвоюється.
+        for i in 1..=2 {
+            assert!((d(i) - 0.84).abs() < 0.2, "пара: {i} {}", d(i));
+        }
+        // Щільний пакет: з кожного боку всередині ще лінії, пластик глибокий.
+        for i in 3..=6 {
+            assert!(d(i) > 1.1, "пакет: {i} {}", d(i));
+        }
+        // Другий шар не бачить зайнятості першого (епоха сітки).
+        assert!((d(7) - 0.42).abs() < 0.16, "інший шар: {}", d(7));
+    }
+
+    /// Шов — нульовий валик без власного напрямку: товщину бере вздовж стінки, на якій
+    /// стоїть (найближча лінія шару), а не за довільним напрямком.
+    #[test]
+    fn wall_depth_of_seam_borrows_nearest_line_direction() {
+        let line = ToolpathInstance::new(
+            Vec3::new(0.0, 0.0, 0.2),
+            Vec3::new(10.0, 0.0, 0.2),
+            encode(0, 0, 0.0),
+            0.42,
+            0.2,
+        );
+        let mut seam = ToolpathInstance::dot(Vec3::new(5.0, 0.0, 0.2), encode(0, 0, 0.0), 0.42);
+        seam.height = 0.2;
+        let mut instances = vec![line, seam];
+        wall_depths(&mut instances, &[0..2]);
+        let (line, seam) = (instances[0].wall_depth(), instances[1].wall_depth());
+        // Шов стоїть на тій самій стінці: товщина та сама (квант 1/16 мм).
+        assert!((line - seam).abs() <= 1.0 / 16.0, "{line} проти {seam}");
+        assert!(seam > 0.2, "шов не тонший за стінку: {seam}");
     }
 }

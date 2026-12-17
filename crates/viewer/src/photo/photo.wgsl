@@ -270,25 +270,17 @@ fn shadow_at(world: vec3<f32>, n: vec3<f32>) -> f32 {
     return lit / 12.0;
 }
 
-// Шлях ключового світла крізь непрозорий пластик до точки, мм: глибина точки в тіньовій
-// карті мінус глибина першої поверхні з боку світла (ортогональна карта: мм на одиницю
-// глибини — `eye.w`). Одинарна стінка — її товщина вздовж променя (≈ 0.45–0.9 мм), стінка з
-// кількома периметрами чи суцільне тіло — мм і більше. Шлях крізь сам валик (`bead_chord`)
-// цього не розрізняє: знає лише свій валик, а не те, що за ним.
+// Світіння тонкого проти світла: глибина суцільного пластику за поверхнею — атрибут
+// валика з CPU (`wall_depth`, `photo::bead::wall_depths`: сітка зайнятості шару в площині
+// XY, промінь від осі вбік до першої порожнини + пів ширини лінії). Одинарна стінка —
+// ≈ 0.45 мм (одна лінія), кілька периметрів чи суцільне тіло — міліметри й більше; напрямок
+// світла не бере участі. Раніше шлях брався з тіньової карти (глибина точки мінус перша
+// поверхня з боку світла): на скрученій вазі той шлях перетинав порожнину всередині й
+// залежав від силуету — світлі плями-розводи замість світіння тонкої стінки.
 const THIN_PATH_MM: f32 = 0.6;
 
-fn thin_through(world: vec3<f32>) -> f32 {
-    let p = globals.shadow * vec4<f32>(world, 1.0);
-    let size = vec2<f32>(textureDimensions(shadow_map) - 1u);
-    // Одна вибірка на радіусі півтіні (`shadow_at`), повернута від кадру до кадру накопичення
-    // (номер кадру — params2.w): межа світла на внутрішній стінці (тінь краю вази) у готовому
-    // зображенні м’яка, як звичайна тінь. Чотири вибірки разом коштували +9 % кадру після
-    // простою на 780M (синтетика perf — світлий Basic, половина валиків від світла).
-    let a = fract(globals.params2.w * 0.618034) * 6.2831853;
-    let o = vec2<f32>(cos(a), sin(a)) * globals.params.y * 2.5;
-    let texel = vec2<u32>(clamp(p.xy + o, vec2<f32>(0.0), vec2<f32>(1.0)) * size);
-    let path = max(p.z - textureLoad(shadow_map, texel, 0), 0.0) * globals.eye.w;
-    return exp(-path / THIN_PATH_MM);
+fn thin_glow_through(depth_mm: f32) -> f32 {
+    return exp(-depth_mm / THIN_PATH_MM);
 }
 
 // Кольорова тінь від прозорих: частка світла, що дійшла крізь пластик до точки `world`.
@@ -645,6 +637,10 @@ struct BeadOut {
     @location(7) @interpolate(flat) chord: f32,
     // Спільний заокруглений стик (`Bead::joint`), для товщини прозорих.
     @location(10) @interpolate(flat) joint: vec4<f32>,
+    // Товщина стінки за нормаллю, мм — атрибут валика з CPU (`photo::bead::wall_depths`):
+    // глибина суцільного пластику за видимою поверхнею в площині шару. Світіння тонкого
+    // (`thin_glow`) — з неї; тіньова карта для цього не читається.
+    @location(11) @interpolate(flat) wall_depth: f32,
 }
 
 fn bead_out(vertex: u32, pick: u32) -> BeadOut {
@@ -662,6 +658,7 @@ fn bead_out(vertex: u32, pick: u32) -> BeadOut {
     out.material = b.material;
     out.chord = b.chord;
     out.joint = b.joint;
+    out.wall_depth = b.wall_depth;
     return out;
 }
 
@@ -715,6 +712,7 @@ fn prepass_out(vertex: u32, pick: u32) -> BeadOut {
     out.material = b.material;
     out.chord = b.chord;
     out.joint = b.joint;
+    out.wall_depth = b.wall_depth;
     return out;
 }
 
@@ -1172,11 +1170,12 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     }
 
     // Світлий непрозорий PLA проти світла: тонке (одинарна стінка, ребро, кромка) світиться
-    // кольором пластику, товсте — ні. Шлях світла крізь пластик — з тіньової карти (`thin_through`).
-    // Вибірки карти — лише на боці, відвернутому від світла (на освітленому вони нічого не дають).
+    // кольором пластику, товсте — ні. Товщина стінки за нормаллю — атрибут валика з CPU
+    // (`wall_depth`), вибірка карти більше не потрібна. Світіння — лише на боці,
+    // відвернутому від світла (на освітленому воно нічого не дає).
     let glow = m.p6.w * smoothstep(0.0, 0.5, -dot(n, globals.light.xyz));
     if glow > 0.0 {
-        sparkle += s.base * (glow * thin_through(hit.pos) / PI) * globals.light_color.rgb * globals.light.w;
+        sparkle += s.base * (glow * thin_glow_through(in.wall_depth) / PI) * globals.light_color.rgb * globals.light.w;
     }
 
     var out: BeadShading;
