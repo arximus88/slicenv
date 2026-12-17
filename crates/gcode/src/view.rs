@@ -1,5 +1,5 @@
 //! Схеми кольорів «Перегляду», як в Orca: тип лінії, висота, ширина, швидкість, вентилятор,
-//! температура, об'ємна витрата, час шару, філамент.
+//! температура, об'ємна витрата, час шару, філамент, прискорення.
 
 use crate::model::{Role, Segment, Toolpath};
 
@@ -15,10 +15,13 @@ pub enum ColorScheme {
     Flow,
     LayerTime,
     Filament,
+    Acceleration,
 }
 
 impl ColorScheme {
-    pub const ALL: [ColorScheme; 9] = [
+    // Порядок = список у перемикачі; «Прискорення» наприкінці, щоби збережений
+    // `preferences.last_scheme` (індекс у ALL) не зсунувся в користувачів.
+    pub const ALL: [ColorScheme; 10] = [
         ColorScheme::LineType,
         ColorScheme::LayerHeight,
         ColorScheme::LineWidth,
@@ -28,6 +31,7 @@ impl ColorScheme {
         ColorScheme::Flow,
         ColorScheme::LayerTime,
         ColorScheme::Filament,
+        ColorScheme::Acceleration,
     ];
 
     pub fn name_uk(self) -> &'static str {
@@ -41,6 +45,7 @@ impl ColorScheme {
             ColorScheme::Flow => "Об’ємна витрата",
             ColorScheme::LayerTime => "Час шару",
             ColorScheme::Filament => "Філамент",
+            ColorScheme::Acceleration => "Прискорення",
         }
     }
 
@@ -53,6 +58,7 @@ impl ColorScheme {
             ColorScheme::Temperature => "°C",
             ColorScheme::Flow => "мм³/с",
             ColorScheme::LayerTime => "с",
+            ColorScheme::Acceleration => "мм/с²",
             ColorScheme::LineType | ColorScheme::Filament => "",
         }
     }
@@ -72,6 +78,9 @@ impl ColorScheme {
             ColorScheme::Temperature => f32::from(seg.temp),
             ColorScheme::Flow => seg.volumetric_flow(),
             ColorScheme::LayerTime => layer_time,
+            // Профільне прискорення руху (друк чи переміщення), як EViewType::Acceleration
+            // в Orca; сегмент уже несе чинне на його момент значення (Segment::accel).
+            ColorScheme::Acceleration => seg.acceleration(),
             ColorScheme::LineType | ColorScheme::Filament => 0.0,
         }
     }
@@ -316,6 +325,28 @@ mod tests {
             assert_eq!(toolpath.value_range(&options), None);
         }
         assert_eq!(gradient(f32::NAN), RANGE_COLORS[0]);
+    }
+
+    /// Схема «Прискорення» (як EViewType::Acceleration в Orca): легенда — діапазон
+    /// видимих екструзій у мм/с²; переміщення (M204 T) у діапазон не входять, як і в
+    /// схемі «Швидкість».
+    #[test]
+    fn acceleration_scheme_range_spans_print_moves() {
+        let toolpath = crate::parse(
+            "; CONFIG_BLOCK_START\n; gcode_flavor = marlin2\n; machine_max_acceleration_extruding = 9000,9000\n; machine_max_acceleration_travel = 12000,12000\n; CONFIG_BLOCK_END\nM204 P1000 T8000\n; CHANGE_LAYER\n; FEATURE: Outer wall\nG1 X10 E1\nG1 X20\nM204 P5000\n; FEATURE: Inner wall\nG1 X30 E2\n",
+        )
+        .unwrap();
+        let mut options = ViewOptions {
+            scheme: ColorScheme::Acceleration,
+            hidden: vec![],
+        };
+        assert_eq!(ColorScheme::Acceleration.name_uk(), "Прискорення");
+        assert_eq!(ColorScheme::Acceleration.unit(), "мм/с²");
+        assert_eq!(toolpath.value_range(&options), Some((1000.0, 5000.0)));
+        options.hidden.push(Role::ExternalPerimeter);
+        assert_eq!(toolpath.value_range(&options), Some((5000.0, 5000.0)));
+        options.hidden.push(Role::Perimeter);
+        assert_eq!(toolpath.value_range(&options), None);
     }
 
     #[test]

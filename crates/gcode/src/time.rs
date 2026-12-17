@@ -295,6 +295,13 @@ impl TimeMachine {
         if max == 0.0 { value } else { value.min(max) }
     }
 
+    /// Чинні профільні прискорення (друк, переміщення), мм/с², для схеми «Прискорення»:
+    /// як `get_acceleration`/`get_travel_acceleration` у Orca — значення після M204
+    /// (SET_VELOCITY_LIMIT) і обрізання межами, без поосьового зниження планувальника.
+    pub(crate) fn profile_accelerations(&self) -> (f32, f32) {
+        (self.acceleration, self.travel_acceleration)
+    }
+
     /// M204: `S` — legacy (друк і переміщення), інакше `P`/`R`/`T`.
     pub(crate) fn set_m204(
         &mut self,

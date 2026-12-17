@@ -26,7 +26,7 @@ fn main() -> anyhow::Result<()> {
     let parse_time = parse_start.elapsed();
 
     let mut renderer = Renderer::new()?;
-    // Схема кольорів: SCHEME=0..8 (тип лінії, висота, ширина, швидкість, вентилятор, …).
+    // Схема кольорів: SCHEME=0..9 (тип лінії, висота, ширина, швидкість, вентилятор, …).
     let scheme = std::env::var("SCHEME")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())

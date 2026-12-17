@@ -472,6 +472,15 @@ pub fn parse(src: &str) -> Result<Toolpath> {
                     } else {
                         Role::Travel
                     };
+                    // Схема «Прискорення»: переміщення — прискорення переміщень,
+                    // решта (екструзія, витирання) — прискорення друку, як
+                    // `store_move_vertex` в Orca.
+                    let (print_accel, travel_accel) = time.profile_accelerations();
+                    let accel = if role == Role::Travel {
+                        travel_accel
+                    } else {
+                        print_accel
+                    };
                     let proto = Segment {
                         from: start,
                         to: target_pos,
@@ -482,6 +491,7 @@ pub fn parse(src: &str) -> Result<Toolpath> {
                         tool: state.tool,
                         is_extrusion,
                         fan: state.fan,
+                        accel: pack_accel(accel),
                         temp: state.temp,
                         extruded: delta_e,
                         time: 0.0,
@@ -757,6 +767,13 @@ fn has_word(line: &str, c: char) -> bool {
         .any(|w| w.starts_with(c) || w.starts_with(c.to_ascii_lowercase()))
 }
 
+/// мм/с² у `Segment::accel` (u16): заокруглення до цілого; NaN і від’ємні — 0, понад
+/// 65535 — обрізання (реальні принтери не перевищують ~40 000 мм/с², а некоректні
+/// значення з підозрілих файлів не мають ламати легенду).
+fn pack_accel(value: f32) -> u16 {
+    value.round().clamp(0.0, 65535.0) as u16
+}
+
 /// Читає та парсить G-code безпосередньо з файлу.
 pub fn parse_file(path: impl AsRef<Path>) -> Result<Toolpath> {
     let path = path.as_ref();
@@ -1028,6 +1045,88 @@ mod tests {
         // Один рух теж має час, навіть без наступного блоку планувальника.
         let t = parse(&format!("{LIMITS}G1 X100 F6000\n")).unwrap();
         assert!((t.estimate.total - 1.1).abs() < 1e-4);
+    }
+
+    /// Прискорення на сегментах — як `store_move_vertex` в Orca: екструзія — P (друк),
+    /// переміщення — T; `S` (legacy) — обидва одразу; все обрізається межами CONFIG_BLOCK.
+    #[test]
+    fn segment_acceleration_follows_m204_profiles() {
+        let limits = "; CONFIG_BLOCK_START\n; gcode_flavor = marlin2\n; machine_max_acceleration_extruding = 2000,2000\n; machine_max_acceleration_retracting = 1500,1500\n; machine_max_acceleration_travel = 3000,3000\n; CONFIG_BLOCK_END\n";
+        let src = format!(
+            "{limits}M204 P1000 T2500\n; CHANGE_LAYER\n; FEATURE: Outer wall\n\
+             G1 X10 E1 F1200\nG1 X20\nM204 S1200\nG1 X30 E2\nG1 X40\nM204 P500\nG1 X50 E3\nG1 X60\n\
+             M204 P9999 T9999\nG1 X70 E4\nG1 X80\n"
+        );
+        let t = parse(&src).unwrap();
+        let accels: Vec<f32> = t.segments.iter().map(|s| s.acceleration()).collect();
+        assert_eq!(accels, [1000.0, 2500.0, 1200.0, 1200.0, 500.0, 1200.0, 2000.0, 3000.0]);
+        // Схема на кожному сегменті бачить саме його значення.
+        let options = crate::ViewOptions {
+            scheme: crate::ColorScheme::Acceleration,
+            hidden: vec![],
+        };
+        assert_eq!(
+            t.segments
+                .iter()
+                .map(|s| options.scheme.value(s, 0.0))
+                .collect::<Vec<_>>(),
+            accels
+        );
+        // Обидва профілі змінюються M204 S — стиль Bambu Studio (legacy marlin).
+        let bambu = parse(
+            "; CONFIG_BLOCK_START\n; gcode_flavor = marlin\n; machine_max_acceleration_extruding = 1000,1000\n; CONFIG_BLOCK_END\nM204 S900\n; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X10 E1\nG1 X20\n",
+        )
+        .unwrap();
+        assert_eq!(
+            bambu
+                .segments
+                .iter()
+                .map(|s| s.acceleration())
+                .collect::<Vec<_>>(),
+            [900.0, 900.0]
+        );
+        // Без M204 — межа друку з CONFIG_BLOCK і типове переміщення (1250).
+        let initial = parse(&format!(
+            "{limits}; CHANGE_LAYER\n; FEATURE: Outer wall\nG1 X10 E1\nG1 X20\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            initial
+                .segments
+                .iter()
+                .map(|s| s.acceleration())
+                .collect::<Vec<_>>(),
+            [2000.0, 3000.0]
+        );
+        // Конфіг немає — типові 1500/1250, як у Bambu (DEFAULT_*).
+        let defaults = parse("; CHANGE_LAYER\n; FEATURE: Outer wall\nG1 X10 E1\nG1 X20\n").unwrap();
+        assert_eq!(
+            defaults
+                .segments
+                .iter()
+                .map(|s| s.acceleration())
+                .collect::<Vec<_>>(),
+            [1500.0, 1250.0]
+        );
+    }
+
+    /// Klipper `SET_VELOCITY_LIMIT ACCEL` — одне живе обмеження для друку й переміщень.
+    #[test]
+    fn segment_acceleration_reads_klipper_velocity_limit() {
+        let t = parse(
+            "; CONFIG_BLOCK_START\n; gcode_flavor = klipper\n; machine_max_acceleration_extruding = 2000,2000\n; machine_max_acceleration_travel = 2500,2500\n; CONFIG_BLOCK_END\nSET_VELOCITY_LIMIT ACCEL=3000\n; CHANGE_LAYER\n; FEATURE: Outer wall\nG1 X10 E1\nG1 X20\n",
+        )
+        .unwrap();
+        assert_eq!(
+            t.segments
+                .iter()
+                .map(|s| s.acceleration())
+                .collect::<Vec<_>>(),
+            [2000.0, 2500.0]
+        );
+        // Дрібні значення заокруглюються до цілих мм/с², як у легенді Orca.
+        let fine = parse("SET_VELOCITY_LIMIT ACCEL=999.6\n; CHANGE_LAYER\nG1 X10 E1\n").unwrap();
+        assert_eq!(fine.segments[0].acceleration(), 1000.0);
     }
 
     #[test]
