@@ -13,3 +13,4 @@ zip.workspace = true
 tempfile.workspace = true
 quick-xml.workspace = true
 md-5 = "0.10"
+regex = "1"
