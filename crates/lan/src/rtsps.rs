@@ -1,0 +1,533 @@
+//! Прототип RTSPS-транспорту для камер X1 / P2S / H2D: синхронний RTSP поверх
+//! будь-якого `Read + Write`, interleaved RTP (RFC 2326 §10.12) і депакетизатор H.264
+//! за RFC 6184. Без декодера й без GPU/tokio — лише Annex-B кадри.
+use std::collections::VecDeque;
+
+/// Стартовий код Annex-B, яким розділяються NAL-юніти у [`H264Frame::annexb`].
+pub const START_CODE: [u8; 4] = [0, 0, 0, 1];
+
+/// Готовий кадр H.264 у форматі Annex-B.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct H264Frame {
+    /// NAL-юніти зі стартовими кодами `00 00 00 01`.
+    pub annexb: Vec<u8>,
+    /// У кадрі є NAL 5 (IDR).
+    pub is_keyframe: bool,
+    pub timestamp: u32,
+}
+
+/// Заголовок RTP-пакета (RFC 3550) і його корисне навантаження.
+struct Rtp<'a> {
+    marker: bool,
+    seq: u16,
+    timestamp: u32,
+    payload: &'a [u8],
+}
+
+fn parse_rtp(packet: &[u8]) -> Option<Rtp<'_>> {
+    if packet.len() < 12 || packet[0] >> 6 != 2 {
+        return None;
+    }
+    let marker = packet[1] & 0x80 != 0;
+    let seq = u16::from_be_bytes([packet[2], packet[3]]);
+    let timestamp = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
+    let csrc = usize::from(packet[0] & 0x0f) * 4;
+    let mut offset = 12 + csrc;
+    if packet[0] & 0x10 != 0 {
+        // Розширення: 2 байти профілю, 2 байти довжини в 32-бітних словах.
+        let len = packet.get(offset + 2..offset + 4)?;
+        offset += 4 + usize::from(u16::from_be_bytes([len[0], len[1]])) * 4;
+    }
+    if offset > packet.len() {
+        return None;
+    }
+    let mut end = packet.len();
+    if packet[0] & 0x20 != 0 {
+        // Padding: останній байт — його довжина.
+        let pad = usize::from(*packet.last()?);
+        if pad == 0 || pad > end - offset {
+            return None;
+        }
+        end -= pad;
+    }
+    Some(Rtp {
+        marker,
+        seq,
+        timestamp,
+        payload: &packet[offset..end],
+    })
+}
+
+/// Незавершений FU-A: заголовок відновленого NAL і вже зібрані дані.
+struct FuBuffer {
+    nal_type: u8,
+    header: u8,
+    data: Vec<u8>,
+}
+
+impl FuBuffer {
+    fn finish(self) -> Vec<u8> {
+        let mut nal = Vec::with_capacity(1 + self.data.len());
+        nal.push(self.header);
+        nal.extend_from_slice(&self.data);
+        nal
+    }
+}
+
+/// Депакетизатор H.264 RTP → Annex-B кадри.
+///
+/// Межа кадру — біт M (marker) або зміна timestamp. Втрата пакета (розрив `seq`) відкидає
+/// неповний кадр цілком; наступний кадр (зазвичай IDR) знову приймається. SPS/PPS
+/// запам’ятовуються й підставляються перед кожним IDR, якщо їх не було в тому ж кадрі.
+#[derive(Default)]
+pub struct H264Depacketizer {
+    sps: Option<Vec<u8>>,
+    pps: Option<Vec<u8>>,
+    last_seq: Option<u16>,
+    cur_ts: Option<u32>,
+    nals: Vec<Vec<u8>>,
+    has_idr: bool,
+    has_sps: bool,
+    has_pps: bool,
+    broken: bool,
+    fu: Option<FuBuffer>,
+    ready: VecDeque<H264Frame>,
+}
+
+impl H264Depacketizer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `sprop-parameter-sets` з SDP: base64(SPS),base64(PPS) через кому.
+    pub fn set_sprop_parameter_sets(&mut self, value: &str) -> bool {
+        let mut any = false;
+        for item in value.split(',') {
+            let item = item.trim();
+            if item.is_empty() {
+                continue;
+            }
+            let Some(nal) = b64_decode(item) else { continue };
+            if self.remember(&nal) {
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Обробляє один RTP-пакет і повертає кадри, що завершилися (зазвичай 0 або 1).
+    pub fn push_rtp(&mut self, packet: &[u8]) -> Vec<H264Frame> {
+        if let Some(rtp) = parse_rtp(packet) {
+            self.push_parsed(rtp);
+        }
+        self.ready.drain(..).collect()
+    }
+
+    /// Завершує поточний кадр, не чекаючи marker (кінець потоку).
+    pub fn flush(&mut self) -> Vec<H264Frame> {
+        self.finish_frame();
+        self.ready.drain(..).collect()
+    }
+
+    fn push_parsed(&mut self, rtp: Rtp<'_>) {
+        // Зміна timestamp — межа наступного кадру: попередній завершуємо як є.
+        if let Some(ts) = self.cur_ts {
+            if ts != rtp.timestamp {
+                self.finish_frame();
+            }
+        }
+        self.cur_ts = Some(rtp.timestamp);
+
+        // Розрив послідовності RTP → втрата пакета: неповний кадр відкидаємо.
+        if let Some(prev) = self.last_seq {
+            if rtp.seq != prev.wrapping_add(1) {
+                self.fu = None;
+                if !self.nals.is_empty() || self.has_idr || self.has_sps || self.has_pps {
+                    self.broken = true;
+                    self.nals.clear();
+                    self.has_idr = false;
+                    self.has_sps = false;
+                    self.has_pps = false;
+                }
+            }
+        }
+        self.last_seq = Some(rtp.seq);
+
+        let payload = rtp.payload;
+        let Some(&nal_header) = payload.first() else {
+            if rtp.marker {
+                self.finish_frame();
+            }
+            return;
+        };
+        let nal_type = nal_header & 0x1f;
+        match nal_type {
+            // Single NAL unit.
+            1..=23 => {
+                self.push_nal(payload.to_vec());
+            }
+            // STAP-A: [u16 довжина][NAL]…
+            24 => {
+                let mut rest = &payload[1..];
+                while rest.len() >= 2 {
+                    let len = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
+                    rest = &rest[2..];
+                    if len == 0 || len > rest.len() {
+                        self.broken = true;
+                        self.nals.clear();
+                        self.has_idr = false;
+                        self.has_sps = false;
+                        self.has_pps = false;
+                        break;
+                    }
+                    self.push_nal(rest[..len].to_vec());
+                    rest = &rest[len..];
+                }
+            }
+            // FU-A: [FU indicator][FU header][дані…]
+            28 => {
+                if payload.len() < 2 {
+                    self.broken = true;
+                    return;
+                }
+                let indicator = payload[0];
+                let fu_header = payload[1];
+                let start = fu_header & 0x80 != 0;
+                let end = fu_header & 0x40 != 0;
+                let original_type = fu_header & 0x1f;
+                let data = &payload[2..];
+                if start {
+                    if self.fu.is_some() {
+                        // Попередній FU-A не завершився — кадр зіпсований.
+                        self.fu = None;
+                        self.broken = true;
+                        self.nals.clear();
+                        self.has_idr = false;
+                        self.has_sps = false;
+                        self.has_pps = false;
+                    }
+                    let header = (indicator & 0xe0) | original_type;
+                    let mut fu = FuBuffer {
+                        nal_type: original_type,
+                        header,
+                        data: Vec::with_capacity(data.len()),
+                    };
+                    fu.data.extend_from_slice(data);
+                    if end {
+                        self.push_nal(fu.finish());
+                    } else {
+                        self.fu = Some(fu);
+                    }
+                } else {
+                    match self.fu.take() {
+                        Some(mut fu) if fu.nal_type == original_type => {
+                            fu.data.extend_from_slice(data);
+                            if end {
+                                self.push_nal(fu.finish());
+                            } else {
+                                self.fu = Some(fu);
+                            }
+                        }
+                        _ => {
+                            self.broken = true;
+                            self.nals.clear();
+                            self.has_idr = false;
+                            self.has_sps = false;
+                            self.has_pps = false;
+                        }
+                    }
+                }
+            }
+            // Інші типи (STAP-B, MTAP, FU-B) прототип не підтримує.
+            _ => {}
+        }
+
+        if rtp.marker {
+            self.finish_frame();
+        }
+    }
+
+    /// Повертає `true`, якщо це SPS (7) або PPS (8) і його запам’ятовано.
+    fn remember(&mut self, nal: &[u8]) -> bool {
+        match nal.first().map(|b| b & 0x1f) {
+            Some(7) => {
+                self.sps = Some(nal.to_vec());
+                true
+            }
+            Some(8) => {
+                self.pps = Some(nal.to_vec());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn push_nal(&mut self, nal: Vec<u8>) {
+        match nal.first().map(|b| b & 0x1f) {
+            Some(5) => {
+                self.has_idr = true;
+                // IDR також запам’ятовується лише як прапорець кадру.
+            }
+            Some(7) => {
+                self.has_sps = true;
+                self.sps = Some(nal.clone());
+            }
+            Some(8) => {
+                self.has_pps = true;
+                self.pps = Some(nal.clone());
+            }
+            _ => {}
+        }
+        self.nals.push(nal);
+    }
+
+    fn finish_frame(&mut self) {
+        let Some(ts) = self.cur_ts.take() else { return };
+        let broken = std::mem::replace(&mut self.broken, false);
+        let nals = std::mem::take(&mut self.nals);
+        let has_idr = std::mem::replace(&mut self.has_idr, false);
+        let has_sps = std::mem::replace(&mut self.has_sps, false);
+        let has_pps = std::mem::replace(&mut self.has_pps, false);
+        self.fu = None;
+        if broken || nals.is_empty() {
+            return;
+        }
+        let mut annexb = Vec::new();
+        if has_idr {
+            if !has_sps {
+                if let Some(sps) = &self.sps {
+                    annexb.extend_from_slice(&START_CODE);
+                    annexb.extend_from_slice(sps);
+                }
+            }
+            if !has_pps {
+                if let Some(pps) = &self.pps {
+                    annexb.extend_from_slice(&START_CODE);
+                    annexb.extend_from_slice(pps);
+                }
+            }
+        }
+        for nal in nals {
+            annexb.extend_from_slice(&START_CODE);
+            annexb.extend_from_slice(&nal);
+        }
+        self.ready.push_back(H264Frame {
+            annexb,
+            is_keyframe: has_idr,
+            timestamp: ts,
+        });
+    }
+}
+
+/// Мінімальний base64 (RFC 4648), щоб не тягнути крейт у `lan`.
+fn b64_decode(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for byte in input.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RTP-пакет версії 2 без розширень/CSRC: заголовок 12 байт + payload.
+    fn rtp(marker: bool, seq: u16, ts: u32, payload: &[u8]) -> Vec<u8> {
+        let mut p = Vec::with_capacity(12 + payload.len());
+        p.push(0x80);
+        p.push((if marker { 0x80 } else { 0x00 }) | 96);
+        p.extend_from_slice(&seq.to_be_bytes());
+        p.extend_from_slice(&ts.to_be_bytes());
+        p.extend_from_slice(&0x1234_5678u32.to_be_bytes());
+        p.extend_from_slice(payload);
+        p
+    }
+
+    fn stap_a(nals: &[&[u8]]) -> Vec<u8> {
+        let mut payload = vec![24];
+        for nal in nals {
+            payload.extend_from_slice(&(nal.len() as u16).to_be_bytes());
+            payload.extend_from_slice(nal);
+        }
+        payload
+    }
+
+    fn fu_a(indicator: u8, nal_type: u8, start: bool, end: bool, data: &[u8]) -> Vec<u8> {
+        let fu = (if start { 0x80 } else { 0 }) | (if end { 0x40 } else { 0 }) | nal_type;
+        let mut payload = vec![indicator, fu];
+        payload.extend_from_slice(data);
+        payload
+    }
+
+    fn annexb_nals(frame: &H264Frame) -> Vec<&[u8]> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        let sc = START_CODE;
+        while i + 4 <= frame.annexb.len() {
+            if frame.annexb[i..i + 4] == sc {
+                let start = i + 4;
+                let mut end = frame.annexb.len();
+                for j in start..frame.annexb.len().saturating_sub(3) {
+                    if frame.annexb[j..j + 4] == sc {
+                        end = j;
+                        break;
+                    }
+                }
+                out.push(&frame.annexb[start..end]);
+                i = end;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn single_nal_frame() {
+        let mut dep = H264Depacketizer::new();
+        let nal = [0x41u8, 0x9a, 0x11, 0x22];
+        // Marker на єдиному пакеті одразу завершує кадр.
+        let frames = dep.push_rtp(&rtp(true, 1, 100, &nal));
+        assert_eq!(frames.len(), 1);
+        let f = &frames[0];
+        assert_eq!(f.timestamp, 100);
+        assert!(!f.is_keyframe);
+        assert_eq!(f.annexb, [START_CODE.as_slice(), nal.as_slice()].concat());
+    }
+
+    #[test]
+    fn stap_a_frame_and_sps_pps_insertion() {
+        let mut dep = H264Depacketizer::new();
+        let sps = [0x67u8, 0x42, 0x00, 0x1f];
+        let pps = [0x68u8, 0xce, 0x3c, 0x80];
+        let idr = [0x65u8, 0x88, 0x84, 0x00];
+        // Кадр із SPS+PPS (STAP-A), marker ставимо одразу.
+        let frame = dep.push_rtp(&rtp(true, 1, 1000, &stap_a(&[&sps, &pps])));
+        assert_eq!(frame.len(), 1);
+        assert!(!frame[0].is_keyframe);
+        // IDR без SPS/PPS у тому ж кадрі: депакетизатор має підставити їх.
+        let frame = dep.push_rtp(&rtp(true, 2, 2000, &stap_a(&[&idr])));
+        assert_eq!(frame.len(), 1);
+        assert!(frame[0].is_keyframe);
+        let nals = annexb_nals(&frame[0]);
+        assert_eq!(nals, vec![sps.as_slice(), pps.as_slice(), idr.as_slice()]);
+
+        // Якщо SPS/PPS прийшли в тому ж кадрі — не дублюємо.
+        let frame = dep.push_rtp(&rtp(true, 3, 3000, &stap_a(&[&sps, &pps, &idr])));
+        let nals = annexb_nals(&frame[0]);
+        assert_eq!(nals.len(), 3);
+    }
+
+    #[test]
+    fn fu_a_reassembles_start_middle_end() {
+        let mut dep = H264Depacketizer::new();
+        let sps = [0x67u8, 0x42, 0x00, 0x1f];
+        let pps = [0x68u8, 0xce, 0x3c, 0x80];
+        dep.set_sprop_parameter_sets(&format!(
+            "{},{}",
+            b64_encode(&sps),
+            b64_encode(&pps)
+        ));
+        // NAL 5: заголовок + 6 байт даних.
+        let body = [0x88u8, 0x84, 0x01, 0x02, 0x03, 0x04];
+        let parts: [&[u8]; 3] = [&body[..2], &body[2..4], &body[4..]];
+        assert!(dep.push_rtp(&rtp(false, 10, 500, &fu_a(0x7c, 5, true, false, parts[0]))).is_empty());
+        assert!(dep.push_rtp(&rtp(false, 11, 500, &fu_a(0x7c, 5, false, false, parts[1]))).is_empty());
+        let frames = dep.push_rtp(&rtp(true, 12, 500, &fu_a(0x7c, 5, false, true, parts[2])));
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].is_keyframe);
+        let nals = annexb_nals(&frames[0]);
+        assert_eq!(nals[0], sps);
+        assert_eq!(nals[1], pps);
+        assert_eq!(nals[2], [0x65u8, 0x88, 0x84, 0x01, 0x02, 0x03, 0x04]);
+    }
+
+    #[test]
+    fn lost_fragment_drops_frame_then_next_idr_accepted() {
+        let mut dep = H264Depacketizer::new();
+        let body = [0x88u8, 0x84, 0x01, 0x02, 0x03, 0x04];
+        // FU-A seq 20 (start), 22 (end) — пакет 21 загубився.
+        assert!(dep.push_rtp(&rtp(false, 20, 700, &fu_a(0x7c, 5, true, false, &body[..2]))).is_empty());
+        let frames = dep.push_rtp(&rtp(true, 22, 700, &fu_a(0x7c, 5, false, true, &body[4..])));
+        assert!(frames.is_empty(), "пошкоджений кадр не мав вийти");
+        // Наступний IDR (усі фрагменти підряд) приймається.
+        assert!(dep.push_rtp(&rtp(false, 23, 800, &fu_a(0x7c, 5, true, false, &body[..2]))).is_empty());
+        assert!(dep.push_rtp(&rtp(false, 24, 800, &fu_a(0x7c, 5, false, false, &body[2..4]))).is_empty());
+        let frames = dep.push_rtp(&rtp(true, 25, 800, &fu_a(0x7c, 5, false, true, &body[4..])));
+        assert_eq!(frames.len(), 1);
+        assert!(frames[0].is_keyframe);
+        assert_eq!(frames[0].timestamp, 800);
+    }
+
+    #[test]
+    fn timestamp_change_closes_previous_frame() {
+        let mut dep = H264Depacketizer::new();
+        let nal = [0x41u8, 0x01];
+        assert!(dep.push_rtp(&rtp(false, 1, 100, &nal)).is_empty());
+        // Без marker, але новий timestamp — попередній кадр завершений.
+        let frames = dep.push_rtp(&rtp(true, 2, 200, &nal));
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].timestamp, 100);
+        assert_eq!(frames[1].timestamp, 200);
+    }
+
+    #[test]
+    fn sdp_sprop_and_base64_roundtrip() {
+        let sps = [0x67u8, 0x42, 0xc0, 0x1f];
+        let pps = [0x68u8, 0xce, 0x3c, 0x80];
+        let mut dep = H264Depacketizer::new();
+        assert!(dep.set_sprop_parameter_sets(&format!("{},{}", b64_encode(&sps), b64_encode(&pps))));
+        assert_eq!(b64_decode(&b64_encode(&sps)).unwrap(), sps);
+        assert_eq!(b64_decode(&b64_encode(&pps)).unwrap(), pps);
+        let idr = [0x65u8, 0x01];
+        let frame = dep.push_rtp(&rtp(true, 1, 1, &idr));
+        assert_eq!(annexb_nals(&frame[0]), vec![sps.as_slice(), pps.as_slice(), idr.as_slice()]);
+    }
+
+    fn b64_encode(data: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in data.chunks(3) {
+            let b0 = u32::from(chunk[0]);
+            let b1 = chunk.get(1).map_or(0, |&b| u32::from(b));
+            let b2 = chunk.get(2).map_or(0, |&b| u32::from(b));
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[(n >> 18) as usize & 63] as char);
+            out.push(TABLE[(n >> 12) as usize & 63] as char);
+            if chunk.len() > 1 {
+                out.push(TABLE[(n >> 6) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(TABLE[n as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        out
+    }
+}
