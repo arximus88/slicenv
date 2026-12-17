@@ -39,8 +39,17 @@ let Some(mut renderer) = viewer::test_renderer("my_test") else {
 — запобіжники на копіях системних профілів, без хибних тривог),
 `slicer/tests/preset_export_engine.rs` (експортований власний пресет ріже справжній
 OrcaSlicer ≥ 2.5 CLI; `SLICENV_TEST_ENGINE=<AppRun>` або керований рушій, див.
-[PROFILE-LIBRARY.md](PROFILE-LIBRARY.md#engine-check)). Запуск:
-`cargo test -p <crate> -- --ignored` з відповідною змінною.
+[PROFILE-LIBRARY.md](PROFILE-LIBRARY.md#engine-check)), а також довгий мутаційний
+фазинг парсера 3MF — `project/tests/threemf_fuzz.rs`
+(`threemf_parser_survives_long_mutation_fuzz`; короткий прогін іде у звичайних тестах).
+Запуск: `cargo test -p <crate> -- --ignored` з відповідною змінною.
+
+Довгий фазинг 3MF (кількість ітерацій — `SLICENV_3MF_FUZZ_ITERATIONS`, типово
+1 000 000 ≈ дві хвилини; seed генератора — `SLICENV_3MF_FUZZ_SEED`):
+
+```bash
+SLICENV_3MF_FUZZ_ITERATIONS=4000000 cargo test -p project --test threemf_fuzz -- --ignored --nocapture
+```
 
 Режим «Повністю офлайн» у тестах — лише `paths::offline::force_for_thread(true)` (діє на свій
 потік), не глобальний `paths::offline::set`: інакше паралельні тести побачать вимкнену мережу.
