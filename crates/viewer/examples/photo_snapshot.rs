@@ -2,13 +2,14 @@
 //!
 //! ```sh
 //! cargo run --release -p viewer --example photo_snapshot -- plate_1.gcode /tmp/photo.png \
-//!     [--preset silk] [--color #C0392B] [--floor] [--size 1600x1000] [--yaw -60 --pitch 25]
+//!     [--preset silk] [--color #C0392B] [--color2 #B0258C] [--floor] [--size 1600x1000] [--yaw -60 --pitch 25]
 //!     [--zoom 1.0] [--layers 0.5] [--supports shown|dimmed|hidden] [--slot 1]
 //!     [--shift 10,-5,0] [--target x,y,z --distance 6] [--clarity 0.3]
 //! ```
 //! Матеріал — з конфігу G-code (`filament_type`, `filament_settings_id`, `filament_colour`),
 //! `--preset`/`--color` замінюють його для всіх слотів або лише для `--slot N` (з нуля, як
-//! правка слота в панелі «Матеріал»). `--clarity` — повзунок «Прозорість» прозорого пресету.
+//! правка слота в панелі «Матеріал»). `--clarity` — повзунок «Прозорість» прозорого пресету,
+//! `--color2` — другий колір двоколірної нитки (замість `filament_multi_colour` профілю).
 
 use anyhow::{Context as _, Result};
 use viewer::{Camera, MaterialTable, PhotoSettings, Stage, SupportView, ToolpathGpuExt as _};
@@ -18,6 +19,7 @@ fn main() -> Result<()> {
     let gcode = args.next().context("шлях до G-code")?;
     let out = args.next().context("шлях до PNG")?;
     let (mut preset, mut color, mut stage) = (None, None, Stage::Bed);
+    let mut color2: Option<[f32; 3]> = None;
     let (mut w, mut h) = (1600u32, 1000u32);
     let (mut yaw, mut pitch, mut zoom, mut layers) = (None, None, 1.0f32, 1.0f32);
     let mut supports = SupportView::Dimmed;
@@ -29,6 +31,9 @@ fn main() -> Result<()> {
         match a.as_str() {
             "--preset" => preset = args.next(),
             "--color" => color = args.next().and_then(|c| viewer::photo::material::parse_hex(&c)),
+            "--color2" => {
+                color2 = args.next().and_then(|c| viewer::photo::material::parse_hex(&c))
+            }
             "--floor" => stage = Stage::Floor,
             "--shift" => {
                 let s = args.next().context("--shift x,y,z")?;
@@ -78,14 +83,15 @@ fn main() -> Result<()> {
             let slot = slots.get(i).cloned().unwrap_or_default();
             let edited = only.is_none_or(|n| n == i);
             let (preset, color) = if edited { (preset.clone(), color) } else { (None, None) };
+            let color2 = if edited { color2 } else { None };
             let index = preset
                 .as_deref()
                 .and_then(|p| table.index_of(p))
                 .unwrap_or_else(|| table.select(&slot.kind, &slot.name));
             eprintln!("слот {i}: {} «{}» → {}", slot.kind, slot.name, table.presets[index].id);
             let mut m = table.resolve(index, color.or(slot.colour).unwrap_or([0.8; 3]));
-            // Двоколірна нитка — з `filament_multi_colour` профілю.
-            m.color2 = slot.colour2;
+            // Двоколірна нитка — з `filament_multi_colour` профілю, `--color2` замінює.
+            m.color2 = color2.or(slot.colour2);
             if let Some(c) = clarity.filter(|_| edited) {
                 m.clarity = c;
             }
