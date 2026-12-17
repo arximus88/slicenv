@@ -154,6 +154,12 @@
   підкласу пресета, двосоплових H2D, прозорості. CIEDE2000 — усі 34 пари Sharma 2005 (5 я
   звірив незалежно). verify у гілці 822/0. **У друк не підключено** — це рішення й перевірка
   з принтером з AMS (зараз `use_ams = false`).
+- `t3/rtsps-transport-prototype` (6 комітів Freehand + мій `c73bf4c`, див. журнал 17.12
+  14:01) — п. 27, крок 1 варіанта A з `rtsps-cameras.md`: `crates/lan/src/rtsps.rs` (~990 рядків
+  коду + 700 тестів). Депакетизатор H.264 (Single/STAP-A/FU-A, втрати, SPS/PPS перед IDR,
+  `sprop-parameter-sets`), interleaved RTP, синхронний RTSP (OPTIONS→DESCRIBE→SETUP→PLAY,
+  keep-alive), Basic/Digest, `connect()` на 322 через `PrinterVerifier`. Код доступу лише в
+  `Authorization`, помилки без нього (тест). Без декодера й без UI; жива перевірка — п. 26.
 - `t3/custom-printer-no-base` (`5f3e15f` + `d6647c0`, GLM 5.3) — п. 22, II.7. Бази вендора
   `Custom` Orca (MyKlipper/MyMarlin/MyRRF/…) і раніше були в списку «На основі», але губились
   серед ~1000 назв; тепер у формі «Створити принтер» окрема група «Власний (без бази)» (лише
@@ -297,7 +303,7 @@
 | 24 | Інтерпретатор `compatible_printers_condition` (`slicer/src/condition.rs`) + окрема `compatible_with_conditions`; `compatible` не міняється | у main (`4db1904`), у UI не підключено |
 | 25 | Оновлення аудиту IDEAS (`ideas-audit.md`) за поточним main і гілками | у main: 18 зроблено, 18 частково, 6 ні, 1 не перевірено |
 | 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
-| 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | делегат працює (Freehand; Vibe і Codex вичерпано) |
+| 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -699,3 +705,10 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   worktree прибрано. **Codex — до 19.12 11:29.** П. 27 → Freehand (DeepSeek V4.1 Flash) з
   вимогою комітити після кожного зеленого кроку. Рецензію зроблю сам; якщо Freehand не
   впорається — гілку з WIP залишу і візьму вужчий крок (лише депакетизатор).
+
+### 17.12 14:01 — п. 27 у гілці
+- Freehand за ~30 хв, 6 комітів по кроках, verify у гілці 837/0. Рецензія Opus: формула
+  Digest за RFC 2617 правильна, але тест-сервер рахував тією самою формулою → додав вектор
+  RFC 2617 (Mufasa, `6629fae4…`, звірено python-ом); `AccessCode` у `Debug` — `***`; URL без
+  облікових даних. `tokio` у `cargo tree -p lan` — давній транзитивний від `rumqttc`, не новий.
+- У main не зливаю: прототип, без живого потоку не перевірити. `target/` прибрано.
