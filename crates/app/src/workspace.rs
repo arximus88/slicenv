@@ -1004,29 +1004,22 @@ impl Workspace {
                 cx,
             );
             if let Some(config) = self.project.as_ref().map(|p| p.config.clone()) {
-                // Значення з 3MF — лише в той профіль, для якого проєкт збережено. Інакше
-                // проєкт для A1 mini 0.2 переписав би поточному «A1 0.4 nozzle» сопло й стіл,
-                // а нарізка й Support Fins узяли б 0.2 під назвою 0.4.
                 for (kind, editor, saved_for) in [
                     (Kind::Machine, &mut self.machine_editor, &project.machine),
                     (Kind::Process, &mut self.process_editor, &project.process),
                     (Kind::Filament, &mut self.filament_editor, &project.filament),
                 ] {
                     let Some(editor) = editor.as_mut() else { continue };
-                    if editor.preset.parent() != saved_for.as_str() {
-                        continue;
-                    }
-                    // Проєкти, збережені до виправлення розгортання `inherits`, несуть значення
-                    // від батька чужого вендора (Anker: 3 стінки, cubic) — це не правки.
-                    let stale = self
-                        .presets
-                        .as_ref()
-                        .map(|store| store.stale_project_values(kind, saved_for, &config))
-                        .unwrap_or_default();
                     // Що з цього автор змінив свідомо — каже сам файл; діалог відмінностей ділить за цим.
                     let intended = crate::project_values::intended_keys(&config, kind.into())
                         .unwrap_or_default();
-                    editor.apply_project(&config, &stale, &intended);
+                    crate::project_values::apply_saved_project(
+                        editor,
+                        self.presets.as_deref(),
+                        saved_for,
+                        &config,
+                        &intended,
+                    );
                 }
                 self.project_banner.undo.clear();
                 // Колір філаменту з проєкту — у редакторі лише тепер (`model_color`).
