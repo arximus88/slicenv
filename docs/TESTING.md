@@ -41,7 +41,9 @@ let Some(mut renderer) = viewer::test_renderer("my_test") else {
 OrcaSlicer ≥ 2.5 CLI; `SLICENV_TEST_ENGINE=<AppRun>` або керований рушій, див.
 [PROFILE-LIBRARY.md](PROFILE-LIBRARY.md#engine-check)), а також довгий мутаційний
 фазинг парсера 3MF — `project/tests/threemf_fuzz.rs`
-(`threemf_parser_survives_long_mutation_fuzz`; короткий прогін іде у звичайних тестах).
+(`threemf_parser_survives_long_mutation_fuzz`; короткий прогін іде у звичайних тестах),
+а також довгий monkey-прогін редагування проєкту — `project/tests/edit_monkey.rs`
+(`edit_monkey_long`; короткий `edit_monkey_short` іде у звичайних тестах).
 Запуск: `cargo test -p <crate> -- --ignored` з відповідною змінною.
 
 Довгий фазинг 3MF (кількість ітерацій — `SLICENV_3MF_FUZZ_ITERATIONS`, типово
@@ -49,6 +51,14 @@ OrcaSlicer ≥ 2.5 CLI; `SLICENV_TEST_ENGINE=<AppRun>` або керований
 
 ```bash
 SLICENV_3MF_FUZZ_ITERATIONS=4000000 cargo test -p project --test threemf_fuzz -- --ignored --nocapture
+```
+
+Monkey-тест редагування проєкту (випадкові операції `edit.rs`, інваріанти після кожного
+кроку, undo/redo й round-trip 3MF кожні 25 кроків): кількість кроків —
+`SLICENV_EDIT_MONKEY_STEPS` (типово 20 000), seed — `SLICENV_EDIT_MONKEY_SEED`.
+
+```bash
+SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ignored --nocapture
 ```
 
 Режим «Повністю офлайн» у тестах — лише `paths::offline::force_for_thread(true)` (діє на свій
