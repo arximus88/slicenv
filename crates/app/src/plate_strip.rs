@@ -68,6 +68,9 @@ pub struct PlateSlicing {
     /// Нарізки, чий G-code не розібрався: не повторювати розбір на кожен кадр,
     /// доки пластину не перенарізано (інший штамп).
     stats_failed: HashMap<u32, SliceStamp>,
+    /// Кеш результатів нарізок за хешем входів (docs/IDEAS.md п. III.7): у пам’яті
+    /// на сесію, LRU на кожен відкритий файл; для фонової задачі нарізки — за `Arc`.
+    pub(crate) cache: Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>,
     /// Прокрутка колонки: переживає перебудову сцени при зміні пластини.
     scroll: gpui::ScrollHandle,
 }

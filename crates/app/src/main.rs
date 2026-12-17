@@ -63,6 +63,7 @@ mod viewport;
 mod widgets;
 mod save_flow;
 mod scrub;
+mod slice_cache;
 mod solidcraft;
 mod source_watch;
 mod workspace;
