@@ -2559,5 +2559,13 @@
   "Пересунути пластину ліворуч": "Move plate left",
   "Пересунути пластину праворуч": "Move plate right",
   "Пересування пластини ліворуч": "Move plate left",
-  "Пересування пластини праворуч": "Move plate right"
+  "Пересування пластини праворуч": "Move plate right",
+  "завеликий interleaved-пакет": "interleaved packet too large",
+  "некоректний рядок статусу RTSP": "invalid RTSP status line",
+  "обрив заголовків RTSP": "truncated RTSP headers",
+  "некоректний Content-Length RTSP": "invalid RTSP Content-Length",
+  "завелике тіло RTSP": "RTSP body too large",
+  "обрив RTSP-потоку": "truncated RTSP stream",
+  "RTSP-з’єднання закрито": "RTSP connection closed",
+  "URL RTSPS без облікових даних": "RTSPS URL must not contain credentials"
 }
