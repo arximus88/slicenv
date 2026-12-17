@@ -2547,5 +2547,13 @@
   "Нарізано для {sliced}, а на «Підготовці» вибрано {selected}. Завдання піде з типом із нарізки: якщо на принтері стоїть інша пластина, наріжте заново. Друк не заблоковано.": "Sliced for {sliced}, but {selected} is selected on “Prepare”. The job goes with the type from the slice: if a different plate is on the printer, slice again. Printing is not blocked.",
   "Температура столу в нарізці — {temp:.0} °C, а «{plate}» розрахована на низькотемпературні матеріали: перевірте, яка пластина на принтері, і наріжте заново. Друк не заблоковано.": "The bed temperature in the slice is {temp:.0} °C, but “{plate}” is made for low-temperature materials: check which plate is on the printer and slice again. Printing is not blocked.",
   "У нарізці {types}, а на зовнішній котушці принтера — {loaded}. Завдання піде з зовнішньої котушки: замініть котушку або наріжте заново. Друк не заблоковано.": "The slice uses {types}, while the printer's external spool holds {loaded}. The job goes from the external spool: swap the spool or slice again. Printing is not blocked.",
-  "У нарізці {types}, а слоти AMS принтера — {loaded}. Мапінгу AMS нема, завдання піде з зовнішньої котушки: перевірте, який філамент завантажено. Друк не заблоковано.": "The slice uses {types}, while the printer's AMS slots hold {loaded}. There is no AMS mapping, the job goes from the external spool: check which filament is loaded. Printing is not blocked."
+  "У нарізці {types}, а слоти AMS принтера — {loaded}. Мапінгу AMS нема, завдання піде з зовнішньої котушки: перевірте, який філамент завантажено. Друк не заблоковано.": "The slice uses {types}, while the printer's AMS slots hold {loaded}. There is no AMS mapping, the job goes from the external spool: check which filament is loaded. Printing is not blocked.",
+  "у пластині {plate} {triangles} трикутників — більше за ліміт {MAX_TRIANGLES}": "plate {plate} has {triangles} triangles — over the {MAX_TRIANGLES} limit",
+  "азимут і елевація — числа": "azimuth and elevation must be numbers",
+  "elevation_deg — від −90 до 90 (отримано {})": "elevation_deg — between −90 and 90 (got {})",
+  "кадр без зображення": "frame without an image",
+  "size — від {} до {} пікселів (отримано {size})": "size — from {} to {} pixels (got {size})",
+  "передай або view, або azimuth_deg/elevation_deg, не разом": "pass either view or azimuth_deg/elevation_deg, not both",
+  "піксель ({}, {}) поза кадром {size}×{size}": "pixel ({}, {}) is outside the {size}×{size} frame",
+  "зламана сітка: індекс вершини поза сіткою": "broken mesh: a vertex index is outside the mesh"
 }

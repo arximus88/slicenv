@@ -3903,6 +3903,7 @@ dependencies = [
  "glam",
  "libc",
  "paths",
+ "png 0.18.1",
  "project",
  "reqwest",
  "rmcp",

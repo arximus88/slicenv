@@ -185,9 +185,11 @@
     ACCEL` на сегментах (`Segment::accel`, u16 у наявному вирівнюванні), легенда мм/с², як
     `EViewType::Acceleration` в OrcaSlicer.
 15. **MCP `render_view` / `pick`**: CPU-рендер для агента, без GPU.
-    Стан (2026-11-16): частково — `render_plate` у MCP дає знімок пластини як image-контент
-    (`2ad5703`, [MCP.md](MCP.md); рендер через запущений застосунок, у `slicenv-mcp` рендерера
-    нема); `pick` — ще ні.
+    Стан (2026-12-17): зроблено — `render_view` і `pick` рендерять на CPU прямо в крейті `mcp`
+    (`crates/mcp/src/render.rs`: ортографічна камера, z-буфер, буфер ID, ламберт; види iso/top/
+    front/left/right + азимут/елевація; сітка столу; PNG до 1024 px; 100k △ ≈ 15 мс у release),
+    працюють і в stdio `slicenv-mcp`, і в застосунку ([MCP.md](MCP.md), тести `tests/render.rs`).
+    `render_plate` (GPU, лише застосунок) лишився окремим інструментом.
 16. **Monkey-тест GUI** з інваріантами: undo/redo повертає ту саму сцену, жодних панік і зависань.
 
 **Не брати:**

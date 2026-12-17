@@ -27,6 +27,9 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 (`viewer::plate_snapshot`, той самий фоновий рендерер, що й мініатюри) робить потік HTTP. Крейт `mcp` не залежить
 від wgpu/GPUI (CI перевіряє `cargo tree`), тож у `slicenv-mcp` рендерера немає, а проксі до вікна — теж: інструмент є
 в `tools/list` обох серверів, але stdio повертає помилку з порадою підключитися до застосунку по HTTP.
+`render_view` і `pick` (IDEAS п. 15) цю прогалину закривають: власний CPU-растеризатор прямо в крейті `mcp`
+(модуль `render.rs`: ортографічна камера, z-буфер, буфер ID), без жодних GPU-залежностей — однаково працюють
+у stdio й у застосунку, тож агент бачить картинку й «що під пікселем» навіть headless.
 
 Нативний cloud-плагін у stdio-процесі не пише в протокольний stdout: `main.rs` використовує приватну
 копію fd 1 і перенаправляє вивід плагіна до `/dev/null`.
@@ -62,6 +65,8 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `get_overrides` | `scope?`, `object?`, `plate?` | без `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (лише непорожні); з `scope` — одна область |
 | `printer_status` | `printer?` | стан, прогрес, температури, шари (потрібна сесія Bambu Studio) |
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | лише застосунок: PNG пластини зі столом (`image`-контент) + JSON `{plate, size_px, view, bed_mm, objects}` (об’єкти — як у `project_summary`); `slicenv-mcp` відповідає помилкою «лише в застосунку» |
+| `render_view` | `path?` (`.3mf`/`.stl`, лише читання), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` або `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | PNG кадру (`image`-контент) + JSON: `camera`, `bed_mm`, `objects` (з `color`), `triangles`, `render_ms`; CPU-рендер без GPU, працює і в stdio ([нижче](#cpu-рендер-render_view-і-pick)) |
+| `pick` | `x`, `y` + ті самі параметри кадру, що `render_view` | що під пікселем кадру: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` або `hit: false` (+ `bed_point_mm`, коли промінь перетинає стіл) |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | об’єкти пластини після контурного розкладання в межах столу з профілю принтера |
@@ -89,6 +94,42 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 нормаллю (`[0, 0, 1]` — догори дном; не мусить бути одиничною). У застосунку обчислення корпусу йде фоновою задачею, як
 `orient_plate`. Наживо (Phone Stand, застосунок): `list_faces` → 6 граней, найбільша 5954.7 мм² з нормаллю
 `[0, −0.99, 0.16]`; `lay_on_face {face: 0}` → 95.23 × 80.75 × 98 мм — той самий результат, що `orient_plate`.
+
+### CPU-рендер `render_view` і «що під пікселем» `pick`
+
+`render_plate` потребує запущеного застосунку (wgpu-офскрін), тож у headless-`slicenv-mcp` рендерера немає.
+`render_view` малює сам, на CPU (`crates/mcp/src/render.rs`, IDEAS п. 15): ортографічна камера, z-буфер,
+буфер ID і плоский ламберт (амбієнт + дифуз), сітка столу через 10 мм і контур printable_area. Жодних
+GPU-залежностей, тож інструмент однаково працює по stdio і в застосунку по HTTP; у stdio він і задуманий.
+
+* **Кадр.** Параметри: `path` (`.3mf`/`.stl`; без нього — відкритий проєкт; файл лише читається, сесія й
+  undo не змінюються), `plate` (за замовчуванням 1), `view` — `iso` (ракурс в’юпорта: азимут −100°,
+  елевація 35°), `top`, `front` (з −Y), `left`, `right` — або довільні `azimuth_deg` (0 — збоку +X,
+  −90 — спереду, 180 — зліва) та `elevation_deg` (від −90 до 90, 0 — збоку, 90 — згори), `size`
+  64–1024 (768). Кадр вміщує стіл разом з об’єктами; стіл — з профілю принтера проєкту, інакше з
+  `printable_area` конфігу, інакше 256 мм.
+* **Результат.** `image`-контент PNG + JSON: `camera` (ортографічна: `target_mm`, `eye_mm`, `forward`,
+  `right`, `up`, `px_per_mm`), `bed_mm`, `objects` (як у `project_summary`, плюс `color` — колір
+  філаменту екструдера об’єкта з `filament_colour`, за відсутності типовий `#00AE42`), `triangles`,
+  `render_ms`. Проекція: `px = (p − target)·right·px_per_mm + size/2`,
+  `py = size/2 − (p − target)·up·px_per_mm`; промінь пікселя йде з `eye_mm` у напрямку `forward`
+  (ортографічний — промені паралельні).
+* **`pick`.** Ті самі параметри кадру плюс `x`, `y` (0 — лівий верхній кут). Той самий растеризатор
+  будує буфер ID і промінь через центр пікселя: `hit: true` з `object`, `instance`, `name`, `part`
+  (назва частини), `part_index`, `triangle`, `point_mm` і `normal` поверхні — або `hit: false`
+  (порожньо; `bed_point_mm` — де промінь перетинає площину столу, якщо туди влучає). Буфер ID гарантує,
+  що відповідь збігається з картинкою: ближчий об’єкт перекриває дальній.
+* **Ліміти й безпека.** `size` 64–1024; не більш як 1 000 000 трикутників пластини (перевищення —
+  зрозуміла помилка, а не виснення); лише `.3mf`/`.stl`; лише читання — інструмент не потребує
+  `--allow-edit` і нічого не пише.
+* **Швидкість** (release, ця машина): сфера 100 000 △ у кадрі 768 px — ≈15 мс; справжній
+  Capybara (42 496 △) — 56 мс разом із PNG і base64.
+
+Наживо (справжній `slicenv-mcp` stdio, `~/Documents/3d-models/Easier_Supports_Sleepy_Fat_Capybara.3mf`,
+лише читання): `render_view {plate: 1, view: "iso"}` → PNG 768×768, 42 496 △, 56 мс (кольори моделі —
+сірий і білий, з `filament_colour` самого 3MF); `pick` у центр кадру top → `hit: true`,
+`sleepy_fat_capybara.stl`, `point_mm [90.14, 89.86, 23.75]`. Артефакти: `/tmp/render-capybara-iso.png`,
+`/tmp/render-capybara-top.png`.
 
 ### Перевизначення налаштувань (`set_overrides`)
 
@@ -234,12 +275,18 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 * **Немає додавання на пластину (`add_model` / `new_project`):** кожен `open_project` замінює поточний проєкт. Щоб нарізати кілька деталей разом без GUI, експортуйте їх із SolidCraft одним `.3mf` з кількома тілами.
 * **Немає заміни сітки на місці (`reload_mesh`):** повторний `open_project` скидає повороти/зсуви (`transform_object`, `orient_plate`, `lay_on_face`), історію undo та перевизначення `object`/`plate` (правки `process`/`filament`/`machine` у сесії лишаються). У вікні Slicenv заміна на місці вже є — «Редагувати в SolidCraft» і стеження за файлами ([SOLIDCRAFT.md](SOLIDCRAFT.md)); інструмента MCP для неї поки немає.
 * **Профілі в CAD-експорті відсутні:** для `.3mf`/`.stl` із SolidCraft `profiles: null`, тож у headless-режимі без конфігу Bambu Studio передавайте `machine`, `process` і `filament` у `slice_plate` явно (назви дає `list_profiles`).
-* **Лише `.3mf` і `.stl`:** STEP/OBJ `slicenv-mcp` не відкриває; для рендера пластини (`render_plate`) потрібне HTTP-підключення до вікна Slicenv.
+* **Лише `.3mf` і `.stl`:** STEP/OBJ `slicenv-mcp` не відкриває; для рендера пластини GPU-шляхом (`render_plate`)
+  потрібне HTTP-підключення до вікна Slicenv — натомість `render_view` рендерить на CPU і в headless.
 
 ## Тести
 
 `cargo test -p mcp`: `tests/tools.rs` — шар інструментів на 3MF із двох кубів (зміни, undo/redo, атомарність,
 розкладання, збереження, профілі з фейкового каталогу, G-code, перевірка й скидання `set_overrides`, `list_faces` / `lay_on_face` з undo);
+`tests/render.rs` — CPU-рендер `render_view`/`pick` без GPU: куб у відомій позиції (піксель покриття, зелена
+модель проти темного тла), `pick` у центрі повертає верхню грань у мм, порожній кут — порожньо з підказкою
+про стіл, два об’єкти — ближчий перекриває (згори та спереду), види top/front/left/right дають очікувані
+грані, довільний азимут/елевація, кадр за шляхом не чіпає сесію, ліміти розміру/трикутників/розширень,
+сфера 100 000 △ (замір часу);
 `tests/slice_mock.rs` — `slice_plate` із фіктивним рушієм: правки `set_overrides` доходять до `process.json`,
 `filament.json` і 3MF, який нарізає рушій; `tests/stdio.rs` — справжній процес:
 initialize → tools/list → tools/call (у т.ч. відсутність інструментів зміни без `--allow-edit`, чистота stdout, реальний

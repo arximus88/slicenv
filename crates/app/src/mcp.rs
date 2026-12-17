@@ -72,6 +72,8 @@ impl Host for Bridge {
             "printer_status",
             "get_overrides",
             "list_faces",
+            "render_view",
+            "pick",
         ]
         .contains(&name)
         {

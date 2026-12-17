@@ -2,11 +2,13 @@
 //!
 //! * [`session`] — шар інструментів (чистий Rust, без MCP);
 //! * [`server`] — тонка обгортка `rmcp`: розкладає `tools/call` на методи сесії;
+//! * [`render`] — CPU-растеризатор для `render_view` / `pick` (без GPU);
 //! * [`status`] — стан принтера з хмари (лише читання).
 
 pub mod server;
 pub mod session;
 mod status;
+pub mod render;
 
 pub use server::Server;
 pub use session::Session;

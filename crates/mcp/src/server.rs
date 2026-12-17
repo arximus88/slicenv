@@ -311,6 +311,55 @@ impl Server {
         }
     }
 
+    /// CPU-rendered PNG of a plate view, no GPU and no running app needed (works in slicenv-mcp
+    /// stdio and over HTTP alike). Orthographic camera: iso/top/front/left/right or
+    /// azimuth_deg/elevation_deg, bed grid included. Returns image content plus JSON:
+    /// camera (rebuilds the ray of any pixel), bed, objects with filament colors, triangle
+    /// count and render time. `path` renders a .3mf/.stl read-only without touching the
+    /// open project.
+    #[tool(annotations(read_only_hint = true))]
+    async fn render_view(&self, Parameters(a): Parameters<RenderViewArgs>) -> CallToolResult {
+        let host = self.host.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            host.call("render_view", Box::new(move |s| s.render_view(a)))
+        })
+        .await
+        .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
+        match result {
+            Ok(mut value) => {
+                let image = value
+                    .as_object()
+                    .and_then(|o| o.get("image_base64"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(o) = value.as_object_mut() {
+                    o.remove("image_base64");
+                }
+                if image.is_empty() {
+                    return reply(Err(anyhow::anyhow!("кадр без зображення")));
+                }
+                let mut out = CallToolResult::success(vec![
+                    rmcp::model::ContentBlock::image(image, "image/png"),
+                    rmcp::model::ContentBlock::text(value.to_string()),
+                ]);
+                out.structured_content = Some(value);
+                out
+            }
+            Err(err) => reply(Err(err)),
+        }
+    }
+
+    /// What is under a pixel of a render_view frame: the same CPU rasterizer (ID buffer) and
+    /// the same camera, so the answer matches the picture. Returns the object, instance, part,
+    /// triangle, surface point in mm and its normal, or hit:false for empty space (with
+    /// bed_point_mm when the ray crosses the bed). Pass the same frame parameters as
+    /// render_view (path, plate, view/azimuth_deg/elevation_deg, size).
+    #[tool(annotations(read_only_hint = true))]
+    async fn pick(&self, Parameters(a): Parameters<PickArgs>) -> CallToolResult {
+        self.run("pick", move |s| s.pick(a)).await
+    }
+
     /// Save the current project to a new .3mf path (writes a file).
     #[tool(annotations(destructive_hint = true))]
     async fn save_project(&self, Parameters(a): Parameters<SaveArgs>) -> CallToolResult {
