@@ -2,7 +2,7 @@
 //! в OrcaSlicer: назва, розмір столу (`printable_area`), висота (`printable_height`) і діаметр
 //! сопла. Решта (start/end G-code, швидкості, обмеження) успадковується від базового профілю.
 //! Для двосоплових баз (H2D, H2C, X2D) зони сопел (`extruder_printable_area`) обрізаються до
-//! нового столу — `recalc_extruder_areas`, її використовує й редактор пресетів.
+//! нового столу — `recalc_extruder_areas`.
 //!
 //! Зберігається так само, як «Зберегти як…» в OrcaSlicer / Bambu Studio і в редакторі
 //! пресетів: дельта з `inherits` і `from: User` плюс `.info` у теці власних профілів Slicenv
