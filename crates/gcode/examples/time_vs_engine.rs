@@ -70,7 +70,8 @@ fn main() -> anyhow::Result<()> {
             0.0
         };
 
-        let diff_model_secs = slicenv_total - orca_model_secs;
+        // `model printing time` не містить підготовки, тож і від нашої оцінки її віднімаємо.
+        let diff_model_secs = slicenv_total - slicenv_prepare - orca_model_secs;
         let diff_model_pct = if orca_model_secs != 0.0 {
             (diff_model_secs / orca_model_secs) * 100.0
         } else {
