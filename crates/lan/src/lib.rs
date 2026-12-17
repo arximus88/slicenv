@@ -9,6 +9,7 @@
 //!
 //! Робота з принтером: [`LanClient`] (статус, керування, команда друку),
 //! [`ftps::upload`] (файл на принтер), [`camera::CameraStream`] (A1/P1).
+pub mod ams_map;
 pub mod camera;
 pub mod discovery;
 pub mod error;
