@@ -37,6 +37,47 @@ impl Workspace {
             .filter(|n| *n > 0)
     }
 
+    /// Пересуває активну пластину на сусідній слот: обмін вмістом із сусідом.
+    /// Показаною лишається та сама пластина — уже під новим номером.
+    pub(crate) fn move_active_plate(
+        &mut self,
+        delta: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(number) = self.active_plate_number() else {
+            return;
+        };
+        let numbers: Vec<u32> = self
+            .plates
+            .iter()
+            .map(|p| p.number)
+            .filter(|n| *n > 0)
+            .collect();
+        let Some(position) = numbers.iter().position(|n| *n == number) else {
+            return;
+        };
+        let neighbor = if delta < 0 {
+            position.checked_sub(1)
+        } else {
+            position.checked_add(1)
+        }
+        .and_then(|i| numbers.get(i).copied());
+        let Some(other) = neighbor else { return };
+        let label = if delta < 0 {
+            "Пересування пластини ліворуч"
+        } else {
+            "Пересування пластини праворуч"
+        };
+        if self.mutate(label, window, cx, move |p| {
+            p.swap_plates(number, other)?;
+            Ok(None)
+        }) && let Some(index) = self.plates.iter().position(|p| p.number == other)
+        {
+            self.show_plate(index);
+        }
+    }
+
     pub(crate) fn toggle_plate_lock(
         &mut self,
         index: usize,

@@ -154,6 +154,20 @@ impl Workspace {
         let project = self.project.as_ref();
         // Додавати можна лише на справжню пластину.
         let target = plate.or_else(|| self.plates.iter().map(|p| p.number).find(|n| *n > 0));
+        let real_numbers: Vec<u32> = self
+            .plates
+            .iter()
+            .map(|p| p.number)
+            .filter(|n| *n > 0)
+            .collect();
+        let real_plates = real_numbers.len();
+        let active_number = self
+            .plates
+            .get(self.active_plate)
+            .map(|p| p.number)
+            .filter(|n| *n > 0);
+        let plate_position =
+            active_number.and_then(|n| real_numbers.iter().position(|x| *x == n));
         BedMenuState {
             plate,
             at,
@@ -163,6 +177,8 @@ impl Workspace {
             target_locked: target.is_some_and(|n| project.is_some_and(|p| p.plate_locked(n))),
             has_objects: project.is_some_and(|p| !p.objects.is_empty()),
             reloadable: self.has_reloadable(None),
+            can_move_left: plate_position.is_some_and(|i| i > 0),
+            can_move_right: plate_position.is_some_and(|i| i + 1 < real_plates),
         }
     }
 
@@ -1014,6 +1030,9 @@ pub(crate) struct BedMenuState {
     pub target_locked: bool,
     pub has_objects: bool,
     pub reloadable: bool,
+    /// Активна пластина не перша / не остання серед справжніх пластин.
+    pub can_move_left: bool,
+    pub can_move_right: bool,
 }
 
 /// Що потрібно знати меню об’єкта.
@@ -1170,6 +1189,16 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
                 .icon(IconName::RotateCw)
                 .on(move |ws, _, cx| ws.orient_plate(index, cx)),
         ),
+        Item::new("Пересунути пластину ліворуч")
+            .icon(IconName::ArrowLeft)
+            .enabled(s.can_move_left)
+            .on(|ws, window, cx| ws.move_active_plate(-1, window, cx))
+            .entry(),
+        Item::new("Пересунути пластину праворуч")
+            .icon(IconName::ArrowRight)
+            .enabled(s.can_move_right)
+            .on(|ws, window, cx| ws.move_active_plate(1, window, cx))
+            .entry(),
         Item::new("Видалити пластину")
             .icon(IconName::Minus)
             .enabled(plate.is_some())
@@ -1890,5 +1919,28 @@ mod tests {
         let empty = bed_menu(&BedMenuState::default());
         assert!(!item(&empty, "Вибрати все").enabled);
         assert!(!item(&empty, "Додати примітив").enabled);
+        assert!(!item(&empty, "Пересунути пластину ліворуч").enabled);
+        assert!(!item(&empty, "Пересунути пластину праворуч").enabled);
+        let first = bed_menu(&BedMenuState {
+            can_move_left: false,
+            can_move_right: true,
+            ..state
+        });
+        assert!(!item(&first, "Пересунути пластину ліворуч").enabled);
+        assert!(item(&first, "Пересунути пластину праворуч").enabled);
+        let middle = bed_menu(&BedMenuState {
+            can_move_left: true,
+            can_move_right: true,
+            ..state
+        });
+        assert!(item(&middle, "Пересунути пластину ліворуч").enabled);
+        assert!(item(&middle, "Пересунути пластину праворуч").enabled);
+        let last = bed_menu(&BedMenuState {
+            can_move_left: true,
+            can_move_right: false,
+            ..state
+        });
+        assert!(item(&last, "Пересунути пластину ліворуч").enabled);
+        assert!(!item(&last, "Пересунути пластину праворуч").enabled);
     }
 }
