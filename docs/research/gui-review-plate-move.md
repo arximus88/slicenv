@@ -89,7 +89,7 @@ bash tools/gui-shot.sh dist/gui-review/plate-move/04-after-left.png /tmp/slicenv
 знімок пише `06-undo.png`.
 
 ```bash
-bash tools/gui-shot.sh dist/gui-review/plate-move/06-undo.png /tmp/slicenv-plate-move.3mf -- key:Escape sleep:3 'key:mousemove 520 490 click 3' sleep:1 click:650,676 sleep:2 'key:mousemove 940 460 click 3' sleep:1 click:1064,620 sleep:2 'key:mousemove 520 490 click 3' sleep:1 'shot:/home/arx/.t3/worktrees/slicenv/t3-28880e35-b68fb97ea6aebbe0/dist/gui-review/plate-move/05-menu-first-plate.png' key:Escape sleep:1 key:ctrl+z sleep:2
+bash tools/gui-shot.sh dist/gui-review/plate-move/06-undo.png /tmp/slicenv-plate-move.3mf -- key:Escape sleep:3 'key:mousemove 520 490 click 3' sleep:1 click:650,676 sleep:2 'key:mousemove 940 460 click 3' sleep:1 click:1064,620 sleep:2 'key:mousemove 520 490 click 3' sleep:1 'shot:$PWD/dist/gui-review/plate-move/05-menu-first-plate.png' key:Escape sleep:1 key:ctrl+z sleep:2
 ```
 
 ## Файли знімків
@@ -125,4 +125,29 @@ bash tools/gui-shot.sh dist/gui-review/plate-move/06-undo.png /tmp/slicenv-plate
 
 ## Огляд знімків
 
-_заповнить рецензент_
+Переглянув усі шість PNG сам (Opus 5.5); тут — лише те, що на них видно.
+
+| Перевірка | Результат | Знімок |
+|---|---|---|
+| Пункти є в меню столу, українською | так, рядки 6–7 після «Автоповорот», з іконками-стрілками | `02-menu.png` |
+| «Ліворуч» вимкнений на першій пластині | так, сірий; «праворуч» активний | `02-menu.png`, `05-menu-first-plate.png` |
+| Після «праворуч» пластина 1 стала 2-ю разом з моделлю й назвою | так: на столі слот 01 — `empty keycap` (4 ковпачки), слот 02 — `With key ring`; у списку «1 · empty keycap», «2 · With key ring» | `03-after-right.png` |
+| Активна пластина йде за пересунутою | так, підсвічена «2 · With key ring» у списку й рамка на столі | `03-after-right.png` |
+| Третя пластина не зачеплена | так, `with slot` на 03 | `03`, `04` |
+| «Ліворуч» повертає порядок | так, як на `01-before.png` | `04-after-left.png` |
+| Крапка незбереженого на вкладці | з’являється після першого пересування | `03`–`06` |
+| Ctrl+Z скасовує пересування | так: після «праворуч, ліворуч, Ctrl+Z» стан як після «праворуч», кнопка «Повторити» стала активною | `06-undo.png` |
+| Підписи меню не обрізані | **ні**: «Пересунути пластину право…» обрізано трикрапкою | `02-menu.png` |
+
+Не перевірено: меню на останній пластині («праворуч» має бути вимкнений — це покриває тест
+`scene_menu.rs`, на екрані не знімав).
+
+### Вада і виправлення
+
+Корінне меню мало фіксовану ширину 248 px (`crates/app/src/menu.rs`, `ROOT_WIDTH`), і
+«Пересунути пластину праворуч» з іконкою не вміщалося. Ширину піднято до 272 px (із запасом
+під ширші шрифти Windows); повторний знімок тією самою командою 02 — підпис повний, інші
+рядки й гарячі клавіші на місці.
+
+«Заблокувати» без іконки — не вада: це пункт-перемикач, позначка з’являється, коли пластину
+заблоковано (тест `scene_menu.rs`).
