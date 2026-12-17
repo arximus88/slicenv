@@ -189,35 +189,62 @@ pub(crate) fn runtime_schema(
     if engine.kind == EngineKind::Orca {
         filled += schema.fill_ukrainian_from(&settings::Schema::load()?);
     }
-    filled += fill_own_labels(&mut schema);
     eprintln!("[i18n] {}: {} рядків перекладу рушія, заповнено {filled}", engine.kind.name(), catalog.len());
     let schema: &'static settings::Schema = Box::leak(Box::new(schema));
     schemas.lock().unwrap().insert(identity.to_owned(), schema);
+    // Ключі поза defaults цього бінарника (порівняння пресетів несе їхні значення)
+    // позначаються резервною назвою з вбудованої схеми того самого рушія.
+    register_runtime_fallback(schema, builtin_schema(engine.kind));
     Ok(schema)
 }
 
-/// Українські підписи параметрів, яких немає ні в каталозі рушія, ні в схемі Bambu Studio
-/// (нові ключі OrcaSlicer). Заповнюються лише порожні місця.
-const OWN_UK_LABELS: &[(&str, &str)] = &[
-    ("skeleton_infill_density", "Щільність заповнення скелета"),
-    ("skin_infill_density", "Щільність заповнення оболонки"),
-    ("skeleton_infill_line_width", "Ширина лінії скелета"),
-    ("skin_infill_line_width", "Ширина лінії оболонки"),
-    ("skin_infill_depth", "Глибина оболонки"),
-    ("infill_lock_depth", "Глибина фіксації заповнення"),
-];
-
-fn fill_own_labels(schema: &mut settings::Schema) -> usize {
-    let mut filled = 0;
-    for (key, label) in OWN_UK_LABELS {
-        if let Some(def) = schema.options.get_mut(*key)
-            && def.uk.label.is_empty()
-        {
-            def.uk.label = (*label).to_owned();
-            filled += 1;
-        }
+/// Вбудована схема за видом рушія, без фільтрації defaults установленим бінарником.
+fn builtin_schema(kind: EngineKind) -> &'static settings::Schema {
+    static BAMBU: OnceLock<&'static settings::Schema> = OnceLock::new();
+    static ORCA: OnceLock<&'static settings::Schema> = OnceLock::new();
+    let loaded = match kind {
+        EngineKind::Bambu => settings::Schema::load(),
+        EngineKind::Orca => settings::Schema::load_orca(),
     }
-    filled
+    .expect("вбудована схема налаштувань зламана");
+    let cell = match kind {
+        EngineKind::Bambu => &BAMBU,
+        EngineKind::Orca => &ORCA,
+    };
+    cell.get_or_init(|| Box::leak(Box::new(loaded)))
+}
+
+/// Runtime-схема активного рушія → вбудована схема того самого рушія. Runtime-схема
+/// викидає ключі, яких немає в defaults установленим бінарником (OrcaSlicer 2.4.2 не
+/// експортує `bottom_color_penetration_layers`, хоча його пресети ключ несуть), тож
+/// назву для порівняння пресетів і списку змін береться з вбудованої схеми.
+fn runtime_fallbacks() -> &'static Mutex<Vec<(usize, &'static settings::Schema)>> {
+    static FALLBACKS: OnceLock<Mutex<Vec<(usize, &'static settings::Schema)>>> = OnceLock::new();
+    FALLBACKS.get_or_init(Default::default)
+}
+
+fn register_runtime_fallback(runtime: &'static settings::Schema, builtin: &'static settings::Schema) {
+    let id = std::ptr::from_ref(runtime) as usize;
+    let mut fallbacks = runtime_fallbacks().lock().unwrap();
+    if !fallbacks.iter().any(|(k, _)| *k == id) {
+        fallbacks.push((id, builtin));
+    }
+}
+
+/// Назва з вбудованої схеми того самого рушія, коли runtime-схема ключ не знає:
+/// останній шанс людської назви перед сирим ключем (переклад → англійська).
+fn fallback_label(runtime: &settings::Schema, key: &str, locale: settings::Locale) -> Option<String> {
+    let id = std::ptr::from_ref(runtime) as usize;
+    let builtin = runtime_fallbacks()
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(k, _)| *k == id)
+        .map(|(_, schema)| *schema)?;
+    let def = builtin.options.get(key)?;
+    let label = def.label(locale);
+    let label = if label.is_empty() { def.full_label(locale) } else { label };
+    (!label.is_empty()).then(|| label.to_owned())
 }
 
 /// Незбережена зміна пресета: що переносимо на інший рушій.
@@ -549,7 +576,10 @@ pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
             let label = d.label(locale);
             if label.is_empty() { d.full_label(locale) } else { label }.to_owned()
         })
-        .filter(|l| !l.is_empty());
+        .filter(|l| !l.is_empty())
+        // Runtime-схема викидає ключі, яких бінарник не експортує: назва — з вбудованої
+        // схеми того самого рушія (переклад → англійська), сирим ключ залишається останнім.
+        .or_else(|| fallback_label(schema, key, locale));
     let places = label_places(schema);
     let place = places.get(key);
     let first = place.map_or(key, |p| p.first.as_str());
@@ -1298,5 +1328,25 @@ mod label_tests {
             // Однозначний підпис лишається як був.
             assert!(!option_label(schema, "wall_loops").contains('('));
         }
+    }
+
+    #[test]
+    fn key_missing_from_the_runtime_schema_gets_the_builtin_label() {
+        use slicer::EngineKind;
+        // Runtime-схема тримає лише ключі з defaults бінарника: OrcaSlicer 2.4.2 не
+        // експортує bottom_color_penetration_layers, хоча його пресети ключ несуть —
+        // порівняння показувало сирий ключ. Резерв — вбудована схема того самого рушія.
+        let runtime: &'static settings::Schema = Box::leak(Box::new(settings::Schema {
+            options: Default::default(),
+            layout: Default::default(),
+        }));
+        super::register_runtime_fallback(runtime, super::builtin_schema(EngineKind::Orca));
+        let builtin = super::builtin_schema(EngineKind::Orca);
+        let def = &builtin.options["bottom_color_penetration_layers"];
+        let label = option_label(runtime, "bottom_color_penetration_layers");
+        assert_ne!(label, def.label(settings::Locale::En), "резерв не перекладений");
+        assert_eq!(label, def.label(settings::Locale::Uk));
+        // Чого немає навіть у вбудованій схемі — лишається ключем.
+        assert_eq!(option_label(runtime, "not_a_setting"), "not_a_setting");
     }
 }

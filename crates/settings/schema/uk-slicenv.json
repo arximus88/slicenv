@@ -1,0 +1,24 @@
+{
+  "bottom_color_penetration_layers": {
+    "label": "Шари проникнення нижньої фарби",
+    "tooltip": "Кількість шарів, включно з нижнім шаром поверхні, що беруть колір, нанесений на нижню поверхню."
+  },
+  "infill_lock_depth": {
+    "label": "Глибина фіксації заповнення"
+  },
+  "skeleton_infill_density": {
+    "label": "Щільність заповнення скелета"
+  },
+  "skeleton_infill_line_width": {
+    "label": "Ширина лінії скелета"
+  },
+  "skin_infill_density": {
+    "label": "Щільність заповнення оболонки"
+  },
+  "skin_infill_depth": {
+    "label": "Глибина оболонки"
+  },
+  "skin_infill_line_width": {
+    "label": "Ширина лінії оболонки"
+  }
+}
