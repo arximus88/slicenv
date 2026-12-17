@@ -78,7 +78,7 @@ own() { # файл ім’я принтер процес філамент
     [ -f "$src" ] || { echo "-- немає $src"; return 0; }
     cp "$src" "$T/stl/$name.3mf"
     echo "== $name" | tee -a "$OUT/slice.log"
-    HOME=$T/h XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d XDG_CACHE_HOME=$T/k XDG_STATE_HOME=$T/s \
+    env HOME=$T/h XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d XDG_CACHE_HOME=$T/k XDG_STATE_HOME=$T/s \
     XDG_RUNTIME_DIR=$T/r "$ENGINE_VAR=$T/engine/$ENGINE/AppRun" SLICENV_CLOUD_OFF=1 SLICENV_LAN_OFF=1 \
         "$BIN" "$T/stl/$name.3mf" 1 "$3" "$ENGINE" --process "$4" --filament "$5" --allow-newer-file \
         --out "$T/$name.gcode.3mf" >>"$OUT/slice.log" 2>&1 || { echo "   не нарізалось (slice.log)"; return 0; }
