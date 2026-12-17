@@ -83,6 +83,7 @@
 | 4a | Механізм власних українських підписів + список неперекладеного; сирий ключ у порівнянні | ✅ у main |
 | 4b | Самі тексти перекладу (за `uk-todo.json`) | ✅ у main |
 | 5 | `thin_glow`: товщина стінки на CPU для кожного валика | прототип у гілці; зерно → п. 5b (GLM) доопрацьовує |
+| 6 | Витрата філаменту з G-code OrcaSlicer (`; filament used [mm\|g] =`) — знахідка R1 | делегат працює (agy Gemini 4 Carbon medium) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ документ у гілці `t3/research-engine-comparison` |
 | далі | IDEAS: майстер першого запуску, Mica, SolidCraft | лише дослідження й прототипи в гілках |
 
@@ -204,3 +205,4 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 - Neon: `t3/research-engine-comparison`, `bd741e3`, лише документ. Два факти перевірив у коді
   (`parser.rs:782`, `cli.rs:19`) — правда. Кандидат у малий фікс 0.1.9: читати філамент Orca
   (`; filament used [mm|g|cm3] =`) — спершу перевірити на справжньому G-code Orca з тимчасовим HOME.
+- Еталон Orca (`GCode.cpp:3218`, `:4918`) підтверджує: Orca пише `; filament used [mm|g] =`, заголовка Bambu немає. Фікс (п. 6) — agy Gemini 4 Carbon.
