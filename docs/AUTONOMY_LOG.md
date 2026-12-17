@@ -270,6 +270,7 @@
 | 21 | Monkey-тест редагування проєкту з інваріантами (III.16, без GUI): `edit_monkey.rs` | у main (`90f8834`), порушень нема |
 | 22 | Власний принтер без системної бази (II.7): вендор `Custom` Orca (MyKlipper/MyMarlin/MyRRF) у формі «Створити принтер» — прототип у гілці | ✅ у гілці `t3/custom-printer-no-base`; злиття — рішення власника |
 | 23 | Дослідження: порожній `compatible_printers` — правило рушіїв проти нашого, підрахунок на профілях, варіанти | у main (документ + скрипт) |
+| 24 | Інтерпретатор `compatible_printers_condition` (`slicer/src/condition.rs`) + окрема `compatible_with_conditions`; `compatible` не міняється | делегат працює (Freehand) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -628,3 +629,6 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   (`01faeba`): 367. Bambu Studio взято з `~/Projects/ref` — `/usr/bin/bambustudio` на машині
   немає (CLAUDE.local.md застарів у цьому рядку).
 - Злиття без cargo verify: змінено лише документ і python-скрипт (`python3 -I` проходить).
+- Наступне — п. 24: інтерпретатор умов потрібен у всіх трьох варіантах з дослідження, тож не
+  залежить від рішення власника; підключення до списків — окремою функцією, наявна
+  `compatible` не змінюється. Чиста функція з тестами на всі 41 вираз → Freehand.
