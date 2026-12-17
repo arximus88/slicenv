@@ -227,3 +227,61 @@ cargo run --release -p gcode --example time_vs_engine -- dist/prototypes/materia
 - Files with |diff| > 3%: 0 / 24
 
 Проти `model printing time`: медіана 2.4 s (0.22%), найбільший 2.8 s (0.69%), >1% — 0 з 24, >3% — 0 з 24. Розривів понад 1 % немає, тож `time.rs` / `parser.rs` не змінювались.
+
+## Точність для Klipper (Orca 2.4.2, MyKlipper)
+
+Заміряно 2026-12-17 на тих самих 24 синтетичних тілах стенда матеріалів: OrcaSlicer 2.4.2, `MyKlipper 0.4 nozzle` (вендор `Custom`), `0.20mm Standard @MyKlipper` / `0.08mm Extra Fine @MyKlipper`, філамент `Generic PLA @System` з `OrcaFilamentLibrary`. Моделі власника не нарізались (лише для A1). `tools/material-stand/slice.sh` отримав змінні `MACHINE`, `PROCESS_S`, `PROCESS_F`, `FILAMENT`; типові значення лишились для A1, кроки без профілю пропускаються. Повторити:
+
+```sh
+MACHINE="MyKlipper 0.4 nozzle" PROCESS_S="0.20mm Standard @MyKlipper" \
+PROCESS_F="0.08mm Extra Fine @MyKlipper" FILAMENT="Generic PLA @System" \
+  bash tools/material-stand/slice.sh dist/prototypes/material-stand/gcode-klipper
+cargo run --release -p gcode --example time_vs_engine -- dist/prototypes/material-stand/gcode-klipper
+```
+
+У G-code `gcode_flavor = klipper`, `emit_machine_limits_to_gcode = 1`. Orca 2.4.2 для не-BBL принтера не пише `total estimated time` / `model printing time` у `HEADER_BLOCK` — замість цього у футері після G-code є `; estimated printing time (normal mode) = 11m 27s` (для `cube-020`; збігається з `prediction` 687 с у `Metadata/slice_info.config`) і `; estimated first layer printing time (normal mode) = …`. Парсер тепер читає цей футерний час у `total_estimated_time`, а `time_vs_engine` не вимагає `model printing time`, коли його немає.
+
+`SET_VELOCITY_LIMIT` є в усіх 24 файлах (наприклад, у `cube-020.gcode` 1293 рядки): `ACCEL=… ACCEL_TO_DECEL=…` зі значеннями 7000/3500, 5000/2500, 3000/1500, 500/250, 1500/750. `parser.rs` обробляє `SET_VELOCITY_LIMIT` (`ACCEL` → `M204` P/T, `VELOCITY` → `M203` X/Y, `SQUARE_CORNER_VELOCITY` → `M205` X/Y); `ACCEL_TO_DECEL` і `MINIMUM_CRUISE_RATIO` не обробляються.
+
+Таблиця за `total estimated time` (футерний `estimated printing time (normal mode)`):
+
+| Файл | Рушій (с) | Slicenv (с) | Розрив (%) |
+|---|---|---|---|
+| box-008-w2.gcode | 1156.0 | 1156.5 | +0.04% |
+| box-020-w1.gcode | 480.0 | 480.7 | +0.14% |
+| box-020-w2.gcode | 487.0 | 487.8 | +0.17% |
+| box-020-w4.gcode | 517.0 | 517.0 | +0.00% |
+| cube-008.gcode | 1621.0 | 1620.6 | -0.03% |
+| cube-020.gcode | 687.0 | 687.4 | +0.05% |
+| cylinder-008.gcode | 1537.0 | 1534.6 | -0.16% |
+| cylinder-020.gcode | 645.0 | 644.0 | -0.15% |
+| overhang-008.gcode | 1521.0 | 1518.4 | -0.17% |
+| overhang-020.gcode | 675.0 | 674.0 | -0.15% |
+| relief-008.gcode | 619.0 | 618.9 | -0.01% |
+| relief-020.gcode | 310.0 | 309.9 | -0.03% |
+| slopes-008.gcode | 1472.0 | 1472.3 | +0.02% |
+| slopes-020.gcode | 638.0 | 638.9 | +0.14% |
+| sphere-008.gcode | 1333.0 | 1331.7 | -0.10% |
+| sphere-020.gcode | 544.0 | 543.7 | -0.05% |
+| swatch-008.gcode | 715.0 | 714.1 | -0.13% |
+| swatch-020.gcode | 380.0 | 379.4 | -0.15% |
+| tower-008.gcode | 2389.0 | 2388.0 | -0.04% |
+| tower-020.gcode | 1001.0 | 1001.3 | +0.03% |
+| vase-008.gcode | 1645.0 | 1644.9 | -0.01% |
+| vase-020.gcode | 669.0 | 669.2 | +0.03% |
+| wedge-008.gcode | 1391.0 | 1386.9 | -0.29% |
+| wedge-020.gcode | 556.0 | 554.9 | -0.20% |
+
+Підсумок за `total estimated time`:
+
+- Files compared: 24
+- Median |diff|: 0.7 s (0.10%)
+- Max |diff|: 4.1 s (0.29%)
+- Files with |diff| > 1%: 0 / 24
+- Files with |diff| > 3%: 0 / 24
+- Files with |diff| > 5%: 0 / 24
+- Files with |diff| > 10%: 0 / 24
+
+Розривів понад 1 % немає, тож `time.rs` не змінювався: `machine_limits_usage` / `emit_machine_limits_to_gcode`, `SET_VELOCITY_LIMIT`, junction deviation проти jerk не довелось підганяти. Змінено лише читання часу для не-BBL принтерів у `parser.rs` (футер `estimated printing time (normal mode)`) і `time_vs_engine` (відсутній `model printing time`). Приклад `crates/slicer/examples/slice.rs` тепер бере типові профілі машини з `flatten`, якщо `sanitize` відкидає філамент (у `Generic PLA @System` порожній `compatible_printers`), а явні `--process`/`--filament` застосовує після `sanitize` — CLI сумісність за метаданими не перевіряє.
+
+Перепрогін на A1 (`dist/prototypes/material-stand/gcode`, 27 файлів, лише читання) після змін: медіана 0.5 s (0.03%), найбільший 17.5 s (0.19%), >3% — 0 з 27.

@@ -53,22 +53,45 @@ fn main() -> anyhow::Result<()> {
         engine.probe()?.version,
         store.root().display()
     );
-    let mut selection = if let Some(machine) = machine {
-        store
-            .defaults_for_machine(&machine)
-            .ok_or_else(|| anyhow::anyhow!("немає сумісних типових профілів для {machine}"))?
+    let selection = if let Some(machine) = machine {
+        match store.defaults_for_machine(&machine) {
+            Some(selection) => selection,
+            None => {
+                // Машина є, але типовий філамент не проходить `sanitize` (напр. Generic PLA
+                // @System у Klipper має порожній compatible_printers) — беремо типові з профілю.
+                let cfg = store.flatten(slicer::Kind::Machine, &machine)?;
+                let one = |key: &str| -> Option<String> {
+                    let v = cfg.get(key)?;
+                    v.as_str()
+                        .or_else(|| v.as_array()?.first()?.as_str())
+                        .map(str::to_owned)
+                };
+                slicer::Selection {
+                    machine: machine.clone(),
+                    process: one("default_print_profile").ok_or_else(|| {
+                        anyhow::anyhow!("немає типового процесу для {machine}")
+                    })?,
+                    filament: one("default_filament_profile").ok_or_else(|| {
+                        anyhow::anyhow!("немає типового філаменту для {machine}")
+                    })?,
+                    bed_type: one("default_bed_type")
+                        .unwrap_or_else(|| slicer::BED_TYPES[0].to_owned()),
+                }
+            }
+        }
     } else {
         project_selection(&input)
             .or_else(|| store.studio_selection())
             .ok_or_else(|| anyhow::anyhow!("немає ні профілів проєкту, ні вибору в Bambu Studio"))?
     };
+    let mut selection = store.sanitize(selection);
+    // Явні --process/--filament передаються CLI як є (CLI сумісність за метаданими не перевіряє).
     if let Some(p) = process {
         selection.process = p;
     }
     if let Some(f) = filament {
         selection.filament = f;
     }
-    let selection = store.sanitize(selection);
     println!("{selection:#?}");
 
     let out = slicer::slice_with_engine(
