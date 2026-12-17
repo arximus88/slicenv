@@ -2,6 +2,7 @@
 //! будь-якого `Read + Write`, interleaved RTP (RFC 2326 §10.12) і депакетизатор H.264
 //! за RFC 6184. Без декодера й без GPU/tokio — лише Annex-B кадри.
 use std::collections::VecDeque;
+use std::io::BufRead;
 
 /// Стартовий код Annex-B, яким розділяються NAL-юніти у [`H264Frame::annexb`].
 pub const START_CODE: [u8; 4] = [0, 0, 0, 1];
@@ -350,6 +351,129 @@ fn b64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+
+/// Відповідь RTSP (RFC 2326): статус, заголовки (як є, пошук без регістру), тіло.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RtspResponse {
+    pub status: u16,
+    pub reason: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl RtspResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// Що прийшло в TCP-потоці RTSP: відповідь на запит або interleaved-пакет RTP/RTCP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RtspItem {
+    Response(RtspResponse),
+    Interleaved { channel: u8, payload: Vec<u8> },
+}
+
+const MAX_INTERLEAVED: usize = 4 << 20;
+const MAX_RTSP_BODY: usize = 1 << 20;
+
+/// Читає наступний елемент з інтерлеведного потоку: `$` + канал + довжина u16 + дані
+/// (RFC 2326 §10.12) або RTSP-відповідь. `Ok(None)` — чистий кінець потоку.
+pub fn read_item<R: BufRead>(reader: &mut R) -> std::io::Result<Option<RtspItem>> {
+    let first = match reader.fill_buf()? {
+        [] => return Ok(None),
+        buf => buf[0],
+    };
+    if first == b'$' {
+        reader.consume(1);
+        let mut header = [0u8; 3];
+        reader.read_exact(&mut header)?;
+        let channel = header[0];
+        let len = usize::from(u16::from_be_bytes([header[1], header[2]]));
+        if len > MAX_INTERLEAVED {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "завеликий interleaved-пакет",
+            ));
+        }
+        let mut payload = vec![0u8; len];
+        reader.read_exact(&mut payload)?;
+        return Ok(Some(RtspItem::Interleaved { channel, payload }));
+    }
+
+    let status_line = read_line_bytes(reader)?;
+    let status_line = String::from_utf8_lossy(&status_line);
+    let mut parts = status_line.trim_end_matches(['\r', '\n']).splitn(3, ' ');
+    let version = parts.next().unwrap_or_default();
+    let status = parts
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|_| version.starts_with("RTSP/"))
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "некоректний рядок статусу RTSP")
+        })?;
+    let reason = parts.next().unwrap_or_default().to_owned();
+
+    let mut headers = Vec::new();
+    let mut content_length = 0usize;
+    loop {
+        let line = read_line_bytes(reader)?;
+        if line.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "обрив заголовків RTSP",
+            ));
+        }
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            let name = name.trim();
+            let value = value.trim();
+            if name.eq_ignore_ascii_case("Content-Length") {
+                content_length = value.parse().map_err(|_| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "некоректний Content-Length RTSP",
+                    )
+                })?;
+            }
+            headers.push((name.to_owned(), value.to_owned()));
+        }
+    }
+    if content_length > MAX_RTSP_BODY {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "завелике тіло RTSP",
+        ));
+    }
+    let mut body = vec![0u8; content_length];
+    reader.read_exact(&mut body)?;
+    Ok(Some(RtspItem::Response(RtspResponse {
+        status,
+        reason,
+        headers,
+        body,
+    })))
+}
+
+fn read_line_bytes<R: BufRead>(reader: &mut R) -> std::io::Result<Vec<u8>> {
+    let mut line = Vec::new();
+    let n = reader.read_until(b'\n', &mut line)?;
+    if n == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "обрив RTSP-потоку",
+        ));
+    }
+    Ok(line)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,6 +629,43 @@ mod tests {
         let idr = [0x65u8, 0x01];
         let frame = dep.push_rtp(&rtp(true, 1, 1, &idr));
         assert_eq!(annexb_nals(&frame[0]), vec![sps.as_slice(), pps.as_slice(), idr.as_slice()]);
+    }
+
+
+    #[test]
+    fn interleaved_and_rtsp_responses_can_interleave() {
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&[b'$', 0, 0, 4, 1, 2, 3, 4]);
+        let response = b"RTSP/1.0 200 OK\r\nCSeq: 3\r\nContent-Length: 4\r\n\r\nabcd";
+        wire.extend_from_slice(response);
+        wire.extend_from_slice(&[b'$', 1, 0, 3, 9, 9, 9]);
+        let mut reader = std::io::BufReader::new(std::io::Cursor::new(wire));
+        assert_eq!(
+            read_item(&mut reader).unwrap(),
+            Some(RtspItem::Interleaved { channel: 0, payload: vec![1, 2, 3, 4] })
+        );
+        match read_item(&mut reader).unwrap().unwrap() {
+            RtspItem::Response(r) => {
+                assert_eq!(r.status, 200);
+                assert_eq!(r.reason, "OK");
+                assert_eq!(r.header("cseq"), Some("3"));
+                assert_eq!(r.body, b"abcd");
+            }
+            other => panic!("очікували Response, отримали {other:?}"),
+        }
+        assert_eq!(
+            read_item(&mut reader).unwrap(),
+            Some(RtspItem::Interleaved { channel: 1, payload: vec![9, 9, 9] })
+        );
+        assert_eq!(read_item(&mut reader).unwrap(), None);
+    }
+
+    #[test]
+    fn interleaved_parser_rejects_garbage_and_truncation() {
+        let mut garbage = std::io::BufReader::new(std::io::Cursor::new(b"HTTP/1.1 200 OK\r\n\r\n".to_vec()));
+        assert!(read_item(&mut garbage).is_err());
+        let mut truncated = std::io::BufReader::new(std::io::Cursor::new(vec![b'$', 0, 0, 5, 1, 2]));
+        assert!(read_item(&mut truncated).is_err());
     }
 
     fn b64_encode(data: &[u8]) -> String {
