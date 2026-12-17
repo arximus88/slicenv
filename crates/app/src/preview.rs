@@ -1611,9 +1611,140 @@ fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
     rows
 }
 
-/// Лівий док: схема кольорів, легенда-таблиця, оцінка, відображення, експорт і друк.
-fn summary_panel(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
+/// «Усі пластини»: зведення проєкту — філамент по слотах, час друку всіх нарізаних, явний
+/// список ненарізаних («Копіювати» — текст у буфер). Показується, коли пластин кілька:
+/// з одною пластиною «Загальна оцінка» вище і так усе проєкту. Порожньо — поки жодної
+/// нарізаної нема: сум нема, і список «не нарізано» нічого б не уточнив.
+fn all_plates_section(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElement> {
+    if crate::plate_strip::strip_width(ws).is_none() {
+        return Vec::new();
+    }
+    ws.ensure_plate_stats(cx);
     let z = zed();
+    let summary = ws.project_summary();
+    if summary.plates.is_empty() {
+        return Vec::new();
+    }
+    let filament = |m: f64, g: Option<f64>| match g {
+        Some(g) => crate::tr_format!("{m:.2} м  {g:.2} г", m = m, g = g),
+        None => crate::tr_format!("{m:.2} м", m = m),
+    };
+    let mut rows = vec![ui::group_title("Усі пластини").into_any_element()];
+    // Філамент по слотах — лише повна сума: доки якась пластина розбирається,
+    // часткова сума вводила б в оману.
+    if !summary.filament_pending {
+        for tool in &summary.tools {
+            rows.push(
+                stat_row(&crate::tr_format!("Філамент {}", tool.tool + 1), filament(tool.m, tool.g))
+                    .into_any_element(),
+            );
+        }
+    }
+    if let Some(cost) = summary.cost() {
+        rows.push(stat_row("Вартість", format!("{cost:.2}")).into_any_element());
+    }
+    // Головне число розділу — сумарний час: виділено, як «Загальний час» оцінки.
+    rows.push(
+        stat_row("Час друку", short_time(summary.time_s))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(z.text)
+            .into_any_element(),
+    );
+    if summary.filament_pending {
+        rows.push(note(crate::i18n::tr("Обчислюю філамент по слотах…")).into_any_element());
+    }
+    if !summary.unsliced.is_empty() {
+        let list = summary.unsliced.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+        rows.push(
+            note(crate::tr_format!(
+                "Не нарізано (у підсумок не входять): {list}",
+                list = list
+            ))
+            .into_any_element(),
+        );
+    }
+    rows.push(
+        ui::ghost_button("project-summary-copy", Some(IconName::Copy), "Копіювати")
+            .mx(px(4.))
+            .my(px(4.))
+            .on_click({
+                let text = project_summary_text(&summary);
+                cx.listener(move |_, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                })
+            })
+            .into_any_element(),
+    );
+    rows
+}
+
+/// Примітка в підсумку: тихий текст, переноситься цілими словами.
+fn note(text: String) -> gpui::Div {
+    let z = zed();
+    div()
+        .px(px(10.))
+        .pt(px(2.))
+        .text_xs()
+        .text_color(z.text_muted)
+        .max_w(px(280.))
+        .whitespace_normal()
+        .child(text)
+}
+
+/// Текст «Копіювати»: рядок на пластину (час і вага), разом, філамент по слотах,
+/// вартість і явна примітка про ненарізані.
+fn project_summary_text(summary: &gcode::ProjectSummary) -> String {
+    let mut lines = Vec::new();
+    for plate in &summary.plates {
+        lines.push(match plate.total_g() {
+            Some(g) => crate::tr_format!(
+                "Пластина {n}: {time} · {g:.2} г",
+                n = plate.plate,
+                time = short_time(plate.time_s),
+                g = g
+            ),
+            None => crate::tr_format!("Пластина {n}: {time}", n = plate.plate, time = short_time(plate.time_s)),
+        });
+    }
+    lines.push(match summary.total_g() {
+        Some(g) => crate::tr_format!(
+            "Разом: {time} · {g:.2} г",
+            time = short_time(summary.time_s),
+            g = g
+        ),
+        None => crate::tr_format!("Разом: {time}", time = short_time(summary.time_s)),
+    });
+    if !summary.filament_pending {
+        for tool in &summary.tools {
+            lines.push(match tool.g {
+                Some(g) => crate::tr_format!(
+                    "Філамент {n}: {m:.2} м · {g:.2} г",
+                    n = tool.tool + 1,
+                    m = tool.m,
+                    g = g
+                ),
+                None => crate::tr_format!("Філамент {n}: {m:.2} м", n = tool.tool + 1, m = tool.m),
+            });
+        }
+    }
+    if let Some(cost) = summary.cost() {
+        lines.push(crate::tr_format!("Вартість: {cost:.2}", cost = cost));
+    }
+    if !summary.unsliced.is_empty() {
+        let list = summary.unsliced.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+        lines.push(crate::tr_format!(
+            "Не нарізано (у підсумок не входять): {list}",
+            list = list
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Лівий док: схема кольорів, легенда-таблиця, оцінка, відображення, експорт і друк.
+fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
+    let z = zed();
+    // Зведення по всіх пластинах — до позички `preview`: воно запускає фоновий розбір.
+    let all_plates_rows = all_plates_section(ws, cx);
     let Some(preview) = &ws.preview else {
         return div().into_any_element();
     };
@@ -1646,6 +1777,9 @@ fn summary_panel(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElemen
                     }))))
                 .child(ui::divider().mt(px(6.)))
                 .children(estimation(preview))
+                .when(!all_plates_rows.is_empty(), |d| {
+                    d.child(ui::divider().mt(px(6.))).children(all_plates_rows)
+                })
                 .child(ui::divider().mt(px(6.)))
                 .children(display_controls(ws, cx))
                 .child(
@@ -1989,7 +2123,7 @@ fn failure_card(
 
 #[cfg(test)]
 mod tests {
-    use super::slice_stage_text;
+    use super::{project_summary_text, slice_stage_text};
 
     #[test]
     fn gcode_stage_shows_layer_number() {
@@ -2001,5 +2135,43 @@ mod tests {
             crate::i18n::tr("Шукаю нависання").to_string()
         );
         assert_eq!(slice_stage_text("Something new", None, None), "Something new");
+    }
+
+    /// «Копіювати»: кожна пластина окремим рядком, разом, слоти і явна примітка
+    /// про ненарізані; невідома вага не вигадується.
+    #[test]
+    fn summary_text_lists_plates_slots_and_unsliced() {
+        let summary = gcode::summarize(
+            &[
+                gcode::SlicedPlate {
+                    plate: 1,
+                    time_s: 3660.0,
+                    tools: Some(vec![gcode::ToolRow { tool: 0, m: 12.5, g: Some(33.2), cost: Some(3.32) }]),
+                },
+                gcode::SlicedPlate {
+                    plate: 2,
+                    time_s: 7200.0,
+                    tools: Some(vec![
+                        gcode::ToolRow { tool: 0, m: 8.0, g: Some(21.0), cost: None },
+                        gcode::ToolRow { tool: 1, m: 4.0, g: None, cost: None },
+                    ]),
+                },
+            ],
+            &[4, 3],
+        );
+        let text = project_summary_text(&summary);
+        assert_eq!(
+            text,
+            [
+                crate::tr_format!("Пластина {n}: {time} · {g:.2} г", n = 1u32, time = "1 год 1 хв", g = 33.2),
+                // У пластини 2 вага одного слота невідома — вага пластини теж невідома.
+                crate::tr_format!("Пластина {n}: {time}", n = 2u32, time = "2 год 0 хв"),
+                crate::tr_format!("Разом: {time}", time = "3 год 1 хв"),
+                crate::tr_format!("Філамент {n}: {m:.2} м · {g:.2} г", n = 1u8, m = 20.5, g = 54.2),
+                crate::tr_format!("Філамент {n}: {m:.2} м", n = 2u8, m = 4.0),
+                crate::tr_format!("Не нарізано (у підсумок не входять): {list}", list = "3, 4"),
+            ]
+            .join("\n")
+        );
     }
 }

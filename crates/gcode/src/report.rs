@@ -83,7 +83,7 @@ pub struct LineRow {
 }
 
 /// Філамент одного інструмента.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ToolRow {
     pub tool: u8,
     pub m: f64,
