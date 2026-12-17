@@ -473,6 +473,46 @@ impl Project {
         Ok(())
     }
 
+    /// Обмін двох пластин разом з назвою, типом столу, замком, метаданими й об’єктами.
+    /// Трансформи інстансів — у координатах пластини, тож вони лишаються незмінними:
+    /// об’єкт переїжджає на новий номер пластини в тій самій позиції відносно неї.
+    pub fn swap_plates(&mut self, a: u32, b: u32) -> Result<()> {
+        let Some(i) = self.plates.iter().position(|p| p.index == a) else {
+            anyhow::bail!("немає пластини");
+        };
+        let Some(j) = self.plates.iter().position(|p| p.index == b) else {
+            anyhow::bail!("немає пластини");
+        };
+        if i == j {
+            return Ok(());
+        }
+        let a = self.plates[i].clone();
+        let b = self.plates[j].clone();
+        // `index` — номер слота, його не міняємо; решта переїжджає разом із пластиною.
+        let (first, second) = if i < j {
+            let (left, right) = self.plates.split_at_mut(j);
+            (&mut left[i], &mut right[0])
+        } else {
+            let (left, right) = self.plates.split_at_mut(i);
+            (&mut right[0], &mut left[j])
+        };
+        std::mem::swap(&mut first.name, &mut second.name);
+        std::mem::swap(&mut first.bed_type, &mut second.bed_type);
+        std::mem::swap(&mut first.locked, &mut second.locked);
+        std::mem::swap(&mut first.metadata, &mut second.metadata);
+        for object in &mut self.objects {
+            for instance in &mut object.instances {
+                if instance.plate == Some(a.index) {
+                    instance.plate = Some(b.index);
+                } else if instance.plate == Some(b.index) {
+                    instance.plate = Some(a.index);
+                }
+            }
+        }
+        self.sync_plates();
+        Ok(())
+    }
+
     pub fn rename_plate(&mut self, index: u32, name: impl Into<String>) -> Result<()> {
         let plate = self
             .plates

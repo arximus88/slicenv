@@ -2555,5 +2555,9 @@
   "size — від {} до {} пікселів (отримано {size})": "size — from {} to {} pixels (got {size})",
   "передай або view, або azimuth_deg/elevation_deg, не разом": "pass either view or azimuth_deg/elevation_deg, not both",
   "піксель ({}, {}) поза кадром {size}×{size}": "pixel ({}, {}) is outside the {size}×{size} frame",
-  "зламана сітка: індекс вершини поза сіткою": "broken mesh: a vertex index is outside the mesh"
+  "зламана сітка: індекс вершини поза сіткою": "broken mesh: a vertex index is outside the mesh",
+  "Пересунути пластину ліворуч": "Move plate left",
+  "Пересунути пластину праворуч": "Move plate right",
+  "Пересування пластини ліворуч": "Move plate left",
+  "Пересування пластини праворуч": "Move plate right"
 }

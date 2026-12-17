@@ -409,3 +409,126 @@ fn overflowing_transforms_leave_project_unchanged() {
         assert_eq!(p, before);
     }
 }
+
+fn reorder_fixture() -> Project {
+    let mesh = IndexedMesh {
+        positions: vec![[0., 0., 0.], [20., 0., 0.], [0., 10., 0.], [0., 0., 5.]],
+        triangles: vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
+        ..IndexedMesh::default()
+    };
+    let mut p = Project::default();
+    for (name, bed, locked) in [
+        ("перша", Some("Cool Plate"), false),
+        ("друга", Some("Hot Plate"), true),
+        ("третя", None, false),
+    ] {
+        let index = p.add_plate(name).unwrap();
+        p.set_plate_bed_type(index, bed.map(str::to_owned)).unwrap();
+        p.set_plate_locked(index, locked).unwrap();
+        let plate = p.plates.iter_mut().find(|x| x.index == index).unwrap();
+        let mut meta = XmlNode::new("plate");
+        meta.set_metadata("slot", index.to_string());
+        plate.metadata = Some(meta);
+        let transform = DAffine3::from_translation(DVec3::new(
+            10.0 * index as f64,
+            7.5 * index as f64,
+            1.25,
+        )) * DAffine3::from_rotation_z(0.17 * index as f64)
+            * DAffine3::from_scale(DVec3::new(1.0 + 0.1 * index as f64, 1.0, 2.0));
+        p.objects.push(Object {
+            id: index,
+            name: name.into(),
+            volumes: vec![Volume {
+                mesh: mesh.clone().into(),
+                ..Volume::default()
+            }],
+            instances: vec![Instance {
+                transform,
+                plate: Some(index),
+                printable: index != 2,
+                metadata: None,
+            }],
+            ..Object::default()
+        });
+    }
+    p.sync_plates();
+    p
+}
+
+#[test]
+fn swap_plates_moves_properties_and_instances_together() {
+    let before = reorder_fixture();
+    let mut p = before.clone();
+    p.swap_plates(1, 2).unwrap();
+    // Назви, тип столу, замок і метадані переїхали між слотами.
+    assert_eq!(p.plates[0].index, 1);
+    assert_eq!(p.plates[1].index, 2);
+    assert_eq!(p.plates[0].name, "друга");
+    assert_eq!(p.plates[1].name, "перша");
+    assert_eq!(p.plates[0].bed_type.as_deref(), Some("Hot Plate"));
+    assert_eq!(p.plates[1].bed_type.as_deref(), Some("Cool Plate"));
+    assert!(p.plates[0].locked);
+    assert!(!p.plates[1].locked);
+    assert_eq!(p.plates[0].metadata, before.plates[1].metadata);
+    assert_eq!(p.plates[1].metadata, before.plates[0].metadata);
+    assert_eq!(p.plates[2].name, "третя");
+    assert_eq!(p.plates[2].metadata, before.plates[2].metadata);
+    // Об’єкти лишились на своїх пластинах і в тій самій позиції відносно них.
+    for (old_object, new_object) in before.objects.iter().zip(&p.objects) {
+        let old_instance = &old_object.instances[0];
+        let new_instance = &new_object.instances[0];
+        let old_plate = old_instance.plate.unwrap();
+        let new_plate = new_instance.plate.unwrap();
+        let expected = match old_plate {
+            1 => 2,
+            2 => 1,
+            other => other,
+        };
+        assert_eq!(new_plate, expected);
+        assert_eq!(new_instance.transform, old_instance.transform);
+        // Світове положення на сцені — локальна трансформа плюс зсув пластини;
+        // відносно пластини трансформа та сама (допуск 1e-9).
+        let old_world = old_instance.transform.translation + before.plate_offset(old_plate).unwrap();
+        let new_world = new_instance.transform.translation + p.plate_offset(new_plate).unwrap();
+        let old_relative = old_world - before.plate_offset(old_plate).unwrap();
+        let new_relative = new_world - p.plate_offset(new_plate).unwrap();
+        assert!(
+            (old_relative - new_relative).abs().max_element() < 1e-9,
+            "{old_relative:?} != {new_relative:?}"
+        );
+    }
+    assert_eq!(p.plates[0].objects, before.plates[1].objects);
+    assert_eq!(p.plates[1].objects, before.plates[0].objects);
+    assert_eq!(p.plates[2].objects, before.plates[2].objects);
+    let k = |id| InstanceRef { object: id, instance: 0 };
+    assert_eq!(p.instance(k(1)).unwrap().plate, Some(2));
+    assert_eq!(p.instance(k(2)).unwrap().plate, Some(1));
+    assert_eq!(p.instance(k(3)).unwrap().plate, Some(3));
+}
+
+#[test]
+fn swap_plates_with_missing_plate_fails_without_changes() {
+    let mut p = reorder_fixture();
+    let before = p.clone();
+    let err = p.swap_plates(1, 99).unwrap_err();
+    assert!(err.to_string().contains("немає пластини"), "{err}");
+    assert_eq!(p, before);
+    assert!(p.swap_plates(99, 1).is_err());
+    assert_eq!(p, before);
+}
+
+#[test]
+fn swap_plates_twice_restores_original() {
+    let original = reorder_fixture();
+    let mut p = original.clone();
+    p.swap_plates(1, 2).unwrap();
+    p.swap_plates(1, 2).unwrap();
+    assert_eq!(p, original);
+    // Сусідній обмін 2↔3 теж оборотний.
+    p.swap_plates(2, 3).unwrap();
+    assert_eq!(p.plates[0].name, "перша");
+    assert_eq!(p.plates[1].name, "третя");
+    assert_eq!(p.plates[2].name, "друга");
+    p.swap_plates(2, 3).unwrap();
+    assert_eq!(p, original);
+}
