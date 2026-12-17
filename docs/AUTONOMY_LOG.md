@@ -197,7 +197,7 @@
 | 13 | Preflight перед відправкою — лише поради (R3, III.5) | ✅ у main |
 | 14 | MCP `render_view` / `pick` у stdio `slicenv-mcp` — CPU-рендер без GPU (R3, III.15) | ✅ у main (GLM 5.3, фікс шва й сітки — Opus) |
 | 15 | Відновити аркуш `dual-silk-typical.jpg` у `dist/` основного checkout + ряд «варіант на розгляд» (теплі −60°, ахроматичні — золото/срібло) і справжні пари | ✅ у `dist/` (не в git; GLM 5.3) |
-| 16 | Перевпорядкування пластин: «Пересунути пластину ліворуч/праворуч» (R3, UX.7) | делегат працює (OpenCode DeepSeek V4.1 Flash free, max) |
+| 16 | Перевпорядкування пластин: «Пересунути пластину ліворуч/праворуч» (R3, UX.7) | делегат працює (Freehand, DeepSeek V4.1 Flash) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -473,3 +473,5 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   дешевого маршруту: OpenCode `deepseek-v4.1-flash-free` `max` (zero-retention). У брифі —
   пастка: трансформи інстансів світові, тож обмін пластин мусить зсувати об’єкти на різницю
   `plate_offset`.
+- OpenCode одразу відповів «Free usage limit reached» (WIP нема, worktree прибрано) →
+  наступний маршрут — Freehand (`acpLocal_freehand`, DeepSeek V4.1 Flash, ліміт ключа $2).
