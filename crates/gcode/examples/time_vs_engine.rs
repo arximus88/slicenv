@@ -26,14 +26,14 @@ fn main() -> anyhow::Result<()> {
     struct Row {
         file: String,
         orca_total_secs: f32,
-        orca_model_secs: f32,
+        orca_model_secs: Option<f32>,
         slicenv_total_secs: f32,
         slicenv_prepare_secs: f32,
         slicenv_timelapse_secs: f32,
         diff_total_secs: f32,
         diff_total_pct: f32,
-        diff_model_secs: f32,
-        diff_model_pct: f32,
+        diff_model_secs: Option<f32>,
+        diff_model_pct: Option<f32>,
     }
 
     let mut rows = Vec::new();
@@ -55,11 +55,7 @@ fn main() -> anyhow::Result<()> {
         let slicenv_timelapse = t.estimate.timelapse;
 
         let Some(orca_total_secs) = orca_total else {
-            eprintln!("{} — no header total time", file_name);
-            continue;
-        };
-        let Some(orca_model_secs) = orca_model else {
-            eprintln!("{} — no header model time", file_name);
+            eprintln!("{} — no total time in header or footer", file_name);
             continue;
         };
 
@@ -71,17 +67,24 @@ fn main() -> anyhow::Result<()> {
         };
 
         // `model printing time` не містить підготовки, тож і від нашої оцінки її віднімаємо.
-        let diff_model_secs = slicenv_total - slicenv_prepare - orca_model_secs;
-        let diff_model_pct = if orca_model_secs != 0.0 {
-            (diff_model_secs / orca_model_secs) * 100.0
-        } else {
-            0.0
+        // Не-BBL принтери (Klipper) цього рядка не пишуть — порівнюємо лише повний час.
+        let (diff_model_secs, diff_model_pct) = match orca_model {
+            Some(orca_model_secs) => {
+                let secs = slicenv_total - slicenv_prepare - orca_model_secs;
+                let pct = if orca_model_secs != 0.0 {
+                    (secs / orca_model_secs) * 100.0
+                } else {
+                    0.0
+                };
+                (Some(secs), Some(pct))
+            }
+            None => (None, None),
         };
 
         rows.push(Row {
             file: file_name,
             orca_total_secs,
-            orca_model_secs,
+            orca_model_secs: orca_model,
             slicenv_total_secs: slicenv_total,
             slicenv_prepare_secs: slicenv_prepare,
             slicenv_timelapse_secs: slicenv_timelapse,
@@ -151,41 +154,47 @@ fn main() -> anyhow::Result<()> {
     println!("| File | OrcaSlicer Model (s) | Slicenv Total (s) | Slicenv Prepare (s) | Slicenv Timelapse (s) | Diff (s) | Diff (%) |");
     println!("|------|----------------------|-------------------|---------------------|-----------------------|----------|----------|");
 
-    for row in &rows {
+    let model_rows: Vec<&Row> = rows.iter().filter(|r| r.orca_model_secs.is_some()).collect();
+    for row in &model_rows {
+        let (Some(m), Some(ds), Some(dp)) =
+            (row.orca_model_secs, row.diff_model_secs, row.diff_model_pct)
+        else {
+            continue;
+        };
         println!(
             "| {} | {:.1} | {:.1} | {:.1} | {:.1} | {:+.1} | {:+.2}% |",
             row.file,
-            row.orca_model_secs,
+            m,
             row.slicenv_total_secs,
             row.slicenv_prepare_secs,
             row.slicenv_timelapse_secs,
-            row.diff_model_secs,
-            row.diff_model_pct
+            ds,
+            dp
         );
     }
 
     // Summary statistics vs model
-    let diffs_model_pct: Vec<f32> = rows.iter().map(|r| r.diff_model_pct.abs()).collect();
-    let diffs_model_secs: Vec<f32> = rows.iter().map(|r| r.diff_model_secs.abs()).collect();
+    let diffs_model_pct: Vec<f32> = model_rows.iter().filter_map(|r| r.diff_model_pct.map(f32::abs)).collect();
+    let diffs_model_secs: Vec<f32> = model_rows.iter().filter_map(|r| r.diff_model_secs.map(f32::abs)).collect();
 
     let mut sorted_model_pct = diffs_model_pct.clone();
     sorted_model_pct.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let median_model_pct = sorted_model_pct[sorted_model_pct.len() / 2];
+    let median_model_pct = sorted_model_pct.get(sorted_model_pct.len() / 2).copied().unwrap_or(0.0);
     let max_model_pct = sorted_model_pct.iter().copied().fold(0.0f32, f32::max);
 
     let mut sorted_model_secs = diffs_model_secs.clone();
     sorted_model_secs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let median_model_secs = sorted_model_secs[sorted_model_secs.len() / 2];
+    let median_model_secs = sorted_model_secs.get(sorted_model_secs.len() / 2).copied().unwrap_or(0.0);
     let max_model_secs = sorted_model_secs.iter().copied().fold(0.0f32, f32::max);
 
-    let over_3_model = rows.iter().filter(|r| r.diff_model_pct.abs() > 3.0).count();
-    let over_5_model = rows.iter().filter(|r| r.diff_model_pct.abs() > 5.0).count();
-    let over_10_model = rows.iter().filter(|r| r.diff_model_pct.abs() > 10.0).count();
+    let over_3_model = model_rows.iter().filter(|r| r.diff_model_pct.is_some_and(|p| p.abs() > 3.0)).count();
+    let over_5_model = model_rows.iter().filter(|r| r.diff_model_pct.is_some_and(|p| p.abs() > 5.0)).count();
+    let over_10_model = model_rows.iter().filter(|r| r.diff_model_pct.is_some_and(|p| p.abs() > 10.0)).count();
 
     println!();
     println!("### Summary vs `model printing time`");
     println!();
-    println!("- Files compared: {}", rows.len());
+    println!("- Files compared: {}", model_rows.len());
     println!("- Median |diff|: {:.1} s ({:.2}%)", median_model_secs, median_model_pct);
     println!("- Max |diff|: {:.1} s ({:.2}%)", max_model_secs, max_model_pct);
     println!("- Files with |diff| > 3%: {} / {}", over_3_model, rows.len());
@@ -198,8 +207,9 @@ fn main() -> anyhow::Result<()> {
     println!();
     println!("| File | Orca Prepare (s) | Slicenv Prepare (s) | Diff Prepare (s) |");
     println!("|------|------------------|---------------------|------------------|");
-    for row in &rows {
-        let orca_prepare = row.orca_total_secs - row.orca_model_secs;
+    for row in &model_rows {
+        let Some(model) = row.orca_model_secs else { continue };
+        let orca_prepare = row.orca_total_secs - model;
         let diff_prepare = row.slicenv_prepare_secs - orca_prepare;
         println!(
             "| {} | {:.1} | {:.1} | {:+.1} |",
