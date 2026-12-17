@@ -172,8 +172,50 @@ def machine_chain(profiles, key):
     return names
 
 
+_EXCLUDED = {}
+
+
+def alias_of(data):
+    """Alias як у PresetBundle.cpp Orca: поле `alias`, інакше ім’я до «@»."""
+    alias = data.get("alias")
+    if isinstance(alias, str) and alias:
+        return alias
+    name = data.get("name", "")
+    return name.split("@", 1)[0].rstrip() if "@" in name else ""
+
+
+def library_excluded(profiles, memo):
+    """`update_library_profile_excluded_from` Orca (Preset.cpp): generic-філамент
+    OrcaFilamentLibrary з порожнім списком ховається для принтерів, у яких є
+    вендорський профіль із тим самим alias і непорожнім compatible_printers."""
+    cached = _EXCLUDED.get(id(profiles))
+    if cached is not None:
+        return cached
+    excluded = {}
+    for key, entry in profiles.items():
+        if key[1] != "filament":
+            continue
+        cp = engine_effective(profiles, key, memo)["cp"]
+        if not cp:
+            continue
+        alias = alias_of(entry["json"])
+        if alias:
+            excluded.setdefault(alias, set()).update(cp)
+    _EXCLUDED[id(profiles)] = excluded
+    return excluded
+
+
 def engine_bounds(profiles, engine, key, printer_name, printer_vendor, memo):
     vendor, _, _ = key
+    if (
+        engine != "Bambu"
+        and vendor == "OrcaFilamentLibrary"
+        and key[1] == "filament"
+        and not engine_effective(profiles, key, memo)["cp"]
+        and printer_name
+        in library_excluded(profiles, memo).get(alias_of(profiles[key]["json"]), ())
+    ):
+        return 0, 0
     # Bambu Studio: is_compatible_with_printer відкидає інший вендор до перевірки списку.
     # В Orca ця перевірка закоментована (cross-vendor).
     if engine == "Bambu" and vendor != printer_vendor:

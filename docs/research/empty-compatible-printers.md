@@ -120,9 +120,18 @@ max = умова завжди `true`; умови не обчислювалися
 
 ### Три принтери
 
+> **Уточнення рецензента (Opus).** Перша версія скрипта не враховувала
+> `update_library_profile_excluded_from` Orca (`Preset.cpp:4417-4451`): generic-філамент
+> `OrcaFilamentLibrary` з порожнім списком ховається для принтера, у вендора якого є профіль із
+> тим самим alias (поле `alias` або ім’я до «@», `PresetBundle.cpp:7926-7933`) і непорожнім
+> `compatible_printers`. Тепер скрипт це моделює: для A1 у Orca — 367, а не 481 (114
+> бібліотечних дублікатів на кшталт `Generic PLA` ховаються за `Generic PLA @BBL A1`). Для
+> MyKlipper і Ender-3 V3 SE числа не змінились. Нижче в тексті «+283» — оцінка без цього
+> правила; для A1 справжній приріст +169.
+
 | Рушій | Принтер | Вид | Зараз (наше) | Рушій min | Рушій max |
 |---|---|---|---:|---:|---:|
-| Orca 2.4.2 | Bambu Lab A1 0.4 nozzle | filament | 198 | 481 | 481 |
+| Orca 2.4.2 | Bambu Lab A1 0.4 nozzle | filament | 198 | 367 | 367 |
 | Orca 2.4.2 | Bambu Lab A1 0.4 nozzle | process | 10 | 10 | 181 |
 | Orca 2.4.2 | MyKlipper 0.4 nozzle | filament | 0 | 283 | 283 |
 | Orca 2.4.2 | MyKlipper 0.4 nozzle | process | 8 | 8 | 179 |
@@ -200,7 +209,7 @@ Bambu AppImage /usr/bin/bambustudio: є: False; профілі взято з ref
   принтери:
     Bambu Lab A1 0.4 nozzle (вендор BBL)
       ланцюжок inherits: Bambu Lab A1 0.4 nozzle -> fdm_bbl_3dp_001_common -> fdm_machine_common
-      filament: наше=198, рушій min=481 max=481
+      filament: наше=198, рушій min=367 max=367
       process: наше=10, рушій min=10 max=181
     MyKlipper 0.4 nozzle (вендор Custom)
       ланцюжок inherits: MyKlipper 0.4 nozzle -> fdm_klipper_common -> fdm_machine_common
@@ -272,7 +281,7 @@ Bambu AppImage /usr/bin/bambustudio: є: False; профілі взято з ref
    instantiable-філаменти з порожнім списком без умови (це generic-профілі
    `OrcaFilamentLibrary`, назви на кшталт `Generic PLA @System`). За правилом рушія вони
    сумісні з усіма принтерами: для `Bambu Lab A1 0.4 nozzle` список філаментів зростає
-   198 → 481 (min = max = 481), для `MyKlipper 0.4 nozzle` — 0 → 283, для
+   198 → 367 (min = max = 367), для `MyKlipper 0.4 nozzle` — 0 → 283, для
    `Creality Ender-3 V3 SE 0.4 nozzle` — 8 → 291. Це прямий приріст на 283 записи для
    будь-якого принтера, якщо не фільтрувати `@System`/generic-бібліотеку або не згортати їх.
 2. **Умови process можуть додати ще більше, якщо невідому умову трактувати як `true`.**
@@ -307,7 +316,7 @@ Bambu AppImage /usr/bin/bambustudio: є: False; профілі взято з ref
    умови — сумісний з усіма. Обов’язково додати: інтерпретатор умов, вендорну політику
    (для Bambu Studio — фільтр вендора, для Orca — cross-vendor), збереження наявності ключа
    `compatible_printers`, а в UI — фільтр/згортання generic `OrcaFilamentLibrary` (`@System`),
-   інакше «Мої філаменти» отримають +283 записи для A1 (198 → 481) та аналогічно для інших
+   інакше «Мої філаменти» отримають +169 записів для A1 (198 → 367) та аналогічно для інших
    принтерів. Найточніше до рушіїв, але найбільше роботи й UX-ризиків.
 3. **Гібрид: повна семантика для профілів з умовою + керований показ generic-філаментів.**
    Порожній список із умовою — за результатом інтерпретатора (як у рушіїв); порожній без
