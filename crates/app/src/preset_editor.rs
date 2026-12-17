@@ -207,6 +207,18 @@ fn shaped_like(old: Option<&Value>, text: &str) -> Value {
     }
 }
 
+/// Зони сопел (`extruder_printable_area`) під новий стіл двосоплового принтера —
+/// обрізані до столу, як їх бачить рушій (`create_printer::recalc_extruder_areas`).
+/// `None` — не чіпати: це не принтер, зони в базі нема, стіл не змінився або обрізання
+/// нічого не змінило.
+fn extruder_areas_for_new_bed(preset: &EditablePreset, new_area: &Value) -> Option<Value> {
+    if preset.kind() != PresetType::Machine {
+        return None;
+    }
+    let old = preset.shown_value("printable_area");
+    crate::create_printer::recalc_extruder_areas(old, Some(new_area), preset.shown_value("extruder_printable_area"))
+}
+
 /// Як редагується значення опції.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TextKind {
@@ -465,10 +477,23 @@ impl Workspace {
         if editor.preset.shown_value(key) == Some(&value) && !editor.preset.is_dirty(key) {
             return;
         }
+        // Стіл змінили — зони сопел двосоплових принтерів ідуть за ним, як при створенні
+        // принтера; старий стіл беремо до запису нового. Без ключа в профілі — нічого.
+        let extruder_areas = (key == "printable_area")
+            .then(|| extruder_areas_for_new_bed(&editor.preset, &value))
+            .flatten();
         if let Err(err) = editor.preset.set(key, value) {
             self.sync_controls(kind, key, window, cx);
             self.toast(crate::widgets::ToastKind::Error, crate::i18n::tr_rendered(&err.to_string()), cx);
             return;
+        }
+        // Нова зона сопла — правка людини, як і новий стіл: значення проєкту для неї не чинне.
+        let mut sync_zones = false;
+        if let Some(areas) = extruder_areas
+            && editor.preset.set("extruder_printable_area", areas).is_ok()
+        {
+            editor.project.forget("extruder_printable_area");
+            sync_zones = true;
         }
         // Людина змінила ключ сама: далі це її правка, а не значення проєкту.
         editor.project.forget(key);
@@ -476,6 +501,9 @@ impl Workspace {
         self.cancel_slice();
         if crate::filament_color::is_colour_key(kind, key) {
             self.sync_model_color();
+        }
+        if sync_zones {
+            self.sync_controls(kind, "extruder_printable_area", window, cx);
         }
         cx.notify();
     }
@@ -1866,6 +1894,56 @@ mod tests {
         assert_eq!(kind, TextKind::PointGroups);
         let text = field_text(kind, Some(&groups));
         assert_eq!(value_from_text(kind, Some(&groups), &text), groups);
+    }
+
+    /// Стіл у редакторі принтера змінили — зони сопел двосоплового (H2D) обрізаються до
+    /// нового столу; односопловий без ключа не змінюється. Збережений профіль лишається
+    /// узгодженим: рушій перетинає зони зі столом лише під час нарізки.
+    #[test]
+    fn machine_bed_change_moves_extruder_areas() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = dir.path().join("system/BBL/machine");
+        std::fs::create_dir_all(&machine).unwrap();
+        let write = |name: &str, value: Value| {
+            std::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
+        };
+        write(
+            "fdm_bbl_3dp_002_common",
+            json!({"name": "fdm_bbl_3dp_002_common", "type": "machine", "instantiation": "false",
+                   "printable_area": ["0x0", "345x0", "345x320", "0x320"],
+                   "extruder_printable_area": ["0x0,325x0,325x320,0x320", "25x0,350x0,350x320,25x320"]}),
+        );
+        write(
+            "Bambu Lab H2D 0.4 nozzle",
+            json!({"name": "Bambu Lab H2D 0.4 nozzle", "type": "machine", "instantiation": "true",
+                   "inherits": "fdm_bbl_3dp_002_common", "printable_area": ["0x0", "350x0", "350x320", "0x320"],
+                   "nozzle_diameter": ["0.4", "0.4"]}),
+        );
+        let store = PresetStore::open_with_own_root(dir.path(), &dir.path().join("own")).unwrap();
+        let schema = Schema::load().unwrap();
+        let mut preset =
+            EditablePreset::from_system(&schema, &store, PresetType::Machine, "Bambu Lab H2D 0.4 nozzle")
+                .unwrap();
+        // Менший стіл: зони обрізані, як у справжньому профілі H2C (стіл 330).
+        let new_bed = json!(["0x0", "330x0", "330x320", "0x320"]);
+        let areas = extruder_areas_for_new_bed(&preset, &new_bed).unwrap();
+        preset.set("extruder_printable_area", areas).unwrap();
+        assert_eq!(
+            preset.value("extruder_printable_area"),
+            Some(&json!(["0x0,325x0,325x320,0x320", "25x0,330x0,330x320,25x320"]))
+        );
+        // Той самий стіл — нічого не міняти.
+        let same = json!(["0x0", "350x0", "350x320", "0x320"]);
+        assert_eq!(extruder_areas_for_new_bed(&preset, &same), None);
+        // Односопловий без ключа — нічого не міняти.
+        write(
+            "Bambu Lab A1 0.4 nozzle",
+            json!({"name": "Bambu Lab A1 0.4 nozzle", "type": "machine", "instantiation": "true",
+                   "printable_area": ["0x0", "256x0", "256x256", "0x256"], "nozzle_diameter": ["0.4"]}),
+        );
+        let store = store.reload().unwrap();
+        let a1 = EditablePreset::from_system(&schema, &store, PresetType::Machine, "Bambu Lab A1 0.4 nozzle").unwrap();
+        assert_eq!(extruder_areas_for_new_bed(&a1, &json!(["0x0", "220x0", "220x220", "0x220"])), None);
     }
 
     /// Службовий предок (`fdm_*`) у підказці замінюється найближчим видимим батьком.

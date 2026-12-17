@@ -1,6 +1,8 @@
 //! «Створити принтер» — власний профіль принтера на основі системного, як «Create printer»
 //! в OrcaSlicer: назва, розмір столу (`printable_area`), висота (`printable_height`) і діаметр
 //! сопла. Решта (start/end G-code, швидкості, обмеження) успадковується від базового профілю.
+//! Для двосоплових баз (H2D, H2C, X2D) зони сопел (`extruder_printable_area`) обрізаються до
+//! нового столу — `recalc_extruder_areas`, її використовує й редактор пресетів.
 //!
 //! Зберігається так само, як «Зберегти як…» в OrcaSlicer / Bambu Studio і в редакторі
 //! пресетів: дельта з `inherits` і `from: User` плюс `.info` у теці власних профілів Slicenv
@@ -76,6 +78,95 @@ fn points(value: Option<&Value>) -> Vec<[f64; 2]> {
         .collect()
 }
 
+fn same_point(a: [f64; 2], b: [f64; 2]) -> bool {
+    !differs(a[0], b[0]) && !differs(a[1], b[1])
+}
+
+/// Рамка полігону: (мін, макс) по обох осях; `None` — вершин нема.
+fn bounds_of(polygon: &[[f64; 2]]) -> Option<([f64; 2], [f64; 2])> {
+    let mut min = [f64::INFINITY, f64::INFINITY];
+    let mut max = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for p in polygon {
+        for axis in 0..2 {
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
+        }
+    }
+    (min[0].is_finite() && max[0].is_finite()).then_some((min, max))
+}
+
+/// Полігони `extruder_printable_area`, по одному на сопло: `["0x0,1x0",…]`, у старих
+/// профілях — один рядок, де полігони розділені `#` (таку ж форму розбирає й схема).
+fn zone_polygons(value: Option<&Value>) -> Vec<Vec<[f64; 2]>> {
+    let groups: Vec<String> = match value {
+        Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+        Some(Value::String(s)) => s.split('#').map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    groups
+        .iter()
+        .map(|group| points(Some(&Value::String(group.clone()))))
+        .collect()
+}
+
+/// Значення зон у тій самій формі, що й базове: масив по соплах, у старих — рядок з `#`.
+fn zones_value(base: Option<&Value>, zones: &[Vec<[f64; 2]>]) -> Value {
+    let polygons: Vec<String> = zones
+        .iter()
+        .map(|zone| {
+            zone.iter()
+                .map(|p| format!("{}x{}", num(p[0]), num(p[1])))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect();
+    match base {
+        Some(Value::String(_)) => Value::String(polygons.join("#")),
+        _ => Value::Array(polygons.into_iter().map(Value::String).collect()),
+    }
+}
+
+/// Перетин полігону з прямокутною рамкою (столом): Сазерленд—Ходжман по чотирьох
+/// крайових площинах. Порядок вершин зберігається, дублікати на краях прибираємо.
+fn clip_to_bounds(polygon: &[[f64; 2]], min: [f64; 2], max: [f64; 2]) -> Vec<[f64; 2]> {
+    let mut clipped = polygon.to_vec();
+    for (axis, limit, lower_bound) in [(0, min[0], true), (0, max[0], false), (1, min[1], true), (1, max[1], false)] {
+        let inside = |p: &[f64; 2]| if lower_bound { p[axis] >= limit } else { p[axis] <= limit };
+        // Точка виходу відрізка за крайову площину.
+        let cross = |s: [f64; 2], e: [f64; 2]| {
+            let t = ((limit - s[axis]) / (e[axis] - s[axis])).clamp(0., 1.);
+            [s[0] + t * (e[0] - s[0]), s[1] + t * (e[1] - s[1])]
+        };
+        let mut next: Vec<[f64; 2]> = Vec::with_capacity(clipped.len() + 1);
+        for i in 0..clipped.len() {
+            let (s, e) = (clipped[(i + clipped.len() - 1) % clipped.len()], clipped[i]);
+            match (inside(&s), inside(&e)) {
+                (true, true) => next.push(e),
+                (true, false) => next.push(cross(s, e)),
+                (false, true) => {
+                    next.push(cross(s, e));
+                    next.push(e);
+                }
+                (false, false) => {}
+            }
+        }
+        clipped = next;
+        if clipped.is_empty() {
+            break;
+        }
+    }
+    let mut unique: Vec<[f64; 2]> = Vec::with_capacity(clipped.len());
+    for p in clipped {
+        if !unique.last().is_some_and(|q| same_point(*q, p)) {
+            unique.push(p);
+        }
+    }
+    if unique.len() > 1 && same_point(unique[0], unique[unique.len() - 1]) {
+        unique.pop();
+    }
+    unique
+}
+
 pub(crate) fn dimensions(config: &Map<String, Value>) -> Option<Dimensions> {
     let pts = points(config.get("printable_area"));
     ensure_some(!pts.is_empty())?;
@@ -121,6 +212,72 @@ fn shaped(base: Option<&Value>, text: String) -> Value {
 
 fn differs(a: f64, b: f64) -> bool {
     (a - b).abs() > 1e-6
+}
+
+/// Перерахунок `extruder_printable_area` разом зі зміною `printable_area` — обрізання до
+/// нового столу, а не масштабування. Зона сопла — це фізична досяжність сопла, від розміру
+/// столу вона не залежить; рушій під час нарізки сам бере перетин зони зі столом
+/// (`TimelapsePosPicker.cpp:113` у Bambu Studio, `:129` в OrcaSlicer:
+/// `printable_area = intersection_ex(printable_area, Polygons{extruder_printable_area})`),
+/// а спільну для двох сопел область — перетин усіх зон (`Print.cpp:3322`
+/// `get_extruder_shared_printable_polygon`; `BuildVolume.cpp:83` обмежує рамку столу
+/// рамками зон). Профілі Bambu зберігають зони так само — вже обрізаними до столу моделі:
+/// у `fdm_bbl_3dp_002_common` права зона сягає x=350, а в «Bambu Lab H2C 0.4 nozzle»
+/// (стіл 330) вона ж записана як `25x0,330x0,330x320,25x320`.
+/// Тому менший стіл обрізає зони, більший лишає їх, як є: зайвий простір двом соплам усе
+/// одно недосяжний, і рушій зі старими зонами дав би той самий результат. Зона, що потрапляє
+/// повністю поза новий стіл, дає порожній перетин; рушій для порожньої зони прирівнює сопло
+/// до всього столу (`BuildVolume.cpp:93`: `extruder_shape.empty()` → усі зони `same_with_bed`),
+/// тоді пишемо весь стіл.
+///
+/// `None` — зони не міняти: ключа в базі нема або він порожній, стіл не змінився або
+/// обрізання нічого не змінило.
+pub(crate) fn recalc_extruder_areas(
+    old_area: Option<&Value>,
+    new_area: Option<&Value>,
+    zones: Option<&Value>,
+) -> Option<Value> {
+    let polygons = zone_polygons(zones);
+    if polygons.is_empty() {
+        return None;
+    }
+    let (old_min, old_max) = bounds_of(&points(old_area))?;
+    let (new_min, new_max) = bounds_of(&points(new_area))?;
+    // Той самий стіл — ті самі зони.
+    if !differs(old_min[0], new_min[0])
+        && !differs(old_min[1], new_min[1])
+        && !differs(old_max[0], new_max[0])
+        && !differs(old_max[1], new_max[1])
+    {
+        return None;
+    }
+    // Прямокутник нового столу як полігон — запасний варіант для зони поза столом.
+    let bed = [new_min, [new_max[0], new_min[1]], new_max, [new_min[0], new_max[1]]];
+    let mut changed = false;
+    let clipped: Vec<Vec<[f64; 2]>> = polygons
+        .iter()
+        .map(|zone| match bounds_of(zone) {
+            // Порожня зона — дані без змісту, лишаємо як є.
+            None => zone.clone(),
+            Some((zone_min, zone_max)) => {
+                let fits = new_min[0] <= zone_min[0] + 1e-6
+                    && new_min[1] <= zone_min[1] + 1e-6
+                    && new_max[0] >= zone_max[0] - 1e-6
+                    && new_max[1] >= zone_max[1] - 1e-6;
+                if fits {
+                    zone.clone()
+                } else {
+                    changed = true;
+                    let area = clip_to_bounds(zone, new_min, new_max);
+                    if area.len() >= 3 { area } else { bed.to_vec() }
+                }
+            }
+        })
+        .collect();
+    if !changed {
+        return None;
+    }
+    Some(zones_value(zones, &clipped))
 }
 
 /// Перевірка форми до запису: зрозумілі повідомлення замість помилок схеми.
@@ -169,7 +326,17 @@ pub(crate) fn create(schema: &Schema, store: &PresetStore, spec: &PrinterSpec) -
             ),
             _ => Value::Array(area),
         };
+        // Двосоплові (H2D/H2C/X2D): зони сопел ідуть за столом, інакше профіль суперечивий —
+        // рушій перетинає зони зі столом лише під час нарізки.
+        let extruder_areas = recalc_extruder_areas(
+            base.get("printable_area"),
+            Some(&area),
+            base.get("extruder_printable_area"),
+        );
         preset.set("printable_area", area).map_err(|e| anyhow::anyhow!("printable_area: {e}"))?;
+        if let Some(areas) = extruder_areas {
+            preset.set("extruder_printable_area", areas).map_err(|e| anyhow::anyhow!("extruder_printable_area: {e}"))?;
+        }
     }
     if differs(spec.height, dims.height) {
         let value = shaped(base.get("printable_height"), num(spec.height));
@@ -535,6 +702,120 @@ mod tests {
         for key in ["printable_area", "printable_height", "nozzle_diameter"] {
             assert!(!json.contains_key(key), "{key}");
         }
+    }
+
+    /// Сховище з двосопловим принтером, як H2D: стіл у профілі сопла (350×320), зони — у
+    /// спільному предку, у справжніх профілях BBL 02.07 вони саме такі (до 325 і 25–350).
+    fn store_h2d() -> (tempfile::TempDir, PresetStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = dir.path().join("system/BBL/machine");
+        std::fs::create_dir_all(&machine).unwrap();
+        let write = |name: &str, value: Value| {
+            std::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
+        };
+        write(
+            "fdm_bbl_3dp_002_common",
+            json!({"name": "fdm_bbl_3dp_002_common", "type": "machine", "instantiation": "false", "version": "02.07.00.01",
+                   "printable_area": ["0x0", "345x0", "345x320", "0x320"], "printable_height": "325",
+                   "extruder_printable_area": ["0x0,325x0,325x320,0x320", "25x0,350x0,350x320,25x320"],
+                   "nozzle_diameter": ["0.4", "0.4"]}),
+        );
+        write(
+            "Bambu Lab H2D 0.4 nozzle",
+            json!({"name": "Bambu Lab H2D 0.4 nozzle", "type": "machine", "instantiation": "true",
+                   "inherits": "fdm_bbl_3dp_002_common", "printable_area": ["0x0", "350x0", "350x320", "0x320"],
+                   "printer_model": "Bambu Lab H2D", "printer_variant": "0.4"}),
+        );
+        let store = PresetStore::open_with_own_root(dir.path(), &dir.path().join("own")).unwrap();
+        (dir, store)
+    }
+
+    fn spec_h2d(name: &str, width: f64, depth: f64) -> PrinterSpec {
+        PrinterSpec {
+            base: "Bambu Lab H2D 0.4 nozzle".into(),
+            name: name.into(),
+            width,
+            depth,
+            height: 325.,
+            nozzle: 0.4,
+        }
+    }
+
+    fn saved(path: &std::path::Path) -> Map<String, Value> {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// Стіл 0×0–w×d як значення `printable_area`.
+    fn bed(w: f64, d: f64) -> Value {
+        json!(["0x0", format!("{w}x0"), format!("{w}x{d}"), format!("0x{d}")])
+    }
+
+    /// Менший стіл обрізає зони сопел до перетину з ним — так їх бачить рушій. 330 — це
+    /// стіл H2C: результат збігається із зонами справжнього профілю H2C, де та сама зона
+    /// з `fdm_bbl_3dp_002_common` записана вже обрізаною до 330.
+    #[test]
+    fn smaller_bed_clips_extruder_areas() {
+        let (_dir, store) = store_h2d();
+        let schema = Schema::load().unwrap();
+        let json = saved(&create(&schema, &store, &spec_h2d("My H2D 330", 330., 320.)).unwrap());
+        assert_eq!(
+            json["extruder_printable_area"],
+            json!(["0x0,325x0,325x320,0x320", "25x0,330x0,330x320,25x320"])
+        );
+        // Менший по обох осях: обидві зони обрізані (порядок вершин — як у базовій зоні).
+        let json = saved(&create(&schema, &store, &spec_h2d("My H2D 300", 300., 300.)).unwrap());
+        assert_eq!(
+            json["extruder_printable_area"],
+            json!(["0x300,0x0,300x0,300x300", "25x300,25x0,300x0,300x300"])
+        );
+    }
+
+    /// Більший стіл зони не розтягує: досяжність сопел не зростає зі столом, рушій дав би
+    /// той самий результат, тож зони лишаються успадкованими. Незмінний стіл — ті самі зони.
+    #[test]
+    fn bigger_or_unchanged_bed_keeps_inherited_zones() {
+        let (_dir, store) = store_h2d();
+        let schema = Schema::load().unwrap();
+        let json = saved(&create(&schema, &store, &spec_h2d("My H2D 400", 400., 320.)).unwrap());
+        assert_eq!(json["printable_area"], json!(["0x0", "400x0", "400x320", "0x320"]));
+        assert!(!json.contains_key("extruder_printable_area"), "зони в межах столу — успадковуються");
+        let json = saved(&create(&schema, &store, &spec_h2d("My H2D same", 350., 320.)).unwrap());
+        assert!(!json.contains_key("printable_area"));
+        assert!(!json.contains_key("extruder_printable_area"));
+    }
+
+    /// База без `extruder_printable_area` (односоплові, як A1): ключ не з’являється з нізвідки.
+    #[test]
+    fn printer_without_extruder_areas_stays_without_them() {
+        let (_dir, store) = store();
+        let schema = Schema::load().unwrap();
+        let json = saved(&create(&schema, &store, &spec("My A1 big")).unwrap());
+        assert!(!json.contains_key("extruder_printable_area"));
+    }
+
+    /// Крайові випадки перерахунку: порожній ключ (SeeMeCNC в Orca несе `[]`), той самий
+    /// стіл, зона цілком поза новим столом і старий рядковий формат із `#`.
+    #[test]
+    fn recalc_extruder_areas_edge_cases() {
+        let zones = json!(["0x0,325x0,325x320,0x320", "25x0,350x0,350x320,25x320"]);
+        // Порожній або відсутній ключ — нічого не міняти.
+        assert_eq!(recalc_extruder_areas(Some(&bed(330., 320.)), Some(&bed(300., 300.)), Some(&json!([]))), None);
+        assert_eq!(recalc_extruder_areas(Some(&bed(330., 320.)), Some(&bed(300., 300.)), None), None);
+        // Той самий стіл — ті самі зони.
+        assert_eq!(recalc_extruder_areas(Some(&bed(350., 320.)), Some(&bed(350., 320.)), Some(&zones)), None);
+        // Зона цілком поза новим столом: перетин порожній, рушій би прирівняв сопло до
+        // столу (`BuildVolume.cpp`: порожня зона → same_with_bed) — пишемо весь стіл.
+        let far = json!(["500x0,600x0,600x100,500x100"]);
+        assert_eq!(
+            recalc_extruder_areas(Some(&bed(600., 100.)), Some(&bed(100., 100.)), Some(&far)),
+            Some(json!(["0x0,100x0,100x100,0x100"]))
+        );
+        // Старий рядковий формат (`#` між полігонами) лишається рядком.
+        let legacy = json!("0x0,150x0,150x100,0x100#25x0,150x0,150x100,25x100");
+        assert_eq!(
+            recalc_extruder_areas(Some(&bed(150., 100.)), Some(&bed(120., 100.)), Some(&legacy)),
+            Some(json!("0x0,120x0,120x100,0x100#25x0,120x0,120x100,25x100"))
+        );
     }
 
     #[test]
