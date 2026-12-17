@@ -178,6 +178,7 @@
 | 11 | Порівняння рушіїв, крок 2 з R1: headless `slicer::compare` + MCP `compare_engines` — прототип у гілці | ✅ у гілці `t3/engine-compare-prototype`; злиття — рішення власника |
 | 12 | `extruder_printable_area` двосоплових (H2D) разом зі столом у створенні принтера (R3, II.8) | ✅ у main (без гачка в редакторі) |
 | 13 | Preflight перед відправкою — лише поради (R3, III.5) | ✅ у main |
+| 14 | MCP `render_view` / `pick` у stdio `slicenv-mcp` — CPU-рендер без GPU (R3, III.15) | делегат працює (Vibe GLM 5.3 max) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
 | R3 | Аудит усього `docs/IDEAS.md` проти main (Mica, SolidCraft, решта) → `docs/research/ideas-audit.md` + позначки в IDEAS | ✅ у main (документ) | лише дослідження й прототипи в гілках |
@@ -392,3 +393,9 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 - Спільний кеш збірки worktree `~/.cache/cargo-build/slicenv` знову виріс до 40 ГБ (по
   ≈5–8 ГБ на гілку делегата) — видалив за правилом, жоден cargo не працював. `/home`: 24 → 38 ГБ.
   Далі чистити його після кожних ~3 гілок.
+
+### 17.12 08:41 — тік: п. 14 делеговано
+- Делегатів нема, `/home` 38 ГБ. Наступне з аудиту без принтера й GUI — III.15: у stdio
+  `slicenv-mcp` нема рендерера (`render_plate` працює лише через запущений застосунок). CPU-рендер
+  без wgpu (гігієна крейтів забороняє GPU в `mcp`) + `pick` — що під пікселем. GLM 5.3 max.
+- ≈09:10 повертається квота agy — тоді чернетка нотаток релізу (Gemini 4 Neon).
