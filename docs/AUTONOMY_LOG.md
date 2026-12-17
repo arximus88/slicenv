@@ -297,7 +297,7 @@
 | 24 | Інтерпретатор `compatible_printers_condition` (`slicer/src/condition.rs`) + окрема `compatible_with_conditions`; `compatible` не міняється | у main (`4db1904`), у UI не підключено |
 | 25 | Оновлення аудиту IDEAS (`ideas-audit.md`) за поточним main і гілками | у main: 18 зроблено, 18 частково, 6 ні, 1 не перевірено |
 | 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
-| 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | делегат працює (Vibe GLM 5.3 max) |
+| 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | делегат працює (Codex GPT-6.3 Astra medium; Vibe вичерпано) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -688,3 +688,10 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   verify (лише документ).
 - Наступне — п. 27: крок 1 варіанта A з п. 26 — транспорт, спільний для будь-якого декодера.
   Перевіряється без принтера (фейковий сервер на 127.0.0.1). Велика фіча → лише гілка. GLM 5.3.
+
+### 17.12 13:47 — п. 27: Vibe вичерпано → Codex
+- Vibe (GLM 5.3) відповів «You're out of Vibe allowance. It resets on January 1, 2027» ще до
+  першого коміту: WIP нема, порожній worktree і гілку прибрано. **Маршрут Vibe закрито до
+  кінця автономії.** Складні задачі тепер — Codex (GPT-6.3 Astra, medium), механічні — Freehand,
+  тексти — Gemini. Рецензії коду Codex — Opus (інша сім’я).
+- П. 27 перезапущено на Codex тим самим брифом.
