@@ -123,7 +123,7 @@
 
 **Дослідження в `main`** (`docs/research/`, лише документи): `engine-compare.md` (R1),
 `first-run-wizard.md` (R2), `ideas-audit.md` (R3) + позначки стану в `docs/IDEAS.md`,
-`empty-compatible-printers.md` (п. 23, скрипт `tools/research/compat_count.py`).
+`empty-compatible-printers.md` (п. 23, скрипт `tools/research/compat_count.py`), `rtsps-cameras.md` (п. 26).
 
 **У гілках:**
 - `t3/slice-result-content-cache` (`386d2ec`, GLM 5.3) — п. 8, кеш нарізок за хешем входів,
@@ -164,6 +164,12 @@
   «Чекає на власника» (філаменти з порожнім `compatible_printers`).
 
 **Висновки досліджень:**
+- *RTSPS-камери (п. 26).* X1/P2S/H2D/H2S: RTSP поверх TLS на 322, H.264 до 1080p30; на H2 (і,
+  мабуть, P2S) порт закритий, доки на екрані не ввімкнено «LAN Only Liveview». Щодо P2S
+  джерела суперечать (322 чи JPEG на 6000) — вирішить жива перевірка. `retina` не вміє
+  `rtsps://` і тягне tokio → власний синхронний клієнт у `lan` (~350–500 рядків, як `ftps.rs`).
+  Декодер: `openh264` (BSD, просто пакувати, 4–6 д) з режимом лише ключових кадрів, запасний —
+  FFmpeg (6–9 д, важке пакування). Код доступу — лише в `Authorization`, не в URL.
 - *Аудит IDEAS, оновлення 17.12 (п. 25).* 43 пункти: зроблено 18 (було 14), частково 18,
   не зроблено 6, не перевірено 1. Змінилось 10 рядків: II.8, III.5, III.10 → зроблено; I.1, I.3,
   II.7, III.3, III.7 → частково (прототипи в гілках); III.2, III.16 → частково. Топ-5 на 0.2:
@@ -209,6 +215,9 @@
   слот 1 у копії 3MF для нарізки. Підтверджено тестом на синтетичному 3MF (той самий шлях, що відкриття).
 
 **Чекає на власника:**
+- **Жива перевірка камери P2S (п. 26)** — 7 кроків у `docs/research/rtsps-cameras.md`, розділ 5
+  (увімкнути «LAN Only Liveview», `openssl s_client` на 322, `probe --camera` на 6000, `ffprobe`
+  профілю H.264, 5-секундний дамп). Без неї вибір декодера — здогадка.
 - **Сумісність профілів з порожнім `compatible_printers` (п. 22).** Ми ховаємо такі профілі,
   рушії показують (з умовою `compatible_printers_condition` або для всіх). Виправлення
   відкриє бібліотечні `@System`-філаменти в усіх списках Orca — так, як у самій Orca. Чи
@@ -287,7 +296,7 @@
 | 23 | Дослідження: порожній `compatible_printers` — правило рушіїв проти нашого, підрахунок на профілях, варіанти | у main (документ + скрипт) |
 | 24 | Інтерпретатор `compatible_printers_condition` (`slicer/src/condition.rs`) + окрема `compatible_with_conditions`; `compatible` не міняється | у main (`4db1904`), у UI не підключено |
 | 25 | Оновлення аудиту IDEAS (`ideas-audit.md`) за поточним main і гілками | у main: 18 зроблено, 18 частково, 6 ні, 1 не перевірено |
-| 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | делегат працює (Gemini 4 Neon medium) |
+| 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -670,3 +679,9 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 - Наступне — п. 26: RTSPS-камери, №2 у топі — лише дослідження (протокол, крейти Rust,
   ліцензії H.264, безпека access code, план перевірки на P2S для власника). Без підключень
   до принтерів. Тексти й веб-пошук → Gemini 4 Neon.
+
+### 17.12 13:45 — п. 26 у main
+- Gemini 4 Neon за ~25 хв. Звірив локальне: ліцензія AGPL-3.0, `PrinterVerifier`, приклад
+  `probe` з `--model`/`--camera`/`SLICENV_LAN_CODE_FILE`, запис про P2S у LAN.md — збігаються.
+  Додав застереження: у плані перевірки код доступу йде в argv `ffprobe`. Злиття без cargo
+  verify (лише документ).
