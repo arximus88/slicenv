@@ -43,11 +43,19 @@
 - Після злиття 5 і 6 clippy на main впав (`write!` з `\n` у тесті `bead.rs`) — виправлено
   мною окремим комітом; verify на main зелений.
 
-**У гілках:**
-- `t3/research-first-run-wizard` (`ab4e610`) — `docs/research/first-run-wizard.md`: дослідження R2.
-- `t3/research-engine-comparison` (`bd741e3`) — `docs/research/engine-compare.md`: дослідження R1.
+**Дослідження в `main`** (`docs/research/`, лише документи): `engine-compare.md` (R1),
+`first-run-wizard.md` (R2), `ideas-audit.md` (R3) + позначки стану в `docs/IDEAS.md`.
+
+**У гілках:** нічого незлитого з цієї сесії.
 
 **Висновки досліджень:**
+- *Аудит IDEAS (R3).* 43 пункти (без «Відкладене з 0.1.8»): зроблено 14, частково 14, не
+  зроблено 14, не перевірено 1 (регресія Orca 2.5 `.opc` — потрібен живий рушій). IDEAS
+  відставав від коду: майстер (з 0.1.0), автоорієнтація (`project/src/orient.rs`), MCP
+  `render_plate`, камери A1/P1, контурне розкладання 0.1.8, злиті гілки SolidCraft. **Топ-5 на
+  0.2:** (1) AMS-мапінг — зараз друк іде з `use_ams = false` (`device.rs:3030`, «A1 без AMS»),
+  4–6 д, потрібен принтер з AMS; (2) RTSPS-камери X1/P2S/H2D, 5–8 д; (3) кеш нарізок за хешем
+  входів, 2–3 д; (4) фазинг парсера 3MF, 2–3 д; (5) підсумок по всіх пластинах, 1–2 д.
 - *Майстер першого запуску (R2).* Майстер уже є з 0.1.0 (`crates/app/src/wizard.rs`, 3774
   рядки) і покриває всі кроки зразка OrcaSlicer 2.5 плюс вибір/встановлення рушія; розділ
   IDEAS застарів. Гілки `t3/offline-mode-custom-printers`, `t3/fix-printer-connection-flow`,
@@ -100,9 +108,9 @@
 | 4b | Самі тексти перекладу (за `uk-todo.json`) | ✅ у main |
 | 5 | `thin_glow`: товщина стінки на CPU для кожного валика | ✅ у main (з п. 5b) |
 | 6 | Витрата філаменту з G-code OrcaSlicer (`; filament used [mm\|g] =`) — знахідка R1 | ✅ у main |
-| R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ документ у гілці `t3/research-engine-comparison` |
-| R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ документ у гілці |
-| R3 | Аудит усього `docs/IDEAS.md` проти main (Mica, SolidCraft, решта) → `docs/research/ideas-audit.md` + позначки в IDEAS | делегат працює (Vibe GLM 5.3 max) | лише дослідження й прототипи в гілках |
+| R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
+| R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
+| R3 | Аудит усього `docs/IDEAS.md` проти main (Mica, SolidCraft, решта) → `docs/research/ideas-audit.md` + позначки в IDEAS | ✅ у main (документ) | лише дослідження й прототипи в гілках |
 
 Правило: одночасно один делегат зі збіркою (один важкий `cargo build` на машині).
 
@@ -241,3 +249,11 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 - R2 (GLM, `t3/research-first-run-wizard`, `ab4e610`): факти перевірив (`wizard.rs`, гілки злиті).
 - Гілки SolidCraft (`t3/solidcraft-mcp-pipeline`, `t3/solidcraft-model-reload`) теж уже в main →
   IDEAS застарів ширше. R3 — аудит усіх пунктів IDEAS проти коду, топ-5 на 0.2 (GLM, без cargo).
+
+### 17.12 05:45 — R3 прийнято, документи досліджень у main
+- R3 (GLM, `t3/audit-ideas-implementation`, `a43f6b2`): перевірив вибірково (`device.rs:3030`
+  `use_ams = false`, `orient.rs` існує) — правда. Зміни IDEAS мінімальні, розділ 0.1.8 не чіпано.
+- Три гілки R1–R3 — лише `docs/` → злито в main (`e3d8517`, `13f2745`, `3a88fd9`); переклади
+  перевірено, cargo не потрібен.
+- Кандидати на автономну роботу далі (без принтера): (3) кеш нарізок за хешем входів,
+  (5) підсумок по всіх пластинах, (4) фазинг парсера 3MF. (1) і (2) — потрібні принтери власника.
