@@ -194,7 +194,7 @@
 | 12 | `extruder_printable_area` двосоплових (H2D) разом зі столом у створенні принтера (R3, II.8) | ✅ у main (без гачка в редакторі) |
 | 13 | Preflight перед відправкою — лише поради (R3, III.5) | ✅ у main |
 | 14 | MCP `render_view` / `pick` у stdio `slicenv-mcp` — CPU-рендер без GPU (R3, III.15) | ✅ у main (GLM 5.3, фікс шва й сітки — Opus) |
-| 15 | Відновити аркуш `dual-silk-typical.jpg` (стенд матеріалів) у `dist/` основного checkout | у черзі (я, GPU) |
+| 15 | Відновити аркуш `dual-silk-typical.jpg` у `dist/` основного checkout + ряд «варіант на розгляд» (теплі −60°, ахроматичні — золото/срібло) і справжні пари | делегат працює (Vibe GLM 5.3 max) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
