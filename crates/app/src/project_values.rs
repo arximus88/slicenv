@@ -8,7 +8,8 @@
 //!
 //! Редактори паркуються разом із вкладкою, тож походження значень переживає перемикання
 //! вкладок. Інший профіль — новий редактор без значень проєкту: проєкт застосовується лише до
-//! профілю, для якого збережений, і діалог показує саме це.
+//! профілю, для якого збережений, і діалог показує саме це. Виняток — колір філаменту
+//! ([`apply_saved_project`]): властивість моделі, він іде в слот і з іншим профілем.
 //!
 //! У рядку стану правого доку — позначка «Власні налаштування · N» ([`chip`]): підсвічена, доки
 //! людина не відкрила її для цього проєкту; сама нічого не відкриває. Клік — діалог
@@ -26,6 +27,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::
 use gpui_component::{scroll::ScrollableElement as _, tooltip::Tooltip};
 use serde_json::{Map, Value};
 use settings::PresetType;
+use slicer::PresetStore;
 
 use crate::{
     preset_editor::PresetEditor,
@@ -113,6 +115,41 @@ pub(crate) fn intended_keys(config: &Map<String, Value>, kind: PresetType) -> Op
     )
 }
 
+/// Накладає значення з конфігу проєкту на редактор профілю, для якого проєкт збережено
+/// (`saved_for`). Значення з 3MF — лише в «свій» профіль: інакше проєкт для A1 mini 0.2
+/// переписав би поточному «A1 0.4 nozzle» сопло й стіл, а нарізка й Support Fins узяли б
+/// 0.2 під назвою 0.4.
+///
+/// Виняток — колір філаменту: це властивість моделі, а не принтера, тож проєкт приносить
+/// його в слот і з іншим профілем (у 3MF, збереженому Bambu Studio, профіль часто
+/// користувацький — «Anycubic PLA Black 0.4» — або від іншого принтера, і без цього він
+/// би губився, а зразок, нарізка й «Фото» брали колір поточного профілю). Ручний колір
+/// людини ([`crate::filament_color::chosen`]) має пріоритет над кольором проєкту.
+pub(crate) fn apply_saved_project(
+    editor: &mut PresetEditor,
+    store: Option<&PresetStore>,
+    saved_for: &str,
+    config: &Map<String, Value>,
+    intended: &HashSet<String>,
+) {
+    // Проєкти, збережені до виправлення розгортання `inherits`, несуть значення
+    // від батька чужого вендора (Anker: 3 стінки, cubic) — це не правки.
+    let stale = |kind| {
+        store
+            .map(|store| store.stale_project_values(kind, saved_for, config))
+            .unwrap_or_default()
+    };
+    if editor.preset.parent() == saved_for {
+        editor.apply_project(config, &stale(slicer::Kind::from(editor.preset.kind())), intended);
+        return;
+    }
+    if editor.preset.kind() == PresetType::Filament
+        && crate::filament_color::chosen(editor).is_none()
+    {
+        editor.apply_project_colour(config, &stale(slicer::Kind::Filament), intended);
+    }
+}
+
 impl PresetEditor {
     /// Накладає значення з конфігу проєкту на профіль і запам’ятовує, які ключі прийшли з файла.
     /// `skip` — значення, які не є правками (застарілі ключі, `stale_project_values`).
@@ -134,6 +171,29 @@ impl PresetEditor {
                 let intended = intended.contains(&key);
                 self.project.0.insert(key, ProjectValue { value: value.clone(), intended });
             }
+        }
+        self.clear_controls();
+    }
+
+    /// Лише колір філаменту з конфігу проєкту — на редактор іншого профілю
+    /// ([`apply_saved_project`]): колір — властивість моделі, решта значень стосується
+    /// лише «свого» профілю.
+    pub(crate) fn apply_project_colour(
+        &mut self,
+        config: &Map<String, Value>,
+        skip: &Map<String, Value>,
+        intended: &HashSet<String>,
+    ) {
+        let key = crate::filament_color::KEY;
+        let Some(value) = config.get(key) else { return };
+        if skip.get(key) == Some(value) || self.preset.set(key, value.clone()).is_err() {
+            return;
+        }
+        if let Some(value) = self.preset.is_dirty(key).then(|| self.preset.value(key)).flatten() {
+            self.project.0.insert(
+                key.to_owned(),
+                ProjectValue { value: value.clone(), intended: intended.contains(key) },
+            );
         }
         self.clear_controls();
     }
@@ -816,5 +876,175 @@ mod tests {
         let mut e = process();
         apply(&mut e, &config(None));
         assert!(crate::preset_editor::keep_parked(Some(e), "0.16mm Optimal @BBL A1").is_none());
+    }
+
+    // ---- колір нитки з 3MF (docs/IDEAS.md, «Колір нитки з 3MF») ----
+
+    use std::path::{Path, PathBuf};
+
+    /// Синтетичний 3MF, як від Bambu Studio: мінімальна модель і конфіг проєкту з кольором
+    /// нитки та профілями, з якими збережено. Справжні 3MF у ~/Documents не копіюємо.
+    fn write_3mf(dir: &Path, config: &Value) -> PathBuf {
+        let path = dir.join("project.3mf");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let put = |zip: &mut zip::ZipWriter<std::fs::File>, name: &str, bytes: &[u8]| {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(zip, bytes).unwrap();
+        };
+        put(&mut zip, "3D/3dmodel.model", br#"<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+ <resources/>
+ <build/>
+</model>
+"#);
+        put(&mut zip, "Metadata/project_settings.config", config.to_string().as_bytes());
+        zip.finish().unwrap();
+        path
+    }
+
+    /// Сховище з двома принтерами, у кожного свій філамент свого кольору.
+    fn fixture_store(dir: &Path) -> slicer::PresetStore {
+        for kind in ["machine", "filament"] {
+            std::fs::create_dir_all(dir.join("system/BBL").join(kind)).unwrap();
+        }
+        let write = |kind: &str, name: &str, value: Value| {
+            std::fs::write(dir.join("system/BBL").join(kind).join(format!("{name}.json")), value.to_string()).unwrap();
+        };
+        for (machine, model) in [
+            ("Bambu Lab A1 0.4 nozzle", "Bambu Lab A1"),
+            ("Bambu Lab P1S 0.4 nozzle", "Bambu Lab P1S"),
+        ] {
+            write("machine", machine, json!({"name": machine, "instantiation": "true", "printer_model": model, "nozzle_diameter": ["0.4"]}));
+        }
+        for (name, colour, machine) in [
+            ("PLA @BBL A1", "#00AE42", "Bambu Lab A1 0.4 nozzle"),
+            ("PLA @BBL P1S", "#FFFFFF", "Bambu Lab P1S 0.4 nozzle"),
+        ] {
+            write("filament", name, json!({
+                "name": name, "instantiation": "true", "filament_colour": [colour],
+                "compatible_printers": [machine], "nozzle_temperature": ["220"],
+            }));
+        }
+        slicer::PresetStore::open_with_own_root(dir, &dir.join("own")).unwrap()
+    }
+
+    /// Чинний колір слота — те саме, що показує зразок («Фото» включно):
+    /// `Workspace::filament_slot_hex` — `effective_value` + `first_hex`.
+    fn slot_hex(editor: &PresetEditor) -> Option<String> {
+        editor
+            .preset
+            .effective_value(crate::filament_color::KEY)
+            .and_then(crate::filament_color::first_hex)
+    }
+
+    /// Шлях відкриття без GUI: 3MF → `Project::load_3mf` → вибір профілів, як
+    /// `apply_project_presets` (`sanitize` під поточний принтер) → накладання конфігу.
+    fn opened(path: &Path, store: &slicer::PresetStore, machine: &str) -> PresetEditor {
+        let project = project::Project::load_3mf(path).unwrap();
+        let selection = slicer::project_selection(path).unwrap();
+        let sanitized = store.sanitize(slicer::Selection { machine: machine.into(), ..selection.clone() });
+        let mut editor = PresetEditor::new(crate::preset_editor::schema(), store, PresetType::Filament, &sanitized.filament).unwrap();
+        let intended = intended_keys(&project.config, PresetType::Filament).unwrap_or_default();
+        apply_saved_project(&mut editor, Some(store), &selection.filament, &project.config, &intended);
+        editor
+    }
+
+    /// Регресія: колір нитки з 3MF губився, коли профіль філаменту з файла не збігався з
+    /// вибраним (користувацький пресет Bambu Studio, якого в сховищі немає) — зразок,
+    /// нарізка й «Фото» брали колір профілю.
+    #[test]
+    fn project_colour_reaches_slot_with_foreign_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = fixture_store(dir.path());
+        let config = json!({
+            "printer_settings_id": "Bambu Lab A1 0.4 nozzle",
+            "print_settings_id": "0.20mm Standard @BBL A1",
+            "filament_settings_id": ["Anycubic PLA Black 0.4"],
+            "filament_colour": ["#000000"],
+            "filament_type": ["PLA"],
+            "different_settings_to_system": ["", "filament_colour", ""],
+        });
+        let editor = opened(&write_3mf(dir.path(), &config), &store, "Bambu Lab A1 0.4 nozzle");
+        // Чинний колір слота і те, що йде в нарізку (`overrides` → `filament.json`), — з проєкту.
+        assert_eq!(slot_hex(&editor).as_deref(), Some("#000000"));
+        assert_eq!(editor.overrides().get(crate::filament_color::KEY), Some(&json!(["#000000"])));
+        // Це значення проєкту, а не вибір людини: файл позначив його свідомим.
+        assert!(editor.project_value(crate::filament_color::KEY).unwrap().intended);
+        assert!(crate::filament_color::chosen(&editor).is_none());
+    }
+
+    /// Профіль із 3MF існує, але для іншого принтера: колір усе одно в слот, решта
+    /// значень — лише у «свій» профіль (температура чужого не йде).
+    #[test]
+    fn project_colour_survives_other_printer() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = fixture_store(dir.path());
+        let config = json!({
+            "printer_settings_id": "Bambu Lab P1S 0.4 nozzle",
+            "print_settings_id": "0.20mm Standard @BBL P1S",
+            "filament_settings_id": ["PLA @BBL P1S"],
+            "filament_colour": ["#123456"],
+            "nozzle_temperature": ["230"],
+        });
+        let editor = opened(&write_3mf(dir.path(), &config), &store, "Bambu Lab A1 0.4 nozzle");
+        assert_eq!(slot_hex(&editor).as_deref(), Some("#123456"));
+        assert_eq!(editor.overrides().keys().collect::<Vec<_>>(), [crate::filament_color::KEY]);
+    }
+
+    /// Той самий профіль: усі значення проєкту накладаються, як і раніше.
+    #[test]
+    fn project_values_apply_to_their_own_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = fixture_store(dir.path());
+        let config = json!({
+            "printer_settings_id": "Bambu Lab A1 0.4 nozzle",
+            "print_settings_id": "0.20mm Standard @BBL A1",
+            "filament_settings_id": ["PLA @BBL A1"],
+            "filament_colour": ["#123456"],
+            "nozzle_temperature": ["230"],
+        });
+        let editor = opened(&write_3mf(dir.path(), &config), &store, "Bambu Lab A1 0.4 nozzle");
+        assert_eq!(slot_hex(&editor).as_deref(), Some("#123456"));
+        assert_eq!(editor.preset.value("nozzle_temperature"), Some(&json!(["230"])));
+    }
+
+    /// Ручний колір людини має пріоритет над кольором проєкту з іншим профілем.
+    #[test]
+    fn chosen_colour_wins_over_project_colour() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = fixture_store(dir.path());
+        let config = json!({
+            "printer_settings_id": "Bambu Lab A1 0.4 nozzle",
+            "print_settings_id": "0.20mm Standard @BBL A1",
+            "filament_settings_id": ["Anycubic PLA Black 0.4"],
+            "filament_colour": ["#000000"],
+        });
+        let path = write_3mf(dir.path(), &config);
+        let project = project::Project::load_3mf(&path).unwrap();
+        let selection = slicer::project_selection(&path).unwrap();
+        let mut editor = PresetEditor::new(crate::preset_editor::schema(), &store, PresetType::Filament, "PLA @BBL A1").unwrap();
+        // Людина вибрала колір сама — проєкт його не переписує.
+        editor.preset.set(crate::filament_color::KEY, json!(["#FF6A13"])).unwrap();
+        let intended = intended_keys(&project.config, PresetType::Filament).unwrap_or_default();
+        apply_saved_project(&mut editor, Some(&store), &selection.filament, &project.config, &intended);
+        assert_eq!(slot_hex(&editor).as_deref(), Some("#FF6A13"));
+        assert!(crate::filament_color::chosen(&editor).is_some());
+    }
+
+    /// Колір проєкту збігся з кольором профілю — правки немає, діалог відмінностей порожній.
+    #[test]
+    fn project_colour_equal_to_profile_is_not_a_diff() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = fixture_store(dir.path());
+        let config = json!({
+            "printer_settings_id": "Bambu Lab A1 0.4 nozzle",
+            "print_settings_id": "0.20mm Standard @BBL A1",
+            "filament_settings_id": ["Anycubic PLA Black 0.4"],
+            "filament_colour": ["#00AE42"],
+        });
+        let editor = opened(&write_3mf(dir.path(), &config), &store, "Bambu Lab A1 0.4 nozzle");
+        assert_eq!(slot_hex(&editor).as_deref(), Some("#00AE42"));
+        assert!(!editor.is_dirty());
+        assert!(editor.project_diffs(PresetType::Filament).is_empty());
     }
 }
