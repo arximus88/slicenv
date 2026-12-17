@@ -3,13 +3,17 @@
 //! за RFC 6184. Без декодера й без GPU/tokio — лише Annex-B кадри.
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rustls::{ClientConnection, StreamOwned, pki_types::ServerName};
 
 use crate::{
     error::{LanError, Result},
     mqtt::USERNAME,
     store::AccessCode,
+    tls,
 };
 
 /// Стартовий код Annex-B, яким розділяються NAL-юніти у [`H264Frame::annexb`].
@@ -991,6 +995,47 @@ fn b64_encode(data: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Порт RTSPS камер X1 / P2S / H2D.
+pub const RTSPS_PORT: u16 = 322;
+/// Шлях потоку живої камери.
+pub const STREAM_PATH: &str = "/streaming/live/1";
+
+/// TLS-потік принтера, поверх якого працює [`RtspsSession`].
+pub type TlsStream = StreamOwned<ClientConnection, TcpStream>;
+
+/// Підключається до RTSPS-камери на порту 322 із перевіркою сертифіката
+/// [`tls::PrinterVerifier`] (CN = серійний номер, ланцюжок до BBL CA). URL без коду:
+/// пароль передається лише в `Authorization`. Прототип: у тестах не запускається.
+pub fn connect(
+    ip: IpAddr,
+    serial: &str,
+    code: &AccessCode,
+) -> Result<RtspsSession<TlsStream>> {
+    let addr = SocketAddr::new(ip, RTSPS_PORT);
+    let (config, problem) = tls::client_config(serial);
+    let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(8))
+        .map_err(|e| LanError::connect(RTSPS_PORT, &e))?;
+    tcp.set_read_timeout(Some(Duration::from_secs(10)))?;
+    tcp.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let connection = ClientConnection::new(config, ServerName::IpAddress(ip.into()))
+        .map_err(|e| LanError::Protocol(e.to_string()))?;
+    let mut stream = StreamOwned::new(connection, tcp);
+    while stream.conn.is_handshaking() {
+        if let Err(error) = stream.conn.complete_io(&mut stream.sock) {
+            return Err(problem
+                .take()
+                .map(LanError::from_tls)
+                .unwrap_or_else(|| LanError::connect(RTSPS_PORT, &error)));
+        }
+    }
+    let host = match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
+    };
+    let url = format!("rtsps://{host}:{RTSPS_PORT}{STREAM_PATH}");
+    RtspsSession::connect_stream(stream, &url, code)
 }
 
 #[cfg(test)]
