@@ -12,9 +12,20 @@ use std::{
 use serde_json::Value;
 use slicer::{Kind, PresetStore, condition::eval_condition};
 
-const MACHINES: [&str; 2] = ["Bambu Lab A1 0.4 nozzle", "MyKlipper 0.4 nozzle"];
+const MACHINES: [&str; 3] = [
+    "Bambu Lab A1 0.4 nozzle",
+    "MyKlipper 0.4 nozzle",
+    // Умови Orca 2.4.2 написані для Prusa: тут вони мусять давати true, інакше тест порожній.
+    "Prusa CORE One 0.4 nozzle",
+];
 
 fn profiles_root() -> Option<PathBuf> {
+    // Тести йдуть із тимчасовим HOME, тож рушій задається явно, як у preset_export_engine.rs:
+    // `SLICENV_TEST_ENGINE=<…/orca/2.4.2/AppRun>` → `<…>/resources/profiles`.
+    if let Some(engine) = std::env::var_os("SLICENV_TEST_ENGINE") {
+        let root = Path::new(&engine).parent()?.join("resources/profiles");
+        return root.is_dir().then_some(root);
+    }
     let home = std::env::var_os("HOME")?;
     let root = Path::new(&home)
         .join(".local/share/slicenv/engines/orca/2.4.2/resources/profiles");
@@ -48,7 +59,7 @@ fn collect_process_json(dir: &Path, out: &mut BTreeSet<String>) {
 fn conditions_evaluate_without_unknowns_on_installed_orca_profiles() {
     let Some(root) = profiles_root() else {
         eprintln!(
-            "пропуск: немає встановлених профілів Orca 2.4.2 у ~/.local/share/slicenv/engines/orca/2.4.2/resources/profiles"
+            "пропуск: немає профілів Orca 2.4.2 (SLICENV_TEST_ENGINE=<…/orca/2.4.2/AppRun> або ~/.local/share/slicenv/engines/orca/2.4.2)"
         );
         return;
     };
@@ -109,6 +120,13 @@ fn conditions_evaluate_without_unknowns_on_installed_orca_profiles() {
 
         let now = store.compatible(Kind::Process, machine);
         let with_conditions = store.compatible_with_conditions(Kind::Process, machine);
+        if machine.starts_with("Prusa") {
+            assert!(true_count > 0, "на {machine} жодна умова не дала true");
+            assert!(
+                with_conditions.len() > now.len(),
+                "{machine}: умови не додали жодного процесу"
+            );
+        }
         eprintln!(
             "{machine}: process зараз={}, з умовами={}",
             now.len(),

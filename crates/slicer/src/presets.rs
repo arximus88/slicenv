@@ -976,7 +976,13 @@ impl PresetStore {
         let printer = if kind == Kind::Machine {
             None
         } else {
-            self.flatten(Kind::Machine, machine).ok()
+            self.flatten(Kind::Machine, machine).ok().map(|mut cfg| {
+                // У рушії `printer_notes` є завжди (типово порожній рядок), а в JSON-профілях
+                // його часто нема — без нього умови з `printer_notes=~` давали б None.
+                cfg.entry("printer_notes")
+                    .or_insert_with(|| Value::String(String::new()));
+                cfg
+            })
         };
         let mut list: Vec<_> = self
             .presets

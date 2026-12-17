@@ -582,11 +582,14 @@ fn eval(expr: &Expr, printer: &serde_json::Map<String, Json>) -> Result<Value, (
             let Value::Str(subject) = eval(lhs, printer)? else {
                 return Err(());
             };
-            let re = regex::Regex::new(pattern).map_err(|_| ())?;
-            // `std::regex` / `boost::regex` рушія вживають `regex_match` — повний збіг.
-            let matched = re
-                .find(&subject)
-                .is_some_and(|m| m.start() == 0 && m.end() == subject.len());
+            // Рушій: `boost::regex_match` (PlaceholderParser.cpp) — повний збіг, а крапка в
+            // perl-синтаксисі boost типово ловить і перенос рядка. `printer_notes` багаторядкові,
+            // тож без цього `.*PRINTER_MODEL_…` не спрацьовує ніколи.
+            let re = regex::RegexBuilder::new(&format!(r"\A(?:{pattern})\z"))
+                .dot_matches_new_line(true)
+                .build()
+                .map_err(|_| ())?;
+            let matched = re.is_match(&subject);
             Ok(Value::Bool(if *negate { !matched } else { matched }))
         }
     }
@@ -671,6 +674,19 @@ mod tests {
         ])
     }
 
+
+    #[test]
+    fn regex_dot_spans_lines_like_boost() {
+        let mut cfg = serde_json::Map::new();
+        cfg.insert(
+            "printer_notes".into(),
+            Json::String("Keep keywords!\nPRINTER_MODEL_COREONE\nPG".into()),
+        );
+        let expr = "printer_notes=~/.*PRINTER_MODEL_COREONE[^_a-zA-Z0-9].*/";
+        assert_eq!(eval_condition(expr, &cfg), Some(true));
+        let expr = "printer_notes=~/.*PRINTER_MODEL_COREONE_L[^_a-zA-Z0-9].*/";
+        assert_eq!(eval_condition(expr, &cfg), Some(false));
+    }
     #[test]
     fn all_corpus_conditions_evaluate_on_both_printers() {
         for expr in CONDITIONS {
