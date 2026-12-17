@@ -65,6 +65,9 @@ pub struct PlateSlicing {
     thumbs_task: Option<Task<()>>,
     /// Фоновий розбір G-code для зведення проєкту: по одному завданню на пластину.
     stats_tasks: HashMap<u32, Task<()>>,
+    /// Нарізки, чий G-code не розібрався: не повторювати розбір на кожен кадр,
+    /// доки пластину не перенарізано (інший штамп).
+    stats_failed: HashMap<u32, SliceStamp>,
     /// Прокрутка колонки: переживає перебудову сцени при зміні пластини.
     scroll: gpui::ScrollHandle,
 }
@@ -305,6 +308,7 @@ impl Workspace {
             .filter(|n| *n > 0 && !self.plate_slicing.stats_tasks.contains_key(n))
             .filter(|n| self.plate_status(*n) == PlateStatus::Sliced)
             .filter(|n| self.plate_slicing.results.get(n).is_some_and(|r| r.stats.is_none()))
+            .filter(|n| self.plate_slicing.stats_failed.get(n) != Some(&self.slice_stamp(*n)))
             .filter_map(|n| Some((n, self.plate_gcode(n)?, self.slice_stamp(n))))
             .collect();
         for (number, gcode, stamp) in wanted {
@@ -322,9 +326,14 @@ impl Workspace {
                     // Лише та сама нарізка: перенарізка чи нова епоха вже замінили результат.
                     if let Some(result) = this.plate_slicing.results.get_mut(&number)
                         && result.stamp == stamp
-                        && let Some(tools) = tools
                     {
-                        result.stats = Some(tools);
+                        match tools {
+                            Some(tools) => result.stats = Some(tools),
+                            // Без цього render знову запускав би розбір щокадру.
+                            None => {
+                                this.plate_slicing.stats_failed.insert(number, stamp);
+                            }
+                        }
                     }
                     cx.notify();
                 })
