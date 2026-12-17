@@ -496,3 +496,47 @@ fn list_faces_and_lay_on_face_with_undo() {
     let e = err_text(ro.lay_on_face(args(json!({"object": 1, "face": 0}))));
     assert!(e.contains("--allow-edit"), "{e}");
 }
+
+#[test]
+fn compare_engines_validates_input_before_touching_engines() {
+    let (_s, dir) = open(false);
+    let model = dir.path().join("fixture.3mf");
+    let call = |v: Value| {
+        compare_engines(
+            args(v),
+            &slicer::SliceCancellation::default(),
+        )
+    };
+    // Розширення моделі — як у відкритті проєкту.
+    let e = err_text(call(json!({"path": "/tmp/model.txt", "plate": 1, "engines": ["orca:1", "orca:2"]})));
+    assert!(e.contains("3mf"), "{e}");
+    // Менше двох рушіїв порівнювати нічим.
+    let e = err_text(call(json!({"path": model.to_string_lossy(), "plate": 1, "engines": ["orca:2.4.2"]})));
+    assert!(e.contains("щонайменше 2"), "{e}");
+    // Фікстура без профілів у project_settings: усі три профілі треба передати явно.
+    let e = err_text(call(json!({
+        "path": model.to_string_lossy(), "plate": 1,
+        "engines": ["orca:2.4.2", "orca:2.5.0"], "machine": "M", "process": "P",
+    })));
+    assert!(e.contains("не визначено профіль filament"), "{e}");
+    // Невідомий тип столу.
+    let e = err_text(call(json!({
+        "path": model.to_string_lossy(), "plate": 1,
+        "engines": ["orca:2.4.2", "orca:2.5.0"],
+        "machine": "M", "process": "P", "filament": "F", "bed_type": "Moon Plate",
+    })));
+    assert!(e.contains("тип столу"), "{e}");
+    // Керованої версії немає: помилка перелічує доступні (у чистому HOME — жодної).
+    let e = err_text(call(json!({
+        "path": model.to_string_lossy(), "plate": 1,
+        "engines": ["orca:2.4.2", "orca:9.9.9"],
+        "machine": "M", "process": "P", "filament": "F",
+    })));
+    assert!(e.contains("немає керованого рушія orca"), "{e}");
+    // Специфікація без родини.
+    let e = err_text(call(json!({
+        "path": model.to_string_lossy(), "plate": 1, "engines": ["2.4.2", "2.5.0"],
+        "machine": "M", "process": "P", "filament": "F",
+    })));
+    assert!(e.contains("bambu|orca"), "{e}");
+}

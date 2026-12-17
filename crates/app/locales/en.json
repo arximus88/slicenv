@@ -2535,5 +2535,21 @@
   "Філамент {n}: {m:.2} м": "Filament {n}: {m:.2} m",
   "Вартість: {cost:.2}": "Cost: {cost:.2}",
   "Прискорення": "Acceleration",
-  "мм/с²": "mm/s²"
+  "мм/с²": "mm/s²",
+  "порівняння потребує щонайменше 2 рушіїв (задано {}); керовані версії: «orca:2.4.2», «bambu:02.07.01.62-…»": "comparison needs at least 2 engines (got {}); managed versions: \"orca:2.4.2\", \"bambu:02.07.01.62-…\"",
+  "не визначено профіль {kind}: передай його явно (у моделі його немає)": "the {kind} profile is not set: pass it explicitly (the model has none)",
+  "невідомий тип столу {bed}; допустимі: {}": "unknown bed type {bed}; allowed: {}",
+  "«{key}» немає в схемі налаштувань {name}": "\"{key}\" is not in the {name} settings schema",
+  "ключа немає в профілях цього рушія": "the key is not present in this engine's profiles",
+  "рушій «{spec}»: очікується «<bambu|orca>:<версія керованої установки або шлях до бінарника>»": "engine \"{spec}\": expected \"<bambu|orca>:<managed version or path to the binary>\"",
+  "невідома родина рушія «{other}» у «{spec}»: очікується bambu або orca": "unknown engine family \"{other}\" in \"{spec}\": expected bambu or orca",
+  "немає керованого рушія {} «{rest}»; доступні версії: {}": "no managed {} engine \"{rest}\"; available versions: {}",
+  "(жодної)": "(none)",
+  "пропущено: пакет скасовано": "skipped: the run was cancelled",
+  "не вдалося відкрити каталог профілів: {} не постачається з ними?": "could not open the profile catalog: is {} shipped without one?",
+  "у каталозі цього рушія немає профілю {} «{name}»": "this engine's catalog has no {} profile \"{name}\"",
+  "рушій зібрав пакет, але G-code не читається: {e:#}": "the engine produced a package, but its G-code cannot be read: {e:#}",
+  "нарізку скасовано": "slice cancelled",
+  "G-code з {}": "G-code from {}",
+  "{} без G-code пластини": "{} has no plate G-code"
 }

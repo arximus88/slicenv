@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rmcp::{
     ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -75,6 +75,48 @@ fn reply(result: Result<Value>) -> CallToolResult {
             CallToolResult::error(vec![rmcp::model::ContentBlock::text(format!("{err:#}"))])
         }
     }
+}
+
+/// Спільна петля довгих нарізок (`slice_plate`, `compare_engines`): прогрес із логу
+/// рушія кожні 250 мс, зупинка процесів на `notifications/cancelled` і на обриві
+/// обробника (обрив HTTP-сесії, зупинка сервера).
+async fn long_slice<T>(
+    cancellation: slicer::SliceCancellation,
+    mut job: tokio::task::JoinHandle<Result<T>>,
+    context: RequestContext<RoleServer>,
+) -> Result<T> {
+    // Нарізка вже завершилась — скасування нічого не зупиняє.
+    let _guard = CancelOnDrop(cancellation.clone());
+    let progress_token = context.meta.get_progress_token();
+    let mut progress = SliceProgress::default();
+    let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+    let mut cancelled = false;
+    let result = loop {
+        tokio::select! {
+            result = &mut job => break result,
+            // Рушій зупиняється одразу (kill за PID дочірнього процесу); відповідь — коли
+            // робочий потік побачить скасування.
+            _ = context.ct.cancelled(), if !cancelled => {
+                cancelled = true;
+                cancellation.cancel();
+            }
+            _ = tick.tick(), if progress_token.is_some() && !cancelled => {
+                if let Some((value, message)) = progress.next(&cancellation) {
+                    let param = ProgressNotificationParam::new(
+                        progress_token.clone().expect("перевірено вище"),
+                        value,
+                    )
+                    .with_total(100.0)
+                    .with_message(message);
+                    let _ = context.peer.notify_progress(param).await;
+                }
+            }
+        }
+    };
+    if cancelled {
+        bail!("нарізку скасовано клієнтом (notifications/cancelled): процес рушія зупинено, результату немає");
+    }
+    result.map_err(|e| anyhow::anyhow!("збій інструмента: {e}"))?
 }
 
 impl Server {
@@ -167,42 +209,29 @@ impl Server {
         let host = self.host.clone();
         let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
-        let mut job = tokio::task::spawn_blocking(move || host.slice(a, token));
-        // Обробник можуть кинути й без notifications/cancelled (обрив HTTP-сесії, зупинка
-        // сервера): тоді рушій теж зупиняється, а не доробляє нарізку, яку ніхто не чекає.
-        let _guard = CancelOnDrop(cancellation.clone());
-        let progress_token = context.meta.get_progress_token();
-        let mut progress = SliceProgress::default();
-        let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
-        let mut cancelled = false;
-        let result = loop {
-            tokio::select! {
-                result = &mut job => break result,
-                // Рушій зупиняється одразу (kill за PID дочірнього процесу); відповідь — коли
-                // робочий потік побачить скасування.
-                _ = context.ct.cancelled(), if !cancelled => {
-                    cancelled = true;
-                    cancellation.cancel();
-                }
-                _ = tick.tick(), if progress_token.is_some() && !cancelled => {
-                    if let Some((value, message)) = progress.next(&cancellation) {
-                        let param = ProgressNotificationParam::new(
-                            progress_token.clone().expect("перевірено вище"),
-                            value,
-                        )
-                        .with_total(100.0)
-                        .with_message(message);
-                        let _ = context.peer.notify_progress(param).await;
-                    }
-                }
-            }
-        };
-        if cancelled {
-            return reply(Err(anyhow::anyhow!(
-                "нарізку скасовано клієнтом (notifications/cancelled): процес рушія зупинено, результату немає"
-            )));
-        }
-        reply(result.unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))))
+        let job = tokio::task::spawn_blocking(move || host.slice(a, token));
+        reply(long_slice(cancellation, job, context).await)
+    }
+
+    /// Slice one model with 2–N engines (managed Bambu/Orca versions, one after another)
+    /// and compare: per-engine metrics (time, filament mm/g incl. per-slot, layers,
+    /// filament changes), relative deltas vs the first engine and a structured CONFIG_BLOCK
+    /// diff (paths, dates, versions and identifiers filtered out as noise). One engine's
+    /// failure is a row with an error, not a failed run. `align`: asis (default) — each
+    /// engine's own profile defaults; aligned — keys present in both engines forced to the
+    /// first engine's values (unaligned keys listed with reasons). Writes only to the app
+    /// cache; the engines run with `--arrange 0 --orient 0`. Pass a progressToken for
+    /// progress; notifications/cancelled stops the whole run.
+    #[tool(annotations(read_only_hint = true))]
+    async fn compare_engines(
+        &self,
+        Parameters(a): Parameters<CompareEnginesArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let cancellation = slicer::SliceCancellation::default();
+        let token = cancellation.clone();
+        let job = tokio::task::spawn_blocking(move || crate::session::compare_engines(a, &token));
+        reply(long_slice(cancellation, job, context).await)
     }
 
     /// Read-only snapshot of a Bambu printer via the cloud (needs a Bambu Studio login on this machine).
