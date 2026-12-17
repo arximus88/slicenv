@@ -231,6 +231,9 @@
   слот 1 у копії 3MF для нарізки. Підтверджено тестом на синтетичному 3MF (той самий шлях, що відкриття).
 
 **Чекає на власника:**
+- **Реліз 0.1.9.** Нотатки `docs/releases/v0.1.9.md` звірено з main (п. 30). Перед релізом:
+  запис `<release>` 0.1.9 у `crates/app/assets/app/app.borys.slicenv.metainfo.xml`, версії в
+  `packaging/` (snap, rpm, aur — зараз 0.1.8), тег, збірки (hometop — лише з людиною).
 - **CLAUDE.local.md застарів:** рядок «Системний рушій `/usr/bin/bambustudio` (AppImage)» —
   файлу на машині немає (перевірено 17.12). Файл приватний, його не правлю.
 - **Жива перевірка камери P2S (п. 26)** — 7 кроків у `docs/research/rtsps-cameras.md`, розділ 5
@@ -318,7 +321,7 @@
 | 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
 | 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | у main (`7a4b4db`): медіана 0,18 %, макс 0,35 % |
 | 29 | Точність оцінки часу для Klipper (Orca 2.4.2, `MyKlipper 0.4 nozzle`, `SET_VELOCITY_LIMIT`) | у main (`4533022`): медіана 0,10 %, макс 0,29 % |
-| 30 | Звірка й доведення нотаток релізу 0.1.9 (`docs/releases/v0.1.9.md`) з кодом main | делегат працює (Gemini 4 Neon medium) |
+| 30 | Звірка й доведення нотаток релізу 0.1.9 (`docs/releases/v0.1.9.md`) з кодом main | у main: готові до релізу, metainfo 0.1.9 — при релізі |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -747,3 +750,8 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   в `dist/…/gcode-klipper`; спільний кеш (21 ГБ, гілки 27–29) видалено. `/home` 37 ГБ.
 - Наступне — п. 30: нотатки 0.1.9 дописувались частинами — звірити кожен рядок із main,
   прибрати гілкове, дописати пропущене, `Known limits`. Тексти → Gemini.
+
+### 17.12 14:20 — п. 30 у main
+- Gemini 4 Neon: усі пункти підтверджено кодом; прибрано згадку внутрішнього стенда, додано
+  Klipper і три `Known limits` (камери RTSPS, `use_ams = false`, порожній `compatible_printers`).
+  Переглянув диф — точно. Злиття без cargo verify (лише документ).
