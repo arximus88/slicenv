@@ -304,6 +304,7 @@
 | 25 | Оновлення аудиту IDEAS (`ideas-audit.md`) за поточним main і гілками | у main: 18 зроблено, 18 частково, 6 ні, 1 не перевірено |
 | 26 | Дослідження RTSPS-камер X1/P2S/H2D (III.6) → `docs/research/rtsps-cameras.md` | у main (документ) |
 | 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
+| 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | делегат працює (Freehand) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -712,3 +713,5 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   RFC 2617 (Mufasa, `6629fae4…`, звірено python-ом); `AccessCode` у `Debug` — `***`; URL без
   облікових даних. `tokio` у `cargo tree -p lan` — давній транзитивний від `rumqttc`, не новий.
 - У main не зливаю: прототип, без живого потоку не перевірити. `target/` прибрано.
+- Наступне — п. 28: та сама звірка часу, що п. 19–20, але для Bambu Studio (зараз лише одна
+  еталонна пара). Нарізка справжнім рушієм у тимчасовому HOME, без моделей власника → Freehand.
