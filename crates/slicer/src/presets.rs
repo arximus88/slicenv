@@ -61,6 +61,10 @@ pub struct PresetInfo {
     /// `false` — службовий батьківський профіль або шаблон, у списках не показується.
     pub instantiable: bool,
     pub compatible_printers: Vec<String>,
+    /// `compatible_printers_condition` після успадкування ключа від батьків.
+    pub compatible_printers_condition: String,
+    /// Чи ключ `compatible_printers_condition` задано вже в цьому профілі або предку.
+    condition_defined: bool,
     inherits: Option<String>,
     includes: Vec<String>,
     /// Вендор системного профілю (тека в каталозі), `None` — користувацький.
@@ -622,6 +626,34 @@ impl PresetStore {
                 current = info.clone();
             }
         }
+        // `compatible_printers_condition` успадковується за наявністю ключа:
+        // явний порожній рядок у дитині перекриває умову батька.
+        let missing: Vec<(Kind, String)> = self
+            .presets
+            .iter()
+            .filter(|(_, p)| !p.condition_defined && p.inherits.is_some())
+            .map(|(k, _)| k.clone())
+            .collect();
+        for (kind, name) in missing {
+            let mut current = self.presets[&(kind, name.clone())].clone();
+            for _ in 0..32 {
+                let Some(info) = current
+                    .inherits
+                    .as_deref()
+                    .and_then(|parent| self.parent_of(kind, &current, parent))
+                else {
+                    break;
+                };
+                if info.condition_defined {
+                    let condition = info.compatible_printers_condition.clone();
+                    let preset = self.presets.get_mut(&(kind, name.clone())).unwrap();
+                    preset.compatible_printers_condition = condition;
+                    preset.condition_defined = true;
+                    break;
+                }
+                current = info.clone();
+            }
+        }
     }
 
     pub fn open(root: &Path) -> Result<Self> {
@@ -920,6 +952,52 @@ impl PresetStore {
                     && p.instantiable
                     && (kind == Kind::Machine
                         || p.compatible_printers.iter().any(|m| machines.contains(m)))
+            })
+            .map(|(_, p)| p)
+            .collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        list
+    }
+
+    /// Як [`Self::compatible`], але профілі з порожнім `compatible_printers` і непорожньою
+    /// `compatible_printers_condition`, що дає `Some(true)` на принтері, теж сумісні.
+    /// Порожній список без умови й далі несумісний; невідома умова — теж (`None`).
+    pub fn compatible_with_conditions(&self, kind: Kind, machine: &str) -> Vec<&PresetInfo> {
+        let mut machines = vec![machine.to_owned()];
+        let mut current = self.get(Kind::Machine, machine);
+        while let Some(info) = current {
+            let Some(parent) = info.inherits.as_deref() else { break };
+            if machines.len() > 32 || machines.iter().any(|m| m == parent) {
+                break;
+            }
+            machines.push(parent.to_owned());
+            current = self.parent_of(Kind::Machine, info, parent);
+        }
+        let printer = if kind == Kind::Machine {
+            None
+        } else {
+            self.flatten(Kind::Machine, machine).ok()
+        };
+        let mut list: Vec<_> = self
+            .presets
+            .iter()
+            .filter(|((k, _), p)| {
+                if *k != kind || !p.instantiable {
+                    return false;
+                }
+                if kind == Kind::Machine
+                    || p.compatible_printers.iter().any(|m| machines.contains(m))
+                {
+                    return true;
+                }
+                if !p.compatible_printers.is_empty() {
+                    return false;
+                }
+                let condition = p.compatible_printers_condition.trim();
+                !condition.is_empty()
+                    && printer.as_ref().is_some_and(|cfg| {
+                        crate::condition::eval_condition(condition, cfg) == Some(true)
+                    })
             })
             .map(|(_, p)| p)
             .collect();
@@ -1505,6 +1583,12 @@ fn scan(
                     .collect()
             })
             .unwrap_or_default();
+        let condition_defined = json.contains_key("compatible_printers_condition");
+        let compatible_printers_condition = json
+            .get("compatible_printers_condition")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         let inherits = json
             .get("inherits")
             .and_then(Value::as_str)
@@ -1525,6 +1609,8 @@ fn scan(
                 path,
                 instantiable,
                 compatible_printers,
+                compatible_printers_condition,
+                condition_defined,
                 inherits,
                 includes,
                 vendor: vendor.map(str::to_owned),
@@ -2204,6 +2290,56 @@ mod tests {
         assert!(dir.join("Bad.info").is_dir());
         assert!(!dir.join("Good.json").exists());
     }
+    #[test]
+    fn compatible_with_conditions_adds_matching_empty_lists_and_inherits_condition() {
+        let f = Fixture::new();
+        f.put(Kind::Machine, "P 0.4 nozzle", serde_json::json!({
+            "name":"P 0.4 nozzle", "instantiation":"true",
+            "nozzle_diameter":["0.4"], "printer_notes":"MK4S", "single_extruder_multi_material":"1"
+        }));
+        f.put(Kind::Process, "plain", serde_json::json!({
+            "name":"plain", "instantiation":"true", "compatible_printers":["P 0.4 nozzle"]
+        }));
+        f.put(Kind::Process, "cond true", serde_json::json!({
+            "name":"cond true", "instantiation":"true", "compatible_printers":[],
+            "compatible_printers_condition":"nozzle_diameter[0]==0.4 and single_extruder_multi_material"
+        }));
+        f.put(Kind::Process, "cond false", serde_json::json!({
+            "name":"cond false", "instantiation":"true", "compatible_printers":[],
+            "compatible_printers_condition":"nozzle_diameter[0]==0.6"
+        }));
+        f.put(Kind::Process, "cond unknown", serde_json::json!({
+            "name":"cond unknown", "instantiation":"true", "compatible_printers":[],
+            "compatible_printers_condition":"missing_field==1"
+        }));
+        f.put(Kind::Process, "cond empty", serde_json::json!({
+            "name":"cond empty", "instantiation":"true", "compatible_printers":[]
+        }));
+        f.put(Kind::Process, "base cond", serde_json::json!({
+            "name":"base cond", "instantiation":"false", "compatible_printers":[],
+            "compatible_printers_condition":"nozzle_diameter[0]==0.4"
+        }));
+        f.put(Kind::Process, "inherited cond", serde_json::json!({
+            "name":"inherited cond", "instantiation":"true", "inherits":"base cond"
+        }));
+        f.put(Kind::Process, "overridden cond", serde_json::json!({
+            "name":"overridden cond", "instantiation":"true", "inherits":"base cond",
+            "compatible_printers_condition":""
+        }));
+        let store = f.open();
+        let names = |list: Vec<&PresetInfo>| -> Vec<String> {
+            list.into_iter().map(|p| p.name.clone()).collect()
+        };
+        assert_eq!(
+            names(store.compatible(Kind::Process, "P 0.4 nozzle")),
+            ["plain"]
+        );
+        assert_eq!(
+            names(store.compatible_with_conditions(Kind::Process, "P 0.4 nozzle")),
+            ["cond true", "inherited cond", "plain"]
+        );
+    }
+
 }
 
 #[cfg(test)]
