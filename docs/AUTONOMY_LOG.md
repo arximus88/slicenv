@@ -44,9 +44,17 @@
   мною окремим комітом; verify на main зелений.
 
 **У гілках:**
+- `t3/research-first-run-wizard` (`ab4e610`) — `docs/research/first-run-wizard.md`: дослідження R2.
 - `t3/research-engine-comparison` (`bd741e3`) — `docs/research/engine-compare.md`: дослідження R1.
 
 **Висновки досліджень:**
+- *Майстер першого запуску (R2).* Майстер уже є з 0.1.0 (`crates/app/src/wizard.rs`, 3774
+  рядки) і покриває всі кроки зразка OrcaSlicer 2.5 плюс вибір/встановлення рушія; розділ
+  IDEAS застарів. Гілки `t3/offline-mode-custom-printers`, `t3/fix-printer-connection-flow`,
+  `t3/improve-print-dialog-ux` — повністю в main (перевірено: 0 комітів поза main). Прогалини:
+  власний принтер без системної бази (група «Custom»: Klipper/Marlin/RRF, ≈2–4 дні) і легка
+  картка вибору принтера на «Головній» (≈1–2 дні). Фото принтерів Orca — AGPL-3.0, вбудовувати
+  не можна; читати з установленого рушія (як зараз) — можна.
 - *Порівняння рушіїв (R1).* Фундамент є (кілька версій рушія поруч, профілі на версію,
   `gcode::parse` з `CONFIG_BLOCK`). Головне — вирівнювання умов: на тому самому
   `0.20mm Standard @BBL A1` Orca 2.4.2 → 2.5.0 змінила дефолт `sparse_infill_pattern`
@@ -93,8 +101,8 @@
 | 5 | `thin_glow`: товщина стінки на CPU для кожного валика | ✅ у main (з п. 5b) |
 | 6 | Витрата філаменту з G-code OrcaSlicer (`; filament used [mm\|g] =`) — знахідка R1 | ✅ у main |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ документ у гілці `t3/research-engine-comparison` |
-| R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | делегат працює (Vibe GLM 5.3 max) |
-| далі | IDEAS: Mica, SolidCraft | лише дослідження й прототипи в гілках |
+| R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ документ у гілці |
+| R3 | Аудит усього `docs/IDEAS.md` проти main (Mica, SolidCraft, решта) → `docs/research/ideas-audit.md` + позначки в IDEAS | делегат працює (Vibe GLM 5.3 max) | лише дослідження й прототипи в гілках |
 
 Правило: одночасно один делегат зі збіркою (один важкий `cargo build` на машині).
 
@@ -228,3 +236,8 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   зелений) → виправив сам, verify зелений, `cargo clean`.
 - **Урок:** зелений verify делегата не гарантує зеленого main — verify після злиття обов’язковий.
 - Черга 0.1.9 (п. 1–6) закрита. R2 «Майстер першого запуску» — GLM, лише документ.
+
+### 17.12 05:33 — R2 прийнято, R3 делеговано
+- R2 (GLM, `t3/research-first-run-wizard`, `ab4e610`): факти перевірив (`wizard.rs`, гілки злиті).
+- Гілки SolidCraft (`t3/solidcraft-mcp-pipeline`, `t3/solidcraft-model-reload`) теж уже в main →
+  IDEAS застарів ширше. R3 — аудит усіх пунктів IDEAS проти коду, топ-5 на 0.2 (GLM, без cargo).
