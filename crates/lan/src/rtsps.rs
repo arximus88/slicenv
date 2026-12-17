@@ -1094,6 +1094,36 @@ mod tests {
         out
     }
 
+
+    #[test]
+    fn digest_matches_rfc2617_vector() {
+        // RFC 2617 §3.5 (з виправленням erratum): незалежна перевірка формули, бо
+        // фейковий сервер нижче рахує Digest тією самою формулою, що й клієнт.
+        let ha1 = md5_hex("Mufasa:testrealm@host.com:Circle Of Life");
+        let ha2 = md5_hex("GET:/dir/index.html");
+        assert_eq!(ha1, "939e7578ed9e3c518a452acee763bce9");
+        assert_eq!(ha2, "39aff3a2bab6126f332b942af96d3366");
+        let response = md5_hex(&format!(
+            "{ha1}:dcd98b7102dd2f0e8b11d0f600bfb0c093:00000001:0a4f113b:auth:{ha2}"
+        ));
+        assert_eq!(response, "6629fae49393a05397450978507c4ef1");
+        let header = authorization(
+            &AuthChallenge::Digest {
+                realm: "testrealm@host.com".into(),
+                nonce: "dcd98b7102dd2f0e8b11d0f600bfb0c093".into(),
+                qop: None,
+                opaque: None,
+                algorithm: None,
+            },
+            "GET",
+            "/dir/index.html",
+            "Mufasa",
+            "Circle Of Life",
+            1,
+        );
+        let legacy = md5_hex(&format!("{ha1}:dcd98b7102dd2f0e8b11d0f600bfb0c093:{ha2}"));
+        assert!(header.ends_with(&format!("response=\"{legacy}\"")), "{header}");
+    }
     #[test]
     fn single_nal_frame() {
         let mut dep = H264Depacketizer::new();
