@@ -250,7 +250,7 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
 - Гілки SolidCraft (`t3/solidcraft-mcp-pipeline`, `t3/solidcraft-model-reload`) теж уже в main →
   IDEAS застарів ширше. R3 — аудит усіх пунктів IDEAS проти коду, топ-5 на 0.2 (GLM, без cargo).
 
-### 17.12 05:45 — R3 прийнято, документи досліджень у main
+### 17.12 05:40 — R3 прийнято, документи досліджень у main
 - R3 (GLM, `t3/audit-ideas-implementation`, `a43f6b2`): перевірив вибірково (`device.rs:3030`
   `use_ams = false`, `orient.rs` існує) — правда. Зміни IDEAS мінімальні, розділ 0.1.8 не чіпано.
 - Три гілки R1–R3 — лише `docs/` → злито в main (`e3d8517`, `13f2745`, `3a88fd9`); переклади
