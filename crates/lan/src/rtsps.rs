@@ -474,6 +474,75 @@ fn read_line_bytes<R: BufRead>(reader: &mut R) -> std::io::Result<Vec<u8>> {
     Ok(line)
 }
 
+
+/// Розібрана відеочастина SDP з відповіді `DESCRIBE`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SdpMedia {
+    /// `a=control` відеодоріжки (або сесії, якщо в доріжки немає).
+    pub control: Option<String>,
+    /// `sprop-parameter-sets` із `a=fmtp` (base64 SPS,PPS).
+    pub sprop_parameter_sets: Option<String>,
+    /// `packetization-mode` із `a=fmtp`.
+    pub packetization_mode: Option<u8>,
+}
+
+/// Розбирає SDP: бере першу відеодоріжку (`m=video`), її `a=control` і `a=fmtp`.
+pub fn parse_sdp(sdp: &str) -> SdpMedia {
+    let mut media = SdpMedia::default();
+    let mut session_control = None;
+    let mut media_control = None;
+    let mut seen_media = false;
+    let mut in_video = false;
+    for raw in sdp.lines() {
+        let line = raw.trim();
+        if let Some(rest) = line.strip_prefix("m=") {
+            seen_media = true;
+            in_video = rest.starts_with("video");
+            continue;
+        }
+        let Some(attr) = line.strip_prefix("a=") else { continue };
+        if let Some(control) = attr.strip_prefix("control:") {
+            let control = control.trim();
+            if in_video && media_control.is_none() {
+                media_control = Some(control.to_owned());
+            } else if !seen_media && session_control.is_none() {
+                session_control = Some(control.to_owned());
+            }
+            continue;
+        }
+        if let Some(fmtp) = attr.strip_prefix("fmtp:") {
+            if !in_video {
+                continue;
+            }
+            let params = fmtp.split_once(' ').map_or("", |(_, p)| p);
+            for param in params.split(';') {
+                let Some((key, value)) = param.split_once('=') else { continue };
+                let key = key.trim();
+                let value = value.trim();
+                if key.eq_ignore_ascii_case("sprop-parameter-sets") && !value.is_empty() {
+                    media.sprop_parameter_sets = Some(value.to_owned());
+                } else if key.eq_ignore_ascii_case("packetization-mode") {
+                    media.packetization_mode = value.parse().ok();
+                }
+            }
+        }
+    }
+    media.control = media_control.or(session_control);
+    media
+}
+
+/// Повний URL керування доріжкою для `SETUP`: абсолютний `a=control` береться як є,
+/// відносний дописується до URL потоку.
+pub fn control_url(base: &str, control: Option<&str>) -> String {
+    let Some(control) = control.map(str::trim).filter(|c| !c.is_empty() && *c != "*") else {
+        return base.to_owned();
+    };
+    if control.starts_with("rtsp://") || control.starts_with("rtsps://") {
+        return control.to_owned();
+    }
+    format!("{}/{}", base.trim_end_matches('/'), control.trim_start_matches('/'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +735,39 @@ mod tests {
         assert!(read_item(&mut garbage).is_err());
         let mut truncated = std::io::BufReader::new(std::io::Cursor::new(vec![b'$', 0, 0, 5, 1, 2]));
         assert!(read_item(&mut truncated).is_err());
+    }
+
+
+    #[test]
+    fn sdp_parses_control_and_fmtp() {
+        let sdp = "v=0\r\n\
+o=- 1 1 IN IP4 127.0.0.1\r\n\
+s=Media Presentation\r\n\
+a=control:*\r\n\
+m=video 0 RTP/AVP 96\r\n\
+a=rtpmap:96 H264/90000\r\n\
+a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z0IAHw==,aM48gA==\r\n\
+a=control:trackID=0\r\n";
+        let media = parse_sdp(sdp);
+        assert_eq!(media.control.as_deref(), Some("trackID=0"));
+        assert_eq!(media.packetization_mode, Some(1));
+        assert_eq!(
+            media.sprop_parameter_sets.as_deref(),
+            Some("Z0IAHw==,aM48gA==")
+        );
+        assert_eq!(
+            control_url("rtsp://127.0.0.1:322/streaming/live/1", media.control.as_deref()),
+            "rtsp://127.0.0.1:322/streaming/live/1/trackID=0"
+        );
+        assert_eq!(
+            control_url("rtsp://h:322/s", Some("rtsp://h:322/other")),
+            "rtsp://h:322/other"
+        );
+        assert_eq!(control_url("rtsp://h:322/s/", None), "rtsp://h:322/s/");
+        // Сесійний control, якщо у відеодоріжки його немає.
+        let media = parse_sdp("v=0\r\na=control:streamid=0\r\nm=video 0 RTP/AVP 96\r\n");
+        assert_eq!(media.control.as_deref(), Some("streamid=0"));
+        assert_eq!(media.packetization_mode, None);
     }
 
     fn b64_encode(data: &[u8]) -> String {
