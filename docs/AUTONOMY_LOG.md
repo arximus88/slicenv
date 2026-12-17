@@ -318,6 +318,7 @@
 | 27 | Прототип RTSPS-транспорту в `lan` (RTSP+Digest, interleaved RTP, H.264 RFC 6184) без декодера, тести проти фейкового сервера — гілка | ✅ у гілці `t3/rtsps-transport-prototype`; підключення — після живої перевірки P2S |
 | 28 | Точність власної оцінки часу проти Bambu Studio 02.07 на тілах стенда (`slice.sh ENGINE=bambu`, розділ у PREVIEW_STATS) | у main (`7a4b4db`): медіана 0,18 %, макс 0,35 % |
 | 29 | Точність оцінки часу для Klipper (Orca 2.4.2, `MyKlipper 0.4 nozzle`, `SET_VELOCITY_LIMIT`) | у main (`4533022`): медіана 0,10 %, макс 0,29 % |
+| 30 | Звірка й доведення нотаток релізу 0.1.9 (`docs/releases/v0.1.9.md`) з кодом main | делегат працює (Gemini 4 Neon medium) |
 | N1 | Чернетка нотаток релізу 0.1.9 | ✅ у main (Gemini 4 Neon, звірка — Opus) |
 | R1 | Дослідження «Порівняння рушіїв» → `docs/research/engine-compare.md` у гілці | ✅ у main (документ) |
 | R2 | Дослідження «Майстер першого запуску» → `docs/research/first-run-wizard.md` у гілці | ✅ у main (документ) |
@@ -744,3 +745,5 @@ target/` у її worktree. Спільний кеш `~/.cache/cargo-build/slicenv
   від рушія); тест закріплює, що шапка має пріоритет над футером.
 - Злиття, verify на main, `cargo clean` (−22,6 ГБ); worktree і гілку прибрано, G-code перенесено
   в `dist/…/gcode-klipper`; спільний кеш (21 ГБ, гілки 27–29) видалено. `/home` 37 ГБ.
+- Наступне — п. 30: нотатки 0.1.9 дописувались частинами — звірити кожен рядок із main,
+  прибрати гілкове, дописати пропущене, `Known limits`. Тексти → Gemini.
