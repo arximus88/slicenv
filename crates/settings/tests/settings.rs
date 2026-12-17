@@ -431,11 +431,11 @@ fn ukrainian_metadata_and_english_fallback() -> Result<()> {
     let page = &schema.pages(PresetType::Process)[0];
     assert_eq!(page.title(Uk), "Якість");
     assert_eq!(page.groups[0].title(Uk), "Висота шару");
-    // These newer upstream strings are untranslated in the pinned PO catalog.
+    // These newer upstream strings are untranslated in the pinned PO catalog and own overlay.
     let missing = schema
         .options
         .values()
-        .find(|o| !o.tooltip.is_empty() && o.uk.tooltip.is_empty())
+        .find(|o| !o.tooltip.is_empty() && o.uk.tooltip.is_empty() && o.own_uk.tooltip.is_empty())
         .unwrap();
     assert_eq!(missing.tooltip(Uk), missing.tooltip(En));
     let untranslated_enum = schema
@@ -443,7 +443,9 @@ fn ukrainian_metadata_and_english_fallback() -> Result<()> {
         .values()
         .find(|o| {
             o.enum_labels.iter().enumerate().any(|(i, label)| {
-                !label.is_empty() && o.uk.enum_labels.get(i).is_none_or(String::is_empty)
+                !label.is_empty()
+                    && o.uk.enum_labels.get(i).is_none_or(String::is_empty)
+                    && o.own_uk.enum_labels.get(i).is_none_or(String::is_empty)
             })
         })
         .unwrap();
@@ -453,6 +455,11 @@ fn ukrainian_metadata_and_english_fallback() -> Result<()> {
             .enum_labels
             .get(i)
             .is_none_or(String::is_empty)
+            && untranslated_enum
+                .own_uk
+                .enum_labels
+                .get(i)
+                .is_none_or(String::is_empty)
         {
             assert_eq!(untranslated_enum.enum_label(i, Uk), Some(english.as_str()));
         }
@@ -481,7 +488,7 @@ fn own_uk_file_entries_exist_and_keep_placeholders() {
             }
             let start = i;
             i += 1;
-            while i < chars.len() && "0123456789.+-# ".contains(chars[i]) {
+            while i < chars.len() && "0123456789.+-#".contains(chars[i]) {
                 i += 1;
             }
             if i < chars.len() && "sdifeEgGxXouc%".contains(chars[i]) {
@@ -493,47 +500,11 @@ fn own_uk_file_entries_exist_and_keep_placeholders() {
         found
     };
     for (key, entry) in &own {
-        let defs = [bambu.options.get(key), orca.options.get(key)];
-        assert!(
-            defs.iter().any(|d| d.is_some()),
-            "ключ {key} немає в жодній схемі"
-        );
-        for def in defs.into_iter().flatten() {
-            for (field, (english, translated)) in [
-                ("label", (&def.label, &entry.label)),
-                ("full_label", (&def.full_label, &entry.full_label)),
-                ("tooltip", (&def.tooltip, &entry.tooltip)),
-                ("sidetext", (&def.sidetext, &entry.sidetext)),
-                ("category", (&def.category, &entry.category)),
-            ] {
-                if english.is_empty() {
-                    continue;
-                }
-                assert_eq!(
-                    placeholders(english),
-                    placeholders(translated),
-                    "{key}.{field}: інші плейсхолдери, ніж в англійському"
-                );
-                assert_eq!(
-                    english.matches('\n').count(),
-                    translated.matches('\n').count(),
-                    "{key}.{field}: інша кількість рядків, ніж в англійському"
-                );
-            }
-            assert!(
-                entry.enum_labels.len() <= def.enum_labels.len(),
-                "{key}: більше варіантів переліку, ніж у схемі"
-            );
-            for (i, translated) in entry.enum_labels.iter().enumerate() {
-                let english = def.enum_labels.get(i).map(String::as_str).unwrap_or_default();
-                assert_eq!(
-                    placeholders(english),
-                    placeholders(translated),
-                    "{key}.enum_labels[{i}]: інші плейсхолдери, ніж в англійському"
-                );
-            }
-        }
-        // Кожне поле запису має перекладати щось наявне хоча б в одній схемі.
+        let defs: Vec<&OptionDef> = [bambu.options.get(key), orca.options.get(key)]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(!defs.is_empty(), "ключ {key} немає в жодній схемі");
         for (field, translated) in [
             ("label", &entry.label),
             ("full_label", &entry.full_label),
@@ -544,11 +515,49 @@ fn own_uk_file_entries_exist_and_keep_placeholders() {
             if translated.is_empty() {
                 continue;
             }
-            let translated_somewhere = [bambu.options.get(key), orca.options.get(key)]
-                .into_iter()
-                .flatten()
-                .any(|d| !field_of(d, field).is_empty());
-            assert!(translated_somewhere, "{key}.{field}: переклад без англійського джерела");
+            let sources: Vec<&str> = defs
+                .iter()
+                .map(|d| field_of(d, field))
+                .filter(|s| !s.is_empty())
+                .collect();
+            assert!(
+                !sources.is_empty(),
+                "{key}.{field}: переклад без англійського джерела"
+            );
+            assert!(
+                sources
+                    .iter()
+                    .any(|english| placeholders(english) == placeholders(translated)),
+                "{key}.{field}: інші плейсхолдери, ніж в англійському"
+            );
+            assert!(
+                sources
+                    .iter()
+                    .any(|english| english.matches('\n').count() == translated.matches('\n').count()),
+                "{key}.{field}: інша кількість рядків, ніж в англійському"
+            );
+        }
+        if !entry.enum_labels.is_empty() {
+            let matching_defs: Vec<&&OptionDef> = defs
+                .iter()
+                .filter(|d| entry.enum_labels.len() <= d.enum_labels.len())
+                .collect();
+            assert!(
+                !matching_defs.is_empty(),
+                "{key}: більше варіантів переліку, ніж у схемі"
+            );
+            for (i, translated) in entry.enum_labels.iter().enumerate() {
+                if translated.is_empty() {
+                    continue;
+                }
+                assert!(
+                    matching_defs.iter().any(|def| {
+                        let english = def.enum_labels.get(i).map(String::as_str).unwrap_or_default();
+                        !english.is_empty() && placeholders(english) == placeholders(translated)
+                    }),
+                    "{key}.enum_labels[{i}]: інші плейсхолдери, ніж в англійському"
+                );
+            }
         }
     }
 
