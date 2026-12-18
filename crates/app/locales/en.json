@@ -2560,5 +2560,7 @@
   "Пересунути пластину праворуч": "Move plate right",
   "Пересування пластини ліворуч": "Move plate left",
   "Пересування пластини праворуч": "Move plate right",
-  "Ці поради не блокують друк.": "These suggestions don’t prevent printing."
+  "Ці поради не блокують друк.": "These suggestions don’t prevent printing.",
+  "Власний (без бази)": "Custom (no vendor base)",
+  "Принтер, якого немає в бібліотеці: стартові G-code і сумісні процеси дає OrcaSlicer, розміри й сопло — ваші.": "For a printer missing from the library: start/end G-code and matching processes come from OrcaSlicer; bed size and nozzle are yours."
 }
