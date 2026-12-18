@@ -101,6 +101,52 @@ pub struct SliceArgs {
     pub filament: Option<String>,
 }
 
+/// Режим вирівнювання налаштувань у `compare_engines` (R1, «Політика вирівнювання»).
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CompareAlign {
+    /// Кожен рушій зі своїми рідними дефолтами профілю: реальна різниця версій,
+    /// включно з дрейфом дефолтів між ними.
+    AsIs,
+    /// Ключі, спільні для рушіїв, примусово однакові (значення першого): різниця
+    /// самих алгоритмів нарізки. Які ключі не перенесли — у `aligned.unaligned`.
+    Aligned,
+}
+
+impl From<CompareAlign> for slicer::compare::AlignMode {
+    fn from(value: CompareAlign) -> Self {
+        match value {
+            CompareAlign::AsIs => Self::AsIs,
+            CompareAlign::Aligned => Self::Aligned,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CompareEnginesArgs {
+    /// Шлях до `.3mf` (Bambu/Orca) або `.stl`: усім рушіям один і той самий файл,
+    /// без перекладання й орієнтації.
+    pub path: String,
+    /// Номер пластини з 1.
+    pub plate: u32,
+    /// 2–N рушіїв, перший — базовий (дельти, диф і значення вирівнювання від нього):
+    /// «orca:2.4.2», «bambu:02.07.01.62-…» — керовані версії з `<data>/engines/<family>/`;
+    /// «<bambu|orca>:<шлях до бінарника>» — явний бінарник.
+    pub engines: Vec<String>,
+    /// Профілі тими самими назвами в каталозі кожного рушія; без них — з
+    /// `Metadata/project_settings.config` (для STL — лише явно).
+    pub machine: Option<String>,
+    pub process: Option<String>,
+    pub filament: Option<String>,
+    /// Тип столу; за замовчуванням — з проєкту або «Textured PEI Plate».
+    pub bed_type: Option<String>,
+    /// `asis` (типове) або `aligned`.
+    pub align: Option<CompareAlign>,
+    /// 3MF, збережений новішою версією, ніж рушій: `true`/`false`; без поля —
+    /// автоматично дозволено Orca на файлах із Bambu Studio (інакше код −24).
+    pub allow_newer_file: Option<bool>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct TransformArgs {
     /// `id` об’єкта з `project_summary`.
@@ -1465,6 +1511,167 @@ impl SliceJob {
             "compatibility_mode": out.compatibility_note,
         }))
     }
+}
+
+/// Порівняння рушіїв нарізки (R1, крок 2): один `.3mf`/`.stl` нарізають 2–N рушіїв
+/// послідовно, кожен зі своїм каталогом профілів. Таблиця метрик — з дельтами до
+/// першого рушія й дифом фактично підставлених налаштувань; падіння одного рушія —
+/// рядок з помилкою. Пише лише в кеш нарізок Slicenv: проєкт і конфіги рушіїв не
+/// чіпає, тож не потребує `--allow-edit` (як `slice_plate`). Пакет іде з одним
+/// спільним токеном скасування: `notifications/cancelled` зупиняє все.
+pub fn compare_engines(args: CompareEnginesArgs, cancellation: &slicer::SliceCancellation) -> Result<Value> {
+    let input = check_ext(&args.path, &["3mf", "stl"])?;
+    ensure!(
+        args.engines.len() >= 2,
+        "порівняння потребує щонайменше 2 рушіїв (задано {}); керовані версії: «orca:2.4.2», «bambu:02.07.01.62-…»",
+        args.engines.len()
+    );
+    let mut selection = slicer::project_selection(&input).unwrap_or_else(|| slicer::Selection {
+        machine: String::new(),
+        process: String::new(),
+        filament: String::new(),
+        bed_type: slicer::BED_TYPES[0].into(),
+    });
+    for (kind, slot, name) in [
+        ("machine", &mut selection.machine, &args.machine),
+        ("process", &mut selection.process, &args.process),
+        ("filament", &mut selection.filament, &args.filament),
+    ] {
+        if let Some(name) = name {
+            *slot = name.clone();
+        }
+        ensure!(
+            !slot.is_empty(),
+            "не визначено профіль {kind}: передай його явно (у моделі його немає)"
+        );
+    }
+    if let Some(bed) = &args.bed_type {
+        ensure!(
+            slicer::BED_TYPES.contains(&bed.as_str()),
+            "невідомий тип столу {bed}; допустимі: {}",
+            slicer::BED_TYPES.join(", ")
+        );
+        selection.bed_type = bed.clone();
+    }
+    let engines = slicer::compare::resolve_engines(&args.engines)?;
+    let request = slicer::compare::CompareRequest {
+        input,
+        plate: args.plate,
+        engines,
+        selection,
+        align: args.align.map(Into::into).unwrap_or_default(),
+        allow_newer_file: args.allow_newer_file,
+    };
+    let options = slicer::compare::CompareOptions { validate: Some(compare_schema_check()) };
+    let rows = slicer::compare::compare(&request, &options, cancellation);
+    Ok(compare_value(&request, &rows))
+}
+
+/// Перевірка значення перед примусовим вирівнюванням — за схемою налаштувань родини
+/// цільного рушія (Bambu й Orca розходяться enum/bool, R1, ризик 2: `1 ↔ enabled`).
+/// Схема цієї родини не завантажилась — без перевірки (рушій сам відповість кодом −18).
+fn compare_schema_check()
+-> Arc<dyn Fn(&slicer::EngineKind, &str, &Value) -> Result<(), String> + Send + Sync> {
+    Arc::new(|kind, key, value| {
+        let name = match kind {
+            slicer::EngineKind::Orca => "orca",
+            slicer::EngineKind::Bambu => "bambu",
+        };
+        let Some((_, schema)) = schemas().iter().find(|(source, _)| *source == name) else {
+            return Ok(());
+        };
+        if !schema.options.contains_key(key) {
+            return Err(format!("«{key}» немає в схемі налаштувань {name}"));
+        }
+        schema.validate(key, value).map(|_| ()).map_err(|e| e.message)
+    })
+}
+
+/// Вихід `compare_engines`: один рядок на рушій — метрики, дельти до базового,
+/// диф конфігів і помилка, якщо цей рушій не нарізав.
+fn compare_value(request: &slicer::compare::CompareRequest, rows: &[slicer::compare::EngineOutcome]) -> Value {
+    json!({
+        "input": request.input, "plate": request.plate, "align": request.align.as_str(),
+        "engines": rows.iter().map(compare_row_value).collect::<Vec<_>>(),
+    })
+}
+
+/// Гранична довжина значення в дифі: довші (шаблони G-code до 12 КБ) обрізаються
+/// з «…», щоб відповідь лишалася читацькою.
+const DIFF_VALUE_LIMIT: usize = 200;
+
+fn short_value(text: &str) -> String {
+    if text.chars().count() > DIFF_VALUE_LIMIT {
+        let cut: String = text.chars().take(DIFF_VALUE_LIMIT).collect();
+        format!("{cut}…")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn compare_row_value(row: &slicer::compare::EngineOutcome) -> Value {
+    let metrics = row.metrics.as_ref().map(|m| {
+        let slots = |v: &[f64]| v.iter().map(|x| r2(*x)).collect::<Vec<_>>();
+        json!({
+            "elapsed_s": r2(m.elapsed_s),
+            "total_time_s": r2(m.total_time_s),
+            "model_time_s": r2(m.model_time_s),
+            "layers": m.layers,
+            "max_z_mm": m.max_z_mm,
+            "filament_mm": m.filament_mm.map(r2),
+            "filament_g": m.filament_g.map(r2),
+            // По слотах — лише Orca пише `; filament used [mm|cm3|g] =` (Bambu — порожньо).
+            "filament_used_mm": slots(&m.filament_used_mm),
+            "filament_used_cm3": slots(&m.filament_used_cm3),
+            "filament_used_g": slots(&m.filament_used_g),
+            "filament_changes": m.filament_changes,
+            "config_keys": m.config.len(),
+        })
+    });
+    json!({
+        "engine": row.spec, "label": row.label, "ok": row.metrics.is_some(),
+        "error": row.error, "gcode_3mf": row.gcode_3mf, "warnings": row.warnings,
+        "metrics": metrics,
+        "deltas": row.deltas.as_ref().map(deltas_value),
+        "config_diff": row.config_diff.as_ref().map(diff_value),
+        "aligned": row.aligned.as_ref().map(aligned_value),
+    })
+}
+
+fn deltas_value(d: &slicer::compare::Deltas) -> Value {
+    json!({
+        "total_time_pct": d.total_time_pct.map(r2),
+        "model_time_pct": d.model_time_pct.map(r2),
+        "filament_mm_pct": d.filament_mm_pct.map(r2),
+        "filament_g_pct": d.filament_g_pct.map(r2),
+        "elapsed_pct": d.elapsed_pct.map(r2),
+        "layers": d.layers,
+        "filament_changes": d.filament_changes,
+    })
+}
+
+fn diff_entry_value(e: &slicer::compare::ConfigEntry) -> Value {
+    json!({
+        "key": e.key,
+        "base": e.base.as_deref().map(short_value),
+        "other": e.other.as_deref().map(short_value),
+    })
+}
+
+fn diff_value(diff: &slicer::compare::ConfigDiff) -> Value {
+    json!({
+        "changed": diff.changed.iter().map(diff_entry_value).collect::<Vec<_>>(),
+        "added": diff.added.iter().map(diff_entry_value).collect::<Vec<_>>(),
+        "removed": diff.removed.iter().map(diff_entry_value).collect::<Vec<_>>(),
+        "noise_filtered": diff.noise_filtered,
+    })
+}
+
+fn aligned_value(a: &slicer::compare::AlignmentReport) -> Value {
+    json!({
+        "aligned": a.aligned, "forced": a.forced,
+        "unaligned": a.unaligned.iter().map(|k| json!({"key": k.key, "reason": k.reason})).collect::<Vec<_>>(),
+    })
 }
 
 /// Налаштування об’єкта без службових ключів (`name`, `extruder` тощо).

@@ -61,6 +61,7 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `explain_setting` | `key` | label, description (en/uk), type, limits, default, enum, `documentation_url`; similar keys for a typo |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | layers, time, filament (g/m/cm³), bounds, extrusion length by role |
 | `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | time, grams of filament, layers, layer height, `warnings`, path to the `.gcode.3mf`; slices with the `set_overrides` edits; with a `progressToken` — `notifications/progress`, and `notifications/cancelled` stops the engine ([below](#slice_plate-progress-and-cancellation)) |
+| `compare_engines` | `path` (`.3mf`/`.stl`), `plate`, `engines: ["orca:2.4.2", …]` (2–N, the first is the baseline), `machine?`/`process?`/`filament?`/`bed_type?`, `align?: asis\|aligned`, `allow_newer_file?` | a metrics row per engine (total/model time, filament mm/g overall and per slot, layers, filament changes), relative deltas vs the first engine, a `CONFIG_BLOCK` diff (changed/added/removed, `noise_filtered`) and, in `aligned` mode, what was carried over and why the rest was not; one engine's failure is a row with an error ([below](#comparing-engines-compare_engines)) |
 | `list_faces` | `object`, `instance?`, `limit?` (8, ≤ 50) | `{total, faces: [{face, normal, area_mm2, center, on_bed}]}` — flat faces of the convex hull (`Project::convex_hull_planes`, the "Convex hull" mode), largest first; numbers refer to the current orientation |
 | `get_overrides` | `scope?`, `object?`, `plate?` | without `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (non-empty only); with `scope` — one scope |
 | `printer_status` | `printer?` | state, progress, temperatures, layers (needs a Bambu Studio session) |
@@ -165,6 +166,43 @@ and white, from the 3MF's own `filament_colour`); `pick` at the centre of the to
 * Live (OrcaSlicer 2.4.2, Phone Stand): `0 "starting the engine"` → `80 "Generating G-code: layer 74"` → `80.01 "… layer 305"`
   → `80.02 "… layer 382"` → result in 2 s; cancelling at 1.2 s (layer 74) — no response, no engine process,
   the slicing directory deleted, the server keeps answering.
+
+### Comparing engines (`compare_engines`)
+
+Slices one `.3mf`/`.stl` with 2–N engines **sequentially** and returns a metrics table with deltas
+vs the first engine. Writes only to the slicing cache; does not need `--allow-edit`. Engines are
+given as `orca:2.4.2` / `bambu:02.07.01.62-…` (managed versions from `<data>/engines/<family>/`) or
+`orca:/path/to/binary`; the first one is the baseline. Profiles are resolved by the same names in
+each engine's own version catalog (without arguments — from `project_settings.config`; for STL,
+explicitly). The geometry is fixed: `--arrange 0 --orient 0`, as in slicing.
+
+The run is sequential on purpose: the global `ACTIVE_SLICE` in the slicing layer cancels the
+previous run whenever a new one starts with a new token, so the whole batch shares one
+`SliceCancellation` — the engines do not kill each other, while `notifications/cancelled` or an
+outside slice stops the whole batch. Progress works as in `slice_plate`.
+
+Two alignment modes (`align`):
+
+* `asis` (default) — each engine with its own profile defaults: the real difference between
+  versions, including default drift (Orca 2.4.2 → 2.5.0: `enable_arc_fitting: 1 ↔ enabled`,
+  `bed_temperature_formula`).
+* `aligned` — keys shared by both engines forced equal (values from the first engine, checked
+  against the target family's `settings::Schema`), so the diff shows the slicing algorithms
+  themselves. Keys missing from the target engine or rejected by it are listed with reasons in
+  `aligned.unaligned`.
+
+The `CONFIG_BLOCK` diff (the settings each engine actually applied, from its G-code) filters noise —
+identifiers, dates, versions and paths (`filament_ids`, `upward_compatible_machine`, `from`,
+`version`, `thumbnails`…; hidden differing keys are counted in `noise_filtered`). Values longer
+than 200 characters (G-code templates up to 12 KB) are cut with "…". Metrics come from each
+engine's G-code: total and model time, layers, `max_z`, filament mm/g overall and per slot (Orca
+writes `; filament used [mm|cm3|g] =`, Bambu only totals), filament changes.
+
+Live (managed engines, a synthetic sphere from `tools/bench/fixture_3mf.py`, A1, temporary HOME):
+pair orca:2.4.2 → orca:2.5.0-beta — as-is time −9.3 %, 12 changed keys (`sparse_infill_pattern:
+crosshatch → grid` among them); aligned −0.6 %, 294 keys carried over (10 forced), 62 not present
+in the target, 6 changed keys left. Without the config diff, such a time gap is easy to mistake for
+a faster engine.
 
 ## Connecting to the open window
 

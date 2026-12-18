@@ -150,6 +150,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         "explain_setting",
         "gcode_stats",
         "slice_plate",
+        "compare_engines",
         "printer_status",
         "get_overrides",
         "render_plate",

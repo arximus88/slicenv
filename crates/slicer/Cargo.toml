@@ -12,5 +12,6 @@ serde_json.workspace = true
 zip.workspace = true
 tempfile.workspace = true
 quick-xml.workspace = true
+gcode.workspace = true
 md-5 = "0.10"
 regex = "1"
