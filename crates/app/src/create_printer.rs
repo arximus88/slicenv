@@ -771,9 +771,9 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                 div()
                     .max_w(px(496.))
                     .text_xs()
-                    .text_color(z.text_placeholder)
+                    .text_color(z.text_muted)
                     .whitespace_normal()
-                    .child(tr("Принтер, якого немає в бібліотеці: стартові G-code і сумісні процеси дає OrcaSlicer, розміри й сопло — ваші.")),
+                    .child(tr("Виберіть тип принтера. Праворуч — діаметри сопел у мм. За введеним діаметром форма підбере найближчий профіль OrcaSlicer.")),
             )
     });
     let body = div()
@@ -787,7 +787,7 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                 .text_sm()
                 .text_color(z.text_muted)
                 .whitespace_normal()
-                .child(tr("Власний принтер на основі системного профілю. Start/end G-code, швидкості й решта налаштувань беруться з нього.")),
+                .child(tr("Профіль у полі «На основі» задає початковий і кінцевий G-code, швидкості та інші параметри.")),
         )
         .children(custom_section)
         .child(label("На основі"))
@@ -810,7 +810,7 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                 .text_xs()
                 .text_color(z.text_placeholder)
                 .whitespace_normal()
-                .child(tr("Зберігається як власний профіль, сумісний з OrcaSlicer і Bambu Studio. Решту параметрів можна змінити кнопкою налаштувань біля списку принтера.")),
+                .child(tr("Після збереження інші параметри можна змінити в налаштуваннях біля списку принтерів.")),
         )
         .children(error.map(|e| {
             div()

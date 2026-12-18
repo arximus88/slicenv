@@ -2407,12 +2407,12 @@
   "У рушія немає системних профілів принтерів": "The engine has no system printer profiles",
   "(мій)": "(my)",
   "Створено принтер «{name}»": "Printer “{name}” created",
-  "Власний принтер на основі системного профілю. Start/end G-code, швидкості й решта налаштувань беруться з нього.": "Your own printer based on a system profile. Start/end G-code, speeds and all other settings come from it.",
+  "Профіль у полі «На основі» задає початковий і кінцевий G-code, швидкості та інші параметри.": "The profile under “Based on” provides start and end G-code, speeds and other settings.",
   "На основі": "Based on",
   "Стіл X, мм": "Bed X, mm",
   "Стіл Y, мм": "Bed Y, mm",
   "Висота Z, мм": "Height Z, mm",
-  "Зберігається як власний профіль, сумісний з OrcaSlicer і Bambu Studio. Решту параметрів можна змінити кнопкою налаштувань біля списку принтера.": "Saved as a user profile compatible with OrcaSlicer and Bambu Studio. Other settings can be changed with the settings button next to the printer list.",
+  "Після збереження інші параметри можна змінити в налаштуваннях біля списку принтерів.": "After saving, use the settings button next to the printer list to change other options.",
   "Створити принтер": "Create printer",
   "Створити принтер…": "Create printer…",
   "Вимкнути режим офлайн": "Turn off offline mode",
@@ -2562,6 +2562,6 @@
   "Пересування пластини праворуч": "Move plate right",
   "Ці поради не блокують друк.": "These suggestions don’t prevent printing.",
   "Власний (без бази)": "Custom (no vendor base)",
-  "Принтер, якого немає в бібліотеці: стартові G-code і сумісні процеси дає OrcaSlicer, розміри й сопло — ваші.": "For a printer missing from the library: start/end G-code and matching processes come from OrcaSlicer; bed size and nozzle are yours.",
+  "Виберіть тип принтера. Праворуч — діаметри сопел у мм. За введеним діаметром форма підбере найближчий профіль OrcaSlicer.": "Choose a printer type. Nozzle sizes are shown in mm. The form selects the closest OrcaSlicer profile for the diameter you enter.",
   "Мій {}": "My {}"
 }
