@@ -1216,6 +1216,7 @@ impl Workspace {
                 let key = {
                     let _s = paths::profile::Span::new("slice::cache_key");
                     crate::slice_cache::key(
+                        &cache,
                         snapshot.project.as_ref(),
                         project_path.as_deref(),
                         &store,

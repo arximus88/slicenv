@@ -23,9 +23,10 @@
 //! наступні нарізки не перезаписують; зниклий файл — промах, а не помилка.
 
 use std::{
-    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
+    collections::{BTreeMap, HashMap, VecDeque, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -37,7 +38,7 @@ pub(crate) struct SliceCacheKey {
     /// Номер пластини з 1: він записаний у метаданих і файлі G-code цієї пластини,
     /// тому однаковий вміст різних пластин не ділить запис.
     plate: u32,
-    /// Відбиток геометрії пластини і конфігу проєкту — [`plate_fingerprint`].
+    /// Відбиток геометрії пластини і конфігу проєкту — [`geometry_fingerprint`].
     geometry: u64,
     /// Відбиток значень налаштувань, що йдуть рушію — [`settings_fingerprint`].
     settings: u64,
@@ -53,6 +54,36 @@ fn hash_json(h: &mut impl Hasher, map: &Map<String, Value>) {
     serde_json::to_string(map).expect("карта JSON").hash(h);
 }
 
+/// Один архів на вкладку. Клони Arc ділять байти зі знімком та змушують
+/// Arc::make_mut відокремити змінений буфер. Адреси не потрапляють у ключ.
+#[derive(Default)]
+struct ArchiveMemo {
+    entries: BTreeMap<String, Arc<[u8]>>,
+    digest: Option<u64>,
+}
+
+impl ArchiveMemo {
+    fn fingerprint(&mut self, archive: &BTreeMap<String, Arc<[u8]>>) -> u64 {
+        if let Some(digest) = self.digest
+            && self.entries.len() == archive.len()
+            && self.entries.iter().zip(archive).all(|((a, x), (b, y))| a == b && Arc::ptr_eq(x, y))
+        {
+            return digest;
+        }
+        let mut h = DefaultHasher::new();
+        archive.hash(&mut h);
+        let digest = h.finish();
+        self.entries.clone_from(archive);
+        self.digest = Some(digest);
+        digest
+    }
+}
+
+#[cfg(test)]
+fn plate_fingerprint(project: &project::Project, plate: u32) -> u64 {
+    geometry_fingerprint(project, plate, ArchiveMemo::default().fingerprint(&project.archive))
+}
+
 /// Відбиток усього, що рушій отримує з боку проєкту: вміст пластини `plate`
 /// (сітки — байтами, а не вказівником `Arc` і довжиною: `Arc::make_mut` міняє
 /// вміст на місці, і після undo відновлюються інші `Arc` з тим самим вмістом),
@@ -61,7 +92,7 @@ fn hash_json(h: &mut impl Hasher, map: &Map<String, Value>) {
 /// який уже в ключі, а редагування в застосунку міняє конфіги та геометрію, що
 /// хешуються явно. Відбиток залежить лише від вмісту, тож undo повертає той самий
 /// ключ, хоч лічильник правок пластини (`PlateSlicing::edits`) уже не спаде.
-pub(crate) fn plate_fingerprint(project: &project::Project, plate: u32) -> u64 {
+fn geometry_fingerprint(project: &project::Project, plate: u32, archive: u64) -> u64 {
     fn affine(a: &project::DAffine3, h: &mut impl Hasher) {
         for v in a.to_cols_array() {
             v.to_bits().hash(h);
@@ -78,10 +109,7 @@ pub(crate) fn plate_fingerprint(project: &project::Project, plate: u32) -> u64 {
     }
     project.metadata.hash(&mut h);
     hash_json(&mut h, &project.config);
-    for (name, bytes) in &project.archive {
-        name.hash(&mut h);
-        bytes.hash(&mut h);
-    }
+    archive.hash(&mut h);
     for object in &project.objects {
         let mut on = object
             .instances
@@ -190,6 +218,7 @@ pub(crate) fn engine_fingerprint(
 /// вході означає, що кеш не пробуємо, а помилки (нема якогось профілю, не читається
 /// бінарник) і так панікуватиме сам запуск рушія.
 pub(crate) fn key(
+    cache: &std::sync::Mutex<SliceCache>,
     project: Option<&project::Project>,
     path: Option<&Path>,
     store: &slicer::PresetStore,
@@ -198,7 +227,10 @@ pub(crate) fn key(
     identity: Option<&str>,
 ) -> Option<SliceCacheKey> {
     let geometry = match project {
-        Some(project) => plate_fingerprint(project, request.plate),
+        Some(project) => {
+            let archive = cache.lock().unwrap().archive.fingerprint(&project.archive);
+            geometry_fingerprint(project, request.plate, archive)
+        }
         None => file_fingerprint(path?)?,
     };
     let selection = &request.selection;
@@ -248,6 +280,7 @@ const CAPACITY: usize = 16;
 /// від одного. Карта проєктів маленька (стільки, скільки файлів відкривали за сесію).
 #[derive(Default)]
 pub(crate) struct SliceCache {
+    archive: ArchiveMemo,
     projects: HashMap<PathBuf, ProjectCache>,
 }
 
@@ -294,7 +327,6 @@ impl SliceCache {
 mod tests {
     use super::*;
     use project::{DAffine3, DVec3, IndexedMesh, Instance, Object, Plate, Project, Volume};
-    use std::sync::Arc;
     use std::time::Duration;
 
     /// Пластина з одним тетраедром на інстансі: незалежні виклики дають інші
@@ -392,6 +424,22 @@ mod tests {
             warnings: Vec::new(),
             compatibility_note: None,
         }
+    }
+
+    #[test]
+    fn archive_memo_tracks_content_and_names() {
+        let mut memo = ArchiveMemo::default();
+        let mut archive = model().archive;
+        let original = memo.fingerprint(&archive);
+        assert_eq!(original, memo.fingerprint(&archive.clone()));
+        Arc::make_mut(archive.values_mut().next().unwrap())[0] = b'!';
+        assert_ne!(original, memo.fingerprint(&archive));
+        let mut restored = model().archive;
+        assert_eq!(original, memo.fingerprint(&restored));
+        let (_, bytes) = restored.pop_first().unwrap();
+        restored.insert("other".into(), bytes);
+        assert_ne!(original, memo.fingerprint(&restored));
+        assert_eq!(original, memo.fingerprint(&model().archive));
     }
 
     #[test]
