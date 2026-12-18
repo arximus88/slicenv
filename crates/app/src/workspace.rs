@@ -1199,12 +1199,37 @@ impl Workspace {
         };
         let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
+        // Кеш нарізок за хешем входів (docs/IDEAS.md п. III.7): доступ із фонової
+        // задачі нарізки; версія рушія — з розвідки при його завантаженні.
+        let cache = self.plate_slicing.cache.clone();
+        let engine_identity = self.engine_identity.clone();
         let job = self.spawn_job(
             JobKind::Slice,
             target,
             move || {
                 let _span = paths::profile::Span::new("slice::background");
                 cancellation.check()?;
+                // Ключ — хеш справжніх входів (геометрія, значення налаштувань, рушій)
+                // з того самого знімка, що піде рушію; `None` — сумнів у входах,
+                // промах: краще зайва нарізка, ніж чужий G-code.
+                let project_path = snapshot.path.clone();
+                let key = {
+                    let _s = paths::profile::Span::new("slice::cache_key");
+                    crate::slice_cache::key(
+                        snapshot.project.as_ref(),
+                        project_path.as_deref(),
+                        &store,
+                        &request,
+                        &engine,
+                        engine_identity.as_deref(),
+                    )
+                };
+                if let Some((path, key)) = project_path.as_deref().zip(key)
+                    && let Some(cached) = cache.lock().unwrap().lookup(path, key)
+                {
+                    eprintln!("[slice] кеш нарізки: хіт (пластина {plate})");
+                    return Ok(cached);
+                }
                 let input_dir = tempfile::tempdir()?;
                 let (path, substitutions) = {
                     let _s = paths::profile::Span::new("slice::prepare_input");
@@ -1226,6 +1251,16 @@ impl Workspace {
                     && let Err(e) = attach_thumbnails(&request.input, &output.gcode_3mf, plate, &request.selection.bed_type)
                 {
                     eprintln!("[slice] мініатюри для пакета: {e:#}");
+                }
+                // У кеш — лише вдалий і не скасований результат: невдала нарізка
+                // і скасування не кешуються. Мініатюри вже в архіві, тож запис
+                // посилається на готовий пакет. Файли в теці нарізки наступні
+                // запуски не перезаписують (своя підтека з одом на запуск).
+                if cancellation.check().is_ok()
+                    && let Some((path, key)) = project_path.as_deref().zip(key)
+                {
+                    cache.lock().unwrap().store(path, key, output.clone());
+                    eprintln!("[slice] кеш нарізки: запис (пластина {plate})");
                 }
                 Ok::<_, anyhow::Error>(output)
             },
