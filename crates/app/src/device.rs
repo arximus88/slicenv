@@ -3227,8 +3227,8 @@ impl Workspace {
                 };
                 // Що станеться, коли маршрут готовий.
                 let note_for = |r: print_paths::Route| match r {
-                    print_paths::Route::Lan if open_plugin => "Через локальну мережу з відкритим плагіном: він підписує команду друку, Developer Mode не потрібен. Файл ляже на microSD принтера, і друк почнеться одразу.",
-                    print_paths::Route::Lan => "Через локальну мережу: файл буде завантажено на microSD принтера, і друк почнеться одразу.",
+                    print_paths::Route::Lan if open_plugin => "Через локальну мережу з відкритим плагіном: він підписує команду друку, Developer Mode не потрібен. Файл буде завантажено на microSD принтера.",
+                    print_paths::Route::Lan => "Через локальну мережу: файл буде завантажено на microSD принтера, а потім надіслано команду друку.",
                     print_paths::Route::Cloud => "Через Bambu Cloud: модель вивантажується в хмару Bambu, і принтер почне друк.",
                     print_paths::Route::Connect => "Файл відкриється в Bambu Connect — там виберіть принтер, калібрування й натисніть «Друк».",
                 };
