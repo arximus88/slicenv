@@ -1,5 +1,9 @@
 # Аудит docs/IDEAS.md проти коду
 
+> **Оновлення 2026-12-18:** гілки `t3/engine-compare-prototype`, `t3/custom-printer-no-base`,
+> `t3/ams-mapping-ciede2000-prototype`, `t3/slice-result-content-cache` і
+> `t3/rtsps-transport-prototype` злито в `main`; згадки «у гілці» нижче — стан на 17.12.
+
 Дата: 2026-12-17. Гілка `t3/ideas-audit-refresh` (worktree на коміті `2424aeb`,
 код станом `main` без змін). Перевірка — лише читання коду (`rg`, `git log`), без збірок.
 
