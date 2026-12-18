@@ -1243,6 +1243,7 @@ impl Workspace {
                     let _s = paths::profile::Span::new("slice::engine");
                     slicer::slice_with_engine_cancellable(&engine, &store, &request, &cancellation)?
                 };
+                crate::slice_cache::discard_input_copies(&output.gcode_3mf, &request.input);
                 output.warnings.extend(substitutions);
                 cancellation.check()?;
                 // Сумісний режим: архів зібрав Slicenv без мініатюр рушія. Принтер і Bambu

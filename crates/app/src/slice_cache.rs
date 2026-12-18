@@ -268,6 +268,21 @@ pub(crate) fn key(
     })
 }
 
+/// Унікальна тека успішного запуску GUI. Проміжні копії 3MF потрібні лише
+/// під час роботи CLI. Пакет, G-code, конфіги та журнали живуть довше за LRU.
+pub(crate) fn discard_input_copies(output: &Path, input: &Path) {
+    let (Some(work), Some(name)) = (output.parent(), input.file_name()) else {
+        return;
+    };
+    for subdir in ["input", "input-safe", "input-bare"] {
+        let dir = work.join(subdir);
+        if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            let _ = std::fs::remove_file(dir.join(name));
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
 /// `plate_N.gcode` поруч із `*.gcode.3mf` — як `Workspace::plate_gcode`.
 fn plate_gcode_of(gcode_3mf: &Path, plate: u32) -> PathBuf {
     gcode_3mf.with_file_name(format!("plate_{plate}.gcode"))
@@ -424,6 +439,31 @@ mod tests {
             warnings: Vec::new(),
             compatibility_note: None,
         }
+    }
+
+    #[test]
+    fn discard_only_intermediate_copies() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("model.3mf");
+        let work = temp.path().join("run");
+        let output = work.join("model.gcode.3mf");
+        std::fs::create_dir(&work).unwrap();
+        let log = work.join("input-safe/keep.log");
+        for subdir in ["input", "input-safe", "input-bare"] {
+            let dir = work.join(subdir);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("model.3mf"), []).unwrap();
+        }
+        let gcode = work.join("plate_1.gcode");
+        let keep = [&input, &output, &gcode, &log];
+        for file in keep {
+            std::fs::write(file, []).unwrap();
+        }
+        discard_input_copies(&output, &input);
+        assert!(keep.iter().all(|file| file.is_file()));
+        assert!(!work.join("input").exists());
+        assert!(!work.join("input-bare").exists());
+        assert!(!work.join("input-safe/model.3mf").exists());
     }
 
     #[test]
