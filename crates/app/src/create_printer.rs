@@ -442,6 +442,7 @@ struct Form {
     /// Вибрана група: індекс у `custom`, `None` — база обрана зі списку «На основі».
     custom_choice: Cell<Option<usize>>,
     name: Entity<InputState>,
+    suggestion: RefCell<String>,
     width: Entity<InputState>,
     depth: Entity<InputState>,
     height: Entity<InputState>,
@@ -469,11 +470,13 @@ fn pick_base(form: &Rc<Form>, machine: &str, window: &mut Window, cx: &mut App) 
         state.update(cx, |s, cx| s.set_value(num(value), window, cx));
     }
     let name = form.name.read(cx).value().to_string();
-    if name.trim().is_empty() || name.ends_with(&tr("(мій)")) || store.get(Kind::Machine, name.trim()).is_some() {
-        let fresh = suggested_name(&store, machine);
-        form.name.update(cx, |s, cx| s.set_value(fresh, window, cx));
-    }
     switch_base(form, machine, cx);
+    let group = form.custom_choice.get().map(|i| &form.custom[i]);
+    let fresh = suggested_name(&store, machine, group);
+    if name.trim().is_empty() || name == *form.suggestion.borrow() {
+        form.name.update(cx, |s, cx| s.set_value(fresh.clone(), window, cx));
+    }
+    form.suggestion.replace(fresh);
 }
 
 /// Синхронізує базу форми з `machine` — список «На основі» і підсвітку групи «без бази» —
@@ -514,9 +517,12 @@ impl Form {
     }
 }
 
-/// Пропозиція назви: «<база> (мій)», за потреби з номером.
-fn suggested_name(store: &PresetStore, base: &str) -> String {
-    let stem = crate::tr_format!("{} (мій)", base);
+/// Для Custom назва не містить діаметра бази, бо фактичне сопло може бути іншим.
+fn suggested_name(store: &PresetStore, base: &str, group: Option<&CustomBase>) -> String {
+    let stem = match group {
+        Some(group) => crate::tr_format!("Мій {}", group.label),
+        None => crate::tr_format!("{} (мій)", base),
+    };
     if store.get(Kind::Machine, &stem).is_none() {
         return stem;
     }
@@ -571,13 +577,15 @@ impl Workspace {
         let custom_choice = custom
             .iter()
             .position(|g| g.nozzles.iter().any(|(_, name)| name == &current));
+        let suggestion = suggested_name(&store, &current, custom_choice.map(|i| &custom[i]));
         let form = Rc::new(Form {
             base: base.clone(),
             bases,
             store: store.clone(),
             custom,
             custom_choice: Cell::new(custom_choice),
-            name: input(suggested_name(&store, &current), window, cx),
+            name: input(suggestion.clone(), window, cx),
+            suggestion: RefCell::new(suggestion),
             width: input(num(w), window, cx),
             depth: input(num(d), window, cx),
             height: input(num(h), window, cx),
@@ -735,6 +743,9 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                             .child(nozzles),
                     )
                     .on_click(cx.listener(move |_, _, window, cx| {
+                        if picked.custom_choice.get() == Some(index) {
+                            return;
+                        }
                         let group = &picked.custom[index];
                         let nozzle = picked
                             .nozzle
@@ -1045,7 +1056,7 @@ mod tests {
             assert!(validate(&store, &bad).is_err(), "{bad:?}");
         }
         assert!(!dir.path().join("own/machine").exists());
-        assert_eq!(suggested_name(&store, "Bambu Lab A1 0.4 nozzle"), "Bambu Lab A1 0.4 nozzle (мій)");
+        assert_eq!(suggested_name(&store, "Bambu Lab A1 0.4 nozzle", None), "Bambu Lab A1 0.4 nozzle (мій)");
     }
 
     /// Каталог, як у OrcaSlicer: вендор `Custom` із загальними машинами (Klipper, Marlin)
@@ -1139,6 +1150,9 @@ mod tests {
                 (0.8, "MyKlipper 0.8 nozzle")
             ]
         );
+        let name = suggested_name(&catalog, klipper.closest(0.4), Some(klipper));
+        assert!(name.contains("Klipper") && !name.contains("0.4"));
+        assert_eq!(name, suggested_name(&catalog, klipper.closest(0.65), Some(klipper)));
         // Найближче сопло бази; при однаковій відстані — менший діаметр.
         assert_eq!(klipper.closest(0.4), "MyKlipper 0.4 nozzle");
         assert_eq!(klipper.closest(0.5), "MyKlipper 0.4 nozzle");
