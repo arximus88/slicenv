@@ -2596,7 +2596,7 @@ pub(crate) fn open_frame_warning(model_id: &str, types: &[String]) -> Option<Str
         .clone();
     open.then(|| {
         crate::tr_format!(
-            "Принтер відкритий — {warm} може деформуватися й відшаруватися. Рекомендовано PLA або PETG; друк не заблоковано."
+            "Принтер відкритий — {warm} може деформуватися й відшаруватися. Рекомендовано PLA або PETG."
         )
     })
 }
@@ -3227,8 +3227,8 @@ impl Workspace {
                 };
                 // Що станеться, коли маршрут готовий.
                 let note_for = |r: print_paths::Route| match r {
-                    print_paths::Route::Lan if open_plugin => "Через локальну мережу з відкритим плагіном: він підписує команду друку, Developer Mode не потрібен. Файл ляже на microSD принтера, і друк почнеться одразу.",
-                    print_paths::Route::Lan => "Через локальну мережу: файл буде завантажено на microSD принтера, і друк почнеться одразу.",
+                    print_paths::Route::Lan if open_plugin => "Через локальну мережу з відкритим плагіном: він підписує команду друку, Developer Mode не потрібен. Файл буде завантажено на microSD принтера.",
+                    print_paths::Route::Lan => "Через локальну мережу: файл буде завантажено на microSD принтера, а потім надіслано команду друку.",
                     print_paths::Route::Cloud => "Через Bambu Cloud: модель вивантажується в хмару Bambu, і принтер почне друк.",
                     print_paths::Route::Connect => "Файл відкриється в Bambu Connect — там виберіть принтер, калібрування й натисніть «Друк».",
                 };
@@ -3519,6 +3519,8 @@ impl Workspace {
                     })
                     .collect::<Vec<_>>();
 
+                let show_summary = !advices.is_empty() || material_warning.is_some();
+
                 // Як: усі маршрути видно одразу, кожен зі станом. Вибраний розгорнуто: що
                 // станеться або чого бракує й одна дія. Порядок рядків не змінюється.
                 let options = plan.options();
@@ -3703,6 +3705,9 @@ impl Workspace {
                         .child(target)
                         .children(mismatch_note)
                         .children(advices)
+                        .when(show_summary, |d| d.child(
+                            div().text_xs().text_color(z.text_muted).child(tr("Ці поради не блокують друк."))
+                        ))
                         .child(section("Як надіслати"))
                         .children(rows)
                         .children(notice)

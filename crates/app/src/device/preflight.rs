@@ -73,7 +73,7 @@ fn busy_text(status: Option<&PrinterStatus>) -> Option<String> {
     let state = s.gcode_state.as_deref()?;
     if s.print_error.is_some_and(|e| e != 0) || matches!(state, "FAILED") {
         return Some(crate::i18n::tr(
-            "Принтер повідомляє про помилку друку: зніміть її з екрана принтера, перш ніж надсилати нове завдання. Друк не заблоковано.",
+            "Принтер повідомляє про помилку друку: зніміть її з екрана принтера, перш ніж надсилати нове завдання.",
         ));
     }
     if !job::is_active(Some(state)) {
@@ -98,7 +98,7 @@ fn busy_text(status: Option<&PrinterStatus>) -> Option<String> {
     Some(format!(
         "{lead} {}",
         crate::i18n::tr(
-            "Черги завдань у прошивці нема: поки триває друк, нове завдання не почнеться само — надішліть його після завершення поточного. Друк не заблоковано.",
+            "Черги завдань у прошивці нема: поки триває друк, нове завдання не почнеться само — надішліть його після завершення поточного.",
         )
     ))
 }
@@ -117,7 +117,7 @@ fn nozzle_text(i: &Inputs) -> Option<String> {
         return None;
     }
     Some(crate::tr_format!(
-        "Файл нарізано для сопла {sliced} мм, а вибраний профіль принтера — {selected} мм. Наріжте заново з відповідним профілем, інакше шари й лінії вийдуть не такими, як нарізано. Друк не заблоковано."
+        "Файл нарізано для сопла {sliced} мм, а вибраний профіль принтера — {selected} мм. Наріжте заново з відповідним профілем, інакше шари й лінії вийдуть не такими, як нарізано."
     ))
 }
 
@@ -127,7 +127,7 @@ fn nozzle_text(i: &Inputs) -> Option<String> {
 fn bed_texts(i: &Inputs) -> impl Iterator<Item = String> {
     let type_note = (!i.sliced_bed.is_empty() && !i.selected_bed.is_empty() && !same_bed(i.sliced_bed, i.selected_bed)).then(|| {
         crate::tr_format!(
-            "Нарізано для {sliced}, а на «Підготовці» вибрано {selected}. Завдання піде з типом із нарізки: якщо на принтері стоїть інша пластина, наріжте заново. Друк не заблоковано.",
+            "Нарізано для {sliced}, а на «Підготовці» вибрано {selected}. Завдання піде з типом із нарізки: якщо на принтері стоїть інша пластина, наріжте заново.",
             sliced = bed_type_label(i.sliced_bed),
             selected = bed_type_label(i.selected_bed)
         )
@@ -138,7 +138,7 @@ fn bed_texts(i: &Inputs) -> impl Iterator<Item = String> {
         .flatten()
         .map(|temp| {
             crate::tr_format!(
-                "Температура столу в нарізці — {temp:.0} °C, а «{plate}» розрахована на низькотемпературні матеріали: перевірте, яка пластина на принтері, і наріжте заново. Друк не заблоковано.",
+                "Температура столу в нарізці — {temp:.0} °C, а «{plate}» розрахована на низькотемпературні матеріали: перевірте, яка пластина на принтері, і наріжте заново.",
                 plate = bed_type_label(i.sliced_bed)
             )
         });
@@ -169,7 +169,7 @@ fn filament_text(i: &Inputs) -> Option<String> {
             let known = i.filament_types.iter().any(|t| material_matches(t, &loaded));
             (!known).then(|| {
                 crate::tr_format!(
-                    "У нарізці {types}, а на зовнішній котушці принтера — {loaded}. Завдання піде з зовнішньої котушки: замініть котушку або наріжте заново. Друк не заблоковано.",
+                    "У нарізці {types}, а на зовнішній котушці принтера — {loaded}. Завдання піде з зовнішньої котушки: замініть котушку або наріжте заново.",
                     types = types(),
                     loaded = material_label(&loaded)
                 )
@@ -192,7 +192,7 @@ fn filament_text(i: &Inputs) -> Option<String> {
             });
             (!ams.is_empty() && !known).then(|| {
                 crate::tr_format!(
-                    "У нарізці {types}, а слоти AMS принтера — {loaded}. Мапінгу AMS нема, завдання піде з зовнішньої котушки: перевірте, який філамент завантажено. Друк не заблоковано.",
+                    "У нарізці {types}, а слоти AMS принтера — {loaded}. Мапінгу AMS нема, завдання піде з зовнішньої котушки: перевірте, який філамент завантажено.",
                     types = types(),
                     loaded = ams.join(", ")
                 )
@@ -310,7 +310,6 @@ mod tests {
         let text = &out[0].text;
         assert!(text.contains("DoorD"), "{text}");
         assert!(text.contains("1 год 23 хв"), "{text}");
-        assert!(text.contains("не заблоковано"), "{text}");
         // Без назви і часу — порада та сама, лише без подробиць.
         let bare = PrinterStatus { gcode_state: Some("RUNNING".into()), ..Default::default() };
         i.status = Some(&bare);
@@ -546,9 +545,8 @@ mod tests {
         i.selected_bed = "textured_plate";
         i.bed_temp = Some(70.);
         i.filament_types = &sliced_types;
-        assert_eq!(
-            kinds(&preflight(&i)),
-            ["busy", "nozzle", "bed", "bed", "filament"]
-        );
+        let advice = preflight(&i);
+        assert_eq!(kinds(&advice), ["busy", "nozzle", "bed", "bed", "filament"]);
+        assert!(advice.iter().all(|a| !a.text.contains("не заблоковано")));
     }
 }
