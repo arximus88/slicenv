@@ -8,14 +8,14 @@
 //! пресетів: дельта з `inherits` і `from: User` плюс `.info` у теці власних профілів Slicenv
 //! (`EditablePreset::save_user`). Тож профіль бачать список принтера, «Мої принтери» й рушій.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};
 
 use anyhow::{Context as _, Result, bail};
-use gpui::{Context, Entity, Focusable as _, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Map, Value};
 use settings::{EditablePreset, PresetType, Schema, UserPresetInfo};
-use slicer::{Kind, PresetStore};
+use slicer::{EngineKind, Kind, PresetStore};
 
 use crate::{
     i18n::tr,
@@ -280,6 +280,79 @@ pub(crate) fn recalc_extruder_areas(
     Some(zones_value(zones, &clipped))
 }
 
+/// Варіант «власного принтера без бази вендора»: загальні машини OrcaSlicer з вендора
+/// `Custom` («Generic Klipper Printer» → `MyKlipper 0.2/0.4/0.6/0.8 nozzle`, «Generic Marlin
+/// Printer» → `MyMarlin 0.4 nozzle`…). У OrcaSlicer цей вендор — спосіб завести принтер,
+/// якого немає в бібліотеці: стартові G-code, `gcode_flavor` і сумісні процеси
+/// (`0.20mm Standard @MyKlipper`) дає сам рушій, а стіл і сопло задає людина. Ми беремо ці
+/// профілі як базу для наявного `create()` — власних шаблонів G-code не вигадуємо.
+///
+/// У Bambu Studio вендора `Custom` нема (`resources/profiles` там лише з виробниками),
+/// тож група показується лише для OrcaSlicer — подвійний фільтр: за рушієм у
+/// [`Workspace::open_create_printer`] і за вендором тут.
+pub(crate) struct CustomBase {
+    /// Коротка назва варіанта: «Klipper», «Marlin», «RRF» — з моделі рушія.
+    pub label: String,
+    /// Системні профілі групи за зростанням сопла: (діаметр, назва).
+    pub nozzles: Vec<(f64, String)>,
+}
+
+impl CustomBase {
+    /// Профіль з найближчим до `nozzle` соплом; за однакової відстані — менший діаметр.
+    /// Сопло в формі довільне, а варіанти бази — лише ті, що постачає рушій.
+    pub(crate) fn closest(&self, nozzle: f64) -> &str {
+        self.nozzles
+            .iter()
+            .min_by(|a, b| {
+                ((a.0 - nozzle).abs())
+                    .total_cmp(&(b.0 - nozzle).abs())
+                    .then(a.0.total_cmp(&b.0))
+            })
+            .map(|(_, name)| name.as_str())
+            .unwrap_or_default()
+    }
+}
+
+/// Групи «власний (без бази)» з каталогу рушія: усі системні принтери вендора `Custom`,
+/// згруповані за `printer_model`. Назва групи — «Generic Klipper Printer» → «Klipper»;
+/// невідома модель лишається з повною назвою.
+pub(crate) fn custom_groups(store: &PresetStore) -> Vec<CustomBase> {
+    let mut groups: Vec<CustomBase> = Vec::new();
+    for info in store.compatible(Kind::Machine, "") {
+        if !info.is_system() || store.vendor_for_machine(&info.name).as_deref() != Some("Custom") {
+            continue;
+        }
+        let Ok(config) = store.flatten(Kind::Machine, &info.name) else { continue };
+        let Some(model) = config
+            .get("printer_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        else {
+            continue;
+        };
+        let nozzle = number(config.get("nozzle_diameter")).filter(|d| *d > 0.).unwrap_or(0.4);
+        let label = model
+            .strip_prefix("Generic ")
+            .unwrap_or(model)
+            .strip_suffix(" Printer")
+            .unwrap_or(model);
+        let label = if label.is_empty() { model } else { label };
+        match groups.iter_mut().find(|g| g.label == label) {
+            Some(group) => group.nozzles.push((nozzle, info.name.clone())),
+            None => groups.push(CustomBase {
+                label: label.to_owned(),
+                nozzles: vec![(nozzle, info.name.clone())],
+            }),
+        }
+    }
+    for group in &mut groups {
+        group.nozzles.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    }
+    groups.sort_by(|a, b| a.label.cmp(&b.label));
+    groups
+}
+
 /// Перевірка форми до запису: зрозумілі повідомлення замість помилок схеми.
 pub(crate) fn validate(store: &PresetStore, spec: &PrinterSpec) -> Result<()> {
     let name = spec.name.trim();
@@ -362,12 +435,62 @@ pub(crate) fn create(schema: &Schema, store: &PresetStore, spec: &PrinterSpec) -
 struct Form {
     base: Entity<Dropdown>,
     bases: Vec<String>,
+    /// Сховище, з якого побудовано форму: вибір бази читає розміри профілю.
+    store: Arc<PresetStore>,
+    /// Групи «Власний (без бази)» — лише для OrcaSlicer з вендором Custom (`custom_groups`).
+    custom: Vec<CustomBase>,
+    /// Вибрана група: індекс у `custom`, `None` — база обрана зі списку «На основі».
+    custom_choice: Cell<Option<usize>>,
     name: Entity<InputState>,
+    suggestion: RefCell<String>,
     width: Entity<InputState>,
     depth: Entity<InputState>,
     height: Entity<InputState>,
     nozzle: Entity<InputState>,
     error: RefCell<Option<SharedString>>,
+}
+
+/// Вибір бази `machine` у формі: розміри й сопло — з профілю, назва — якщо поточну ще не
+/// правили. Викликається зі списку «На основі» й груп «Власний (без бази)».
+fn pick_base(form: &Rc<Form>, machine: &str, window: &mut Window, cx: &mut App) {
+    let store = form.store.clone();
+    let Some(dims) = store
+        .flatten(Kind::Machine, machine)
+        .ok()
+        .and_then(|c| dimensions(&c))
+    else {
+        return;
+    };
+    for (state, value) in [
+        (&form.width, dims.width),
+        (&form.depth, dims.depth),
+        (&form.height, dims.height),
+        (&form.nozzle, dims.nozzle),
+    ] {
+        state.update(cx, |s, cx| s.set_value(num(value), window, cx));
+    }
+    let name = form.name.read(cx).value().to_string();
+    switch_base(form, machine, cx);
+    let group = form.custom_choice.get().map(|i| &form.custom[i]);
+    let fresh = suggested_name(&store, machine, group);
+    if name.trim().is_empty() || name == *form.suggestion.borrow() {
+        form.name.update(cx, |s, cx| s.set_value(fresh.clone(), window, cx));
+    }
+    form.suggestion.replace(fresh);
+}
+
+/// Синхронізує базу форми з `machine` — список «На основі» і підсвітку групи «без бази» —
+/// не чіпаючи розмірів і назви. Так працює зміна сопла в межах групи: база йде за соплом.
+fn switch_base(form: &Rc<Form>, machine: &str, cx: &mut App) {
+    if let Some(index) = form.bases.iter().position(|b| b == machine) {
+        form.base.update(cx, |d, cx| d.set_selected_index(Some(index), cx));
+    }
+    form.custom_choice.set(
+        form.custom
+            .iter()
+            .position(|g| g.nozzles.iter().any(|(_, name)| name == machine)),
+    );
+    form.error.replace(None);
 }
 
 impl Form {
@@ -394,9 +517,12 @@ impl Form {
     }
 }
 
-/// Пропозиція назви: «<база> (мій)», за потреби з номером.
-fn suggested_name(store: &PresetStore, base: &str) -> String {
-    let stem = crate::tr_format!("{} (мій)", base);
+/// Для Custom назва не містить діаметра бази, бо фактичне сопло може бути іншим.
+fn suggested_name(store: &PresetStore, base: &str, group: Option<&CustomBase>) -> String {
+    let stem = match group {
+        Some(group) => crate::tr_format!("Мій {}", group.label),
+        None => crate::tr_format!("{} (мій)", base),
+    };
     if store.get(Kind::Machine, &stem).is_none() {
         return stem;
     }
@@ -439,10 +565,27 @@ impl Workspace {
             Dropdown::new(bases.iter().cloned().map(SharedString::from).collect(), Some(selected), cx)
                 .searchable("Пошук…", window, cx)
         });
+        // «Власний (без бази)» — загальні машини OrcaSlicer (вендор Custom: MyKlipper,
+        // MyMarlin, MyRRF…). У Bambu Studio такого вендора нема — групи порожні й блок
+        // не показується, поточний шлях «системна база від виробника» не змінюється.
+        let custom = if store.engine_kind() == Some(EngineKind::Orca) {
+            custom_groups(&store)
+        } else {
+            Vec::new()
+        };
+        // Група, до якої належить поточна база, одразу підсвічена.
+        let custom_choice = custom
+            .iter()
+            .position(|g| g.nozzles.iter().any(|(_, name)| name == &current));
+        let suggestion = suggested_name(&store, &current, custom_choice.map(|i| &custom[i]));
         let form = Rc::new(Form {
             base: base.clone(),
             bases,
-            name: input(suggested_name(&store, &current), window, cx),
+            store: store.clone(),
+            custom,
+            custom_choice: Cell::new(custom_choice),
+            name: input(suggestion.clone(), window, cx),
+            suggestion: RefCell::new(suggestion),
             width: input(num(w), window, cx),
             depth: input(num(d), window, cx),
             height: input(num(h), window, cx),
@@ -452,20 +595,29 @@ impl Workspace {
         // Інша база — нові початкові значення й назва (якщо назву ще не правили).
         {
             let form = form.clone();
-            let store = store.clone();
             self._subscriptions.push(cx.subscribe_in(&base, window, move |_, _, event: &DropdownEvent, window, cx| {
                 let DropdownEvent::Confirm(chosen) = event;
-                let Some(dims) = store.flatten(Kind::Machine, chosen).ok().and_then(|c| dimensions(&c)) else { return };
-                for (state, value) in [(&form.width, dims.width), (&form.depth, dims.depth), (&form.height, dims.height), (&form.nozzle, dims.nozzle)] {
-                    state.update(cx, |s, cx| s.set_value(num(value), window, cx));
-                }
-                let name = form.name.read(cx).value().to_string();
-                if name.trim().is_empty() || name.ends_with(&tr("(мій)")) || store.get(Kind::Machine, name.trim()).is_some() {
-                    let fresh = suggested_name(&store, chosen);
-                    form.name.update(cx, |s, cx| s.set_value(fresh, window, cx));
-                }
-                form.error.replace(None);
+                pick_base(&form, chosen, window, cx);
                 cx.notify();
+            }));
+        }
+        // Сопло в межах групи «без бази» перемикає базу на найближчий варіант рушія
+        // (MyKlipper 0.2/0.4/0.6/0.8 nozzle); розміри й назву користувача не чіпаємо.
+        {
+            let form = form.clone();
+            let nozzle = form.nozzle.clone();
+            self._subscriptions.push(cx.subscribe_in(&nozzle, window, move |_, _, event: &InputEvent, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let Some(index) = form.custom_choice.get() else { return };
+                let Some(group) = form.custom.get(index) else { return };
+                let Ok(nozzle) = form.nozzle.read(cx).value().trim().replace(',', ".").parse::<f64>() else { return };
+                let machine = group.closest(nozzle);
+                if form.base.read(cx).selected_index().and_then(|i| form.bases.get(i)).map(String::as_str) != Some(machine) {
+                    switch_base(&form, machine, cx);
+                    cx.notify();
+                }
             }));
         }
         for field in [&form.name, &form.width, &form.depth, &form.height, &form.nozzle] {
@@ -553,6 +705,77 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
             .child(widgets::field(state, Input::new(state), window, cx))
     };
     let error = form.error.borrow().clone();
+    // «Власний (без бази)» — загальні машини OrcaSlicer (Klipper, Marlin, RRF…), що не
+    // належать жодному виробнику. Вибір варіанта — база з найближчим до поля сопла
+    // діаметром; далі сопло в межах групи само перемикає базу (MyKlipper 0.2/0.4/…).
+    let custom_section = (!form.custom.is_empty()).then(|| {
+        let mut choices = div().flex().flex_col().gap(px(4.));
+        for (index, group) in form.custom.iter().enumerate() {
+            let picked = form.clone();
+            let selected = form.custom_choice.get() == Some(index);
+            let nozzles = group
+                .nozzles
+                .iter()
+                .map(|(diameter, _)| num(*diameter))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            choices = choices.child(
+                widgets::radio(("create-printer-custom", index), selected, false)
+                    .w_full()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .map(move |d| {
+                        if selected {
+                            d.bg(z.accent_bg).border_color(z.accent_border)
+                        } else {
+                            d.border_color(z.border_variant).hover(|d| d.bg(z.element_hover))
+                        }
+                    })
+                    .child(div().flex_1().min_w_0().text_sm().child(group.label.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(z.text_muted)
+                            .child(nozzles),
+                    )
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        if picked.custom_choice.get() == Some(index) {
+                            return;
+                        }
+                        let group = &picked.custom[index];
+                        let nozzle = picked
+                            .nozzle
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .replace(',', ".")
+                            .parse::<f64>()
+                            .unwrap_or(0.4);
+                        let machine = group.closest(nozzle).to_owned();
+                        pick_base(&picked, &machine, window, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(label("Власний (без бази)"))
+            .child(choices)
+            .child(
+                div()
+                    .max_w(px(496.))
+                    .text_xs()
+                    .text_color(z.text_muted)
+                    .whitespace_normal()
+                    .child(tr("Виберіть тип принтера. Праворуч — діаметри сопел у мм. За введеним діаметром форма підбере найближчий профіль OrcaSlicer.")),
+            )
+    });
     let body = div()
         .flex()
         .flex_col()
@@ -564,8 +787,9 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                 .text_sm()
                 .text_color(z.text_muted)
                 .whitespace_normal()
-                .child(tr("Власний принтер на основі системного профілю. Start/end G-code, швидкості й решта налаштувань беруться з нього.")),
+                .child(tr("Профіль у полі «На основі» задає початковий і кінцевий G-code, швидкості та інші параметри.")),
         )
+        .children(custom_section)
         .child(label("На основі"))
         .child(form.base.clone())
         .child(label("Назва"))
@@ -586,7 +810,7 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                 .text_xs()
                 .text_color(z.text_placeholder)
                 .whitespace_normal()
-                .child(tr("Зберігається як власний профіль, сумісний з OrcaSlicer і Bambu Studio. Решту параметрів можна змінити кнопкою налаштувань біля списку принтера.")),
+                .child(tr("Після збереження інші параметри можна змінити в налаштуваннях біля списку принтерів.")),
         )
         .children(error.map(|e| {
             div()
@@ -832,6 +1056,151 @@ mod tests {
             assert!(validate(&store, &bad).is_err(), "{bad:?}");
         }
         assert!(!dir.path().join("own/machine").exists());
-        assert_eq!(suggested_name(&store, "Bambu Lab A1 0.4 nozzle"), "Bambu Lab A1 0.4 nozzle (мій)");
+        assert_eq!(suggested_name(&store, "Bambu Lab A1 0.4 nozzle", None), "Bambu Lab A1 0.4 nozzle (мій)");
+    }
+
+    /// Каталог, як у OrcaSlicer: вендор `Custom` із загальними машинами (Klipper, Marlin)
+    /// і процесом під них. `BBL` порожній — сховище вимагає каталог BBL.
+    fn store_custom() -> (tempfile::TempDir, PresetStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = dir.path().join("system/Custom/machine");
+        let process = dir.path().join("system/Custom/process");
+        std::fs::create_dir_all(&machine).unwrap();
+        std::fs::create_dir_all(&process).unwrap();
+        std::fs::create_dir_all(dir.path().join("system/BBL/machine")).unwrap();
+        std::fs::write(dir.path().join("system/Custom.json"), "{}").unwrap();
+        // `profile_version()` читає звідси, як версію каталогу OrcaSlicer.
+        std::fs::write(
+            dir.path().join("system/BBL.json"),
+            json!({"version": "02.01.00.19"}).to_string(),
+        )
+        .unwrap();
+        let write = |name: &str, value: Value| {
+            std::fs::write(machine.join(format!("{name}.json")), value.to_string()).unwrap();
+        };
+        write(
+            "MyKlipper",
+            json!({"type": "machine_model", "name": "Generic Klipper Printer", "model_id": "my_klipper_01",
+                   "nozzle_diameter": "0.4;0.2;0.6;0.8"}),
+        );
+        write(
+            "fdm_klipper_common",
+            json!({"name": "fdm_klipper_common", "type": "machine", "instantiation": "false",
+                   "gcode_flavor": "klipper", "printable_area": ["0x0", "250x0", "250x250", "0x250"],
+                   "printable_height": "250", "machine_start_gcode": "PRINT_START"}),
+        );
+        for nozzle in ["0.2", "0.4", "0.6", "0.8"] {
+            write(
+                &format!("MyKlipper {nozzle} nozzle"),
+                json!({"name": format!("MyKlipper {nozzle} nozzle"), "type": "machine", "instantiation": "true",
+                       "inherits": "fdm_klipper_common", "printer_model": "Generic Klipper Printer",
+                       "nozzle_diameter": [nozzle], "printer_variant": nozzle}),
+            );
+        }
+        write("MyMarlin", json!({"type": "machine_model", "name": "Generic Marlin Printer"}));
+        write(
+            "fdm_machine_common",
+            json!({"name": "fdm_machine_common", "type": "machine", "instantiation": "false",
+                   "gcode_flavor": "marlin", "printable_area": ["0x0", "220x0", "220x220", "0x220"],
+                   "printable_height": "250"}),
+        );
+        write(
+            "MyMarlin 0.4 nozzle",
+            json!({"name": "MyMarlin 0.4 nozzle", "type": "machine", "instantiation": "true",
+                   "inherits": "fdm_machine_common", "printer_model": "Generic Marlin Printer",
+                   "nozzle_diameter": ["0.4"]}),
+        );
+        // Службовий шаблон без моделі: базою бути не може.
+        write(
+            "fdm_rrf_common",
+            json!({"name": "fdm_rrf_common", "type": "machine", "instantiation": "false",
+                   "gcode_flavor": "reprapfirmware"}),
+        );
+        std::fs::write(
+            process.join("0.20mm Standard @MyKlipper.json"),
+            json!({"name": "0.20mm Standard @MyKlipper", "type": "process", "instantiation": "true",
+                   "layer_height": "0.2", "compatible_printers": ["MyKlipper 0.4 nozzle", "MyKlipper 0.6 nozzle"]})
+                .to_string(),
+        )
+        .unwrap();
+        let store = PresetStore::open_with_own_root(dir.path(), &dir.path().join("own")).unwrap();
+        (dir, store)
+    }
+
+    /// Групи «без бази» з вендора Custom OrcaSlicer: модель «Generic Klipper Printer»
+    /// стає варіантом «Klipper», профілі — його соплами; службові шаблони не входять.
+    #[test]
+    fn custom_groups_come_from_the_custom_vendor_models() {
+        let (_dir, catalog) = store_custom();
+        let groups = custom_groups(&catalog);
+        let labels: Vec<&str> = groups.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(labels, ["Klipper", "Marlin"]);
+        let klipper = &groups[0];
+        let nozzles: Vec<(f64, &str)> = klipper
+            .nozzles
+            .iter()
+            .map(|(d, n)| (*d, n.as_str()))
+            .collect();
+        assert_eq!(
+            nozzles,
+            [
+                (0.2, "MyKlipper 0.2 nozzle"),
+                (0.4, "MyKlipper 0.4 nozzle"),
+                (0.6, "MyKlipper 0.6 nozzle"),
+                (0.8, "MyKlipper 0.8 nozzle")
+            ]
+        );
+        let name = suggested_name(&catalog, klipper.closest(0.4), Some(klipper));
+        assert!(name.contains("Klipper") && !name.contains("0.4"));
+        assert_eq!(name, suggested_name(&catalog, klipper.closest(0.65), Some(klipper)));
+        // Найближче сопло бази; при однаковій відстані — менший діаметр.
+        assert_eq!(klipper.closest(0.4), "MyKlipper 0.4 nozzle");
+        assert_eq!(klipper.closest(0.5), "MyKlipper 0.4 nozzle");
+        assert_eq!(klipper.closest(0.55), "MyKlipper 0.6 nozzle");
+        assert_eq!(klipper.closest(1.0), "MyKlipper 0.8 nozzle");
+        // Каталог без вендора Custom (як Bambu Studio) груп не дає.
+        let (_bbl, plain) = store();
+        assert!(custom_groups(&plain).is_empty());
+    }
+
+    /// «Створити принтер» на базі Custom: дельта від `MyKlipper 0.4 nozzle`, стіл і
+    /// висота — з форми, `gcode_flavor`, стартовий G-code і модель — від рушія.
+    #[test]
+    fn create_on_custom_base_keeps_klipper_gcode_flavor() {
+        let (_dir, store) = store_custom();
+        let schema = Schema::load().unwrap();
+        let spec = PrinterSpec {
+            base: "MyKlipper 0.4 nozzle".into(),
+            name: "Мій Klipper 300×300".into(),
+            width: 300.,
+            depth: 300.,
+            height: 300.,
+            nozzle: 0.4,
+        };
+        assert!(validate(&store, &spec).is_ok(), "системна база Custom інстансується");
+        // Службовий шаблон без instantiation базою не проходить.
+        assert!(validate(&store, &PrinterSpec { base: "fdm_klipper_common".into(), ..spec.clone() }).is_err());
+        let path = create(&schema, &store, &spec).unwrap();
+        let json = saved(&path);
+        assert_eq!(json["inherits"], "MyKlipper 0.4 nozzle");
+        assert_eq!(json["printable_area"], json!(["0x0", "300x0", "300x300", "0x300"]));
+        assert_eq!(json["printable_height"], "300");
+        // Сопло не змінилося — успадковується від бази.
+        assert!(!json.contains_key("nozzle_diameter"));
+        let store = store.reload().unwrap();
+        let flat = store.flatten(Kind::Machine, "Мій Klipper 300×300").unwrap();
+        assert_eq!(flat["gcode_flavor"], "klipper");
+        assert_eq!(flat["printer_model"], "Generic Klipper Printer");
+        assert_eq!(flat["machine_start_gcode"], "PRINT_START");
+        assert_eq!(flat["nozzle_diameter"], json!(["0.4"]));
+        assert_eq!(store.vendor_for_machine("Мій Klipper 300×300").as_deref(), Some("Custom"));
+        // Процес, написаний під базу, сумісний із власним принтером (ланцюжок `inherits`).
+        assert!(
+            store
+                .compatible(Kind::Process, "Мій Klipper 300×300")
+                .iter()
+                .any(|p| p.name == "0.20mm Standard @MyKlipper")
+        );
+        assert_eq!(store.system_ancestor(Kind::Machine, "Мій Klipper 300×300").as_deref(), Some("MyKlipper 0.4 nozzle"));
     }
 }

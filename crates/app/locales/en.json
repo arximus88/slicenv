@@ -2579,5 +2579,10 @@
   "рушій зібрав пакет, але G-code не читається: {e:#}": "the engine produced a package, but its G-code cannot be read: {e:#}",
   "нарізку скасовано": "slice cancelled",
   "G-code з {}": "G-code from {}",
-  "{} без G-code пластини": "{} has no plate G-code"
+  "{} без G-code пластини": "{} has no plate G-code",
+  "Профіль у полі «На основі» задає початковий і кінцевий G-code, швидкості та інші параметри.": "The profile under “Based on” provides start and end G-code, speeds and other settings.",
+  "Після збереження інші параметри можна змінити в налаштуваннях біля списку принтерів.": "After saving, use the settings button next to the printer list to change other options.",
+  "Власний (без бази)": "Custom (no vendor base)",
+  "Виберіть тип принтера. Праворуч — діаметри сопел у мм. За введеним діаметром форма підбере найближчий профіль OrcaSlicer.": "Choose a printer type. Nozzle sizes are shown in mm. The form selects the closest OrcaSlicer profile for the diameter you enter.",
+  "Мій {}": "My {}"
 }
