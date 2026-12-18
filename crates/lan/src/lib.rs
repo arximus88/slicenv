@@ -16,6 +16,7 @@ pub mod error;
 pub mod ftps;
 pub mod mqtt;
 pub mod print;
+pub mod rtsps;
 pub mod store;
 pub mod tls;
 

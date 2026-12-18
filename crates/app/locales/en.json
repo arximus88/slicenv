@@ -2584,5 +2584,20 @@
   "Після збереження інші параметри можна змінити в налаштуваннях біля списку принтерів.": "After saving, use the settings button next to the printer list to change other options.",
   "Власний (без бази)": "Custom (no vendor base)",
   "Виберіть тип принтера. Праворуч — діаметри сопел у мм. За введеним діаметром форма підбере найближчий профіль OrcaSlicer.": "Choose a printer type. Nozzle sizes are shown in mm. The form selects the closest OrcaSlicer profile for the diameter you enter.",
-  "Мій {}": "My {}"
+  "Мій {}": "My {}",
+  "Принтер повідомляє про помилку друку: зніміть її з екрана принтера, перш ніж надсилати нове завдання. Друк не заблоковано.": "The printer reports a print error: clear it on the printer's screen before sending a new job. Printing is not blocked.",
+  "Черги завдань у прошивці нема: поки триває друк, нове завдання не почнеться само — надішліть його після завершення поточного. Друк не заблоковано.": "The firmware has no job queue: while a print is running, the new job won’t start on its own — send it after the current one finishes. Printing is not blocked.",
+  "Файл нарізано для сопла {sliced} мм, а вибраний профіль принтера — {selected} мм. Наріжте заново з відповідним профілем, інакше шари й лінії вийдуть не такими, як нарізано. Друк не заблоковано.": "The file was sliced for a {sliced} mm nozzle, while the selected printer profile has {selected} mm. Slice again with the matching profile, otherwise the layers and lines will come out different from what was sliced. Printing is not blocked.",
+  "Нарізано для {sliced}, а на «Підготовці» вибрано {selected}. Завдання піде з типом із нарізки: якщо на принтері стоїть інша пластина, наріжте заново. Друк не заблоковано.": "Sliced for {sliced}, but {selected} is selected on “Prepare”. The job goes with the type from the slice: if a different plate is on the printer, slice again. Printing is not blocked.",
+  "Температура столу в нарізці — {temp:.0} °C, а «{plate}» розрахована на низькотемпературні матеріали: перевірте, яка пластина на принтері, і наріжте заново. Друк не заблоковано.": "The bed temperature in the slice is {temp:.0} °C, but “{plate}” is made for low-temperature materials: check which plate is on the printer and slice again. Printing is not blocked.",
+  "У нарізці {types}, а на зовнішній котушці принтера — {loaded}. Завдання піде з зовнішньої котушки: замініть котушку або наріжте заново. Друк не заблоковано.": "The slice uses {types}, while the printer's external spool holds {loaded}. The job goes from the external spool: swap the spool or slice again. Printing is not blocked.",
+  "У нарізці {types}, а слоти AMS принтера — {loaded}. Мапінгу AMS нема, завдання піде з зовнішньої котушки: перевірте, який філамент завантажено. Друк не заблоковано.": "The slice uses {types}, while the printer's AMS slots hold {loaded}. There is no AMS mapping, the job goes from the external spool: check which filament is loaded. Printing is not blocked.",
+  "завеликий interleaved-пакет": "interleaved packet too large",
+  "некоректний рядок статусу RTSP": "invalid RTSP status line",
+  "обрив заголовків RTSP": "truncated RTSP headers",
+  "некоректний Content-Length RTSP": "invalid RTSP Content-Length",
+  "завелике тіло RTSP": "RTSP body too large",
+  "обрив RTSP-потоку": "truncated RTSP stream",
+  "RTSP-з’єднання закрито": "RTSP connection closed",
+  "URL RTSPS без облікових даних": "RTSPS URL must not contain credentials"
 }
