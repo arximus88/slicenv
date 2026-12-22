@@ -17,7 +17,7 @@ use gpui::Context;
 use crate::{engine_manager, widgets::ToastKind, workspace::Workspace};
 
 /// Системи, для яких є збірка рушія.
-pub(crate) const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+pub(crate) const SUPPORTED: bool = cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64"));
 /// Родина в менеджері рушіїв; у списках рушіїв нарізки її немає.
 pub(crate) const FAMILY: &str = "slicenv";
 /// Версія командного рядка й виводу, яку розуміє цей Slicenv.

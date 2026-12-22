@@ -482,6 +482,7 @@ fn live_install_into_temporary_directories() {
 fn fast_preview_engine_is_never_a_slicing_engine() {
     let family = crate::fast_preview::FAMILY;
     assert!(asset_matches(Os::Linux, Arch::X64, "slicenv-engine-0.1.0-linux-x86_64.tar.gz"));
+    assert!(asset_matches(Os::Windows, Arch::X64, "slicenv-engine-0.1.1-windows-x86_64.zip"));
     let s = sandbox();
     let file = s.root.join("slicenv-engine-0.1.0-linux-x86_64.zip");
     let name = executable_names(family, Os::CURRENT)[0];
