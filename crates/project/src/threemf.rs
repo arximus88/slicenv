@@ -505,6 +505,7 @@ impl Project {
             }
         }
         project.layer_ranges = resolved;
+        project.source_order = project.objects.iter().map(|o| o.id).collect();
         project.source_fingerprint = Some(project.fingerprint());
         Ok(project)
     }
@@ -887,6 +888,7 @@ impl Project {
             return write_archive(path, self.archive.clone(), mode);
         }
         let mut entries = self.archive.clone();
+        self.renumber_object_files(&mut entries);
         if let Some(original) = entries.get(LAYER_RANGES) {
             let original_ranges = parse_layer_ranges(original)?;
             // Keep unresolved IDs verbatim. Resolved ranges are serialized against

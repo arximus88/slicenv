@@ -9,6 +9,7 @@ pub mod bounds_cache;
 pub mod history;
 mod hull;
 pub mod orient;
+mod side_files;
 mod object_ops;
 mod primitives;
 mod threemf;
@@ -46,6 +47,8 @@ pub struct Project {
     /// 1-based model-object positions, remapped when loading and saving.
     pub(crate) layer_ranges: Vec<LayerRange>,
     pub(crate) unmatched_layer_ranges: Vec<LayerRange>,
+    /// Об’єкти в порядку завантаженого файлу: за ним пронумеровано записи в `archive`.
+    pub(crate) source_order: Vec<ObjectId>,
     /// Усі вихідні ZIP-файли, включно з невідомими розширеннями.
     pub archive: BTreeMap<String, std::sync::Arc<[u8]>>,
     pub root: Option<XmlNode>,

@@ -58,14 +58,7 @@ impl Project {
             }
             members.push((*key, instance.clone()));
         }
-        let id = self
-            .objects
-            .iter()
-            .map(|o| o.id)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("вичерпано ID"))?;
+        let id = self.next_object_id()?;
         let name = members
             .iter()
             .map(|(k, _)| self.object(k.object).map(|o| o.name.as_str()))
@@ -124,7 +117,7 @@ impl Project {
         ensure!(source.volumes.len() >= 2, "обʼєкт уже має одну частину");
         let instance = self.instance(key)?.clone();
         let mut ids: Vec<ObjectId> = Vec::new();
-        let mut next = self.objects.iter().map(|o| o.id).max().unwrap_or(0);
+        let mut next = self.last_object_id();
         for volume in source.volumes {
             next = next
                 .checked_add(1)
@@ -392,14 +385,7 @@ impl Project {
             .filter(|r| r.source_object_id == id)
             .cloned()
             .collect::<Vec<_>>();
-        object.id = self
-            .objects
-            .iter()
-            .map(|o| o.id)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("вичерпано ID"))?;
+        object.id = self.next_object_id()?;
         let id = object.id;
         self.objects.push(object);
         self.layer_ranges.extend(ranges.into_iter().map(|mut r| {
@@ -466,6 +452,7 @@ impl Project {
                 }
             }
         }
+        self.renumber_plate_files(|n| (n != index).then_some(if n > index { n - 1 } else { n }));
         if self.plates.is_empty() {
             self.add_plate("")?;
         }
@@ -509,6 +496,13 @@ impl Project {
                 }
             }
         }
+        self.renumber_plate_files(|n| {
+            Some(match n {
+                n if n == a.index => b.index,
+                n if n == b.index => a.index,
+                n => n,
+            })
+        });
         self.sync_plates();
         Ok(())
     }

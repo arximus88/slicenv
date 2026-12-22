@@ -288,12 +288,19 @@ pub struct ReplaceReport {
 }
 
 impl Project {
-    fn next_object_id(&self) -> Result<u32> {
+    /// Найбільший зайнятий ID. ID видалених об’єктів файлу теж зайняті: до них прив’язані
+    /// записи архіву (`side_files`), і новий об’єкт не має їх успадкувати.
+    pub(crate) fn last_object_id(&self) -> u32 {
         self.objects
             .iter()
             .map(|o| o.id)
+            .chain(self.source_order.iter().copied())
             .max()
             .unwrap_or(0)
+    }
+
+    pub(crate) fn next_object_id(&self) -> Result<u32> {
+        self.last_object_id()
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("вичерпано ID"))
     }
