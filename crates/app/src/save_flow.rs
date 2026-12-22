@@ -51,6 +51,22 @@ pub fn normalize_target(mut target: PathBuf) -> PathBuf {
     target
 }
 
+/// Ім’я для пластини, збереженої окремо: `<проєкт> — <пластина>.3mf`, без символів, яких
+/// не приймають файлові системи.
+pub fn plate_file_name(project: &Path, plate: &str) -> String {
+    let stem = project.file_stem().unwrap_or_default().to_string_lossy();
+    let plate: String = plate
+        .chars()
+        .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
+        .collect();
+    format!("{stem} — {}.3mf", plate.trim())
+}
+
+/// Чи це той самий файл (з урахуванням посилань і відносних шляхів).
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 fn is_3mf(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
 }
@@ -61,6 +77,21 @@ mod tests {
 
     fn lib() -> PathBuf {
         PathBuf::from("/lib")
+    }
+
+    #[test]
+    fn plate_name_is_a_valid_file_name() {
+        assert_eq!(plate_file_name(Path::new("/m/keys.3mf"), "Пластина 2"), "keys — Пластина 2.3mf");
+        assert_eq!(plate_file_name(Path::new("keys.3mf"), "a/b: c?"), "keys — a_b_ c_.3mf");
+    }
+
+    #[test]
+    fn open_project_file_is_recognized() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("p.3mf");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(same_file(&file, &dir.path().join(".").join("p.3mf")));
+        assert!(!same_file(&file, &dir.path().join("q.3mf")));
     }
 
     #[test]

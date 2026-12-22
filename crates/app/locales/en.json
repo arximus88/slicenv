@@ -2001,7 +2001,6 @@
   "Для камери потрібна активна хмарна сесія": "The camera needs an active cloud session",
   "Некоректний формат ідентифікатора камери": "Invalid camera ID format",
   "Камеру зупинено": "Camera stopped",
-  "Bambu_StartStream: код {code} (-10007: потрібен MJPEG)": "Bambu_StartStream: code {code} (-10007: MJPEG required)",
   "Не вдалося створити потік камери": "Could not create the camera thread",
   "Камера не відкрилася": "The camera did not open",
   "Кадр камери не надійшов за 30 с": "No camera frame arrived within 30 s",
@@ -2631,5 +2630,12 @@
   "сервер відповів HTTP {code}": "the server replied HTTP {code}",
   "забагато переспрямувань": "too many redirects",
   "count: від 1 до 500": "count: from 1 to 500",
-  "немає місця: передай overflow: true, іншу plate або менший count": "no room: pass overflow: true, another plate or a smaller count"
+  "немає місця: передай overflow: true, іншу plate або менший count": "no room: pass overflow: true, another plate or a smaller count",
+  "Slicenv поки не показує відео H.264 з камери цього принтера": "Slicenv cannot show this printer’s H.264 camera video yet",
+  "Камера не відповіла (код {code}). Закрийте її в інших програмах і ввімкніть ще раз": "The camera did not respond (code {code}). Close it in other apps and turn it on again",
+  "Зберегти пластину як проєкт…": "Save plate as project…",
+  "Згорнути все (Alt+L)": "Collapse all (Alt+L)",
+  "Розгорнути все (Alt+L)": "Expand all (Alt+L)",
+  "це файл відкритого проєкту: інші пластини було б втрачено": "this is the open project’s file: its other plates would be lost",
+  "на пластині немає об’єктів": "the plate has no objects"
 }

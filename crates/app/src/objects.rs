@@ -613,6 +613,96 @@ impl Workspace {
         cx.notify();
     }
 
+    /// «Зберегти пластину як проєкт…»: окремий 3MF лише з цією пластиною. Відкритий проєкт,
+    /// його шлях і позначка змін лишаються як були.
+    pub fn prompt_save_plate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(plate), Some(path)) =
+            (self.plates.get(index).filter(|p| p.number > 0), self.path.clone())
+        else {
+            return;
+        };
+        let number = plate.number;
+        let name = crate::save_flow::plate_file_name(&path, &crate::i18n::plate_title(plate));
+        let dir = path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or_else(|| self.library_dir.clone(), PathBuf::from);
+        // Знімок до діалогу: зберігається те, що людина бачила, коли вибрала пункт.
+        let Some(mut project) = self.project.clone() else {
+            return;
+        };
+        project.config = self.effective_project_config();
+        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(target))) = target.await else {
+                return;
+            };
+            let target = crate::save_flow::normalize_target(target);
+            let file = target.clone();
+            let result = if crate::save_flow::same_file(&path, &target) {
+                Err(anyhow::anyhow!(
+                    "це файл відкритого проєкту: інші пластини було б втрачено"
+                ))
+            } else {
+                cx.background_executor()
+                    .spawn(async move { project.extract_plate(number)?.save_3mf(&file) })
+                    .await
+            };
+            this.update(cx, |this, cx| match result {
+                Ok(()) => this.toast(
+                    ToastKind::Success,
+                    crate::tr_format!("Збережено {}", crate::shorten_home(&target)),
+                    cx,
+                ),
+                Err(err) => {
+                    let err = crate::i18n::tr_error(&err);
+                    this.toast(
+                        ToastKind::Error,
+                        crate::tr_format!(
+                            "Не вдалося зберегти {path}: {err:#}",
+                            path = crate::shorten_home(&target)
+                        ),
+                        cx,
+                    )
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Об’єкти, під якими в списку є що згортати: кілька частин або діапазони шарів.
+    fn expandable_objects(&self) -> Vec<InstanceRef> {
+        let Some(project) = &self.project else {
+            return Vec::new();
+        };
+        project
+            .objects
+            .iter()
+            .filter(|o| {
+                o.volumes.len() > 1
+                    || project.object_layer_ranges(o.id).is_some_and(|r| !r.is_empty())
+            })
+            .flat_map(|o| {
+                (0..o.instances.len()).map(|instance| InstanceRef { object: o.id, instance })
+            })
+            .collect()
+    }
+
+    /// Згорнути все в списку об’єктів; коли все вже згорнуто — розгорнути.
+    pub fn toggle_collapse_all(&mut self, cx: &mut Context<Self>) {
+        let keys = self.expandable_objects();
+        if keys.is_empty() {
+            return;
+        }
+        if keys.iter().all(|k| self.collapsed_objects.contains(k)) {
+            self.collapsed_objects.clear();
+        } else {
+            self.collapsed_objects.extend(keys);
+        }
+        cx.notify();
+    }
+
     pub fn ray_at(&self, position: gpui::Point<gpui::Pixels>) -> Option<(glam::Vec3, glam::Vec3)> {
         let bounds = self.viewport_bounds?;
         let local = position - bounds.origin;
@@ -1123,6 +1213,19 @@ pub fn panel(
     let number = ws.plates.get(ws.active_plate).map_or(0, |p| p.number);
     let on_plate = number > 0 && ws.project.is_some();
     let mut trailing = visibility_toggles(ws, cx);
+    let expandable = ws.expandable_objects();
+    if !expandable.is_empty() {
+        let all = expandable.iter().all(|k| ws.collapsed_objects.contains(k));
+        trailing.push(
+            ui::icon_button(
+                "objects-collapse",
+                if all { IconName::ListChevronsUpDown } else { IconName::ListChevronsDownUp },
+                if all { "Розгорнути все (Alt+L)" } else { "Згорнути все (Alt+L)" },
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_collapse_all(cx)))
+            .into_any_element(),
+        );
+    }
     trailing.push(
             ui::icon_button("plate-add", IconName::Plus, "Додати пластину")
             .inert(ws.project.is_none())
