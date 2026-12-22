@@ -2454,6 +2454,9 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             body = body.child(note(IconName::CircleX, z.error, error));
         }
     }
+    if crate::fast_preview::SUPPORTED {
+        body = body.child(card().child(crate::preferences::fast_preview_row(ws, cx)));
+    }
     body = body.child(
         div()
             .flex()

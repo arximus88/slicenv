@@ -187,7 +187,7 @@ pub(crate) fn run_cancellable(
 }
 
 /// Номер версії з тегу як числа: «v2.5.0» → [2, 5, 0], «v02.09.01.70» → [2, 9, 1, 70].
-fn version_key_numbers(tag: &str) -> Vec<u64> {
+pub(crate) fn version_key_numbers(tag: &str) -> Vec<u64> {
     crate::engine_manager::clean_tag(tag)
         .split(|c: char| !c.is_ascii_digit())
         .take_while(|p| !p.is_empty())

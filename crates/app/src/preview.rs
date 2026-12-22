@@ -27,6 +27,8 @@ pub struct Preview {
     pub scheme: Entity<Dropdown>,
     /// Статистика нарізки: типи ліній, час, філамент, вартість.
     report: gcode::Report,
+    /// Швидкий перегляд: лише контури, тож час, філамент і типи ліній ще невідомі.
+    contours: bool,
     /// Частка часу екструзії в кожному кольорі градієнтної схеми.
     shares: Vec<f32>,
     pub show_travel: bool,
@@ -146,14 +148,16 @@ pub(crate) struct EarlyPreview {
     plate: u32,
     gcode: PathBuf,
     stamp: Option<(u64, std::time::SystemTime)>,
+    /// Лише контури швидкого перегляду (`fast_preview`), а не G-code рушія.
+    pub(crate) contours: bool,
     /// Нарізку зупинено (`stop_slice`): спостерігач нарізки поверне попередній Preview.
     pub(crate) stopped: bool,
 }
 
 impl EarlyPreview {
-    fn new(plate: u32, gcode: PathBuf) -> Self {
+    fn new(plate: u32, gcode: PathBuf, contours: bool) -> Self {
         let stamp = Self::stamp(&gcode);
-        Self { plate, gcode, stamp, stopped: false }
+        Self { plate, gcode, stamp, contours, stopped: false }
     }
 
     fn stamp(gcode: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
@@ -172,24 +176,24 @@ impl Workspace {
     /// Розбирає G-code нарізаної пластини у фоні; `open` — потім відкрити «Перегляд»
     /// (інакше прев’ю лише готується, якщо ця сторінка не відкрита).
     pub fn load_preview(&mut self, gcode: PathBuf, open: bool, cx: &mut Context<Self>) {
-        self.load_preview_with(gcode, open, false, cx);
+        self.load_preview_with(gcode, open, false, false, cx);
     }
 
     /// Preview з G-code, який рушій уже записав, поки сам ще пише `.gcode.3mf` (0,1–0,9 с):
     /// шари видно раніше, а друк і збереження чекають на [`SliceState::Done`]. Лише для
     /// пластини, вибраної в «Перегляді»: черга «Нарізати всі» вибір не перемикає. Помилку
     /// розбору тут не показуємо — по завершенні нарізки [`Self::finish_early_preview`]
-    /// завантажить G-code звичайним шляхом.
+    /// завантажить G-code звичайним шляхом. `contours` — це швидкий перегляд, а не G-code рушія.
     ///
     /// [`SliceState::Done`]: crate::workspace::SliceState::Done
-    pub(crate) fn load_early_preview(&mut self, plate: u32, gcode: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn load_early_preview(&mut self, plate: u32, gcode: PathBuf, contours: bool, cx: &mut Context<Self>) {
         if self.plate_to_slice() != Some(plate) {
             return;
         }
         // Як по завершенні: окрема нарізка відкриває «Перегляд», черга — лише якщо він відкритий.
         let open = !self.slice_batch_running() || self.page == crate::workspace::Page::Preview;
-        self.early_preview = Some(EarlyPreview::new(plate, gcode.clone()));
-        self.load_preview_with(gcode, open, true, cx);
+        self.early_preview = Some(EarlyPreview::new(plate, gcode.clone(), contours));
+        self.load_preview_with(gcode, open, true, contours, cx);
     }
 
     /// Нарізка показаної пластини `plate` завершилась. Якщо ранній Preview уже показано з того
@@ -257,7 +261,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, cx: &mut Context<Self>) {
+    fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, contours: bool, cx: &mut Context<Self>) {
         let device = self.renderer.device().clone();
         // Прев’ю належить цій нарізці: тій самій пластині й тому самому входу нарізки.
         self.spawn_job(
@@ -286,7 +290,7 @@ impl Workspace {
             move |this, parsed, window, cx| match parsed {
                 Ok((toolpath, built, report)) => {
                     let _s = paths::profile::Span::new("preview::show");
-                    this.show_preview(toolpath, built, report, open, window, cx)
+                    this.show_preview(toolpath, built, report, contours, open, window, cx)
                 }
                 Err(err) if early => eprintln!("[preview] ранній G-code: {err:#}"),
                 Err(err) => this.error = Some(format!("G-code: {}", crate::i18n::tr_error(&err)).into()),
@@ -300,6 +304,7 @@ impl Workspace {
         toolpath: Toolpath,
         built: viewer::BuiltToolpath,
         report: gcode::Report,
+        contours: bool,
         open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -307,6 +312,15 @@ impl Workspace {
         let count = toolpath.layer_count();
         let top_moves = toolpath.layers.last().map_or(0, |l| l.segment_range.len());
         let layers = cx.new(|_| Slider::range(count.saturating_sub(1), true));
+        // G-code рушія замінює контури швидкого перегляду: вибрані шари лишаються на місці.
+        let kept = self
+            .preview
+            .as_ref()
+            .filter(|p| p.contours && p.toolpath.layer_count() == count)
+            .map(|p| (p.layers.read(cx).values(), p.single_layer));
+        if let Some(((lo, hi), _)) = kept {
+            layers.update(cx, |s, cx| s.set(lo, hi, cx));
+        }
         let moves = cx.new(|_| Slider::single(top_moves, false));
         let scheme_index = if self.preferences.remember_scheme {
             self.preferences.last_scheme.min(ColorScheme::ALL.len() - 1)
@@ -390,6 +404,7 @@ impl Workspace {
             built,
             options,
             report,
+            contours,
             shares: Vec::new(),
             toolpath: Arc::new(toolpath),
             layers,
@@ -398,7 +413,7 @@ impl Workspace {
             show_travel: false,
             show_nozzle: true,
             show_bed: true,
-            single_layer: false,
+            single_layer: kept.is_some_and(|(_, single)| single),
             flat_lines: false,
             quality,
             render_scale: 1.0,
@@ -406,6 +421,9 @@ impl Workspace {
             photo: None,
             _subscriptions: subscriptions,
         });
+        if kept.is_some() {
+            self.reset_moves(cx);
+        }
         // Нова нарізка — знову «Шари»: ресурси «Фото» попередньої звільняються.
         self.renderer.set_photo(None);
         self.renderer.set_show_travel(false);
@@ -419,6 +437,7 @@ impl Workspace {
         }
         // Інша пластина: «Фото» вмикається знову з тими самими правками.
         if self.page == crate::workspace::Page::Preview
+            && !contours
             && let Some(memory) = &mut self.photo_memory
             && std::mem::take(&mut memory.resume)
         {
@@ -1748,8 +1767,34 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     let Some(preview) = &ws.preview else {
         return div().into_any_element();
     };
-    let mut legend = legend_section(ws, preview.options.scheme, cx);
-    if preview.options.scheme != ColorScheme::LineType {
+    let contours = preview.contours;
+    let mut legend = if contours { Vec::new() } else { legend_section(ws, preview.options.scheme, cx) };
+    if contours {
+        legend.push(
+            div()
+                .flex()
+                .gap(px(8.))
+                .p(px(10.))
+                .child(ui::icon(IconName::LoaderCircle).size(px(14.)).flex_none().text_color(z.accent))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(div().text_sm().child(crate::i18n::tr("Швидкий перегляд")))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(z.text_muted)
+                                .whitespace_normal()
+                                .child(crate::i18n::tr("Поки що лише контури шарів. Заповнення, час і філамент з’являться, щойно рушій закінчить.")),
+                        ),
+                )
+                .into_any_element(),
+        );
+    } else if preview.options.scheme != ColorScheme::LineType {
         legend.extend(legend_section(ws, ColorScheme::LineType, cx));
     }
 
@@ -1767,28 +1812,28 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                 .min_h_0()
                 .overflow_y_scroll()
                 .pb(px(12.))
-                .when(!photo, |d| d.child(ui::prop_row("Схема кольорів", preview.scheme.clone())))
+                .when(!photo && !contours, |d| d.child(ui::prop_row("Схема кольорів", preview.scheme.clone())))
                 .children(legend)
-                .when(!photo, |d| d.child(ui::ghost_button("preview-show-all", Some(IconName::Eye), "Показати всі типи ліній")
+                .when(!photo && !contours, |d| d.child(ui::ghost_button("preview-show-all", Some(IconName::Eye), "Показати всі типи ліній")
                     .mx(px(4.))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(p) = &mut this.preview { p.options.hidden.retain(|role| gcode::ViewOptions::HIDDEN_BY_DEFAULT.contains(role)); }
                         this.rebuild_toolpath(cx);
                     }))))
                 .child(ui::divider().mt(px(6.)))
-                .children(estimation(preview))
+                .when(!contours, |d| d.children(estimation(preview)))
                 .when(!all_plates_rows.is_empty(), |d| {
                     d.child(ui::divider().mt(px(6.))).children(all_plates_rows)
                 })
                 .child(ui::divider().mt(px(6.)))
                 .children(display_controls(ws, cx))
-                .child(
+                .when(!contours, |d| d.child(
                     div()
                         .px(px(10.))
                         .text_xs()
                         .text_color(z.text_placeholder)
                         .child(crate::i18n::tr("↑ ↓ — шар, ← → — рух у шарі (Shift — по 10). Клік по типу лінії ховає його.")),
-                ),
+                )),
         )
         .child(
             div()

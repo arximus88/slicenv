@@ -13,6 +13,7 @@ mod bambu_connect;
 mod engine_manager;
 mod engines;
 mod engine_warnings;
+mod fast_preview;
 mod file_assoc;
 mod file_menu;
 mod filament_color;

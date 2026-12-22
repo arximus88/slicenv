@@ -24,6 +24,9 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 const REPOS: [(&str, &str); 2] = [("bambu", "bambulab/BambuStudio"), ("orca", "OrcaSlicer/OrcaSlicer")];
+/// Рушій швидкого перегляду (`crate::fast_preview`): ставиться тим самим шляхом, але різати й
+/// друкувати ним не можна, тож у списках рушіїв і в `engines.json` його немає.
+const HELPER: (&str, &str) = (crate::fast_preview::FAMILY, "arximus88/slicenv-engine");
 /// Найбільший пакет (Bambu Studio для Windows) — ~0.5 ГБ; запас удвічі.
 const MAX_PACKAGE: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -100,6 +103,7 @@ pub(crate) fn list_default() -> Result<Value> {
 fn repo(family: &str) -> Result<&'static str> {
     REPOS
         .iter()
+        .chain([&HELPER])
         .find(|(f, _)| *f == family)
         .map(|(_, r)| *r)
         .with_context(|| format!("невідома родина рушія «{family}»"))
@@ -237,7 +241,7 @@ pub(crate) fn clean_tag(tag: &str) -> &str {
 
 fn github(url: &str) -> Result<Value> {
     ensure!(
-        REPOS.iter().any(|(_, r)| url.starts_with(&format!("https://api.github.com/repos/{r}/"))),
+        REPOS.iter().chain([&HELPER]).any(|(_, r)| url.starts_with(&format!("https://api.github.com/repos/{r}/"))),
         "запит не до офіційного репозиторію"
     );
     let headers = [
@@ -314,21 +318,27 @@ pub(crate) fn list_releases(channel: &str, limit: usize) -> Result<Vec<Value>> {
         "канал має бути stable, beta, nightly або all"
     );
     let mut out = Vec::new();
-    for (family, repo) in REPOS {
-        let mut data = Vec::new();
-        let pages = if channel == "stable" { 1 } else { 5 };
-        for page in 1..=pages {
-            let batch = github(&format!("https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"))?;
-            let batch = batch.as_array().cloned().unwrap_or_default();
-            let last = batch.len() < 100;
-            data.extend(batch);
-            if last {
-                break;
-            }
-        }
-        out.extend(releases_from(Os::CURRENT, Arch::current(), family, &data, channel, limit));
+    for (family, _) in REPOS {
+        out.extend(family_releases(family, channel, limit)?);
     }
     Ok(out)
+}
+
+/// Випуски однієї родини для цієї системи.
+pub(crate) fn family_releases(family: &str, channel: &str, limit: usize) -> Result<Vec<Value>> {
+    let repo = repo(family)?;
+    let mut data = Vec::new();
+    let pages = if channel == "stable" { 1 } else { 5 };
+    for page in 1..=pages {
+        let batch = github(&format!("https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"))?;
+        let batch = batch.as_array().cloned().unwrap_or_default();
+        let last = batch.len() < 100;
+        data.extend(batch);
+        if last {
+            break;
+        }
+    }
+    Ok(releases_from(Os::CURRENT, Arch::current(), family, &data, channel, limit))
 }
 
 // ---- прогрес ----
@@ -461,7 +471,7 @@ fn install_release(
         .filter_map(Value::as_str)
         .any(|p| Path::new(p).join("BBL.json").is_file());
     let mut profile_error = Value::Null;
-    if !packaged && channel != "nightly" {
+    if !packaged && channel != "nightly" && family != HELPER.0 {
         let kind = if family == "orca" { slicer::EngineKind::Orca } else { slicer::EngineKind::Bambu };
         let mut wanted = vec!["BBL".to_owned()];
         wanted.extend(vendors.iter().cloned());
@@ -623,7 +633,9 @@ pub(crate) fn install(
         std::fs::write(staging.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
         std::fs::rename(&staging, &target)?;
         reporter.emit("register", None, None);
-        if let Err(e) = register(&dirs.config, family, &final_executable, version) {
+        if family != HELPER.0
+            && let Err(e) = register(&dirs.config, family, &final_executable, version)
+        {
             std::fs::remove_dir_all(&target).ok();
             return Err(e);
         }
@@ -896,6 +908,8 @@ fn audit_tree(root: &Path) -> Result<()> {
 
 fn executable_names(family: &str, os: Os) -> &'static [&'static str] {
     match (family, os) {
+        (crate::fast_preview::FAMILY, Os::Windows) => &["slicenv-engine.exe"],
+        (crate::fast_preview::FAMILY, _) => &["slicenv-engine"],
         ("orca", Os::Windows) => &["orca-slicer.exe", "OrcaSlicer.exe"],
         ("bambu", Os::Windows) => &["bambu-studio.exe", "BambuStudio.exe"],
         ("orca", _) => &["orca-slicer", "OrcaSlicer"],
@@ -1188,6 +1202,20 @@ pub(crate) fn managed_executables(dirs: &Dirs) -> Vec<(String, PathBuf)> {
     slicer::Engine::managed(&dirs.engines)
         .into_iter()
         .map(|e| (e.kind.name().to_owned(), e.path))
+        .collect()
+}
+
+/// Чинні встановлені версії однієї родини: версія й виконуваний файл.
+pub(crate) fn installed(dirs: &Dirs, family: &str) -> Vec<(String, PathBuf)> {
+    std::fs::read_dir(dirs.engines.join(family))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let version = entry.file_name().into_string().ok().filter(|v| !v.starts_with('.'))?;
+            let data = validate_managed(&entry.path(), family, &version).ok()?;
+            Some((version, PathBuf::from(data["executable_path"].as_str()?)))
+        })
         .collect()
 }
 

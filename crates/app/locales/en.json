@@ -2599,5 +2599,17 @@
   "завелике тіло RTSP": "RTSP body too large",
   "обрив RTSP-потоку": "truncated RTSP stream",
   "RTSP-з’єднання закрито": "RTSP connection closed",
-  "URL RTSPS без облікових даних": "RTSPS URL must not contain credentials"
+  "URL RTSPS без облікових даних": "RTSPS URL must not contain credentials",
+  "Швидкий перегляд шарів": "Fast layer preview",
+  "Завантажую рушій швидкого перегляду…": "Downloading the fast preview engine…",
+  "Показує контури шарів одразу, поки рушій ще ріже. Друк і статистика — після справжньої нарізки. Рушій (~100 КБ) завантажується з GitHub.": "Shows layer outlines at once, while the engine is still slicing. Printing and statistics come after the real slice. The engine (~100 KB) is downloaded from GitHub.",
+  "Швидкий перегляд": "Fast preview",
+  "Поки що лише контури шарів. Заповнення, час і філамент з’являться, щойно рушій закінчить.": "Only layer outlines so far. Infill, time and filament appear as soon as the engine finishes.",
+  "Швидкий перегляд не ввімкнено: {error}": "Fast preview was not turned on: {error}",
+  "Ця версія рушія швидкого перегляду не підходить до цього Slicenv": "This version of the fast preview engine does not fit this Slicenv",
+  "пластина порожня": "the plate is empty",
+  "рушій швидкого перегляду не запустився": "the fast preview engine did not start",
+  "рушій швидкого перегляду: {status}": "fast preview engine: {status}",
+  "рушій не встановлено": "the engine is not installed",
+  "[preview] швидкий перегляд: {e:#}": "[preview] fast preview: {e:#}"
 }
