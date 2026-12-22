@@ -751,6 +751,9 @@ fn session(
         let mut version_asked: Option<Instant> = None;
         let mut camera: Option<cloud::CameraStream<'_>> = None;
         let mut camera_pending: Option<Instant> = None;
+        // Скільки разів поспіль потік не вдався і коли пробувати знову.
+        let mut camera_failures = 0;
+        let mut camera_retry: Option<Instant> = None;
         let mut last_pushall = Instant::now();
         // Перед запитом URL плагіну потрібні свіжі get_version і pushall з полем ipcam.
         let mut camera_version: Option<String> = None;
@@ -855,15 +858,8 @@ fn session(
                             cam.stop().ok();
                         }
                         camera_pending = None;
-                        // Як Studio: свіжий get_version безпосередньо перед запитом URL камери —
-                        // зі старою відповіддю сервер не віддає URL (-10006).
-                        if on && let Some(dev) = &selected {
-                            client.request_version(dev).ok();
-                            client.request_status(dev).ok();
-                            camera_pending = Some(Instant::now());
-                            camera_version = None;
-                            camera_ipcam = false;
-                        }
+                        camera_failures = 0;
+                        camera_retry = on.then(Instant::now);
                     }
                     CloudCmd::Select(dev) => {
                         if let Some(mut cam) = camera.take() {
@@ -872,6 +868,7 @@ fn session(
                         // Камера, що ще відкривалась для попереднього принтера, не має перейти
                         // на новий.
                         camera_pending = None;
+                        camera_retry = None;
                         seen = None;
                         send(CloudMsg::CameraStopped(None));
                         version_asked = None;
@@ -985,11 +982,34 @@ fn session(
                     }
                 }
             }
+            if camera_retry.is_some_and(|at| at <= Instant::now()) {
+                camera_retry = None;
+                // Як Studio: свіжий get_version безпосередньо перед запитом URL камери —
+                // зі старою відповіддю сервер не віддає URL (-10006).
+                if let Some(dev) = &selected {
+                    client.request_version(dev).ok();
+                    client.request_status(dev).ok();
+                    camera_pending = Some(Instant::now());
+                    camera_version = None;
+                    camera_ipcam = false;
+                }
+            }
+            let mut camera_failed = None;
             if let Some(cam) = &mut camera {
                 // Беремо найсвіжіший кадр із черги; старі відкидаємо.
                 let mut last = None;
-                while let Some(frame) = cam.try_frame() {
-                    last = Some(frame);
+                loop {
+                    match cam.try_frame() {
+                        Ok(Some(frame)) => last = Some(frame),
+                        Ok(None) => break,
+                        Err(err) => {
+                            camera_failed = Some(err);
+                            break;
+                        }
+                    }
+                }
+                if last.is_some() {
+                    camera_failures = 0;
                 }
                 if let Some(bgra) = last.and_then(|frame| jpeg_to_bgra(&frame.jpeg, CameraFlip::default())) {
                     send(CloudMsg::CameraFrame(bgra));
@@ -1056,8 +1076,19 @@ fn session(
                 }
                 match cloud::CameraStream::open_with_firmware(&client, &dev, &version) {
                     Ok(cam) => camera = Some(cam),
+                    Err(err) => camera_failed = Some(err),
+                }
+            }
+            if let Some(err) = camera_failed {
+                camera = None;
+                eprintln!("[cloud] камера: спроба {}: {err:#}", camera_failures + 1);
+                match camera_retry_delay(camera_failures).filter(|_| cloud::camera_retryable(&err)) {
+                    Some(delay) => {
+                        camera_failures += 1;
+                        camera_retry = Some(Instant::now() + delay);
+                    }
                     // Заголовок панелі вже «Камера» — без префікса.
-                    Err(err) => send(CloudMsg::CameraStopped(Some(crate::i18n::tr_error(&err)))),
+                    None => send(CloudMsg::CameraStopped(Some(crate::i18n::tr_rendered(&err.to_string())))),
                 }
             }
             if camera_pending.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) {
@@ -1082,6 +1113,12 @@ fn session(
         send(CloudMsg::Phase(source::Phase::Failed(format!("{err:#}"))));
     }
     restart
+}
+
+/// Пауза перед наступною спробою камери після `failures` невдач поспіль; `None` — досить.
+/// Studio чекає 5 с × номер спроби; перший раз пробуємо швидше.
+fn camera_retry_delay(failures: usize) -> Option<Duration> {
+    [2, 5, 10].get(failures).map(|s| Duration::from_secs(*s))
 }
 
 /// Плагін і сесія для хмари (`cloud::setup`): керований плагін → Bambu Studio → OrcaSlicer;
@@ -4139,6 +4176,17 @@ mod flow_tests {
         assert!(state.waiting_status());
         state.status = Some(PrinterStatus::default());
         assert!(!state.waiting_status());
+    }
+}
+
+#[cfg(test)]
+mod camera_retry_tests {
+    use super::*;
+
+    #[test]
+    fn camera_gives_up_after_three_retries() {
+        let delays: Vec<_> = (0..5).map_while(camera_retry_delay).map(|d| d.as_secs()).collect();
+        assert_eq!(delays, [2, 5, 10]);
     }
 }
 

@@ -1972,6 +1972,11 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &crate::AutoOrient, _, cx| {
                     this.orient_selection(cx);
                 }))
+                .on_action(cx.listener(|this, _: &crate::ToggleCollapseAll, _, cx| {
+                    if this.page == Page::Prepare {
+                        this.toggle_collapse_all(cx);
+                    }
+                }))
                 .on_action(cx.listener(|this, _: &crate::SliceNow, window, cx| {
                     if this.can_slice() {
                         this.start_slice(window, cx)

@@ -178,7 +178,7 @@ FAKE_API int bambu_network_track_enable(void *, bool) { return 0; }
 FAKE_API bool bambu_network_is_user_login(void *) { return logged; }
 FAKE_API bool bambu_network_is_server_connected(void *) { return true; }
 FAKE_API int bambu_network_get_camera_url(void *, std::string id, std::function<void(std::string)> callback) {
-    if (id != "SYNTHETIC12345678||\"tutk\",\"agora\"") return -94;
+    if (id != "SYNTHETIC12345678||\"tutk\",\"agora\"" && id != "SYNTHETIC12345678-REFUSE||\"tutk\",\"agora\"") return -94;
     std::thread([callback] { callback("bambu:///synthetic?token=private"); }).detach();
     return 0;
 }

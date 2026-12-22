@@ -1306,7 +1306,6 @@
   "Принтер не відповів на запит відео за 20 с. Перевірте, що він увімкнений і в мережі, і спробуйте ще раз.": "The printer did not answer the video request within 20 s. Check that it is on and online, then try again.",
   "Камера через хмару недоступна{detail}. Перевірте, що принтер онлайн і камера на ньому ввімкнена. У локальній мережі камера показує відео напряму — додайте принтер на сторінці «Пристрій» → «Додати принтер у мережі».": "The camera is unavailable through the cloud{detail}. Check that the printer is online and its camera is enabled. On the local network the camera streams directly — add the printer on the Device page → Add printer on network.",
   "Плагін Bambu повернув завелику відповідь на запит відео.": "The Bambu plugin returned an oversized reply to the video request.",
-  "Камеру не вдалося запустити через хмару": "The camera could not be started through the cloud",
   "Закрити файл": "Close file",
   "Зберегти зміни в «{name}» перед закриттям?": "Save changes to “{name}” before closing?",
   "Не зберігати": "Don't save",
@@ -2001,7 +2000,6 @@
   "Для камери потрібна активна хмарна сесія": "The camera needs an active cloud session",
   "Некоректний формат ідентифікатора камери": "Invalid camera ID format",
   "Камеру зупинено": "Camera stopped",
-  "Bambu_StartStream: код {code} (-10007: потрібен MJPEG)": "Bambu_StartStream: code {code} (-10007: MJPEG required)",
   "Не вдалося створити потік камери": "Could not create the camera thread",
   "Камера не відкрилася": "The camera did not open",
   "Кадр камери не надійшов за 30 с": "No camera frame arrived within 30 s",
@@ -2631,5 +2629,15 @@
   "сервер відповів HTTP {code}": "the server replied HTTP {code}",
   "забагато переспрямувань": "too many redirects",
   "count: від 1 до 500": "count: from 1 to 500",
-  "немає місця: передай overflow: true, іншу plate або менший count": "no room: pass overflow: true, another plate or a smaller count"
+  "немає місця: передай overflow: true, іншу plate або менший count": "no room: pass overflow: true, another plate or a smaller count",
+  "Зберегти пластину як проєкт…": "Save plate as project…",
+  "Згорнути все (Alt+L)": "Collapse all (Alt+L)",
+  "Розгорнути все (Alt+L)": "Expand all (Alt+L)",
+  "це файл відкритого проєкту: інші пластини було б втрачено": "this is the open project’s file: its other plates would be lost",
+  "на пластині немає об’єктів": "the plate has no objects",
+  "Принтер не приймає ще одного підключення до камери: її вже дивляться з іншого пристрою.": "The printer does not accept another camera connection: it is already being watched from another device.",
+  "Камера не почала передавати відео за 30 с.": "The camera did not start streaming within 30 s.",
+  "Slicenv поки не показує відео H.264 з камери цього принтера.": "Slicenv cannot show this printer’s H.264 camera video yet.",
+  "Не вдалося отримати відео з камери (код {code}). Плагін Bambu не повідомляє причину. Перевірте мережу або перезапустіть принтер.": "Could not get video from the camera (code {code}). The Bambu plugin does not report the reason. Check the network or restart the printer.",
+  "Камеру не вдалося запустити через хмару (код {code}).": "The camera could not be started through the cloud (code {code})."
 }

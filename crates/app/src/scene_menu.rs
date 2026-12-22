@@ -176,6 +176,11 @@ impl Workspace {
             target,
             target_locked: target.is_some_and(|n| project.is_some_and(|p| p.plate_locked(n))),
             has_objects: project.is_some_and(|p| !p.objects.is_empty()),
+            plate_has_objects: plate.is_some_and(|n| {
+                project.is_some_and(|p| {
+                    p.plates.iter().any(|pl| pl.index == n && !pl.objects.is_empty())
+                })
+            }),
             reloadable: self.has_reloadable(None),
             can_move_left: plate_position.is_some_and(|i| i > 0),
             can_move_right: plate_position.is_some_and(|i| i + 1 < real_plates),
@@ -1029,6 +1034,8 @@ pub(crate) struct BedMenuState {
     pub target: Option<u32>,
     pub target_locked: bool,
     pub has_objects: bool,
+    /// На пластині під курсором є об’єкти.
+    pub plate_has_objects: bool,
     pub reloadable: bool,
     /// Активна пластина не перша / не остання серед справжніх пластин.
     pub can_move_left: bool,
@@ -1233,6 +1240,11 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
             .icon(IconName::Pencil)
             .enabled(plate.is_some())
             .on(|ws, window, cx| ws.prompt_rename_plate(window, cx))
+            .entry(),
+        Item::new("Зберегти пластину як проєкт…")
+            .icon(IconName::FileOutput)
+            .enabled(s.plate_has_objects)
+            .on(move |ws, window, cx| ws.prompt_save_plate(index, window, cx))
             .entry(),
         Item::new("Налаштування пластини…")
             .icon(IconName::SlidersHorizontal)
@@ -1899,9 +1911,11 @@ mod tests {
             plate: Some(1),
             target: Some(1),
             has_objects: true,
+            plate_has_objects: true,
             ..Default::default()
         };
         let menu = bed_menu(&state);
+        assert!(item(&menu, "Зберегти пластину як проєкт…").enabled);
         assert!(item(&menu, "Розкласти").enabled);
         assert_eq!(item(&menu, "Заблокувати").checked, Some(false));
         assert_eq!(
@@ -1916,7 +1930,9 @@ mod tests {
         assert!(!item(&locked, "Розкласти").enabled);
         assert!(!item(&locked, "Додати моделі…").enabled);
         assert_eq!(item(&locked, "Заблокувати").checked, Some(true));
+        assert!(item(&locked, "Зберегти пластину як проєкт…").enabled);
         let empty = bed_menu(&BedMenuState::default());
+        assert!(!item(&empty, "Зберегти пластину як проєкт…").enabled);
         assert!(!item(&empty, "Вибрати все").enabled);
         assert!(!item(&empty, "Додати примітив").enabled);
         assert!(!item(&empty, "Пересунути пластину ліворуч").enabled);
