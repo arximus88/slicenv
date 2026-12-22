@@ -111,8 +111,12 @@ impl<'client> CameraStream<'client> {
                         break;
                     }
                     ensure!(
+                        code != -10007,
+                        "Slicenv поки не показує відео H.264 з камери цього принтера"
+                    );
+                    ensure!(
                         code == 2 && Instant::now() < deadline,
-                        "Bambu_StartStream: код {code} (-10007: потрібен MJPEG)"
+                        "Камера не відповіла (код {code}). Закрийте її в інших програмах і ввімкніть ще раз"
                     );
                     thread::sleep(Duration::from_millis(50));
                 }
