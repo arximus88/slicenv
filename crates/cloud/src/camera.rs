@@ -110,14 +110,9 @@ impl<'client> CameraStream<'client> {
                     if code == 0 {
                         break;
                     }
-                    ensure!(
-                        code != -10007,
-                        "Slicenv поки не показує відео H.264 з камери цього принтера"
-                    );
-                    ensure!(
-                        code == 2 && Instant::now() < deadline,
-                        "Камера не відповіла (код {code}). Закрийте її в інших програмах і ввімкніть ще раз"
-                    );
+                    if code != 2 || Instant::now() >= deadline {
+                        return Err(stream_error(code, "Bambu_StartStream"));
+                    }
                     thread::sleep(Duration::from_millis(50));
                 }
                 let _ = ready_tx.send(());
@@ -130,7 +125,9 @@ impl<'client> CameraStream<'client> {
                         thread::sleep(Duration::from_millis(20));
                         continue;
                     }
-                    checked(code, "Bambu_ReadSample")?;
+                    if code != 0 {
+                        return Err(stream_error(code, "Bambu_ReadSample"));
+                    }
                     let jpeg = bytes.to_vec();
                     let (width, height) = jpeg_dimensions(&jpeg)?;
                     match sender.try_send(Frame {
@@ -159,9 +156,16 @@ impl<'client> CameraStream<'client> {
         Ok(stream)
     }
     /// Чекає кадр до 30 с. Таймаут не закриває потік автоматично.
-    /// Кадр, якщо вже є в черзі; не блокує (для циклу подій хоста).
-    pub fn try_frame(&mut self) -> Option<Frame> {
-        self.frames.try_recv().ok()
+    /// Кадр, якщо вже є в черзі; не блокує (для циклу подій хоста). Помилка — потік обірвався.
+    pub fn try_frame(&mut self) -> Result<Option<Frame>> {
+        match self.frames.try_recv() {
+            Ok(frame) => Ok(Some(frame)),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.join()?;
+                bail!("Потік камери завершено")
+            }
+        }
     }
 
     pub fn next_frame(&mut self) -> Result<Frame> {
@@ -251,6 +255,27 @@ mod tests {
     }
 }
 
+/// Коди потоку — як у `MediaPlayCtrl` Studio: 1 — принтер не приймає ще одного глядача,
+/// від’ємні — збій з’єднання, причини якого плагін не називає.
+fn stream_error(code: i32, operation: &str) -> anyhow::Error {
+    let error = anyhow::Error::new(crate::PluginError { operation: operation.into(), code });
+    error.context(match code {
+        1 => "Принтер не приймає ще одного підключення до камери: її вже дивляться з іншого пристрою.".to_owned(),
+        2 => "Камера не почала передавати відео за 30 с.".to_owned(),
+        -10007 => "Slicenv поки не показує відео H.264 з камери цього принтера.".to_owned(),
+        code => format!("Не вдалося отримати відео з камери (код {code}). Плагін Bambu не повідомляє причину. Перевірте мережу або перезапустіть принтер."),
+    })
+}
+
+/// Чи варто пробувати ще раз з новою адресою потоку. Як у Studio: збої з’єднання — так;
+/// зайнята камера, невідомий формат і непридатний плагін самі не минуть.
+pub fn camera_retryable(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<crate::PluginError>().is_some_and(|e| {
+        matches!(e.operation.as_str(), "Bambu_Open" | "Bambu_StartStream" | "Bambu_ReadSample")
+            && (e.code == 2 || (e.code < 0 && e.code != -2 && e.code > -10000))
+    })
+}
+
 /// Код у кінці відповіді плагіна: `…[-2]` → `-2` (так його бере MediaPlayCtrl Studio).
 fn trailing_code(text: &str) -> Option<i32> {
     let inner = text.trim().strip_suffix(']')?;
@@ -282,13 +307,24 @@ pub(crate) fn camera_url_error(code: i32, reply: &str) -> anyhow::Error {
             operation: "get_camera_url".into(),
             code,
         })
-        .context("Камеру не вдалося запустити через хмару"),
+        .context(format!("Камеру не вдалося запустити через хмару (код {code}).")),
     }
 }
 
 #[cfg(test)]
 mod url_error_tests {
     use super::*;
+
+    #[test]
+    fn only_connection_failures_are_retried() {
+        for (code, retry) in [(-1, true), (2, true), (1, false), (-2, false), (-10007, false)] {
+            let error = stream_error(code, "Bambu_StartStream");
+            assert_eq!(camera_retryable(&error), retry, "{code}");
+        }
+        assert!(!camera_retryable(&camera_url_error(-10010, "x [403]")));
+        let text = stream_error(-1, "Bambu_StartStream").to_string();
+        assert!(text.contains("код -1") && !text.contains("іншого пристрою"), "{text}");
+    }
 
     #[test]
     fn plugin_refusals_become_human_text_without_the_raw_reply() {

@@ -24,7 +24,7 @@ mod tasks;
 
 pub use abi::{Generation, LATEST_SERIES, SUPPORTED as SUPPORTED_PLUGINS, generation};
 pub use account::{FoundSession, LoginError, LoginStep, SessionOrigin, Tokens};
-pub use camera::{CameraStream, Frame};
+pub use camera::{CameraStream, Frame, camera_retryable};
 pub use control::{
     Activity, Axis, Capabilities, Control, ControlContext, FanKind, Jog, MIN_TARGET, Profile,
     SpeedLevel,

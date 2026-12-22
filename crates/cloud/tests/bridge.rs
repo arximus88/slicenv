@@ -94,6 +94,12 @@ fn version_gate_isolation_and_late_callbacks_cross_the_real_shim() {
     camera.stop().unwrap();
     camera.stop().unwrap();
     drop(camera);
+    // Потік не почався: помилка з кодом, яку застосунок повторює.
+    let refused = CameraStream::open(&client, &DeviceId::new("SYNTHETIC12345678-REFUSE"))
+        .err()
+        .expect("потік мав не початися");
+    assert!(cloud::camera_retryable(&refused), "{refused:#}");
+    assert!(refused.to_string().contains("-1"), "{refused:#}");
     // Receiver можна обробляти поза потоком агента.
     let receiver = std::thread::spawn(move || {
         let event = events.recv_timeout(Duration::from_secs(2)).unwrap();
