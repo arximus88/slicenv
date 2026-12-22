@@ -216,3 +216,11 @@ AUR вимагає, щоб у репозиторії пакета були ли�
    Перед PR — runtime: якщо вийшов новий GNOME, підняти `runtime-version`.
 6. Лишається ручним: macOS/Windows (`package-cross.yml`), winget, scoop —
    [packaging/README.md](../packaging/README.md).
+7. **Останній крок — чи дійшла версія до AUR.** Публікація туди ручна, і коміт із новим PKGBUILD у
+   нашому репозиторії ще нічого не публікує (0.1.8 так пролежала тиждень). Реліз не завершено, доки
+   обидва рядки не однакові:
+   ```sh
+   gh release view -R arximus88/slicenv --json tagName -q '.tagName | ltrimstr("v")'
+   curl -s 'https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=slicenv-bin' | awk '$1=="pkgver"{print $3}'
+   ```
+   RPC AUR (`/rpc/v5/info`), з якого бере версії `yay`, оновлюється із затримкою в кілька хвилин.
