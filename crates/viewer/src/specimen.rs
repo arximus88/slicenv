@@ -29,6 +29,8 @@ const BULGE: f32 = 0.12;
 const TWIST: f32 = 2.45;
 /// Поворот верху: де стоїть стрічка на верхньому краї (камера дивиться з −Y).
 const PHASE: f32 = -PI * 0.5 + 0.04;
+/// Найменша сторона рендера знімка, пікселів (шар — близько двох пікселів).
+const RENDER_MIN: u32 = 960;
 const STEPS: usize = 240;
 /// Стінки зовні досередини: крізь стики валиків однієї стінки проступало б світле тло.
 const WALLS: usize = 3;
@@ -130,10 +132,12 @@ pub fn load(renderer: &mut Renderer) {
 }
 
 /// Знімок зразка (RGBA, `size`×`size`) з матеріалом `material` на світлому тлі каталогу.
-/// Рендериться вдвічі більшим: шар на мініатюрі — близько пікселя, і без запасу дає муар.
+/// Рендериться більшим (щонайменше [`RENDER_MIN`]) і зменшується: лінія, дрібніша за піксель,
+/// закриває його лише частково, і крізь стінку проступав би папір.
 pub fn shot(renderer: &mut Renderer, material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
     renderer.set_photo(Some(PhotoSettings { materials: vec![material], stage: Stage::Catalog, ..Default::default() }));
-    let big = image::load_from_memory(&renderer.render_photo_png(size * 2, size * 2, &camera())?)?.into_rgba8();
+    let side = (size * 2).max(RENDER_MIN);
+    let big = image::load_from_memory(&renderer.render_photo_png(side, side, &camera())?)?.into_rgba8();
     Ok(image::imageops::resize(&big, size, size, image::imageops::FilterType::Triangle))
 }
 
@@ -162,7 +166,7 @@ mod tests {
         let table = crate::MaterialTable::builtin();
         let red = table.resolve(table.index_of("basic").unwrap(), [0.76, 0.18, 0.12]);
         load(&mut r);
-        let floor = PhotoSettings { materials: vec![red.clone()], stage: Stage::Floor, ..Default::default() };
+        let floor = PhotoSettings { materials: vec![red], stage: Stage::Floor, ..Default::default() };
         r.set_photo(Some(floor.clone()));
         let before = r.render_photo_png(96, 96, &camera()).unwrap();
         let img = shot(&mut r, red, 96).unwrap();

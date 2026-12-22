@@ -17,6 +17,7 @@ mod fast_preview;
 mod file_assoc;
 mod file_menu;
 mod filament_color;
+mod filament_guide;
 mod geometry_import;
 mod guard_rails;
 mod history;
