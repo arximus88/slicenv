@@ -225,6 +225,10 @@ fn env_brdf(f0: vec3<f32>, nv: f32, roughness: f32) -> vec3<f32> {
 // насичений синій ставав пастельно-блакитним), а плече кривої стискало різницю між гранями,
 // освітленими по-різному, — пластик виглядав пласким, а відблиск переходив у біле.
 const STAGE_CATALOG: u32 = 2u;
+// Предметне фото каталогу знято з поляризатором: біле відбиття світлої кімнати на пластику
+// майже погашене, колір густий (помаранчевий PETG `#F95116`, без цього — `#ED6A3A`). Відбиття
+// металу й перламутру поляризатор не гасить.
+const CATALOG_GLARE: f32 = 0.35;
 const TOE: f32 = 0.0003;
 
 fn tonemap(c_in: vec3<f32>) -> vec3<f32> {
@@ -613,9 +617,10 @@ fn shade(n_in: vec3<f32>, v: vec3<f32>, s: Surface) -> vec3<f32> {
     let lit = s.shadow * (s.tint.r + s.tint.g + s.tint.b) / 3.0;
     let key_align = smoothstep(0.9 - 0.5 * a, 0.97 - 0.3 * a, dot(r_key, l));
     let env_shadow = mix(mix(0.8, 1.0, lit), lit, key_align);
-    var ambient = diffuse_color * irr * s.ao + prefiltered * fr * spec_ao * env_shadow;
-    ambient += sheen_color * irr * 0.25 * s.ao;
-    let fc_env = f_schlick1(0.04, nv) * s.clearcoat;
+    let glare = select(1.0, mix(CATALOG_GLARE, 1.0, min(s.metallic * 1.7, 1.0)), globals.view.w == STAGE_CATALOG);
+    var ambient = diffuse_color * irr * s.ao + prefiltered * fr * (glare * spec_ao * env_shadow);
+    ambient += sheen_color * irr * (0.25 * glare * s.ao);
+    let fc_env = f_schlick1(0.04, nv) * s.clearcoat * glare;
     let coat_env = textureSampleLevel(spec_cube, cube_sampler, reflect(-v, n), s.clearcoat_roughness * SPEC_MIPS).rgb;
     ambient = ambient * (1.0 - fc_env) + coat_env * fc_env * spec_ao * env_shadow;
     ambient *= env;
