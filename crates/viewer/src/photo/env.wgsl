@@ -70,12 +70,31 @@ fn basis_t(c: vec3<f32>) -> vec3<f32> {
 // майже як освітлені — пласкість), а точкове світло давало ще й свій пік відблиску поверх
 // відбиття софтбокса (вибиті в біле плями).
 const KEY_RADIANCE: f32 = 16.75;
+// Біла студія каталогу (`Stage::Catalog`): вмикається заміною рядка при запіканні
+// (`bake_ibl`), тож звичайне «Фото» не змінюється.
+const WHITE_ROOM: bool = false;
+const ROOM_KEY: f32 = 0.62;
+// Софтбокс удвічі більший за звичайний, тож за тієї самої кількості світла вп’ятеро тьмяніший:
+// на фото каталогу відблиск широкий і кольоровий, а не біла пляма.
+const ROOM_BOX: vec2<f32> = vec2<f32>(0.80, 0.66);
+const ROOM_KEY_DIR: vec3<f32> = vec3<f32>(-0.486664, -0.811107, 0.324443);
+
+// Папір довкола виробу з розсіяним світлом: стіни й підлога світлі, з боку камери темніше —
+// без цього чорний і сірий пластик втрачає об’єм.
+fn white_room(d: vec3<f32>) -> vec3<f32> {
+    let front = smoothstep(-0.3, 0.7, -d.y);
+    let side = mix(0.95, 0.06, front);
+    let up = mix(side, 1.0, smoothstep(0.1, 0.9, d.z));
+    return 0.95 * vec3<f32>(1.0, 0.995, 0.985) * mix(up, 0.8, smoothstep(0.0, -0.5, d.z));
+}
+
 const KEY_TINT: vec3<f32> = vec3<f32>(1.0, 0.985, 0.96);
 
 fn key_box(d: vec3<f32>) -> vec3<f32> {
-    let kt = basis_t(KEY_DIR);
-    let kb = cross(KEY_DIR, kt);
-    return KEY_TINT * KEY_RADIANCE * softbox(d, KEY_DIR, kt, kb, vec2<f32>(0.36, 0.3), 0.25);
+    let dir = select(KEY_DIR, ROOM_KEY_DIR, WHITE_ROOM);
+    let kt = basis_t(dir);
+    let kb = cross(dir, kt);
+    return KEY_TINT * KEY_RADIANCE * select(1.0, ROOM_KEY * (0.36 * 0.3) / (ROOM_BOX.x * ROOM_BOX.y), WHITE_ROOM) * softbox(d, dir, kt, kb, select(vec2<f32>(0.36, 0.3), ROOM_BOX, WHITE_ROOM), 0.25);
 }
 
 // Решта студії лише підсвічує тіні: разом із заповнювальним від камери (`cam_fill`,
@@ -83,6 +102,9 @@ fn key_box(d: vec3<f32>) -> vec3<f32> {
 // як на фото з жорстким світлом), низ ≈ 0.05. Фон у світлі — 0.7 від того, що видно позаду
 // деталі (`backdrop`).
 fn environment(d: vec3<f32>) -> vec3<f32> {
+    if WHITE_ROOM {
+        return white_room(d) + key_box(d);
+    }
     var color = backdrop(d) * 0.7 + key_box(d);
     // Заповнювальний праворуч: висока вузька смуга, холодніша й слабша.
     let fill = normalize(vec3<f32>(0.85, -0.35, 0.38));

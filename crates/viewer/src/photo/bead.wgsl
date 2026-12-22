@@ -95,7 +95,16 @@ struct Bead {
     // Світіння тонкого проти світла (`thin_glow` у photo.wgsl) йде з неї, а не з тіньової
     // карти: шлях уздовж променя світла міряв і порожнину всередині, і на скрученій вазі
     // давав світлі плями-розводи замість світіння тонкої стінки.
-    wall_depth: f32,
+    // y, z — нахил поверхні стінки на початку й у кінці сегмента, радіани (біти 14–21 і
+    // 22–29 `caps`, `photo::bead::surface_tilts`): куди зсувається стінка в бік `side` з
+    // висотою; `TILT_UNKNOWN` — сусідніх шарів немає.
+    wall_depth: vec3<f32>,
+}
+
+const TILT_UNKNOWN: f32 = 9.0;
+
+fn bead_tilt(code: u32) -> f32 {
+    return select((f32(code) - 128.0) * 0.0125, TILT_UNKNOWN, code == 0u);
 }
 
 // `eye.w` = 0: перспективне око в точці eye.xyz; 1 — ортогональна камера, eye.xyz — напрямок
@@ -114,7 +123,7 @@ fn bead_vertex(vertex: u32, view_proj: mat4x4<f32>, eye: vec4<f32>, view: vec4<u
     let side_to = unpack2x16snorm(segments[base + 9u]) * 2.0;
     let wall = select(0u, FLAG_WALL, (caps & 4u) != 0u);
     out.material = vec3<u32>(packed & 0xffu, ((packed >> 8u) & 0xffu) | wall, packed >> 16u);
-    out.wall_depth = f32((caps >> 6u) & 0xffu) * 0.0625;
+    out.wall_depth = vec3<f32>(f32((caps >> 6u) & 0xffu) * 0.0625, bead_tilt((caps >> 14u) & 0xffu), bead_tilt((caps >> 22u) & 0xffu));
 
     let clear = ((pick.y >> min(out.material.x, MAX_MATERIALS - 1u)) & 1u) == 1u;
     let skipped = (pick.x == BEADS_OPAQUE && clear) || (pick.x == BEADS_CLEAR && !clear);

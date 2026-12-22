@@ -224,6 +224,7 @@ fn env_brdf(f0: vec3<f32>, nv: f32, roughness: f32) -> vec3<f32> {
 // ACES тут не годився: він зсуває відтінок і знебарвлює вже помірно яскраве (освітлений
 // насичений синій ставав пастельно-блакитним), а плече кривої стискало різницю між гранями,
 // освітленими по-різному, — пластик виглядав пласким, а відблиск переходив у біле.
+const STAGE_CATALOG: u32 = 2u;
 const TOE: f32 = 0.0003;
 
 fn tonemap(c_in: vec3<f32>) -> vec3<f32> {
@@ -364,7 +365,8 @@ fn shape_ao(world: vec3<f32>, n: vec3<f32>) -> f32 {
         return 1.0;
     }
     let h = globals.params.w - textureLoad(occupancy_map, vec2<i32>(p.xy * size), 0) * globals.params2.x;
-    return 1.0 - 0.7 * smoothstep(0.2, 2.0, h - q.z);
+    // У білій студії каталогу під нависання світить папір — затінення слабше.
+    return 1.0 - select(0.7, 0.25, globals.view.w == STAGE_CATALOG) * smoothstep(0.2, 2.0, h - q.z);
 }
 
 // Нормаль огинальної поверхні стінки з карти висот згори. Здалеку шари дрібніші за піксель,
@@ -451,9 +453,9 @@ const CAM_FILL_LIFT: f32 = 0.35;
 const LOBE_GAIN: f32 = 0.9;
 // Ширина пелюстки сатину (діелектрики) поперек лінії, × шорсткість.
 const LOBE_ACROSS: f32 = 1.0;
-const PEARL_ACROSS: f32 = 1.4;
-const PEARL_ALONG: f32 = 0.2;
-const PEARL_DIFFUSE: f32 = 0.7;
+const PEARL_ACROSS: f32 = 0.42;
+const PEARL_ALONG: f32 = 0.75;
+const PEARL_DIFFUSE: f32 = 1.0;
 // Найяскравіше в студії, крім ключового софтбокса (контровий 1.5): стеля відбиття перламутру.
 const PEARL_ENV_MAX: f32 = 1.5;
 
@@ -644,7 +646,8 @@ struct BeadOut {
     // Товщина стінки за нормаллю, мм — атрибут валика з CPU (`photo::bead::wall_depths`):
     // глибина суцільного пластику за видимою поверхнею в площині шару. Світіння тонкого
     // (`thin_glow`) — з неї; тіньова карта для цього не читається.
-    @location(11) @interpolate(flat) wall_depth: f32,
+    // yz — нахил поверхні стінки на початку й у кінці сегмента (`Bead::wall_depth`).
+    @location(11) @interpolate(flat) wall_depth: vec3<f32>,
 }
 
 fn bead_out(vertex: u32, pick: u32) -> BeadOut {
@@ -939,8 +942,27 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     var env: Envelope;
     env.n = vec3<f32>(0.0, 0.0, 1.0);
     env.w = 0.0;
+    let seg_len = length(in.b - in.a);
+    let seg_t = dot(hit.axis - in.a, fwd) / max(seg_len, 1e-6);
+    // Поворот огинальної разом зі стінкою (`turn` нижче): нахил відомий відносно боку валика,
+    // нормаль з карти висот — уже у світі.
+    let tilted = in.wall_depth.y < TILT_UNKNOWN;
     if lod < 1.0 && wall && !seam {
-        env = envelope(hit.pos, 2.0 * hh_layer);
+        if tilted {
+            // Нахил відомий із сусідніх шарів (`photo::bead::surface_tilts`): і на верхній, і
+            // на нижній (нависання), і на закритій з обох боків поверхні, без зерна карти.
+            let a = mix(in.wall_depth.y, in.wall_depth.z, clamp(seg_t, 0.0, 1.0)) * sign(dot(o, in.side));
+            env.n = o * cos(a) - vec3<f32>(0.0, 0.0, sin(a));
+            // Полиця сходинки видна і з внутрішнього боку лінії — там `o` дивиться всередину,
+            // а поверхня та сама: нормаль — у бік ока, а на силуеті, де око вирішує навмання, —
+            // у бік видимої частини валика.
+            if dot(env.n, v + 0.25 * n_ellipse) < 0.0 {
+                env.n = -env.n;
+            }
+            env.w = 1.0;
+        } else {
+            env = envelope(hit.pos, 2.0 * hh_layer);
+        }
     }
     // Сходинки шарів на пологому схилі: полиця кожного шару завширшки шар / tg(нахилу), тож
     // на спині фігурки вона в рази ширша за сам шар. Поки полиця на екрані — кілька пікселів,
@@ -949,19 +971,18 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     // висотою шару й на загальному плані стирала всі сходинки — «гладкий пластилін».
     // Ракурс згори майже не стискає полицю, збоку — стискає (|v.z|).
     let rise = sqrt(max(1.0 - env.n.z * env.n.z, 1e-4));
-    let ledge_px = 2.0 * hh_layer * env.n.z / rise * max(abs(v.z), 0.15) / max(world_fw, 1e-5);
-    let env_w = env.w * smoothstep(-0.1, 0.3, dot(o, env.n)) * (1.0 - smoothstep(LEDGE_LO, LEDGE_HI, ledge_px));
+    let ledge_px = 2.0 * hh_layer * abs(env.n.z) / rise * max(abs(v.z), 0.15) / max(world_fw, 1e-5);
+    let env_w = env.w * select(smoothstep(-0.1, 0.3, dot(o, env.n)), 1.0, tilted) * (1.0 - smoothstep(LEDGE_LO, LEDGE_HI, ledge_px));
     let top_cap = mix(0.8 * (1.0 - env_w), cap_near, lod) * from_above * select(0.0, 1.0, wall && !seam);
     let cap_n = normalize(mix(normalize(o * 0.45 + across * up_sign), n_ellipse, lod));
     n = normalize(mix(n, cap_n, top_cap));
     // Неперервна нормаль уздовж полілінії (`bead_smooth_turn`): усе затінення нижче — відблиск,
     // тінь, прозорість — бачить уже повернуту нормаль; геометрія й візерунки не змінюються.
-    let seg_len = length(in.b - in.a);
-    let turn = bead_smooth_turn(in.side, in.cut_a, in.cut_b, dot(hit.axis - in.a, fwd) / max(seg_len, 1e-6));
+    let turn = bead_smooth_turn(in.side, in.cut_a, in.cut_b, seg_t);
     n = turn_z(n, turn);
     // Здалеку (шари дрібніші за кілька пікселів) стінка на верхній огинальній — нахил
     // поверхні, а не бік валика.
-    n = normalize(mix(n, env.n, (1.0 - lod) * env_w));
+    n = normalize(mix(n, turn_z(env.n, select(vec2<f32>(1.0, 0.0), turn, tilted)), (1.0 - lod) * env_w));
     // Спекулярне згладжування (Tokuyoshi–Kaplanyan): дисперсія нормалі в пікселі → шорсткість.
     let dndx = dpdx(n);
     let dndy = dpdy(n);
@@ -1165,11 +1186,14 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         }
         let cover = s.lobe / (1.0 + 0.125 * q * q * q) * select(0.0, 1.0, hn > 0.0);
         let peak = max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
-        let spec = max(s.base * (METAL_F0_FLOOR * metal / peak), s.base);
+        // Перламутр: лусочки біля поверхні відбивають крізь коротший шлях у смолі, ніж глибші,
+        // тож відблиск світліший і жовтіший (синіший…) за сам пластик: √(основа / max). Gold на
+        // двох фото: G/R відблиску 0.78 лінійно при 0.44–0.56 в основі.
+        let rel = sqrt(s.base / peak);
+        let spec = select(s.base, rel * max(peak, METAL_F0_FLOOR), metal > 0.0);
         sparkle = spec * (s.specular * LOBE_GAIN * cover * area_nl(dot(n, l)) * shadow) * globals.light_color.rgb * globals.light.w;
         if metal > 0.0 {
-            let rel = sqrt(s.base / peak);
-            s.base *= rel * sqrt(rel) * PEARL_DIFFUSE;
+            s.base *= rel * PEARL_DIFFUSE;
         }
     }
 
@@ -1182,7 +1206,7 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let back = max(0.0, -dot(n, globals.light.xyz));
     let glow = m.p6.w * back;
     if glow > 0.0 {
-        sparkle += s.base * (glow * thin_glow_through(in.wall_depth) / PI) * globals.light_color.rgb * globals.light.w;
+        sparkle += s.base * (glow * thin_glow_through(in.wall_depth.x) / PI) * globals.light_color.rgb * globals.light.w;
     }
 
     var out: BeadShading;
@@ -1262,8 +1286,45 @@ fn fs_bed(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
 }
 
 // Нейтральна підлога: світло-сіра матова, з тінню й контактною тінню, далі зливається з фоном.
+// Тло каталогу (`Stage::Catalog`): #F0F0F0 після перетворення в sRGB, без тонмапу.
+const PAPER: vec3<f32> = vec3<f32>(0.8714);
+
+// Тінь великого софтбокса на папері: широка пляма вибірок, повернута щокадру накопичення.
+fn paper_shadow(world: vec3<f32>) -> f32 {
+    let p = globals.shadow * vec4<f32>(world + globals.light.xyz * globals.params.z, 1.0);
+    let turn = globals.params2.w * 0.7853982 * 0.61803;
+    let rot = mat2x2<f32>(cos(turn), sin(turn), -sin(turn), cos(turn));
+    var lit = 0.0;
+    for (var i = 0; i < 12; i++) {
+        let uv = p.xy + rot * POISSON[i] * globals.params.y * 8.0;
+        lit += select(textureSampleCompareLevel(shadow_map, shadow_sampler, uv, p.z), 1.0, any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)));
+    }
+    return lit / 12.0;
+}
+
+// Контактна тінь на папері: частка неба, закрита виробом, у радіусі 14 мм. Напрямки й
+// радіуси повертаються щокадру накопичення, тож кілець не видно.
+fn paper_contact(world: vec3<f32>) -> f32 {
+    let p = globals.occupancy * vec4<f32>(world, 1.0);
+    let size = vec2<f32>(textureDimensions(occupancy_map));
+    let shift = fract(globals.params2.w * 0.61803);
+    var occluded = 0.0;
+    for (var i = 0; i < 32; i++) {
+        let r = 14.0 * sqrt((f32(i) + shift) / 32.0) + 0.3;
+        let a = (f32(i) + globals.params2.w * 0.37) * 2.399963;
+        let uv = p.xy + vec2<f32>(cos(a), sin(a)) * r / globals.params2.yz;
+        let d = textureLoad(occupancy_map, vec2<i32>(clamp(uv, vec2<f32>(0.0), vec2<f32>(0.9999)) * size), 0);
+        // Карта бачить верх виробу; нависання над папером закриває менше, ніж дотик.
+        occluded += step(world.z + 1.0, globals.params.w - d * globals.params2.x) * (1.0 - r / 16.0);
+    }
+    return 1.0 - clamp(occluded / 14.0, 0.0, 1.0);
+}
+
 @fragment
 fn fs_floor(in: MeshOut) -> @location(0) vec4<f32> {
+    if globals.view.w == STAGE_CATALOG {
+        return vec4<f32>(PAPER * mix(0.62, 1.0, paper_contact(in.world)) * mix(0.94, 1.0, paper_shadow(in.world)), 1.0);
+    }
     let n = vec3<f32>(0.0, 0.0, 1.0);
     let v = normalize(globals.eye.xyz - in.world);
     var s = default_surface(vec3<f32>(0.30), 0.62);
@@ -1298,6 +1359,9 @@ fn vs_screen(@builtin(vertex_index) vertex: u32) -> ScreenOut {
 
 @fragment
 fn fs_background(in: ScreenOut) -> @location(0) vec4<f32> {
+    if globals.view.w == STAGE_CATALOG {
+        return vec4<f32>(PAPER, 1.0);
+    }
     // Обернена глибина: z = 1 — ближня площина, 0.5 — далі.
     let near = globals.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let far = globals.inv_view_proj * vec4<f32>(in.ndc, 0.5, 1.0);
