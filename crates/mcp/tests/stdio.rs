@@ -161,6 +161,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         assert!(names.contains(&read.to_owned()), "немає {read}: {names:?}");
     }
     for edit in [
+        "add_model",
         "transform_object",
         "arrange_plate",
         "set_overrides",

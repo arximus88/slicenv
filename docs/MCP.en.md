@@ -69,6 +69,7 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `render_view` | `path?` (`.3mf`/`.stl`, read-only), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` or `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | a PNG of the frame (`image` content) + JSON: `camera`, `bed_mm`, `objects` (with `color`), `triangles`, `render_ms`; CPU rendering, works over stdio too ([below](#cpu-rendering-render_view-and-pick)) |
 | `pick` | `x`, `y` + the same frame parameters as `render_view` | what is under a pixel of the frame: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` or `hit: false` (+ `bed_point_mm` when the ray crosses the bed) |
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
+| `add_model` ✎ | exactly one of `path` (`.stl`/`.3mf`/`.obj`) \| `url` (public https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [objects], new_plates, new_project}` ([below](#add-a-model-add_model)) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | the updated object; operations are relative and applied in this order |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | the plate’s objects after contour nesting (bed size from the printer profile) |
 | `orient_plate` ✎ | `plate` | the plate's objects after auto-orient (`project::orient`, the Orca algorithm); rejects a locked plate |
@@ -85,6 +86,19 @@ that could be placed and the project stays unchanged. See [ARRANGE.md](ARRANGE.m
 
 ✎ — only with `--allow-edit`. `tools/list` returns the JSON schemas of the arguments (generated from the Rust structs in `session.rs`).
 `orient_plate` uses the same `Project::orient_instance` as the Q key in the app; on Phone Stand it gives 95.23 × 80.75 × 98 mm, the same as `orca-slicer --orient 1`.
+
+### Add a model (`add_model`)
+
+* **Placement.** Existing objects stay where they are and new ones go into free space; a single model on an
+  empty plate is centered. If it does not fit, the call fails without changes; with `overflow: true` the model
+  goes to the next unlocked plates, then to new ones. With no open project a new one is created (an untitled
+  tab in the app).
+* **Format** of `url` and `data_base64` is detected from the content, not the extension; `url` up to 256 MB, `data_base64` up to 64 MB. For
+  `path` and `url` the name comes from the file name. Only models added by `path` have `source_files`.
+* **3MF** brings its objects with their settings, but not the printer profiles: use `open_project` for those.
+* **`url` safety.** https and public addresses only: loopback, the local network (printers), link-local and
+  Tailscale addresses are refused, also after every redirect, and the connection is pinned to the checked IP.
+  Downloads use the system `curl` without `~/.curlrc`. For a file on this machine pass `path`.
 
 ### Lay on face (`list_faces` → `lay_on_face`)
 
@@ -309,10 +323,9 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 
 ### Limits
 
-* **No adding models to a plate (`add_model` / `new_project`):** every `open_project` replaces the current project. To slice multiple parts together without a GUI, export them from SolidCraft as one multi-body `.3mf`.
 * **No in-place mesh reload (`reload_mesh`):** calling `open_project` on an updated export resets transforms (`transform_object`, `orient_plate`, `lay_on_face`), undo history, and `object`/`plate` overrides (`process`/`filament`/`machine` overrides stay in the session). The Slicenv window already reloads in place — «Edit in SolidCraft» and file watching ([SOLIDCRAFT.md](SOLIDCRAFT.md)); there is no MCP tool for it yet.
 * **No slicer profiles in CAD exports:** a `.3mf`/`.stl` from SolidCraft has `profiles: null`, so in headless mode without a Bambu Studio config pass `machine`, `process`, and `filament` explicitly to `slice_plate` (discover names with `list_profiles`).
-* **`.3mf` and `.stl` only:** `slicenv-mcp` does not open STEP/OBJ, and the GPU plate render (`render_plate`)
+* **STEP** is not read by `slicenv-mcp`, and `open_project` does not take OBJ either (`add_model` does); the GPU plate render (`render_plate`)
   requires connecting over HTTP to the Slicenv desktop window — `render_view`, in contrast, renders on the CPU, headless.
 
 ## Tests

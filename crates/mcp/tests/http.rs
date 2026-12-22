@@ -283,3 +283,46 @@ async fn decode(response: reqwest::Response) -> Value {
         .expect(&body);
     serde_json::from_str(data).expect(&body)
 }
+
+/// Типовий ліміт тіла запиту в `rmcp` (4 МБ) замалий для моделі в `data_base64`.
+#[tokio::test]
+async fn add_model_accepts_a_multi_megabyte_body() {
+    use base64::Engine as _;
+    let dir = tempfile::tempdir().unwrap();
+    let host: Arc<dyn Host> = Arc::new(Mutex::new(Session::new(true)));
+    let token = mcp::http::token(&dir.path().join("token"), false).unwrap();
+    let server = mcp::http::start(0, token.clone(), true, host).unwrap();
+    let url = format!("http://127.0.0.1:{}/mcp", server.port);
+    let client = reqwest::Client::new();
+    let post = |session: Option<String>, body: Value| {
+        let mut request = client
+            .post(&url)
+            .bearer_auth(&token)
+            .header("accept", "application/json, text/event-stream");
+        if let Some(session) = session {
+            request = request.header("mcp-session-id", session);
+        }
+        request.json(&body).send()
+    };
+    let response = post(None, json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).await.unwrap();
+    let session = response.headers()["mcp-session-id"].to_str().unwrap().to_owned();
+    post(Some(session.clone()), json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await.unwrap();
+
+    // 100 000 трикутників — 5 МБ STL, 6,7 МБ base64.
+    let count = 100_000u32;
+    let mut stl = vec![0u8; 80];
+    stl.extend(count.to_le_bytes());
+    for i in 0..count {
+        let z = (i % 100) as f32 * 0.1;
+        for v in [0.0, 0.0, 1.0, 0.0, 0.0, z, 20.0, 0.0, z, 0.0, 20.0, z] {
+            stl.extend(f32::to_le_bytes(v));
+        }
+        stl.extend([0, 0]);
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(stl);
+    let response = post(Some(session), json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add_model","arguments":{"data_base64":data}}})).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let value: Value = decode(response).await;
+    let out = &value["result"]["structuredContent"];
+    assert_eq!(out["added"][0]["triangles"], count, "{value}");
+}

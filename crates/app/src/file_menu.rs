@@ -129,22 +129,28 @@ impl Workspace {
             return;
         }
         let mut project = project::Project::default();
-        let plates = project
+        if let Err(err) = project
             .add_plate("")
-            .and_then(|_| crate::objects::plates_of(&project));
-        let plates = match plates {
-            Ok(plates) => plates,
-            Err(err) => {
-                self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
-                return;
-            }
-        };
+            .and_then(|_| self.install_untitled(project, cx))
+        {
+            self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
+        }
+    }
+
+    /// Відкриває проєкт, у якого ще немає файлу, вкладкою «Без назви».
+    pub(crate) fn install_untitled(
+        &mut self,
+        project: project::Project,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let plates = crate::objects::plates_of(&project)?;
         let name = crate::i18n::tr("Без назви");
         let path = untitled_path(&self.library_dir, &name);
         self.install_open_project(Some(project), plates, path, cx);
         self.model_name = name.into();
         self.untitled = true;
         cx.notify();
+        Ok(())
     }
 
     pub fn open_file_menu(&mut self, position: Point<Pixels>, path: PathBuf, cx: &mut Context<Self>) {

@@ -2,9 +2,11 @@
 //!
 //! * [`session`] — шар інструментів (чистий Rust, без MCP);
 //! * [`server`] — тонка обгортка `rmcp`: розкладає `tools/call` на методи сесії;
+//! * `import` — джерело моделі для `add_model` (шлях, URL, base64);
 //! * [`render`] — CPU-растеризатор для `render_view` / `pick` (без GPU);
 //! * [`status`] — стан принтера з хмари (лише читання).
 
+mod import;
 pub mod server;
 pub mod session;
 mod status;

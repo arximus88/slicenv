@@ -52,6 +52,8 @@ pub fn start(
                 let mut config = StreamableHttpServerConfig::default();
                 config.cancellation_token = shutdown.clone();
                 config.json_response = true;
+                // Типові 4 МБ замалі для моделі в `add_model.data_base64`.
+                config.max_request_body_bytes = crate::import::MAX_REQUEST_BYTES;
                 let service = StreamableHttpService::new(
                     move || Ok(Server::with_host(allow_edit, host.clone())),
                     Arc::new(LocalSessionManager::default()),
