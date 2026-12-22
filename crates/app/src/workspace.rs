@@ -141,6 +141,8 @@ pub struct Workspace {
     /// `EngineInfo::identity` активного рушія — ключ пам’яті сумісного режиму (`slicer::engine_compat`).
     pub engine_identity: Option<String>,
     pub packages: crate::packages::Packages,
+    /// Триває завантаження рушія швидкого перегляду (`fast_preview`).
+    pub(crate) fast_preview_installing: bool,
     pub engine_loading: bool,
     pub profile_recovery: Option<(slicer::Engine, String, String)>,
     pub allow_newer_file: bool,
@@ -485,6 +487,7 @@ impl Workspace {
             engine_label: crate::i18n::tr("Рушій…").into(),
             engine_identity: None,
             packages: Default::default(),
+            fast_preview_installing: false,
             engine_loading: false,
             profile_recovery: None,
             allow_newer_file: false,
@@ -1355,7 +1358,12 @@ impl Workspace {
             // Скасування вбиває процес рушія й чекає на нього (kill + wait).
             let early = token.clone();
             self.jobs.on_cancel(job, move || token.cancel());
-            self.watch_early_gcode(plate, job, early, cx);
+            let fast = self.fast_preview_input(plate).map(|input| {
+                let token = early.clone();
+                // Справжній G-code вже є або нарізку зупинено — швидкий перегляд ні до чого.
+                crate::fast_preview::spawn(input, move || token.check().is_err() || token.gcode_ready().is_some())
+            });
+            self.watch_early_gcode(plate, job, early, fast, cx);
         }
         started
     }
@@ -1364,15 +1372,28 @@ impl Workspace {
     /// 0,1–0,25 с на малій пластині, 0,6–0,9 с на 250 тис. △), і відкриває з нього Preview,
     /// коли пластину вибрано в «Перегляді» (зокрема вибрано вже під час нарізки). Живе, поки
     /// триває задача `job`; зупинену нарізку замінює попередньою (`release_stopped_early_preview`).
-    fn watch_early_gcode(&mut self, plate: u32, job: crate::jobs::JobId, token: slicer::SliceCancellation, cx: &mut Context<Self>) {
+    /// `fast` — контури швидкого перегляду: показуються першими, G-code рушія їх замінює.
+    fn watch_early_gcode(
+        &mut self,
+        plate: u32,
+        job: crate::jobs::JobId,
+        token: slicer::SliceCancellation,
+        fast: Option<crate::fast_preview::Slot>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             // G-code, з якого цей спостерігач відкрив ранній Preview.
             let mut shown: Option<PathBuf> = None;
+            // Тека швидкого перегляду живе, доки триває нарізка.
+            let mut contours: Option<crate::fast_preview::Output> = None;
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(20))
                     .await;
                 let ready = token.gcode_ready();
+                if contours.is_none() {
+                    contours = fast.as_ref().and_then(|slot| slot.lock().unwrap().take());
+                }
                 let stop = this
                     .update(cx, |this, cx| {
                         if this.jobs.current(JobKind::Slice) != Some(job) {
@@ -1381,12 +1402,19 @@ impl Workspace {
                             }
                             return true;
                         }
-                        if let Some(gcode) = ready
+                        if this.plate_to_slice() != Some(plate) {
+                            return false;
+                        }
+                        if let Some(gcode) = ready {
+                            if this.early_preview.as_ref().is_none_or(|e| e.contours) {
+                                shown = Some(gcode.clone());
+                                this.load_early_preview(plate, gcode, false, cx);
+                            }
+                        } else if let Some(output) = &contours
                             && this.early_preview.is_none()
-                            && this.plate_to_slice() == Some(plate)
                         {
-                            shown = Some(gcode.clone());
-                            this.load_early_preview(plate, gcode, cx);
+                            shown = Some(output.gcode.clone());
+                            this.load_early_preview(plate, output.gcode.clone(), true, cx);
                         }
                         false
                     })

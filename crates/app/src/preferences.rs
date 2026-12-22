@@ -60,6 +60,8 @@ pub struct Preferences {
     pub print_options: std::collections::BTreeMap<String, crate::device::PrintOptions>,
     /// «Повністю офлайн»: жодних звернень в інтернет ([`paths::offline`]); LAN і Klipper лишаються.
     pub offline: bool,
+    /// «Швидкий перегляд шарів» (`crate::fast_preview`).
+    pub fast_preview: bool,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -92,6 +94,7 @@ impl Default for Preferences {
             library_sort: Default::default(),
             print_options: Default::default(),
             offline: false,
+            fast_preview: false,
             extra: Default::default(),
         }
     }
@@ -246,6 +249,19 @@ fn row_owned(label: String, description: Option<&str>, control: impl IntoElement
 }
 fn hint(text: &str) -> gpui::Div {
     div().text_xs().text_color(theme::zed().text_muted).child(crate::i18n::tr(text))
+}
+/// Перемикач «Швидкий перегляд шарів» — однаковий у налаштуваннях і в майстрі.
+pub(crate) fn fast_preview_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
+    row(
+        "Швидкий перегляд шарів",
+        Some(if ws.fast_preview_installing {
+            "Завантажую рушій швидкого перегляду…"
+        } else {
+            "Показує контури шарів одразу, поки рушій ще ріже. Друк і статистика — після справжньої нарізки. Рушій (~100 КБ) завантажується з GitHub."
+        }),
+        widgets::switch("fast-preview", ws.fast_preview_on())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))),
+    )
 }
 fn section_gap() -> gpui::Div {
     div().h(px(10.))
@@ -537,6 +553,7 @@ impl Workspace {
                     .child(row("Версії рушіїв", Some("Встановити, оновити чи видалити Bambu Studio й OrcaSlicer, якими керує Slicenv."),
                         ui::ghost_button("prefs-packages", Some(IconName::Download), "Пакети…").border_1().border_color(z.border_variant)
                             .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_packages(window, cx); }))))
+                    .when(crate::fast_preview::SUPPORTED, |d| d.child(fast_preview_row(self, cx)))
                     .child(section_gap())
                     .child(pref_title("Відкриття 3MF з іншого слайсера"))
                     .child(hint("Коли файл створено в іншому слайсері чи версії, або його налаштування завадять нарізці."));

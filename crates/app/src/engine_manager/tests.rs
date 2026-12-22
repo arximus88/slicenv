@@ -476,3 +476,23 @@ fn live_install_into_temporary_directories() {
     println!("probe: {:?}", engine.probe().map(|i| i.label));
     assert!(remove(&s.dirs, family, result["version"].as_str().unwrap()).is_ok());
 }
+
+/// Рушій швидкого перегляду ставиться й видаляється, але серед рушіїв нарізки його немає.
+#[test]
+fn fast_preview_engine_is_never_a_slicing_engine() {
+    let family = crate::fast_preview::FAMILY;
+    assert!(asset_matches(Os::Linux, Arch::X64, "slicenv-engine-0.1.0-linux-x86_64.tar.gz"));
+    let s = sandbox();
+    let file = s.root.join("slicenv-engine-0.1.0-linux-x86_64.zip");
+    let name = executable_names(family, Os::CURRENT)[0];
+    zip_package(&file, &[(name, b"#!/bin/sh\n", 0o755), ("LICENSE", b"", 0o644)]);
+    install_local(&s, family, "0.1.0", &file).unwrap();
+    let found = installed(&s.dirs, family);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "0.1.0");
+    assert!(!s.dirs.config.exists());
+    assert!(list(&s.dirs).unwrap().is_empty());
+    assert!(managed_executables(&s.dirs).is_empty());
+    remove(&s.dirs, family, "0.1.0").unwrap();
+    assert!(installed(&s.dirs, family).is_empty());
+}

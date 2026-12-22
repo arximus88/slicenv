@@ -252,6 +252,14 @@ PNG без вікна: `cargo run --release -p viewer --example gcode_preview --
 | `SLICENV_WIZARD_DEMO=login\|session\|plugin` | стани форми входу в майстрі |
 | `SLICENV_SKIN=gnome\|zed` | форми й палітра незалежно від середовища: `gnome` — заголовок, вкладки й плаваючі панелі як у libadwaita з палітрою Adwaita (типово лише коли `XDG_CURRENT_DESKTOP` містить `GNOME`), `zed` — щільний вигляд Zed |
 
+## Швидкий перегляд шарів
+
+`crates/app/src/fast_preview.rs` запускає окремий рушій [slicenv-engine](https://github.com/arximus88/slicenv-engine)
+(поки лише Linux x86-64). Справжній рушій: `SLICENV_FAST_PREVIEW_ENGINE=<slicenv-engine> cargo test -p app
+--bin slicenv real_engine_gives_layers -- --ignored`; встановлення з GitHub —
+`SLICENV_LIVE_INSTALL=slicenv:v0.1.0 cargo test -p app --bin slicenv live_install -- --ignored --nocapture`.
+Час у застосунку — `SLICENV_PROFILE=1`, рядок `slice::fast_preview`.
+
 ## Порівняння G-code з оригінальним рушієм
 
 `tools/gcode-diff.py` перевіряє, що Slicenv дає той самий G-code, що й GUI Bambu Studio чи
