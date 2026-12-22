@@ -241,6 +241,24 @@ impl Server {
             .await
     }
 
+    /// Add a model (STL, 3MF or OBJ) to a plate of the open project, or to a new project when none
+    /// is open. Pass exactly one of `path`, `url` (public https) or `data_base64` (file content).
+    /// Existing objects stay put; new ones go into free space. `count` adds copies;
+    /// `overflow: true` continues on further plates. A 3MF brings its objects, not its printer
+    /// profiles (use open_project for those). Undoable.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = false, open_world_hint = true))]
+    async fn add_model(&self, Parameters(a): Parameters<AddModelArgs>) -> CallToolResult {
+        let host = self.host.clone();
+        reply(
+            tokio::task::spawn_blocking(move || {
+                let model = a.read()?;
+                host.call("add_model", Box::new(move |s| s.add_model(model, a)))
+            })
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
+        )
+    }
+
     /// Scale / rotate / translate / center / drop an object instance (applied in that order). Undoable.
     #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
     async fn transform_object(&self, Parameters(a): Parameters<TransformArgs>) -> CallToolResult {
@@ -401,7 +419,7 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_instructions(
-                "Slicenv slicer. Start with open_project, then project_summary. \
+                "Slicenv slicer. Start with open_project (or add_model for a new project), then project_summary. \
                  Lengths are mm, times are seconds. Edit tools exist only when the host permits editing.",
             );
         config.server_info = Implementation::new("slicenv", env!("CARGO_PKG_VERSION"));

@@ -1,6 +1,6 @@
 //! GPUI owns the project. HTTP workers only send jobs and await replies.
 //!
-//! Легкі інструменти виконуються на UI-потоці. Важкі (`orient_plate`, `arrange_plate`, `lay_on_face`,
+//! Легкі інструменти виконуються на UI-потоці. Важкі (`add_model`, `orient_plate`, `arrange_plate`, `lay_on_face`,
 //! `slice_plate`) — фоновими задачами реєстру [`crate::jobs`]: на UI-потоці лише знімок
 //! і застосування з тією ж перевіркою застарілості, що й у GUI; відповідь чекає завершення.
 use crate::{
@@ -32,7 +32,7 @@ struct RenderInput {
     color: [f32; 3],
 }
 /// Редагувальні інструменти, що рахують усю пластину: не блокують UI.
-const BACKGROUND_TOOLS: &[&str] = &["orient_plate", "arrange_plate", "lay_on_face"];
+const BACKGROUND_TOOLS: &[&str] = &["add_model", "orient_plate", "arrange_plate", "lay_on_face"];
 
 /// Відповідь UI-потоку. Закритий канал — задачу скасовано, замінено або її результат
 /// застарів (проєкт змінився під час роботи) і не застосовувався.
@@ -292,38 +292,39 @@ impl Workspace {
             let _ = reply.send(Err(err));
             return;
         }
-        let Some(project) = self.project.clone() else {
-            let _ = reply.send(op(&mut Session::new(self.preferences.mcp_allow_edit)));
-            return;
+        let mut session = match self.mcp_snapshot() {
+            Ok(session) => session,
+            Err(err) => {
+                let _ = reply.send(Err(err));
+                return;
+            }
         };
-        let (path, dirty, allow_edit) = (
-            self.path.clone().unwrap_or_default(),
-            self.edited,
-            self.preferences.mcp_allow_edit,
-        );
+        // Без відкритого проєкту `add_model` створює новий.
+        let created = self.project.is_none();
         let target = self.job_target().geometry().idle_scene();
         self.spawn_job(
             JobKind::McpEdit,
             target,
             move || {
-                let before = project.clone();
-                let mut session = Session::from_project(project, path, dirty, allow_edit);
+                let before = session.project().cloned();
                 let value = op(&mut session)?;
                 let Some((after, _, dirty)) = session.into_project() else {
                     bail!("проєкт не відкрито");
                 };
-                let changed = (after != before).then_some(after);
+                let changed = (before.as_ref() != Some(&after)).then_some(after);
                 anyhow::Ok((value, changed, dirty))
             },
             move |this, result, window, cx| {
-                let out = result.map(|(value, changed, dirty)| {
-                    if let Some(project) = changed {
+                let out = result.and_then(|(value, changed, dirty)| {
+                    if let Some(project) = changed.as_ref().filter(|_| created) {
+                        this.install_untitled(project.clone(), cx)?;
+                    } else if let Some(project) = changed {
                         this.checkpoint("Редагування AI-агентом");
                         this.project = Some(project);
                         this.project_changed(window, cx);
                     }
                     this.edited = dirty;
-                    value
+                    Ok(value)
                 });
                 let _ = reply.send(out);
             },

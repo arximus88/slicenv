@@ -69,6 +69,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `render_view` | `path?` (`.3mf`/`.stl`, лише читання), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` або `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | PNG кадру (`image`-контент) + JSON: `camera`, `bed_mm`, `objects` (з `color`), `triangles`, `render_ms`; CPU-рендер без GPU, працює і в stdio ([нижче](#cpu-рендер-render_view-і-pick)) |
 | `pick` | `x`, `y` + ті самі параметри кадру, що `render_view` | що під пікселем кадру: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` або `hit: false` (+ `bed_point_mm`, коли промінь перетинає стіл) |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
+| `add_model` ✎ | рівно одне з `path` (`.stl`/`.3mf`/`.obj`) \| `url` (публічний https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [об’єкти], new_plates, new_project}` ([нижче](#додати-модель-add_model)) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | об’єкти пластини після контурного розкладання в межах столу з профілю принтера |
 | `orient_plate` ✎ | `plate` | об’єкти пластини після автоорієнтації (`project::orient`, алгоритм Orca); заблоковану пластину відхиляє |
@@ -85,6 +86,18 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 
 ✎ — лише з `--allow-edit`. JSON-схеми аргументів віддає `tools/list` (генеруються з Rust-структур у `session.rs`).
 `orient_plate` використовує той самий `Project::orient_instance`, що й кнопка Q в апці; на Phone Stand дає 95.23 × 80.75 × 98 мм — як `orca-slicer --orient 1`.
+
+### Додати модель (`add_model`)
+
+* **Куди.** Наявні об’єкти лишаються на місці, нові лягають у вільне місце; на порожній пластині одна модель
+  стає в центр. Не вміщується — помилка без змін; з `overflow: true` модель іде на наступні незаблоковані
+  пластини, а потім на нові. Без відкритого проєкту створюється новий (у застосунку — вкладка «Без назви»).
+* **Формат** `url` і `data_base64` визначається за вмістом, не за розширенням; `url` — до 256 МБ, `data_base64` — до 64 МБ. Для `path` і
+  `url` назва — з імені файлу. `source_files` мають лише моделі з `path`.
+* **3MF** приносить об’єкти з їхніми налаштуваннями, але не профілі принтера: для них є `open_project`.
+* **Безпека `url`.** Лише https і лише публічні адреси: loopback, локальна мережа (принтери), link-local і
+  Tailscale відхиляються, зокрема після кожного переспрямування; з’єднання прив’язане до перевіреного IP.
+  Завантажує системний `curl` без `~/.curlrc`. Для файлу на цій машині — `path`.
 
 ### Покласти на грань (`list_faces` → `lay_on_face`)
 
@@ -327,10 +340,9 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 
 ### Обмеження
 
-* **Немає додавання на пластину (`add_model` / `new_project`):** кожен `open_project` замінює поточний проєкт. Щоб нарізати кілька деталей разом без GUI, експортуйте їх із SolidCraft одним `.3mf` з кількома тілами.
 * **Немає заміни сітки на місці (`reload_mesh`):** повторний `open_project` скидає повороти/зсуви (`transform_object`, `orient_plate`, `lay_on_face`), історію undo та перевизначення `object`/`plate` (правки `process`/`filament`/`machine` у сесії лишаються). У вікні Slicenv заміна на місці вже є — «Редагувати в SolidCraft» і стеження за файлами ([SOLIDCRAFT.md](SOLIDCRAFT.md)); інструмента MCP для неї поки немає.
 * **Профілі в CAD-експорті відсутні:** для `.3mf`/`.stl` із SolidCraft `profiles: null`, тож у headless-режимі без конфігу Bambu Studio передавайте `machine`, `process` і `filament` у `slice_plate` явно (назви дає `list_profiles`).
-* **Лише `.3mf` і `.stl`:** STEP/OBJ `slicenv-mcp` не відкриває; для рендера пластини GPU-шляхом (`render_plate`)
+* **STEP** `slicenv-mcp` не читає, а `open_project` — ще й OBJ (його додає `add_model`); для рендера пластини GPU-шляхом (`render_plate`)
   потрібне HTTP-підключення до вікна Slicenv — натомість `render_view` рендерить на CPU і в headless.
 
 ## Тести

@@ -540,3 +540,113 @@ fn compare_engines_validates_input_before_touching_engines() {
     })));
     assert!(e.contains("bambu|orca"), "{e}");
 }
+
+/// Куб як ASCII OBJ: найкоротший вміст для `data_base64`.
+fn cube_base64(side: f64) -> String {
+    use base64::Engine as _;
+    let s = side;
+    let mut text = String::new();
+    for [x, y, z] in [
+        [0., 0., 0.], [s, 0., 0.], [s, s, 0.], [0., s, 0.],
+        [0., 0., s], [s, 0., s], [s, s, s], [0., s, s],
+    ] {
+        text += &format!("v {x} {y} {z}\n");
+    }
+    text += "f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n";
+    base64::engine::general_purpose::STANDARD.encode(text)
+}
+
+fn add(s: &mut Session, v: Value) -> anyhow::Result<Value> {
+    let a: AddModelArgs = args(v);
+    s.add_model(a.read()?, a)
+}
+
+/// Жодна пара об’єктів пластини не перекривається рамками.
+fn assert_apart(plate: &Value) {
+    let boxes: Vec<_> = plate["objects"].as_array().unwrap().iter().map(|o| {
+        let n = |k: &str, i: usize| o[k][i].as_f64().unwrap();
+        [n("bounds_min", 0), n("bounds_min", 1), n("bounds_max", 0), n("bounds_max", 1)]
+    }).collect();
+    for (i, a) in boxes.iter().enumerate() {
+        assert!(a[0] >= -0.01 && a[1] >= -0.01 && a[2] <= 256.01 && a[3] <= 256.01, "{a:?}");
+        for b in &boxes[i + 1..] {
+            assert!(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], "{a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn add_model_starts_a_project_and_fills_several_plates() {
+    let mut s = Session::new(true);
+    let cap = cube_base64(18.0);
+    let out = add(&mut s, json!({"data_base64": cap, "name": "cap", "count": 150})).unwrap_err();
+    assert!(format!("{out:#}").contains("overflow"), "{out:#}");
+    assert!(s.project().is_none(), "невдача не лишає порожнього проєкту");
+
+    let out = add(&mut s, json!({"data_base64": cap, "name": "cap", "count": 150, "overflow": true})).unwrap();
+    assert_eq!(out["new_project"], true);
+    assert_eq!(out["new_plates"], 1);
+    let added = out["added"].as_array().unwrap();
+    assert_eq!(added.len(), 150);
+    assert_eq!(added[0]["name"], "cap");
+    assert_eq!(added[0]["size_mm"], json!([18.0, 18.0, 18.0]));
+    let summary = s.project_summary().unwrap();
+    for plate in summary["plates"].as_array().unwrap() {
+        assert_apart(plate);
+    }
+    // Перша пластина повна — наступна модель іде на вже наявну другу, а не на нову третю.
+    let out = add(&mut s, json!({"data_base64": cap, "overflow": true})).unwrap();
+    assert_eq!(out["new_plates"], 0);
+    assert_eq!(out["added"][0]["plate"], 2);
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert!(s.project().unwrap().objects.is_empty());
+}
+
+#[test]
+fn add_model_keeps_existing_objects_in_place() {
+    let (mut s, dir) = open(true);
+    let before = s.project_summary().unwrap();
+    let out = add(&mut s, json!({"data_base64": cube_base64(30.0), "count": 3})).unwrap();
+    assert_eq!(out["new_project"], false);
+    let after = s.project_summary().unwrap();
+    assert_eq!(object(&before, 1), object(&after, 1));
+    assert_eq!(object(&before, 2), object(&after, 2));
+    assert_apart(&after["plates"][0]);
+
+    // 3MF за шляхом і вмістом: обидва приносять два об’єкти, з диска — лише перший.
+    use base64::Engine as _;
+    let path = dir.path().join("fixture.3mf");
+    let by_path = add(&mut s, json!({"path": path})).unwrap();
+    assert_eq!(by_path["added"].as_array().unwrap().len(), 2);
+    assert_eq!(by_path["added"][0]["source_files"].as_array().unwrap().len(), 1);
+    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).unwrap());
+    let by_data = add(&mut s, json!({"data_base64": data})).unwrap();
+    assert_eq!(by_data["added"].as_array().unwrap().len(), 2);
+    assert_eq!(by_data["added"][0]["source_files"], json!([]));
+    assert_apart(&s.project_summary().unwrap()["plates"][0]);
+}
+
+#[test]
+fn add_model_rejects_bad_arguments_without_changes() {
+    let (mut s, _dir) = open(true);
+    let before = s.project_summary().unwrap();
+    let cube = cube_base64(10.0);
+    for bad in [
+        json!({}),
+        json!({"data_base64": cube, "url": "https://example.com/a.stl"}),
+        json!({"data_base64": "не base64"}),
+        json!({"data_base64": "PGh0bWw+"}),
+        json!({"path": "/etc/passwd"}),
+        json!({"url": "https://192.168.1.50/a.stl"}),
+        json!({"data_base64": cube, "count": 0}),
+        json!({"data_base64": cube, "count": 501}),
+        json!({"data_base64": cube, "plate": 9}),
+        json!({"data_base64": cube, "count": 2, "spacing_mm": -1}),
+    ] {
+        assert!(add(&mut s, bad.clone()).is_err(), "{bad}");
+    }
+    assert_eq!(before, s.project_summary().unwrap());
+    let (mut s, _dir) = open(false);
+    assert!(add(&mut s, json!({"data_base64": cube})).unwrap_err().to_string().contains("allow-edit"));
+}

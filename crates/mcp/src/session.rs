@@ -26,6 +26,7 @@ use slicer::{Engine, Kind, Overrides, PresetStore, SliceRequest};
 
 /// Інструменти, що змінюють проєкт або пишуть файл; без `--allow-edit` їх немає в `tools/list`.
 pub const EDIT_TOOLS: &[&str] = &[
+    "add_model",
     "transform_object",
     "arrange_plate",
     "orient_plate",
@@ -40,6 +41,26 @@ pub const EDIT_TOOLS: &[&str] = &[
 pub struct OpenArgs {
     /// Шлях до `.3mf` (Bambu/Orca) або `.stl`.
     pub path: String,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct AddModelArgs {
+    /// Шлях до `.stl`, `.3mf` або `.obj` на машині сервера. Рівно одне з `path`, `url`, `data_base64`.
+    pub path: Option<String>,
+    /// Публічний `https://` URL файлу моделі (до 256 МБ). Адреси локальної мережі відхиляються.
+    pub url: Option<String>,
+    /// Вміст файлу STL, 3MF або OBJ у base64 (до 64 МБ); формат визначається за вмістом.
+    pub data_base64: Option<String>,
+    /// Назва об’єкта. За замовчуванням — ім’я файлу; для `data_base64` — `model`.
+    pub name: Option<String>,
+    /// Номер пластини з 1 (за замовчуванням 1).
+    pub plate: Option<u32>,
+    /// Скільки копій додати (1–500, за замовчуванням 1).
+    pub count: Option<u32>,
+    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    pub spacing_mm: Option<f64>,
+    /// Не вміщується на пластині — зайняти наступні пластини й додати нові. Без цього — помилка.
+    pub overflow: Option<bool>,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -474,7 +495,7 @@ fn vec3(v: DVec3) -> Value {
     json!([r2(v.x), r2(v.y), r2(v.z)])
 }
 
-fn check_ext(path: &str, allowed: &[&str]) -> Result<PathBuf> {
+pub(crate) fn check_ext(path: &str, allowed: &[&str]) -> Result<PathBuf> {
     let p = PathBuf::from(path);
     let ext = p
         .extension()
@@ -1149,6 +1170,63 @@ impl Session {
         };
         l.dirty |= self.history.record(before, &l.project);
         Ok(out)
+    }
+
+    /// Додає прочитану модель ([`AddModelArgs::read`]) поряд з наявними об’єктами, які лишаються
+    /// на місці. Без відкритого проєкту створює новий з однією порожньою пластиною.
+    pub fn add_model(&mut self, model: project::ImportedModel, args: AddModelArgs) -> Result<Value> {
+        ensure!(
+            self.allow_edit,
+            "редагування вимкнено: запусти сервер з --allow-edit"
+        );
+        let count = args.count.unwrap_or(1);
+        ensure!((1..=500).contains(&count), "count: від 1 до 500");
+        let plate = args.plate.unwrap_or(1);
+        let mut options = project::ArrangeOptions::new(Default::default());
+        options.spacing = args.spacing_mm.unwrap_or(5.0);
+        options.margin = 0.0;
+        let (lo, hi) = self.bed_for_new_model();
+        let created = self.loaded.is_none();
+        if created {
+            let mut project = Project::default();
+            project.add_plate("")?;
+            self.loaded = Some(Loaded { project, path: PathBuf::new(), dirty: false });
+            self.history.clear();
+        }
+        let plates_before = self.loaded()?.project.plates.len();
+        let result = self.edit("Додавання моделі (MCP)", |p| {
+            place_model(p, &model, count, plate, (lo, hi), options, args.overflow == Some(true))
+        });
+        let keys = match result {
+            Ok(keys) => keys,
+            Err(err) => {
+                // Невдала модель не лишає по собі порожнього проєкту.
+                if created {
+                    self.loaded = None;
+                }
+                return Err(err);
+            }
+        };
+        let p = &self.loaded()?.project;
+        let added = keys.iter().map(|k| instance_info(p, *k)).collect::<Result<Vec<_>>>()?;
+        Ok(json!({
+            "added": added,
+            "new_plates": p.plates.len() - plates_before,
+            "new_project": created,
+        }))
+    }
+
+    /// Стіл вибраного в застосунку принтера, інакше — принтера проєкту, інакше 256 мм.
+    fn bed_for_new_model(&mut self) -> ([f64; 2], [f64; 2]) {
+        if let Some(machine) = self.selection.as_ref().map(|s| s.machine.clone())
+            && let Some(bed) = self.presets().ok().and_then(|p| p.store.bed_bounds(&machine))
+        {
+            return bed;
+        }
+        let printable = self.loaded.as_ref().and_then(|l| render::printable_area(&l.project.config));
+        self.bed_for_project()
+            .or(printable)
+            .unwrap_or(([0.0; 2], [project::BED_SIZE; 2]))
     }
 
     pub fn transform_object(&mut self, args: TransformArgs) -> Result<Value> {
@@ -1902,6 +1980,68 @@ fn face_json(index: usize, f: &HullFace) -> Value {
         "face": index, "normal": vec3_precise(f.normal), "area_mm2": r2(f.area),
         "center": vec3(f.center), "on_bed": f.normal.z < -0.9999,
     })
+}
+
+/// Кладе `count` копій моделі на пластину; з `overflow` — на перші незаблоковані пластини після
+/// неї, де є місце, а решту на нові.
+fn place_model(
+    p: &mut Project,
+    model: &project::ImportedModel,
+    count: u32,
+    plate: u32,
+    (lo, hi): ([f64; 2], [f64; 2]),
+    options: project::ArrangeOptions,
+    overflow: bool,
+) -> Result<Vec<InstanceRef>> {
+    let center = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let start = p.plates.iter().position(|pl| pl.index == plate).context("немає пластини")?;
+    let targets: Vec<u32> = if overflow {
+        p.plates[start..].iter().filter(|pl| !pl.locked).map(|pl| pl.index).collect()
+    } else {
+        vec![plate]
+    };
+    let place = |target: u32, overflow: bool| -> Result<(Project, Vec<InstanceRef>)> {
+        let mut next = p.clone();
+        let empty = p.plates.iter().any(|pl| pl.index == target && pl.objects.is_empty());
+        let mut keys = Vec::new();
+        for _ in 0..count {
+            keys.extend(next.add_model(model.clone(), target, center, lo, hi)?);
+        }
+        // Сама на порожній пластині модель лишається в центрі, а 3MF — зі своїм розкладом.
+        let mut size = DVec3::ZERO;
+        if empty && count == 1 {
+            let (mut min, mut max) = (DVec3::MAX, DVec3::MIN);
+            for key in &keys {
+                if let Some(b) = next.instance_bounds(*key)? {
+                    (min, max) = (min.min(b.min), max.max(b.max));
+                }
+            }
+            size = max - min;
+        }
+        if !empty || count > 1 || size.x > hi[0] - lo[0] || size.y > hi[1] - lo[1] {
+            next.arrange_contours(target, Some(&keys), lo, hi, options, overflow)?;
+        }
+        Ok((next, keys))
+    };
+    let mut last = None;
+    for &target in &targets {
+        match place(target, false) {
+            Ok((next, keys)) => {
+                *p = next;
+                return Ok(keys);
+            }
+            Err(err) if err.is::<project::ArrangeCapacity>() => last = Some(err),
+            Err(err) => return Err(err),
+        }
+    }
+    let Some(err) = last else { bail!("пластина заблокована") };
+    if !overflow {
+        return Err(err.context("немає місця: передай overflow: true, іншу plate або менший count"));
+    }
+    // Жодна наявна не вмістила всього: заповнюємо останню, решту — на нові.
+    let (next, keys) = place(targets[targets.len() - 1], true)?;
+    *p = next;
+    Ok(keys)
 }
 
 fn instance_info(p: &Project, key: InstanceRef) -> Result<Value> {
