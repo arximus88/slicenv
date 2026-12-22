@@ -1,12 +1,17 @@
 //! Fast, deterministic print orientation, evaluated in the mesh's current coordinates.
+use glam::DVec2;
+
 use crate::{DQuat, DVec3, IndexedMesh, InstanceRef, Project, VolumeKind};
 
 #[derive(Clone, Debug)]
 pub struct OrientParams {
     /// Angle of a printable slope from the horizontal, in degrees.
     pub overhang_angle: f64,
-    pub bottom_bonus: f64,
-    /// Dimensionless penalty, scaled by surface area and relative height.
+    /// Smallest share of the surface that must touch the bed for the part to stand.
+    pub min_contact: f64,
+    /// Penalty per mm³ of support, on top of the support-to-contact ratio.
+    pub support_weight: f64,
+    /// Penalty for the height relative to the part's size.
     pub height_penalty: f64,
     pub first_layer_height: f64,
 }
@@ -14,8 +19,9 @@ impl Default for OrientParams {
     fn default() -> Self {
         Self {
             overhang_angle: 45.,
-            bottom_bonus: 0.5,
-            height_penalty: 0.02,
+            min_contact: 0.005,
+            support_weight: 6e-5,
+            height_penalty: 0.003,
             first_layer_height: 0.2,
         }
     }
@@ -96,6 +102,12 @@ pub fn best_rotation(mesh: &IndexedMesh, params: &OrientParams) -> DQuat {
     let hi = points.iter().fold(DVec3::MIN, |a, b| a.max(*b));
     let size = (hi - lo).length().max(1e-9);
     let threshold = -params.overhang_angle.to_radians().cos();
+    let centroid = faces
+        .iter()
+        .map(|(v, _, area)| (v[0] + v[1] + v[2]) / 3. * *area)
+        .sum::<DVec3>()
+        / total;
+    // (does not stand, cost): an orientation that stands always beats one that does not.
     let score = |up: DVec3| {
         let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
         for p in &points {
@@ -103,30 +115,66 @@ pub fn best_rotation(mesh: &IndexedMesh, params: &OrientParams) -> DQuat {
             min = min.min(z);
             max = max.max(z);
         }
-        let (mut bottom, mut overhang) = (0., 0.);
+        let first_layer = min + params.first_layer_height.max(1e-6);
+        let (mut bottom, mut support) = (0., 0.);
         for (v, n, area) in &faces {
-            let top = v
-                .iter()
-                .map(|p| p.dot(up))
-                .fold(f64::NEG_INFINITY, f64::max);
-            if top <= min + params.first_layer_height.max(1e-6) {
+            let z = v.map(|p| p.dot(up));
+            let slope = n.dot(up);
+            if z.iter().all(|z| *z <= first_layer) {
                 bottom += area;
-            } else if n.dot(up) < threshold {
-                overhang += area;
+            } else if slope < threshold {
+                support += area * -slope * ((z[0] + z[1] + z[2]) / 3. - min);
             }
         }
-        overhang - params.bottom_bonus * bottom + params.height_penalty * total * (max - min) / size
+        let to_bed = DQuat::from_rotation_arc(up, DVec3::Z);
+        let contact = points
+            .iter()
+            .filter(|p| p.dot(up) <= first_layer)
+            .map(|p| (to_bed * *p).truncate())
+            .collect();
+        let balanced = is_supported(contact, (to_bed * centroid).truncate());
+        let stands = balanced && bottom > total * params.min_contact;
+        // Support volume per bed contact, with the coefficients of OrcaSlicer's target_function.
+        let cost = (support / 25. * 0.243 + 0.628)
+            / (0.628 + 0.929 * bottom.sqrt() + 1.167 * bottom)
+            + params.support_weight * support
+            + params.height_penalty * (max - min) / size;
+        (!stands, cost)
     };
     let mut best = DVec3::Z;
     let mut cost = score(best);
     for up in directions.into_iter().skip(1) {
         let next = score(up);
-        if next < cost - total * 1e-8 {
+        if next.0 < cost.0 || (next.0 == cost.0 && next.1 < cost.1 - 1e-6) {
             best = up;
             cost = next;
         }
     }
     DQuat::from_rotation_arc(best, DVec3::Z)
+}
+
+/// Whether `center` is above the convex hull of the bed contact points.
+fn is_supported(mut points: Vec<DVec2>, center: DVec2) -> bool {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    points.dedup();
+    let chain = |points: &mut dyn Iterator<Item = &DVec2>| {
+        let mut hull: Vec<DVec2> = Vec::new();
+        for &p in points {
+            while let [.., a, b] = hull[..] {
+                if (b - a).perp_dot(p - a) > 0. {
+                    break;
+                }
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop(); // the first point of the other chain
+        hull
+    };
+    let mut hull = chain(&mut points.iter());
+    hull.extend(chain(&mut points.iter().rev()));
+    let mut edges = hull.iter().zip(hull.iter().cycle().skip(1));
+    hull.len() > 2 && edges.all(|(a, b)| (*b - *a).perp_dot(center - *a) > 0.)
 }
 
 impl Project {
@@ -297,6 +345,50 @@ mod tests {
             if (b - a).cross(c - a).normalize().z < -0.7072 {
                 assert!(a.z.max(b.z).max(c.z) < min + 1e-5);
             }
+        }
+    }
+    /// A keycap: bulged tapered walls, dished top, open at the bottom. Tipped onto a corner it
+    /// has the least overhang area, but the only thing it can stand on is its rim.
+    fn keycap() -> IndexedMesh {
+        let ring = |half: f64, z: f64| {
+            [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, y)| DVec3::new(x * half, y * half, z))
+        };
+        let (outer, top) = (ring(9., 0.), ring(7.5, 8.));
+        let (inner, ceiling) = (ring(7.8, 0.), ring(6.3, 6.5));
+        let mut mesh = IndexedMesh::default();
+        let mut quad = |a, b, c, d| {
+            triangle(&mut mesh, [a, b, c]);
+            triangle(&mut mesh, [a, c, d]);
+        };
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            quad(inner[j], inner[i], ceiling[i], ceiling[j]);
+            quad(outer[j], outer[i], inner[i], inner[j]);
+        }
+        quad(ceiling[3], ceiling[2], ceiling[1], ceiling[0]);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            triangle(&mut mesh, [top[i], top[j], DVec3::Z * 7.5]);
+            // Bulged wall: no flat side to lie on.
+            let wall = [outer[i], outer[j], top[j], top[i]];
+            let middle = wall.iter().sum::<DVec3>() / 4.;
+            let bulge = middle + (outer[j] - outer[i]).cross(top[i] - outer[i]).normalize();
+            for k in 0..4 {
+                triangle(&mut mesh, [wall[k], wall[(k + 1) % 4], bulge]);
+            }
+        }
+        mesh
+    }
+    #[test]
+    fn hollow_cap_stands_on_its_rim() {
+        for tilt in [
+            DQuat::IDENTITY,
+            DQuat::from_rotation_x(0.8) * DQuat::from_rotation_y(0.6),
+        ] {
+            let mesh = rotated(keycap(), tilt);
+            let rotation = best_rotation(&mesh, &OrientParams::default());
+            let up = rotation * tilt * DVec3::Z;
+            assert!(up.z > 0.999999, "up {up}");
         }
     }
     #[test]
