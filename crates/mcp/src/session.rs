@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
-use crate::render;
+use crate::{layers, render};
 use glam::{DQuat, DVec3, EulerRot};
 use project::{
     InstanceRef, Project,
@@ -413,6 +413,29 @@ pub struct RenderViewArgs {
     pub size: Option<u32>,
 }
 
+#[derive(Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderLayersArgs {
+    /// Номер пластини з 1 (за замовчуванням 1).
+    pub plate: Option<u32>,
+    /// Номер шару з 1. За замовчуванням 1 для `view: top`, останній — для решти видів.
+    pub layer: Option<u32>,
+    /// Замість `layer` — висота в мм: шар, у товщі якого вона лежить.
+    pub z_mm: Option<f64>,
+    /// Перший шар діапазону `layer_from`…`layer`. За замовчуванням `top` малює один шар, решта видів —
+    /// від першого.
+    pub layer_from: Option<u32>,
+    /// `top` (за замовчуванням) — точний вид згори; `iso`, `front`, `left`, `right` — модель до шару `layer`.
+    pub view: Option<NamedView>,
+    /// Кадр на об’єкт: `id` з `project_summary` (усі його копії на пластині).
+    pub object: Option<u32>,
+    /// Кадр на область столу, мм: `[x0, y0, x1, y1]`. Вид не згори показує модель, розрізану межами області.
+    pub region: Option<[f64; 4]>,
+    /// Сторона квадратного PNG у пікселях, 64–1024 (за замовчуванням 768). Завеликий для чату кадр
+    /// зменшується: справжній розмір — у `size_px`.
+    pub size: Option<u32>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct PickArgs {
     /// X пікселя кадру `render_view` (0 — лівий край).
@@ -676,6 +699,24 @@ struct Presets {
     store: Arc<PresetStore>,
 }
 
+/// Нарізка пластини, з якої малює `render_layers`.
+pub enum SlicedPlate {
+    /// G-code поточного стану (хост сам стежить за змінами).
+    Fresh(PathBuf),
+    /// Пластину нарізано, але відтоді щось змінилося.
+    Stale,
+    /// Нарізка цієї сесії: чинна, доки проєкт і налаштування ті самі.
+    Of(Box<SliceBasis>, PathBuf),
+}
+
+/// Стан сесії, з якого зроблено нарізку.
+#[derive(Clone, PartialEq)]
+pub struct SliceBasis {
+    project: Project,
+    selection: Option<slicer::Selection>,
+    overrides: Overrides,
+}
+
 /// Принтер → профілі, які вибираються разом із ним.
 pub type MachineDefaults = Box<dyn Fn(&str) -> slicer::Selection + Send>;
 
@@ -692,6 +733,8 @@ pub struct Session {
     machine_defaults: Option<MachineDefaults>,
     /// Правки поверх профілів (`set_overrides` з `process`/`filament`/`machine`); ідуть у нарізку.
     overrides: Overrides,
+    /// Нарізані пластини за номером.
+    sliced: BTreeMap<u32, SlicedPlate>,
 }
 
 fn r2(v: f64) -> f64 {
@@ -791,6 +834,7 @@ impl Session {
             selection: None,
             machine_defaults: None,
             overrides: Overrides::default(),
+            sliced: BTreeMap::new(),
         }
     }
 
@@ -846,6 +890,44 @@ impl Session {
         self.selection = selection;
         self.overrides = overrides;
         self
+    }
+
+    /// Нарізки хоста: з них малює `render_layers`.
+    pub fn with_sliced(mut self, plates: impl IntoIterator<Item = (u32, SlicedPlate)>) -> Self {
+        self.sliced = plates.into_iter().collect();
+        self
+    }
+
+    pub(crate) fn slice_basis(&self) -> Result<SliceBasis> {
+        Ok(SliceBasis {
+            project: self.loaded()?.project.clone(),
+            selection: self.selection.clone(),
+            overrides: self.overrides.clone(),
+        })
+    }
+
+    /// Запам’ятовує нарізку сесії; `value` — відповідь `slice_plate`.
+    pub(crate) fn record_slice(&mut self, basis: SliceBasis, value: &Value) {
+        let plate = value["plate"].as_u64().and_then(|n| u32::try_from(n).ok());
+        if let (Some(plate), Some(archive)) = (plate, value["gcode_3mf"].as_str()) {
+            let gcode = Path::new(archive).with_file_name(format!("plate_{plate}.gcode"));
+            self.sliced.insert(plate, SlicedPlate::Of(Box::new(basis), gcode));
+        }
+    }
+
+    /// G-code чинної нарізки пластини.
+    fn sliced_gcode(&self, plate: u32) -> Result<PathBuf> {
+        let project = &self.loaded()?.project;
+        ensure!(project.plates.iter().any(|p| p.index == plate), "немає пластини {plate}");
+        let fresh = match self.sliced.get(&plate) {
+            None => bail!("пластину {plate} не нарізано: спершу slice_plate"),
+            Some(SlicedPlate::Fresh(gcode)) => Some(gcode),
+            Some(SlicedPlate::Of(basis, gcode)) if **basis == self.slice_basis()? => Some(gcode),
+            Some(_) => None,
+        };
+        fresh.cloned().with_context(|| {
+            format!("нарізка пластини {plate} застаріла: проєкт або налаштування змінено. Спершу slice_plate")
+        })
     }
 
     pub fn with_machine_defaults(mut self, defaults: MachineDefaults) -> Self {
@@ -1214,6 +1296,128 @@ impl Session {
             "render_ms": started.elapsed().as_millis() as u64,
             "source": file,
         }))
+    }
+
+    /// Шари чинної нарізки: PNG (у `image_base64`) і JSON з типами ліній. `max_base64` — скільки символів
+    /// може займати зображення: кадр втрачає затінення, далі зменшується.
+    pub fn render_layers(&mut self, args: RenderLayersArgs, max_base64: Option<usize>) -> Result<Value> {
+        let started = std::time::Instant::now();
+        let plate = args.plate.unwrap_or(1);
+        let mut size = args.size.unwrap_or(RenderArgs::DEFAULT_SIZE);
+        ensure!(
+            (render::MIN_SIZE..=render::MAX_SIZE).contains(&size),
+            "size — від {} до {} пікселів (отримано {size})",
+            render::MIN_SIZE,
+            render::MAX_SIZE
+        );
+        ensure!(args.layer.is_none() || args.z_mm.is_none(), "передай або layer, або z_mm, не разом");
+        ensure!(args.object.is_none() || args.region.is_none(), "передай або object, або region, не разом");
+        if let Some(r) = args.region {
+            ensure!(
+                r.iter().all(|v| v.is_finite() && v.abs() <= 10_000.0) && r[2] - r[0] >= 0.1 && r[3] - r[1] >= 0.1,
+                "region — [x0, y0, x1, y1] у мм, де x1 > x0 і y1 > y0 щонайменше на 0.1"
+            );
+        }
+        let gcode = self.sliced_gcode(plate)?;
+        let region = match args.object {
+            Some(id) => Some(self.object_region(plate, id)?),
+            None => args.region,
+        };
+        let printable = render::printable_area(&self.loaded()?.project.config);
+        let bed = self.bed_for_view(None, printable)?;
+        let parsed = layers::load(&gcode)?;
+        let count = parsed.count();
+        ensure!(count > 0, "у нарізці немає шарів");
+        let known = |n: u32| -> Result<usize> {
+            let n = n as usize;
+            ensure!((1..=count).contains(&n), "у нарізці {count} шарів, номер — від 1 до {count} (отримано {n})");
+            Ok(n)
+        };
+        let view = args.view.unwrap_or(NamedView::Top);
+        let top = view == NamedView::Top;
+        let last = match (args.layer, args.z_mm) {
+            (Some(n), _) => known(n)?,
+            (None, Some(z)) => parsed.at_height(z)?,
+            (None, None) => if top { 1 } else { count },
+        };
+        let first = match args.layer_from {
+            Some(n) => known(n)?,
+            None => if top { last } else { 1 },
+        };
+        ensure!(first <= last, "layer_from ({first}) вище за останній шар ({last})");
+        let mut shot = layers::Shot {
+            layers: first..=last,
+            region,
+            side: (!top).then(|| view.spec()),
+            bed,
+            size,
+            shaded: true,
+        };
+        use base64::Engine as _;
+        let (picture, png) = loop {
+            let picture = parsed.draw(&shot)?;
+            let png = base64::engine::general_purpose::STANDARD.encode(&picture.png);
+            if max_base64.is_none_or(|max| png.len() <= max) || size <= 256 {
+                break (picture, png);
+            }
+            if shot.shaded && top {
+                shot.shaded = false;
+            } else {
+                size = (size * 3 / 4).max(256);
+                shot.size = size;
+            }
+        };
+        let r3 = |v: f64| (v * 1000.0).round() / 1000.0;
+        let [x0, y0, x1, y1] = picture.region.map(r3);
+        let mut out = json!({
+            "image_base64": png,
+            "plate": plate, "view": view.name(), "size_px": size,
+            "layers_total": count, "layer": parsed.layer_json(last),
+            "frame_mm": {"min": [x0, y0], "max": [x1, y1]},
+            "mm_per_px": 1.0 / picture.px_per_mm, "grid_mm": picture.grid,
+            "line_types": parsed.legend(&shot.layers, region.map(|_| picture.region)),
+            "whole_plate": parsed.facts(),
+            "objects": self.plate_outlines(plate)?,
+            "render_ms": started.elapsed().as_millis() as u64,
+        });
+        out["mm_per_px"] = json!((1e5 / picture.px_per_mm).round() / 1e5);
+        if first != last {
+            out["layer_from"] = parsed.layer_json(first);
+        }
+        if picture.px_per_mm < 10.0 {
+            out["note"] = json!(format!(
+                "у пікселі {:.2} мм: зазори й тонкі стінки менші за {:.1} мм тут не розрізнити. Звузь кадр через object або region",
+                1.0 / picture.px_per_mm,
+                3.0 / picture.px_per_mm
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Назви й межі об’єктів пластини: щоб вибрати `object` чи `region`.
+    fn plate_outlines(&self, plate: u32) -> Result<Value> {
+        let objects = self.plate_objects(plate)?;
+        let fields = ["object", "instance", "name", "bounds_min", "bounds_max"];
+        let short = |o: &Value| -> Value {
+            fields.iter().map(|f| ((*f).to_owned(), o[*f].clone())).collect::<Map<_, _>>().into()
+        };
+        // Довгий перелік копій чату не допоможе, а місце займе.
+        Ok(objects.as_array().into_iter().flatten().take(60).map(short).collect::<Vec<_>>().into())
+    }
+
+    /// Межі об’єкта на пластині з полями 5 % (не менше 1 мм).
+    fn object_region(&self, plate: u32, id: u32) -> Result<layers::Region> {
+        let p = &self.loaded()?.project;
+        let mut region: Option<layers::Region> = None;
+        for (key, b) in p.plate_bounds(Some(plate))? {
+            if key.object == id {
+                let r = region.get_or_insert([f64::MAX, f64::MAX, f64::MIN, f64::MIN]);
+                *r = [r[0].min(b.min.x), r[1].min(b.min.y), r[2].max(b.max.x), r[3].max(b.max.y)];
+            }
+        }
+        let [x0, y0, x1, y1] = region.with_context(|| format!("на пластині {plate} немає об’єкта {id}"))?;
+        let pad = (0.05 * (x1 - x0).max(y1 - y0)).max(1.0);
+        Ok([x0 - pad, y0 - pad, x1 + pad, y1 + pad])
     }
 
     /// Що під пікселем кадру `render_view`: об’єкт/частина й точка в мм на видимій
@@ -2201,24 +2405,34 @@ impl SliceJob {
             },
             cancellation,
         )?;
-        let mut warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
-        let layers = match gcode_stats_value(&out.gcode_3mf) {
-            Ok(stats) => stats["layers"].clone(),
-            Err(err) => {
-                warnings.push(format!("не вдалося розібрати G-code: {err:#}"));
-                Value::Null
-            }
-        };
-        let s = &self.selection;
-        Ok(json!({
-            "plate": self.plate, "engine": self.engine.kind.name(),
-            "profiles": {"machine": s.machine, "process": s.process, "filament": s.filament, "bed_type": s.bed_type},
-            "print_time_s": out.print_time.as_secs(), "filament_g": (out.filament_grams * 100.0).round() / 100.0,
-            "layer_height_mm": r2(out.layer_height), "layers": layers, "warnings": warnings,
-            "elapsed_s": out.elapsed.as_secs(), "gcode_3mf": out.gcode_3mf,
-            "compatibility_mode": out.compatibility_note,
-        }))
+        Ok(slice_value(self.plate, self.engine.kind, &self.selection, &out))
     }
+}
+
+/// Відповідь `slice_plate`. Читає G-code, щоб порахувати шари: не для UI-потоку.
+pub fn slice_value(
+    plate: u32,
+    engine: slicer::EngineKind,
+    selection: &slicer::Selection,
+    out: &slicer::SliceOutput,
+) -> Value {
+    let mut warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
+    let layers = match gcode_stats_value(&out.gcode_3mf) {
+        Ok(stats) => stats["layers"].clone(),
+        Err(err) => {
+            warnings.push(format!("не вдалося розібрати G-code: {err:#}"));
+            Value::Null
+        }
+    };
+    let s = selection;
+    json!({
+        "plate": plate, "engine": engine.name(),
+        "profiles": {"machine": s.machine, "process": s.process, "filament": s.filament, "bed_type": s.bed_type},
+        "print_time_s": out.print_time.as_secs(), "filament_g": (out.filament_grams * 100.0).round() / 100.0,
+        "layer_height_mm": r2(out.layer_height), "layers": layers, "warnings": warnings,
+        "elapsed_s": out.elapsed.as_secs(), "gcode_3mf": out.gcode_3mf,
+        "compatibility_mode": out.compatibility_note,
+    })
 }
 
 /// Порівняння рушіїв нарізки (R1, крок 2): один `.3mf`/`.stl` нарізають 2–N рушіїв

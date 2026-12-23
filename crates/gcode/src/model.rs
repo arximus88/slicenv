@@ -134,6 +134,37 @@ impl Role {
         }
     }
 
+    /// Назва типу лінії, як її пише рушій у `; FEATURE:` (зворотне до [`Self::from_feature_tag`]).
+    pub fn feature_tag(&self) -> &'static str {
+        match self {
+            Role::Perimeter => "Inner wall",
+            Role::ExternalPerimeter => "Outer wall",
+            Role::OverhangPerimeter => "Overhang wall",
+            Role::InternalInfill => "Sparse infill",
+            Role::SolidInfill => "Internal solid infill",
+            Role::TopSolidInfill => "Top surface",
+            Role::BottomSurface => "Bottom surface",
+            Role::Ironing => "Ironing",
+            Role::BridgeInfill => "Bridge",
+            Role::InternalBridgeInfill => "Internal Bridge",
+            Role::GapFill => "Gap infill",
+            Role::Skirt => "Skirt",
+            Role::Brim => "Brim",
+            Role::SupportMaterial => "Support",
+            Role::SupportMaterialInterface => "Support interface",
+            Role::SupportTransition => "Support transition",
+            Role::WipeTower => "Prime tower",
+            Role::Custom => "Custom",
+            Role::Mixed => "Multiple",
+            Role::None => "Undefined",
+            Role::Travel => "Travel",
+            Role::Retract => "Retract",
+            Role::Wipe => "Wipe",
+            Role::Unretract => "Unretract",
+            Role::Seam => "Seam",
+        }
+    }
+
     /// Назва ролі для UI та легенди (українською).
     pub fn name_uk(&self) -> &'static str {
         match self {
@@ -333,5 +364,19 @@ mod tests {
     #[test]
     fn segment_size() {
         assert_eq!(std::mem::size_of::<Segment>(), 52);
+    }
+}
+
+#[cfg(test)]
+mod feature_tags {
+    use super::Role;
+
+    #[test]
+    fn printed_roles_round_trip_through_their_tag() {
+        for role in Role::ALL {
+            let printed = !matches!(role, Role::None | Role::Travel | Role::Retract | Role::Wipe | Role::Unretract | Role::Seam);
+            let expected = if printed { role } else { Role::None };
+            assert_eq!(Role::from_feature_tag(role.feature_tag()), expected);
+        }
     }
 }

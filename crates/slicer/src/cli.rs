@@ -44,6 +44,8 @@ struct ProcessState {
     gcode: Option<PathBuf>,
     /// `gcode` уже є на диску.
     gcode_ready: bool,
+    /// Чужа нарізка, на яку чекає власник цього токена: прогрес — її.
+    source: Option<SliceCancellation>,
 }
 #[derive(Debug)]
 pub struct Cancelled;
@@ -92,18 +94,31 @@ impl SliceCancellation {
         self.0.lock().unwrap().cancelled
     }
 
+    /// Показувати прогрес нарізки `source`, до якої приєднався власник цього токена. Скасування
+    /// лишаються окремими.
+    pub fn observe(&self, source: &Self) {
+        if !std::sync::Arc::ptr_eq(&self.0, &source.0) {
+            self.0.lock().unwrap().source = Some(source.clone());
+        }
+    }
+
+    /// Токен, з якого читати прогрес: свій або `observe`.
+    fn observed(&self) -> Self {
+        self.0.lock().unwrap().source.clone().unwrap_or_else(|| self.clone())
+    }
+
     pub fn progress(&self) -> Option<u8> {
-        self.0.lock().unwrap().progress
+        self.observed().0.lock().unwrap().progress
     }
 
     /// Поточний етап нарізки англійською, як його пише рушій.
     pub fn stage(&self) -> Option<String> {
-        self.0.lock().unwrap().stage.clone()
+        self.observed().0.lock().unwrap().stage.clone()
     }
 
     /// Номер шару на етапі генерації G-code. Загальної кількості рушій не повідомляє.
     pub fn layer(&self) -> Option<u32> {
-        self.0.lock().unwrap().layer
+        self.observed().0.lock().unwrap().layer
     }
 
     /// G-code пластини, щойно рушій його записав, — ще до експорту `.gcode.3mf` і виходу
@@ -1389,6 +1404,18 @@ mod tests {
 
     /// Справжні рядки `--debug 4` (без `--pipe`): Bambu Studio 02.07.01.62 пише в stdout з часом
     /// і потоком, OrcaSlicer 2.4.2 і 2.5.0-beta — у `00000.log` голими рядками.
+    #[test]
+    fn observer_sees_progress_but_cancels_only_itself() {
+        let (engine, waiter) = (SliceCancellation::default(), SliceCancellation::default());
+        waiter.observe(&engine);
+        engine.0.lock().unwrap().progress = Some(40);
+        engine.0.lock().unwrap().stage = Some("Generating perimeters".into());
+        assert_eq!(waiter.progress(), Some(40));
+        assert_eq!(waiter.stage().as_deref(), Some("Generating perimeters"));
+        waiter.cancel();
+        assert!(waiter.is_cancelled() && !engine.is_cancelled());
+    }
+
     #[test]
     fn gcode_layer_comes_from_engine_log() {
         let bambu = "[2026-11-09 00:19:02.600407] [0x00007f87a116bf80] [debug]   default_status_callback: percent=71, warning_step=-1, message=Detect overhangs for auto-lift, message_type=0\n\

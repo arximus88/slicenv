@@ -66,7 +66,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | розгорнутий (`inherits` розкритий) профіль; фільтр за ключами |
 | `explain_setting` | `key` | назва, опис (en/uk), тип, межі, типове, enum, `documentation_url`; для опечатки — схожі ключі |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | шари, час, філамент (г/м/см³), межі, довжина екструзії за ролями |
-| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf`; нарізає з перевизначеннями `set_overrides`; з `progressToken` — `notifications/progress`, `notifications/cancelled` зупиняє рушій ([нижче](#прогрес-і-скасування-slice_plate)) |
+| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | час, г філаменту, шари, висота шару, `warnings`, шлях до `.gcode.3mf`; у застосунку — ще `window` і `reused` ([чия це нарізка](#нарізка-агента--нарізка-вікна)); нарізає з перевизначеннями `set_overrides`; з `progressToken` — `notifications/progress`, `notifications/cancelled` зупиняє рушій ([нижче](#прогрес-і-скасування-slice_plate)) |
 | `compare_engines` | `path` (`.3mf`/`.stl`), `plate`, `engines: ["orca:2.4.2", …]` (2–N, перший — базовий), `machine?`/`process?`/`filament?`/`bed_type?`, `align?: asis\|aligned`, `allow_newer_file?` | таблиця метрик на рушій (час повний/моделі, філамент мм/г загальний і по слотах, шари, зміни філаменту), дельти до першого, диф `CONFIG_BLOCK` (змінені/додані/прибрані, `noise_filtered`), `aligned` — що перенесено й чому решта ні; падіння одного рушія — рядок з помилкою ([нижче](#порівняння-рушіїв-compare_engines)) |
 | `list_faces` | `object`, `instance?`, `limit?` (8, ≤ 50) | `{total, faces: [{face, normal, area_mm2, center, on_bed}]}` — плоскі грані опуклого корпуса (`Project::convex_hull_planes`, режим «Опуклий корпус»), від найбільшої; номери — для поточної орієнтації |
 | `get_overrides` | `scope?`, `object?`, `plate?` | без `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (лише непорожні); з `scope` — одна область |
@@ -74,6 +74,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | лише застосунок: PNG пластини зі столом (`image`-контент) + JSON `{plate, size_px, view, bed_mm, objects}` (об’єкти — як у `project_summary`); `slicenv-mcp` відповідає помилкою «лише в застосунку» |
 | `render_view` | `path?` (`.3mf`/`.stl`, лише читання), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` або `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | PNG кадру (`image`-контент) + JSON: `camera`, `bed_mm`, `objects` (з `color`), `triangles`, `render_ms`; CPU-рендер без GPU, працює і в stdio ([нижче](#cpu-рендер-render_view-і-pick)) |
 | `pick` | `x`, `y` + ті самі параметри кадру, що `render_view` | що під пікселем кадру: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` або `hit: false` (+ `bed_point_mm`, коли промінь перетинає стіл) |
+| `render_layers` | `plate?` (1), `layer?` \| `z_mm?`, `layer_from?`, `view?`: `top`\|`iso`\|`front`\|`left`\|`right`, `object?` \| `region?: [x0, y0, x1, y1]` мм, `size?` (64–1024, 768) | PNG шарів чинної нарізки (`image`-контент) + JSON: шар, кадр у мм, `mm_per_px`, `line_types`, `whole_plate` ([нижче](#шари-нарізки-render_layers)) |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
 | `add_model` ✎ | рівно одне з `path` (`.stl`/`.3mf`/`.obj`) \| `url` (публічний https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [об’єкти], new_plates, new_project}` ([нижче](#додати-модель-add_model)) |
 | `replace_model` ✎ | те саме одне джерело, що в `add_model`; `name?`, `objects?: id[]` (усі), `mapping?: {назва або "#N": id \| id[]}`, `plate?`, `overflow?` | `{replaced, added, missing, warnings}` ([нижче](#оновити-модель-replace_model)) |
@@ -234,6 +235,41 @@ GPU-залежностей, тож інструмент однаково пра�
 `sleepy_fat_capybara.stl`, `point_mm [90.14, 89.86, 23.75]`. Артефакти: `/tmp/render-capybara-iso.png`,
 `/tmp/render-capybara-top.png`.
 
+### Шари нарізки `render_layers`
+
+Кадр шарів із G-code чинної нарізки пластини: на CPU, без GPU й вікна (`crates/mcp/src/layers.rs`), тож працює й у stdio.
+Немає нарізки або щось відтоді змінилося — помилка «спершу slice_plate». Шляху до G-code і його тексту у відповіді немає.
+
+* **Вид згори** (`top`, типовий) малює один шар: `layer` з 1 (нумерація — як у Перегляді), або `z_mm` — шар, у товщі якого лежить
+  висота, або без них перший. З `layer_from` — кілька шарів, верхні перекривають нижні. Лінія має справжню ширину з G-code,
+  тож зазор 0,3 мм у кадрі — теж 0,3 мм.
+* **Кадр** — надруковане в цих шарах, або `object` (усі його копії на пластині), або `region`. `mm_per_px` каже, що взагалі видно:
+  коли в пікселі понад 0,1 мм, відповідь має `note` з порадою звузити кадр. Для зазору шарніра бери область 5–20 мм.
+* **`iso`, `front`, `left`, `right`** показують друк до шару `layer` (типово весь). `region` у них розрізає модель: видно торці
+  ліній на зрізі, наприклад вісь шарніра в отворі.
+* **`line_types`** — типи ліній вибраних шарів назвами рушія, кольори Перегляду, довжина на пластині й у кадрі, найменша й найбільша
+  ширина. **`whole_plate`** відповідає без картинки: на яких шарах є кайма (`brim`), спідниця, підпори, їхній інтерфейс, мости,
+  нависання, башта, прасування; `false` — немає ніде. Діапазонів не більше 24: дальші сусіди зливаються, точна кількість — `layer_count`.
+* **Межі.** G-code до 400 МБ; вид збоку — до 3 млн ліній; малювання — до 20 с; координати понад 10 м відкидаються. Розібраний
+  файл лишається в пам’яті 5 хвилин після останнього кадру, тож наступні кадри його не читають.
+
+Приклад — дві деталі 20 × 20 мм із зазором 0,3 мм, `{"layer": 5, "region": [135.15, 125, 141.15, 131]}` (скорочено):
+
+```json
+{"plate": 1, "view": "top", "size_px": 768, "layers_total": 33,
+ "layer": {"number": 5, "z_mm": 0.68, "height_mm": 0.12},
+ "frame_mm": {"min": [135.15, 125.0], "max": [141.15, 131.0]}, "mm_per_px": 0.00781, "grid_mm": 1.0,
+ "line_types": [
+   {"line_type": "Internal solid infill", "color": "#9654CC", "length_mm": 1715, "in_frame_mm": 62, "width_mm": [0.42, 0.567]},
+   {"line_type": "Outer wall", "color": "#FF7D38", "length_mm": 157, "in_frame_mm": 12, "width_mm": [0.42, 0.42]}],
+ "whole_plate": {"brim": {"layers": [[1, 1]], "layer_count": 1}, "support": false, "bridge": false, "overhang_wall": false},
+ "objects": [{"object": 1, "name": "a", "bounds_min": [118, 118, 0], "bounds_max": [138, 138, 4]}]}
+```
+
+Швидкість (release, ця машина): G-code 53 МБ (1043 шари, 1,7 млн ліній) — розбір 0,4 с, далі шар 26 мс, усі шари
+згори 1,5 с, ізометрія 2,3 с, пам’ять 78 МБ (пік розбору 192 МБ). Штучні 354 МБ (11,9 млн ліній) — розбір 2,8 с, шар 28 мс, усі
+шари згори 10 с, 426 МБ (пік 1,2 ГБ).
+
 ### Перевизначення налаштувань (`set_overrides`)
 
 | `scope` | Де живе | Undo | Нарізка |
@@ -254,6 +290,25 @@ GPU-залежностей, тож інструмент однаково пра�
   `sparse_infill_density: 60` → 71.08 г; `object` `wall_loops: 6` → 88.99 г; `plate` `print_sequence: by object`,
   `curr_bed_type: High Temp Plate` → у конфігу G-code `print_sequence = by object`, `curr_bed_type = High Temp Plate`.
 
+### Нарізка агента — нарізка вікна
+
+У застосунку `slice_plate` іде тим самим шляхом, що й кнопка «Нарізати» (`crates/app/src/plate_slice.rs`): після неї
+пластина має статус «нарізано», доступні «Друкувати», Перегляд і експорт, `project_summary` показує `slicing`, а Ctrl+R без
+змін рушій не запускає. Сторінка людини не перемикається: з’являється сповіщення з кнопкою «Переглянути». Друкує лише людина.
+
+| Що сталося | Чат отримує | Вікно |
+|---|---|---|
+| Профілі ті самі, нічого не змінилося | результат, `window: {sliced: true}` | нарізано |
+| Чинна нарізка вже є | її ж одразу, `reused: true`, без рушія | без змін |
+| Та сама нарізка вже йде (почала людина або інший агент) | її результат | нарізано |
+| `machine` / `process` / `filament` інші, ніж у вікні | свій результат, `window: {sliced: false, reason}` | не нарізано |
+| Проєкт, профілі чи правки змінилися під час нарізки | результат для старого стану, `window: {sliced: false, reason}` | не нарізано |
+| Людина ріже щось інше | помилка «дочекайся й повтори» | нарізка людини триває |
+| Людина натиснула «Скасувати», Esc або почала свою нарізку | помилка «нарізку зупинено в Slicenv» | як вирішила людина |
+
+«Те саме» визначає штамп входів (`SliceStamp`: документ, рушій, лічильник змін налаштувань, вміст пластини) на початку й
+наприкінці. Сумнів — результат вікну не належить: зайва нарізка краща за друк не того G-code.
+
 ### Прогрес і скасування `slice_plate`
 
 * Якщо клієнт передав `_meta.progressToken`, сервер кожні 250 мс читає лог рушія (`--debug 4`, `crates/slicer/src/cli.rs`)
@@ -264,8 +319,8 @@ GPU-залежностей, тож інструмент однаково пра�
 * `notifications/cancelled` зупиняє процес рушія (`Child::kill` за PID через `slicer::SliceCancellation`, без `pkill`),
   робоча тека нарізки видаляється. Відповіді на скасований запит за специфікацією MCP немає — rmcp її відкидає; клієнт
   може одразу робити наступні виклики. Рушій зупиняється й тоді, коли обробник кидається без `cancelled` (обрив
-  HTTP-сесії, зупинка сервера). У застосунку той самий токен скасування в черзі фонових задач: нарізка людиною чи
-  правка проєкту, як і раніше, зупиняють MCP-нарізку.
+  HTTP-сесії, зупинка сервера). У застосунку нарізку агента зупиняє й
+  людина: «Скасувати», Esc або своя нарізка; правка проєкту — ні (див. вище).
 * Наживо (OrcaSlicer 2.4.2, Phone Stand): `0 «запуск рушія»` → `80 «Generating G-code: layer 74»` → `80.01 «… layer 305»`
   → `80.02 «… layer 382»` → результат за 2 с; скасування на 1.2 с (layer 74) — відповіді немає, процесу рушія немає,
   тека нарізки видалена, сервер далі відповідає.
@@ -451,7 +506,8 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 про стіл, два об’єкти — ближчий перекриває (згори та спереду), види top/front/left/right дають очікувані
 грані, довільний азимут/елевація, кадр за шляхом не чіпає сесію, ліміти розміру/трикутників/розширень,
 сфера 100 000 △ (замір часу);
-`tests/slice_mock.rs` — `slice_plate` із фіктивним рушієм: правки `set_overrides` доходять до `process.json`,
+`src/layers.rs` — шари `render_layers`: вибір за z, типи й довжини, ширина зазору в пікселях, перекриття, зріз, сміттєві координати, час;
+`tests/slice_mock.rs` — `render_layers` після справжнього виклику нарізки (чинна, застаріла, після undo) і `slice_plate` із фіктивним рушієм: правки `set_overrides` доходять до `process.json`,
 `filament.json` і 3MF, який нарізає рушій; `tests/stdio.rs` — справжній процес:
 initialize → tools/list → tools/call (у т.ч. відсутність інструментів зміни без `--allow-edit`, чистота stdout, реальний
 `~/Downloads/Phone+Stand+v3.3mf`, якщо є; на Linux — `notifications/progress` від фіктивного керованого OrcaSlicer, що пише

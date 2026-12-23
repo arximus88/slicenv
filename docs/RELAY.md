@@ -113,7 +113,7 @@ curl у середовищі Claude ──PUT /u/<id>/<ключ>────▶ 
 не потрапляє, доки його не допишуть. Перевіряють сервер інструментів і ще раз — міст до вікна.
 
 * Читання: `project_summary`, `list_profiles`, `get_profile`, `explain_setting`, `get_overrides`,
-  `list_faces`, `render_plate`, `render_view`, `pick`, `slice_plate`.
+  `list_faces`, `render_plate`, `render_view`, `render_layers`, `pick`, `slice_plate`.
 * З окремим дозволом редагування: `new_project` (нова вкладка), `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
   `transform_object`, `arrange_plate`, `orient_plate`, `lay_on_face`, `update_plates`, `move_to_plate`,
   `duplicate_object`, `rename_object`, `redo`; з позначкою destructive — `delete_objects`, `delete_plate`,
@@ -141,6 +141,10 @@ shared("list_faces", Read, |v| keep(v, &["object", "instance", "total", "faces"]
 йому потрібна власна реалізація (`own`), як `add_model`. Назву треба дописати й у тест
 `the_tool_list_is_explicit`; якщо інструмент довгий, у застосунку — ще `BACKGROUND_TOOLS`.
 
+`slice_plate` з профілями вікна стає нарізкою вікна: людина бачить «Claude нарізав пластину N» і може одразу переглянути й
+друкувати. Коли результат вікну не належить (інші профілі, зміни під час нарізки), це каже поле `window` —
+[MCP.md](MCP.md#нарізка-агента--нарізка-вікна).
+
 Відмінності від локальних інструментів:
 
 * немає полів `path`, `url`, `data_base64`; зайве поле — помилка;
@@ -153,7 +157,8 @@ shared("list_faces", Read, |v| keep(v, &["object", "instance", "total", "faces"]
 * `set_layer_ranges` має ті самі обмеження ключів і відмовляє, якщо серед діапазонів людини є параметр,
   якого чат не бачить: заміна мовчки стерла б його;
 * `select_profiles` не має `discard_edits`: незбережені правки профілю відкидає лише людина;
-* зображення зменшується, щоб відповідь умістилася в ~150 000 символів.
+* зображення зменшується, щоб відповідь умістилася в ~150 000 символів; `render_layers` спершу прибирає затінення ліній;
+* `render_layers` віддає лише кадр і зведення: ні G-code, ні шляху до нього.
 
 ## Загрози
 

@@ -41,7 +41,7 @@ use crate::{
     server::{PROGRESS_INTERVAL, Server, SliceProgress},
     session::{
         AddModelArgs, GetOverridesArgs, NamedView, ObjectIds, OverrideScope, PickArgs, RenderArgs, RenderViewArgs,
-        ReplaceModelArgs, Session, SetOverridesArgs, SliceArgs,
+        RenderLayersArgs, ReplaceModelArgs, Session, SetOverridesArgs, SliceArgs,
     },
     uploads::{self, Uploads},
 };
@@ -108,6 +108,7 @@ const TOOLS: &[Entry] = &[
     shared("list_profiles", Read, |v| keep(v, &["kind", "machine", "count", "names"])),
     shared("project_summary", Read, summary),
     own("pick", Read),
+    own("render_layers", Read),
     own("render_plate", Read),
     own("render_view", Read),
     own("slice_plate", Read),
@@ -151,6 +152,8 @@ pub fn tools(allow_edit: bool) -> impl Iterator<Item = &'static str> {
 
 /// Claude відкидає результати, довші за ~150 000 символів.
 const MAX_RESULT_CHARS: usize = 140_000;
+/// Скільки з них може зайняти зображення: решта — JSON, який іде двічі.
+const MAX_IMAGE_CHARS: usize = MAX_RESULT_CHARS - 20_000;
 /// Claude чекає інструмент 240 с, релей — 230 с: довшу нарізку віддаємо частинами.
 const SLICE_WAIT: Duration = Duration::from_secs(200);
 
@@ -943,6 +946,7 @@ impl RemoteServer {
             keep(&v, &[
                 "status", "progress_percent", "next", "plate", "engine", "profiles", "print_time_s",
                 "filament_g", "layer_height_mm", "layers", "warnings", "elapsed_s", "compatibility_mode",
+                "reused", "window",
             ])
         }))
     }
@@ -961,7 +965,7 @@ impl RemoteServer {
                     let png = base64::engine::general_purpose::STANDARD.encode(png);
                     let mut out = keep(&meta, &["plate", "size_px", "view", "bed_mm"]);
                     out["objects"] = keep_each(&meta["objects"], INSTANCE);
-                    if png.len() < MAX_RESULT_CHARS - 20_000 || size <= 256 {
+                    if png.len() < MAX_IMAGE_CHARS || size <= 256 {
                         return Ok((png, out));
                     }
                     size = (size * 3 / 4).max(256);
@@ -993,7 +997,7 @@ impl RemoteServer {
                     let value = r.call("render_view", Box::new(move |s| s.render_view(args)))?;
                     let png = value["image_base64"].as_str().unwrap_or_default().to_owned();
                     ensure!(!png.is_empty(), "кадр без зображення");
-                    if png.len() < MAX_RESULT_CHARS - 20_000 || size <= 256 {
+                    if png.len() < MAX_IMAGE_CHARS || size <= 256 {
                         let mut out = keep(&value, &[
                             "plate", "size_px", "view", "azimuth_deg", "elevation_deg", "camera", "bed_mm",
                             "triangles", "render_ms",
@@ -1007,6 +1011,33 @@ impl RemoteServer {
             .await;
         match result {
             Ok((png, meta)) => fit(image(png, meta)),
+            Err(err) => reply(Err(err)),
+        }
+    }
+
+    /// Look at the sliced layers of a plate: real line widths, so gaps between parts are true. Needs a
+    /// current slice_plate result; after any change slice again. `view: top` (default) shows one layer
+    /// (`layer` number or `z_mm`, first layer by default) or `layer_from`…`layer` stacked; iso/front/left/right
+    /// show the print up to `layer`. Narrow the frame with `object` (id) or `region` [x0, y0, x1, y1] in mm
+    /// to see small gaps: `mm_per_px` tells what is visible; side views are cut by the region. JSON:
+    /// `line_types` (type, color, length, width), layer number, z and height, frame, and `whole_plate`: on
+    /// which layers there is brim, skirt, support, bridge, overhang wall, prime tower, ironing.
+    #[tool(annotations(read_only_hint = true, destructive_hint = false))]
+    async fn render_layers(&self, Parameters(a): Parameters<RenderLayersArgs>) -> CallToolResult {
+        let result = self
+            .blocking(move |r| {
+                r.call("render_layers", Box::new(move |s| s.render_layers(a, Some(MAX_IMAGE_CHARS))))
+            })
+            .await;
+        match result {
+            Ok(value) => {
+                let png = value["image_base64"].as_str().unwrap_or_default().to_owned();
+                let out = keep(&value, &[
+                    "plate", "view", "size_px", "layers_total", "layer", "layer_from", "frame_mm", "mm_per_px",
+                    "grid_mm", "line_types", "whole_plate", "objects", "note", "render_ms",
+                ]);
+                fit(image(png, out))
+            }
             Err(err) => reply(Err(err)),
         }
     }
@@ -1194,7 +1225,7 @@ impl ServerHandler for RemoteServer {
         };
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(format!(
             "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
-             Then look at render_view, call slice_plate and report its warnings. Lengths are mm, times are seconds. \
+             Then look at render_view, call slice_plate, report its warnings and look at the critical layers with render_layers. Lengths are mm, times are seconds. \
              Text settings (custom G-code, scripts, hosts) are neither shown nor changed here. \
              There are no printing tools: the person reviews the settings and prints from Slicenv."
         ));

@@ -4,7 +4,7 @@
 //! `slice_plate`) — фоновими задачами реєстру [`crate::jobs`]: на UI-потоці лише знімок
 //! і застосування з тією ж перевіркою застарілості, що й у GUI; відповідь чекає завершення.
 use crate::{
-    jobs::{JobKind, Progress},
+    jobs::JobKind,
     workspace::Workspace,
 };
 use anyhow::{Result, bail, ensure};
@@ -124,6 +124,7 @@ impl Host for Bridge {
             "get_overrides",
             "list_faces",
             "render_view",
+            "render_layers",
             "pick",
         ]
         .contains(&name)
@@ -151,8 +152,8 @@ impl Host for Bridge {
     }
     fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
         let (tx, rx) = mpsc::channel();
-        self.send(Job::Slice(args, cancellation, tx))?;
-        wait(rx)
+        self.send(Job::Slice(args, cancellation.clone(), tx))?;
+        crate::mcp_slice::wait(rx, &cancellation)
     }
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob> {
         let (tx, rx) = mpsc::channel();
@@ -275,7 +276,7 @@ impl Workspace {
             }
         })
     }
-    fn mcp_snapshot(&self, access: Access) -> Result<Session> {
+    pub(crate) fn mcp_snapshot(&self, access: Access) -> Result<Session> {
         let session = match self.project.clone() {
             Some(project) => Session::from_project(
                 project,
@@ -285,7 +286,7 @@ impl Workspace {
             ),
             None => Session::new(access.edit),
         };
-        Ok(self.mcp_settings(session))
+        Ok(self.mcp_settings(session).with_sliced(self.sliced_plates()))
     }
 
     /// Схема, профілі й правки вікна: агент бачить і нарізає те саме, що людина.
@@ -423,43 +424,6 @@ impl Workspace {
             },
             cx,
         );
-    }
-
-    /// MCP slice_plate: та сама черга, що й GUI-нарізка (скасування правкою, kill рушія).
-    /// `cancellation` — від MCP-сервера: `notifications/cancelled` клієнта зупиняє рушій, а сервер
-    /// читає з нього прогрес для `notifications/progress`.
-    fn mcp_slice(
-        &mut self,
-        args: SliceArgs,
-        cancellation: slicer::SliceCancellation,
-        access: Access,
-        reply: mpsc::Sender<Result<Value>>,
-        cx: &mut Context<Self>,
-    ) {
-        let mut session = match self.mcp_snapshot(access) {
-            Ok(session) => session,
-            Err(err) => {
-                let _ = reply.send(Err(err));
-                return;
-            }
-        };
-        let token = cancellation.clone();
-        let job = self.spawn_job(
-            JobKind::McpSlice,
-            self.job_target().geometry().settings(),
-            move || session.prepare_slice(args)?.run_cancellable(&cancellation),
-            move |_, result, _, _| {
-                let _ = reply.send(result);
-            },
-            cx,
-        );
-        if let Some(job) = job {
-            let progress = token.clone();
-            let progress: Progress = Arc::new(move || progress.progress());
-            self.jobs.set_progress(job, progress);
-            self.jobs.set_stage(job, crate::preview::slice_stage(token.clone(), self.engine_identity.clone()));
-            self.jobs.on_cancel(job, move || token.cancel());
-        }
     }
 
     fn mcp_call(
