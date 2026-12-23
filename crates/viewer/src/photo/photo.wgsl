@@ -457,9 +457,33 @@ const CAM_FILL_LIFT: f32 = 0.35;
 const LOBE_GAIN: f32 = 0.9;
 // Ширина пелюстки сатину (діелектрики) поперек лінії, × шорсткість.
 const LOBE_ACROSS: f32 = 1.0;
-const PEARL_ACROSS: f32 = 0.42;
-const PEARL_ALONG: f32 = 0.75;
-const PEARL_DIFFUSE: f32 = 1.0;
+// Перламутр: лусочки слюди лежать уздовж потоку рівно, а довкола валика — за його круглим
+// боком, тож пелюстка широка ПОПЕРЕК лінії (`PEARL_ACROSS`, рад понад шорсткість) і вузька
+// ВЗДОВЖ (`PEARL_ALONG` × шорсткість). Смуга відблиску йде там, де азимут стінки — посередині
+// між оком і світлом: на скрученій вазі — поперек грані вздовж шарів, на циліндрі — вертикально.
+const PEARL_ACROSS: f32 = 0.6;
+const PEARL_ALONG: f32 = 0.9;
+// Колір відблиску: (основа / max)^PEARL_TINT — світліший і жовтіший (Gold) за пластик.
+const PEARL_TINT: f32 = 0.45;
+// Слабкий ореол довкола смуги: сила й ширина вздовж лінії.
+const PEARL_HALO: f32 = 0.22;
+const PEARL_HALO_ALONG: f32 = 0.13;
+// Silk у білій студії каталогу. Ключове світло там вужче, тож смуга тонша (на фото Gold — 9 px
+// з 325, ±3° азимуту) і яскравіша, майже світло-жовта; решта — каталожний колір без
+// поглиблення: світлий папір підсвічує з усіх боків (тінь на фото лише трохи помаранчевіша —
+// `FILL`). `METAL` — частка metallic: дзеркальне F0 0.9 забирало в дифузу червоний, і золото
+// ставало оливковим. `FLOOR` — найтемніший перламутр (чорний Silk — темно-сірий).
+const CATALOG_PEARL_ALONG: f32 = 0.25;
+const CATALOG_PEARL_BASE: f32 = 1.08;
+const CATALOG_PEARL_FLOOR: f32 = 0.08;
+const CATALOG_PEARL_GAIN: f32 = 1.7;
+const CATALOG_PEARL_TINT: f32 = 0.17;
+const CATALOG_PEARL_FILL: f32 = 0.4;
+const CATALOG_PEARL_METAL: f32 = 0.25;
+// М’яка смуга решти пластиків у каталозі (ABS, PETG, матові): та сама геометрія. Приріст на фото —
+// ≈ √основи: чорний PETG Matte +0.02, білий Matte +0.11, ABS +0.19 (лінійно).
+const CATALOG_BAND: f32 = 0.7;
+const CATALOG_BAND_ALONG: f32 = 0.06;
 // Найяскравіше в студії, крім ключового софтбокса (контровий 1.5): стеля відбиття перламутру.
 const PEARL_ENV_MAX: f32 = 1.5;
 
@@ -565,6 +589,10 @@ fn shade(n_in: vec3<f32>, v: vec3<f32>, s: Surface) -> vec3<f32> {
             // Перламутр: ключове світло — пелюстка (`bead_shading`, у `sparkle`); з оточення —
             // лише решта студії: відбиття малого софтбокса (16.75 × F0 0.5) вибілювало пік.
             prefiltered = min(prefiltered, vec3<f32>(PEARL_ENV_MAX));
+            if globals.view.w == STAGE_CATALOG {
+                // Розсіяне світло кімнати без софтбокса: інакше його відбиття — квадратна пляма.
+                prefiltered = textureSampleLevel(irr_cube, cube_sampler, r, 0.0).rgb;
+            }
         } else {
             // Витягнутий уздовж лінії відблиск (Metal, ABS): мікронормалі валика розкидані
             // вздовж лінії (кут ψ довкола осі поперек валика) з розкидом σ = ANISO_SPREAD ·
@@ -1155,10 +1183,9 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
 
     // Пелюстка ключового світла (`lobe` пресета): кольорова, з пласким верхом.
     // Перламутр (Silk, metallic > 0): лусочки слюди, вирівняні потоком уздовж лінії, у тонованій смолі. Що
-    // відбили лусочки — колір філаменту, яскравий і широкий відблиск ключового світла («флоп»:
+    // відбили лусочки — колір філаменту, яскрава смуга ключового світла поперек лінії («флоп»:
     // біля дзеркального напрямку — світлий колір, поза ним — густий); що пройшло до глибших
-    // лусочок і назад — двічі крізь смолу, тож глибший і насиченіший: основа · (основа /
-    // max)^0.75 · PEARL_DIFFUSE (Gold на фото: світло G/R 0.58, тінь 0.43).
+    // лусочок і назад — двічі крізь смолу, тож глибший і насиченіший: основа · √(основа / max).
     // Пелюстка — аналітична, без вибірки карти: софтбокс у кубічній карті малий, і на
     // вертикальній стінці відбитий промінь іде під ним — Silk без цього виглядав матовою
     // гірчичною фарбою. Рахується тут і йде в `sparkle` (вектор, що й так живе до кінця
@@ -1168,37 +1195,51 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     // смуга на вигинах там, куди відбиття малого софтбокса з карти не дістає (вертикальні й
     // круті боки); на фото Basic відблиск кольоровий і світліший за основу в 1.5–2.5 раза,
     // ніколи не білий. Без порога F0 і без глибшого кольору; вужча поперек (`LOBE_ACROSS`).
-    if s.lobe > 0.0 {
+    let catalog = globals.view.w == STAGE_CATALOG;
+    if s.lobe > 0.0 || catalog {
         let metal = select(0.0, 1.0, s.metallic > 0.0);
         let l = globals.light.xyz;
         let h = normalize(l + v);
         let hn = dot(h, n);
         let inv = 1.0 / max(hn, 1e-3);
-        // Поперек — шорсткість із дисперсією прибраного рельєфу, без спекулярного згладжування
-        // (воно стрибає на межах шарів, і вузька пелюстка давала дуги муару на кулі й циліндрі);
-        // профіль валика — уже в нормалі. Уздовж — ще й розкид лусочок за потоком.
-        let sb = max(sqrt(min(m.p0.x * m.p0.x + relief_var, 1.0)) * mix(LOBE_ACROSS, PEARL_ACROSS, metal), 0.08);
-        // Плаский верх: лусочок, повернутих до світла, не більше, ніж є, тож смуга широка, а
-        // не гаряча пляма — інакше плече тонмапінгу вибілювало її (фото Gold: відблиск
-        // `#FFE46A`, жовтий). 1 / (1 + q³/8), q — квадрат відхилення в σ (≈ 1 − e^(−6·e^(−q))):
-        // tg²θh / σ² поперек, і вздовж лінії ширше лише в анізотропних (дотична — лише для них).
+        // Плаский верх: лусочок, повернутих до світла, не більше, ніж є, — інакше плече
+        // тонмапінгу вибілювало гарячу пляму. 1 / (1 + q³/8), q — tg²θh / σ²
+        // (≈ 1 − e^(−6·e^(−q))).
+        let sb = max(sqrt(min(m.p0.x * m.p0.x + relief_var, 1.0)) * LOBE_ACROSS + metal * PEARL_ACROSS, 0.08);
         var q = (inv * inv - 1.0) / (sb * sb);
-        if s.anisotropy > 0.01 {
+        var halo = 0.0;
+        var gain = s.specular * LOBE_GAIN * s.lobe;
+        if s.anisotropy > 0.01 || catalog {
             let t = normalize(s.tangent - n * dot(n, s.tangent));
             let ta = dot(h, t) * inv;
-            let sa = sb + PEARL_ALONG * s.anisotropy;
-            q -= ta * ta * (1.0 / (sb * sb) - 1.0 / (sa * sa));
+            var sa = m.p0.x * select(PEARL_ALONG, CATALOG_PEARL_ALONG, catalog);
+            // Верх і заповнення (anisotropy 0.5) — уп’ятеро слабше: рівна площина ловить пелюстку
+            // вся одразу й біліла б (зразок Gold згори на фото — рівно кольоровий).
+            gain *= mix(1.0, smoothstep(0.3, 1.0, s.anisotropy), metal);
+            var across = sb;
+            if catalog && metal == 0.0 {
+                sa = CATALOG_BAND_ALONG + 0.1 * m.p0.x;
+                across = 0.7;
+                gain = CATALOG_BAND * (0.25 * s.specular + 1.2 * s.anisotropy);
+            }
+            let tb = max(inv * inv - 1.0 - ta * ta, 0.0);
+            q = ta * ta / (sa * sa) + tb / (across * across);
+            halo = metal * PEARL_HALO / (1.0 + ta * ta / (PEARL_HALO_ALONG * PEARL_HALO_ALONG) + tb / (across * across));
         }
-        let cover = s.lobe / (1.0 + 0.125 * q * q * q) * select(0.0, 1.0, hn > 0.0);
+        let cover = gain * (1.0 / (1.0 + 0.125 * q * q * q) + halo) * select(0.0, 1.0, hn > 0.0);
         let peak = max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
-        // Перламутр: лусочки біля поверхні відбивають крізь коротший шлях у смолі, ніж глибші,
-        // тож відблиск світліший і жовтіший (синіший…) за сам пластик: √(основа / max). Gold на
-        // двох фото: G/R відблиску 0.78 лінійно при 0.44–0.56 в основі.
-        let rel = sqrt(s.base / peak);
-        let spec = select(s.base, rel * max(peak, METAL_F0_FLOOR), metal > 0.0);
-        sparkle = spec * (s.specular * LOBE_GAIN * cover * area_nl(dot(n, l)) * shadow) * globals.light_color.rgb * globals.light.w;
+        var spec = s.base;
         if metal > 0.0 {
-            s.base *= rel * PEARL_DIFFUSE;
+            spec = pow(s.base / peak, vec3<f32>(select(PEARL_TINT, CATALOG_PEARL_TINT, catalog))) * max(peak, METAL_F0_FLOOR);
+            s.base *= select(sqrt(s.base / peak), vec3<f32>(CATALOG_PEARL_BASE * max(1.0, CATALOG_PEARL_FLOOR / peak)), catalog);
+            s.metallic *= select(1.0, CATALOG_PEARL_METAL, catalog);
+        } else if catalog {
+            spec = sqrt(s.base);
+        }
+        sparkle = spec * (cover * area_nl(dot(n, l)) * shadow) * globals.light_color.rgb * globals.light.w;
+        if catalog && metal > 0.0 {
+            let own = s.base / max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
+            sparkle = sparkle * CATALOG_PEARL_GAIN + s.base * sqrt(own) * (CATALOG_PEARL_FILL * (1.0 - area_nl(dot(n, l)) * shadow) * s.ao);
         }
     }
 
