@@ -153,6 +153,12 @@ pub struct State {
     pub task: Option<gpui::Task<()>>,
     pub token: String,
     pub error: Option<String>,
+    /// Помилка саме в порту: допоможе «Узяти вільний порт».
+    pub port_error: bool,
+    /// Порт, який уже могли записати собі інші програми.
+    known_port: Option<u16>,
+    /// Порт змінився, а команду підключення відтоді не копіювали.
+    pub reconnect: bool,
     /// Зв’язок із чатом claude.ai (`crate::mcp_relay`).
     pub relay: crate::mcp_relay::State,
 }
@@ -162,6 +168,7 @@ impl Workspace {
         self.mcp.server = None;
         self.mcp.task = None;
         self.mcp.error = None;
+        self.mcp.port_error = false;
         let path = crate::preferences::Preferences::path().with_file_name("mcp-token");
         match mcp::http::token(&path, false) {
             Ok(token) => self.mcp.token = token,
@@ -183,8 +190,13 @@ impl Workspace {
             self.preferences.mcp_allow_edit,
             Arc::new(Bridge(tx, access)),
         ) {
-            Ok(server) => self.mcp.server = Some(server),
+            Ok(server) => {
+                let before = self.mcp.known_port.replace(server.port);
+                self.mcp.reconnect |= before.is_some_and(|port| port != server.port);
+                self.mcp.server = Some(server);
+            }
             Err(err) => {
+                self.mcp.port_error = err.is::<mcp::http::PortError>();
                 self.mcp.error = Some(crate::i18n::tr_rendered(&err.to_string()));
                 cx.notify();
                 return;
@@ -192,6 +204,17 @@ impl Workspace {
         }
         self.mcp.task = Some(Self::serve_mcp(rx, window, cx));
         cx.notify();
+    }
+
+    /// Зберігає вибраний людиною порт (0 — випадковий) і перезапускає сервер.
+    pub(crate) fn set_mcp_port(&mut self, port: u16, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.preferences.mcp_port;
+        if self.mcp.known_port.is_none() && old != 0 {
+            self.mcp.known_port = Some(old);
+        }
+        self.preferences.mcp_port = port;
+        self.save_preferences(cx);
+        self.restart_mcp(window, cx);
     }
 
     /// Виконує запити мосту на UI-потоці, доки живий відправник.
@@ -202,6 +225,9 @@ impl Workspace {
     ) -> gpui::Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok((access, job)) = rx.recv().await {
+                if access.remote {
+                    let _ = this.update(cx, |ws, cx| ws.relay_used(cx));
+                }
                 if this
                     .update_in(cx, |ws, window, cx| match job {
                         Job::Call(name, op, reply) => {

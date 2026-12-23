@@ -322,16 +322,23 @@ aligned, та сама пара:
 
 ## Підключення до відкритого вікна
 
-Ctrl+, → **MCP (AI-агенти)** → увімкни сервер. Статус показує фактичний порт (типово 7357, 0 — випадковий).
-Окремий перемикач дозволяє редагування; зміни порту, дозволу й токена перезапускають HTTP-сесії.
-Токен замасковано; кнопки копіюють повний токен, команду Claude Code та JSON із заголовком авторизації.
+Ctrl+, → **MCP (AI-агенти)** → картка **Програми на цьому комп’ютері** → увімкни сервер. Статус показує
+фактичний порт. (Картка **Claude у вебі** — зв’язок із claude.ai, [RELAY.md](RELAY.md).) Окремий перемикач
+дозволяє редагування; зміни порту, дозволу й токена перезапускають HTTP-сесії. Кнопки копіюють команду
+Claude Code та JSON із токеном; сам порт (0 — випадковий) і токен — у згорнутому «Порт і токен».
+
+Типовий порт нових установок — 17357: він поза діапазонами, з яких порти роздають Windows із Hyper-V
+(1024–15000 або 49152–65535) і Linux (32768–60999). Збережений раніше порт (до 0.1.9 типовим був 7357) не
+змінюється. Якщо порт зайнятий або зарезервований системою, сторінка каже про це й пропонує «Узяти вільний
+порт»; сам Slicenv порт не міняє, бо адресу вже можуть мати інші програми. Після зміни порту скопіюй команду
+підключення наново.
 
 ```sh
-claude mcp add --transport http slicenv http://127.0.0.1:7357/mcp --header "Authorization: Bearer TOKEN"
+claude mcp add --transport http slicenv http://127.0.0.1:17357/mcp --header "Authorization: Bearer TOKEN"
 ```
 
 ```json
-{"mcpServers":{"slicenv":{"type":"http","url":"http://127.0.0.1:7357/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
+{"mcpServers":{"slicenv":{"type":"http","url":"http://127.0.0.1:17357/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
 ```
 
 JSON підходить `.mcp.json` та клієнтам із підтримкою Streamable HTTP. Для Claude Desktop без підтримки
@@ -472,7 +479,7 @@ initialize → tools/list → tools/call (у т.ч. відсутність ін�
 В ізольованому `XDG_CONFIG_HOME` (лише копія `engines.json`, `SLICENV_CLOUD_OFF=1`), дисплей `:94`:
 
 ```text
-Preferences → MCP → увімкнути сервер: Слухає 127.0.0.1:7357
+Preferences → MCP → увімкнути сервер: Слухає 127.0.0.1:17357
 curl без Authorization → HTTP 401
 initialize → notifications/initialized → tools/call project_summary
 object 2 size_mm: [95.23, 106.64, 79.8]

@@ -61,6 +61,8 @@ struct Temp3mf {
 impl Temp3mf {
     fn new(tag: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        // Windows не приймає в назві файлу «:» та інші службові знаки.
+        let tag: String = tag.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
         let path = std::env::temp_dir().join(format!(
             "slicenv-edit-monkey-{}-{}-{}.3mf",
             std::process::id(),
