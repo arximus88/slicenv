@@ -65,7 +65,7 @@ fn decode(data: &str) -> Result<Vec<u8>> {
 }
 
 /// Формат за вмістом: ні URL, ні base64 не гарантують правильного розширення.
-fn sniff(bytes: &[u8]) -> Result<&'static str> {
+pub(crate) fn sniff(bytes: &[u8]) -> Result<&'static str> {
     if bytes.starts_with(b"PK\x03\x04") {
         return Ok("3mf");
     }
@@ -88,7 +88,7 @@ fn sniff(bytes: &[u8]) -> Result<&'static str> {
     bail!("вміст не схожий на STL, 3MF чи OBJ")
 }
 
-fn read_bytes(bytes: &[u8], name: &str) -> Result<ImportedModel> {
+pub(crate) fn read_bytes(bytes: &[u8], name: &str) -> Result<ImportedModel> {
     let ext = sniff(bytes)?;
     let mut file = tempfile::Builder::new()
         .prefix("slicenv-model-")

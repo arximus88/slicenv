@@ -514,7 +514,7 @@ fn duration_json(d: Option<std::time::Duration>) -> Value {
     d.map_or(Value::Null, |d| json!(d.as_secs()))
 }
 
-fn schemas() -> &'static [(&'static str, Schema)] {
+pub(crate) fn schemas() -> &'static [(&'static str, Schema)] {
     static SCHEMAS: OnceLock<Vec<(&'static str, Schema)>> = OnceLock::new();
     SCHEMAS.get_or_init(|| {
         [("bambu", Schema::load()), ("orca", Schema::load_orca())]

@@ -41,6 +41,7 @@ mod panel_cache;
 mod pattern_icons;
 mod preferences;
 mod mcp;
+mod mcp_relay;
 mod prepare;
 mod printer_block;
 mod preset_editor;

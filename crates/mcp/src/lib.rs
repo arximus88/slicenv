@@ -4,15 +4,20 @@
 //! * [`server`] — тонка обгортка `rmcp`: розкладає `tools/call` на методи сесії;
 //! * `import` — джерело моделі для `add_model` (шлях, URL, base64);
 //! * [`render`] — CPU-растеризатор для `render_view` / `pick` (без GPU);
+//! * [`relay`] — вихідний WebSocket до воркера (docs/RELAY.md), щоб чат claude.ai бачив застосунок;
+//! * [`remote`] — окремий перелік інструментів для нього;
 //! * [`status`] — стан принтера з хмари (лише читання).
 
 mod import;
 pub mod server;
 pub mod session;
 mod status;
+pub mod relay;
+pub mod remote;
 pub mod render;
 
 pub use server::Server;
 pub use session::Session;
 pub mod host;
 pub mod http;
+mod uploads;

@@ -25,18 +25,18 @@ pub struct Server {
 }
 
 /// Як часто `slice_plate` перевіряє лог рушія для `notifications/progress`.
-const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+pub(crate) const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Прогрес нарізки для `notifications/progress`: відсоток і етап з логу рушія (`--debug 4`).
 /// Значення за протоколом мусить зростати, тож новий етап без нового відсотка додає 0.01,
 /// а сумісний режим, що починає рушій спочатку, не повертає відсоток назад.
 #[derive(Default)]
-struct SliceProgress {
+pub(crate) struct SliceProgress {
     sent: Option<(f64, String)>,
 }
 
 impl SliceProgress {
-    fn next(&mut self, cancellation: &slicer::SliceCancellation) -> Option<(f64, String)> {
+    pub(crate) fn next(&mut self, cancellation: &slicer::SliceCancellation) -> Option<(f64, String)> {
         let message = match (cancellation.stage(), cancellation.layer()) {
             (Some(stage), Some(layer)) => format!("{stage}: layer {layer}"),
             (Some(stage), None) => stage,

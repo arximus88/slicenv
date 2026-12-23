@@ -624,6 +624,7 @@ impl Workspace {
         this.load_presets(window, cx);
         this.start_cloud(cloud, window, cx);
         this.restart_mcp(window, cx);
+        this.restart_relay(window, cx);
         window.focus(&this.focus, cx);
         if !this.preferences.wizard_done && paths::env("SLICENV_NO_WIZARD").is_none() {
             this.open_wizard(window, cx);

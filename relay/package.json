@@ -1,0 +1,16 @@
+{
+  "name": "slicenv-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "types": "wrangler types",
+    "check": "wrangler types && tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "7.1.2",
+    "wrangler": "4.177.0"
+  }
+}

@@ -34,6 +34,8 @@ they work the same over stdio and in the app, so the agent sees the picture and 
 The native cloud plugin in the stdio process does not write to the protocol stdout: `main.rs` keeps a private
 copy of fd 1 and redirects the plugin's output to `/dev/null`.
 
+A third way in is the claude.ai chat through a relay worker: a separate, narrower tool list with its own permission ([RELAY.md](RELAY.md), Ukrainian).
+
 ### Security
 
 * HTTP listens on `127.0.0.1` only. Every request (including initialize and GET) needs `Authorization: Bearer TOKEN`.

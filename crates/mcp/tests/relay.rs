@@ -1,0 +1,290 @@
+//! Віддалений клієнт: перелік інструментів, відсутність витоків, файли, перепідключення.
+mod common;
+
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use common::relay::{Worker, accept};
+use mcp::{Session, host::Host, remote, session::OpenArgs};
+use serde_json::{Value, json};
+
+fn session(dir: &Path, allow_edit: bool) -> Session {
+    let root = dir.join("profiles");
+    common::write_profiles(&root);
+    // Профіль людини з тим, чого чату бачити не можна.
+    std::fs::write(
+        root.join("system/BBL/process/Secret.json"),
+        r#"{"name":"Secret","type":"process","inherits":"Base","post_process":["/home/bob/run.sh"],"layer_change_gcode":"M117 SECRET"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("system/BBL/machine/Secret Printer.json"),
+        r#"{"name":"Secret Printer","type":"machine","printable_area":["0x0","256x256"],"print_host":"SECRET.lan","printhost_apikey":"SECRET"}"#,
+    )
+    .unwrap();
+    let store = slicer::PresetStore::open_with_own_root(&root, &dir.join("own")).unwrap();
+    Session::new(allow_edit).with_store(store)
+}
+
+/// Хост із відкритим проєктом, частини якого пам’ятають свої файли на диску.
+fn host(dir: &Path, allow_edit: bool) -> Arc<dyn Host> {
+    let path = common::write_fixture(dir);
+    let mut project = project::Project::load(&path).unwrap();
+    project.objects[0].volumes[0].set_source_file(&dir.join("джерело.stl"));
+    project.save_3mf(&path).unwrap();
+    let mut session = session(dir, allow_edit);
+    session.open_project(OpenArgs { path: path.display().to_string() }).unwrap();
+    Arc::new(Mutex::new(session))
+}
+
+fn names(list: &Value) -> BTreeSet<String> {
+    list["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+}
+
+fn property_names(schema: &Value, out: &mut BTreeSet<String>) {
+    match schema {
+        Value::Object(map) => {
+            if let Some(Value::Object(properties)) = map.get("properties") {
+                out.extend(properties.keys().cloned());
+            }
+            map.values().for_each(|v| property_names(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| property_names(v, out)),
+        _ => {}
+    }
+}
+
+const READ: [&str; 10] = [
+    "explain_setting", "get_overrides", "get_profile", "list_faces", "list_profiles", "pick", "project_summary",
+    "render_plate", "render_view", "slice_plate",
+];
+const EDIT: [&str; 9] = [
+    "add_model", "arrange_plate", "create_upload", "lay_on_face", "orient_plate", "redo", "set_overrides",
+    "transform_object", "undo",
+];
+
+/// Перелік дослівний: новий інструмент має свідомо змінити цей тест.
+#[tokio::test]
+async fn the_tool_list_is_explicit() {
+    let dir = tempfile::tempdir().unwrap();
+    for allow_edit in [false, true] {
+        let mut worker = Worker::new(host(dir.path(), allow_edit), allow_edit, dir.path()).await;
+        let list = worker.rpc("tools/list", json!({})).await["result"].clone();
+        let mut expected: BTreeSet<String> = READ.map(str::to_owned).into();
+        if allow_edit {
+            expected.extend(EDIT.map(str::to_owned));
+        }
+        assert_eq!(names(&list), expected);
+        // Те саме воркер показує, коли застосунку немає.
+        assert_eq!(names(&worker.offline["tools/list"]), expected);
+        assert_eq!(worker.offline["initialize"]["serverInfo"]["name"], "slicenv");
+        assert!(worker.offline["server/discover"]["supportedVersions"].is_array(), "{}", worker.offline);
+
+        let mut properties = BTreeSet::new();
+        for tool in list["tools"].as_array().unwrap() {
+            let hints = &tool["annotations"];
+            assert!(hints["readOnlyHint"].is_boolean() && hints["destructiveHint"].is_boolean(), "{tool}");
+            assert_eq!(hints["readOnlyHint"] == true, READ.contains(&tool["name"].as_str().unwrap()), "{tool}");
+            property_names(&tool["inputSchema"], &mut properties);
+        }
+        for closed in ["path", "url", "data_base64", "file", "engines", "printer"] {
+            assert!(!properties.contains(closed), "{closed}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn local_tools_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = Worker::new(host(dir.path(), true), true, dir.path()).await;
+    let target = dir.path().join("out.3mf");
+    for tool in ["open_project", "save_project", "gcode_stats", "compare_engines", "printer_status", "ui_state"] {
+        assert!(!remote::allows(tool, true), "{tool}");
+        let arguments = json!({"path": target, "plate": 1, "engines": ["orca:1", "orca:2"]});
+        assert!(worker.tool(tool, arguments).await.is_err(), "{tool}");
+    }
+    assert!(!target.exists());
+    // Без дозволу редагування — зрозуміла відмова, навіть якщо чат пам’ятає інструмент.
+    let mut worker = Worker::new(host(dir.path(), false), false, dir.path()).await;
+    for tool in EDIT {
+        let err = worker.tool(tool, json!({"object": 1, "plate": 1, "upload_id": "x", "scope": "process"})).await.unwrap_err();
+        assert!(err.contains("редагування вимкнено"), "{tool}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn paths_and_data_are_not_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = common::write_fixture(dir.path());
+    let mut worker = Worker::new(host(dir.path(), true), true, dir.path()).await;
+    for (tool, arguments) in [
+        ("render_view", json!({"path": path})),
+        ("pick", json!({"x": 1, "y": 1, "path": path})),
+        ("add_model", json!({"upload_id": "x", "path": path})),
+        ("add_model", json!({"upload_id": "x", "url": "https://example.com/a.stl"})),
+        ("add_model", json!({"upload_id": "x", "data_base64": "AAAA"})),
+        ("add_model", json!({"path": path})),
+        ("add_model", json!({"upload_id": path})),
+        ("set_overrides", json!({"scope": "machine", "values": {"nozzle_diameter": 0.8}})),
+    ] {
+        assert!(worker.tool(tool, arguments.clone()).await.is_err(), "{tool} {arguments}");
+    }
+}
+
+/// Жодна відповідь не містить шляхів цієї машини, імені користувача чи доступу до принтера.
+#[tokio::test]
+async fn nothing_local_leaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = Worker::new(host(dir.path(), true), true, dir.path()).await;
+    let mut seen = Vec::new();
+    for (tool, arguments) in [
+        ("project_summary", json!({})),
+        ("list_profiles", json!({"kind": "machine"})),
+        ("get_profile", json!({"kind": "process", "name": "Secret"})),
+        ("get_profile", json!({"kind": "machine", "name": "Secret Printer"})),
+        ("get_profile", json!({"kind": "process", "name": "немає"})),
+        ("get_overrides", json!({})),
+        ("list_faces", json!({"object": 1})),
+        ("render_view", json!({"size": 128})),
+        ("render_plate", json!({"plate": 1})),
+        ("pick", json!({"x": 64, "y": 64, "size": 128})),
+        ("slice_plate", json!({"plate": 1})),
+        ("transform_object", json!({"object": 1, "translate": [1, 0, 0]})),
+        ("arrange_plate", json!({"plate": 1})),
+        ("orient_plate", json!({"plate": 1})),
+        ("lay_on_face", json!({"object": 1, "face": 0})),
+        ("undo", json!({})),
+        ("redo", json!({})),
+        ("create_upload", json!({})),
+        ("add_model", json!({"upload_id": "00"})),
+    ] {
+        let reply = worker.rpc("tools/call", json!({"name": tool, "arguments": arguments})).await;
+        seen.push((tool, reply.to_string()));
+    }
+    let summary = &seen[0].1;
+    assert!(summary.contains("cube1") && !summary.contains("source_files"), "{summary}");
+    assert!(seen[2].1.contains("layer_height"), "{}", seen[2].1);
+    let home = std::env::var("HOME").unwrap();
+    for (tool, reply) in &seen {
+        for secret in [dir.path().to_str().unwrap(), "джерело", "fixture.3mf", "SECRET", "run.sh", "/home/", &home] {
+            assert!(!reply.contains(secret), "{tool}: {secret} у {reply}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn text_settings_cannot_be_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = Worker::new(host(dir.path(), true), true, dir.path()).await;
+    for (scope, key) in [
+        ("process", "post_process"), ("process", "layer_change_gcode"), ("filament", "filament_start_gcode"),
+        ("process", "print_host"), ("object", "post_process"),
+    ] {
+        let arguments = json!({"scope": scope, "object": 1, "values": {key: "touch /tmp/x"}});
+        let err = worker.tool("set_overrides", arguments).await.unwrap_err();
+        assert!(err.contains("не змінюється віддалено"), "{key}: {err}");
+    }
+    let changed = worker.tool("set_overrides", json!({"scope": "process", "values": {"wall_loops": 4}})).await.unwrap();
+    assert_eq!(changed["values"]["wall_loops"], "4");
+}
+
+#[tokio::test]
+async fn an_uploaded_model_reaches_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    // Чужий 3MF із тим, чого віддалений клієнт сам задати не може.
+    let foreign = tempfile::tempdir().unwrap();
+    let path = common::write_fixture(foreign.path());
+    let mut project = project::Project::load(&path).unwrap();
+    let config = &mut project.objects[0].config;
+    config.insert("post_process".into(), "touch /tmp/x".into());
+    config.insert("wall_loops".into(), "5".into());
+    project.objects[0].volumes[0].set_source_file(Path::new("/etc/passwd"));
+    project.save_3mf(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+
+    let shared = Arc::new(Mutex::new(session(dir.path(), true)));
+    let mut worker = Worker::new(shared.clone(), true, dir.path()).await;
+    let upload = worker.tool("create_upload", json!({})).await.unwrap();
+    let url = upload["url"].as_str().unwrap();
+    let key = url.rsplit('/').next().unwrap().to_owned();
+    assert_eq!((upload["expires_in_s"].as_u64(), key.len()), (Some(600), 64));
+    assert!(url.starts_with("http://127.0.0.1:") && upload["curl"].as_str().unwrap().contains(url));
+
+    let done = worker.upload(&key, Some(bytes.len() as u64), &bytes).await;
+    assert_eq!(done["result"]["format"], "3mf", "{done}");
+    let id = done["result"]["upload_id"].as_str().unwrap().to_owned();
+    // Адреса одноразова.
+    assert_eq!(worker.upload(&key, None, &bytes).await["t"], "up_fail");
+
+    let added = worker.tool("add_model", json!({"upload_id": id})).await.unwrap();
+    assert_eq!(added["added"].as_array().unwrap().len(), 2, "{added}");
+    assert_eq!(added["new_project"], true);
+    let view = worker.rpc("tools/call", json!({"name": "render_view", "arguments": {}})).await;
+    assert_eq!(view["result"]["content"][0]["type"], "image");
+    assert!(view.to_string().len() < 150_000 + 5_000);
+
+    let session = shared.lock().unwrap();
+    let object = &session.project().unwrap().objects[0];
+    assert_eq!(object.config.get("wall_loops").map(String::as_str), Some("5"));
+    assert!(!object.config.contains_key("post_process"));
+    assert!(object.volumes[0].source_file().is_none());
+}
+
+#[tokio::test]
+async fn oversized_and_wrong_files_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = Worker::new(host(dir.path(), true), true, dir.path()).await;
+    const MAX: usize = 30 * 1024 * 1024;
+    let key = worker.key().await;
+    assert_eq!(worker.upload(&key, Some(MAX as u64 + 1), &[]).await["t"], "up_fail");
+    // Розмір не заявлено: межа діє й на льоту.
+    let key = worker.key().await;
+    let reply = worker.upload(&key, None, &vec![0; MAX + 1]).await;
+    assert_eq!((reply["t"].as_str(), reply["status"].as_u64()), (Some("up_fail"), Some(413)));
+    let key = worker.key().await;
+    assert_eq!(worker.upload(&key, None, b"<html>").await["status"], 422);
+    assert_eq!(worker.upload(&"0".repeat(64), None, b"PK").await["t"], "up_fail");
+}
+
+#[tokio::test]
+async fn reconnects_with_the_token_hash_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = Worker::new(host(dir.path(), false), false, dir.path()).await;
+    let sent = format!("{:?}", worker.headers);
+    assert!(!sent.contains(&worker.credentials.client_token), "воркер отримує лише хеш токена");
+    assert_eq!(worker.headers["x-slicenv-client-hash"].len(), 64);
+    // Обрив без Close: застосунок сам повертається.
+    let (socket, headers) = {
+        drop(std::mem::replace(&mut worker.socket, dummy().await));
+        accept(&worker.listener).await
+    };
+    assert_eq!(headers["authorization"], worker.headers["authorization"]);
+    worker.socket = socket;
+    worker.hello().await;
+    assert!(worker.tool("project_summary", json!({})).await.is_ok());
+    // Замінило інше вікно — не перепідключатися по колу.
+    let close = tokio_tungstenite::tungstenite::protocol::CloseFrame { code: 4001.into(), reason: "".into() };
+    worker.socket.close(Some(close)).await.unwrap();
+    for _ in 0..50 {
+        if let mcp::relay::State::Stopped(error) = worker.link.state() {
+            return assert!(error.contains("інше вікно"));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("застосунок не зупинився: {:?}", worker.link.state());
+}
+
+/// Сокет-заглушка, щоб забрати справжній із `Worker`.
+async fn dummy() -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    tokio_tungstenite::WebSocketStream::from_raw_socket(
+        client,
+        tokio_tungstenite::tungstenite::protocol::Role::Client,
+        None,
+    )
+    .await
+}
