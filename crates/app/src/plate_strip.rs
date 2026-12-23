@@ -33,6 +33,15 @@ pub struct SliceStamp {
     content: u64,
 }
 
+#[cfg(test)]
+impl SliceStamp {
+    /// Штампи, що відрізняються від типового рівно одним полем.
+    pub(crate) fn changed_variants() -> [Self; 4] {
+        let base = Self::default();
+        [Self { epoch: 1, ..base }, Self { engine: 1, ..base }, Self { settings: 1, ..base }, Self { content: 1, ..base }]
+    }
+}
+
 /// Результат останньої нарізки пластини: `Done` або `Failed`.
 pub struct PlateSlice {
     state: SliceState,
@@ -81,6 +90,8 @@ pub struct PlateSlicing {
     batch_warned: usize,
     /// Пластина, яку зараз ріже рушій.
     current: Option<u32>,
+    /// Хто почав цю нарізку й хто з агентів на неї чекає (`plate_slice`).
+    pub(crate) run: Option<crate::plate_slice::SliceRun>,
     /// Мініатюри: ключ (документ, вміст, колір) і зображення (`None` — пластина порожня).
     thumbs: HashMap<u32, (u64, Option<Arc<Image>>)>,
     thumbs_task: Option<Task<()>>,
@@ -96,6 +107,15 @@ pub struct PlateSlicing {
     pub(crate) cache: Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>,
     /// Прокрутка колонки: переживає перебудову сцени при зміні пластини.
     scroll: gpui::ScrollHandle,
+}
+
+impl PlateSlicing {
+    /// Задачі закритого вікна вже не завершаться; нове запустить свої.
+    pub(crate) fn leave_window(&mut self) {
+        self.thumbs_task = None;
+        self.stats_tasks.clear();
+        self.recolour_tasks.clear();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -260,6 +280,31 @@ impl Workspace {
             SliceState::Done(out) => Some(out.gcode_3mf.with_file_name(format!("plate_{number}.gcode"))),
             _ => None,
         }
+    }
+
+    /// Результат чинної вдалої нарізки пластини, чиї файли на місці.
+    pub(crate) fn fresh_plate_slice(&self, number: u32) -> Option<&slicer::SliceOutput> {
+        let result = self.plate_result(number).filter(|r| r.stamp == self.slice_stamp(number))?;
+        let SliceState::Done(out) = &result.state else { return None };
+        let gcode = self.plate_gcode(number)?;
+        (out.gcode_3mf.is_file() && gcode.is_file()).then_some(out)
+    }
+
+    /// Кольори слотів у файлі нарізки пластини.
+    pub(crate) fn plate_slice_colours(&self, number: u32) -> Option<SlotColours> {
+        self.plate_result(number).map(|r| r.colours.clone())
+    }
+
+    /// Нарізки пластин для `render_layers`: G-code чинної або позначка, що вона застаріла.
+    pub(crate) fn sliced_plates(&self) -> Vec<(u32, mcp::session::SlicedPlate)> {
+        use mcp::session::SlicedPlate::{Fresh, Stale};
+        self.plates
+            .iter()
+            .filter_map(|p| {
+                let gcode = self.plate_gcode(p.number)?;
+                Some((p.number, if self.fresh_plate_slice(p.number).is_some() { Fresh(gcode) } else { Stale }))
+            })
+            .collect()
     }
 
     /// Попередження чинної (не застарілої) вдалої нарізки показаної пластини: номер і список.
@@ -807,7 +852,7 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
         .when(can, |d| {
             d.on_click(cx.listener(|this, _, window, cx| {
                 if this.slice_batch_running() {
-                    this.stop_slice();
+                    this.abort_slice();
                 } else {
                     this.slice_all(window, cx);
                 }

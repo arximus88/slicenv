@@ -324,6 +324,16 @@ impl SliceCache {
         Some(out)
     }
 
+    /// Додає нарізки проєкту `from` з іншого кешу (фон) до свого `project`: ключ — вміст, не шлях.
+    pub(crate) fn adopt(&mut self, project: &Path, other: &Self, from: &Path) {
+        let Some(cache) = other.projects.get(from) else { return };
+        for key in cache.order.iter().rev() {
+            if let Some(output) = cache.entries.get(key) {
+                self.store(project, *key, output.clone());
+            }
+        }
+    }
+
     /// Записати вдалу нарізку; понад [`CAPACITY`] витісняється найдавніший.
     pub(crate) fn store(&mut self, project: &Path, key: SliceCacheKey, output: slicer::SliceOutput) {
         let cache = self.projects.entry(project.to_path_buf()).or_default();
@@ -664,6 +674,19 @@ mod tests {
         // Той самий вміст в іншому файлі — інший проєкт, промах.
         assert!(cache.lookup(&b, key).is_none());
         assert!(cache.lookup(&a, key).is_some());
+    }
+
+    #[test]
+    fn нарізка_фону_переходить_у_проєкт_вікна() {
+        let dir = tempfile::tempdir().unwrap();
+        let (background, window) = (dir.path().join("a.3mf"), dir.path().join("b.3mf"));
+        let mut other = SliceCache::default();
+        other.store(&background, key_with(1), output_at(dir.path(), 1, true));
+        let mut cache = SliceCache::default();
+        cache.store(&window, key_with(2), output_at(dir.path(), 2, true));
+        cache.adopt(&window, &other, &background);
+        assert!(cache.lookup(&window, key_with(1)).is_some() && cache.lookup(&window, key_with(2)).is_some());
+        assert!(cache.lookup(&background, key_with(1)).is_none());
     }
 
     #[test]

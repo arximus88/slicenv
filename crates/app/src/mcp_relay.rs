@@ -1,9 +1,10 @@
 //! Зв’язок із чатом claude.ai через воркер (docs/RELAY.md): життєвий цикл і розділ налаштувань.
 //!
-//! З’єднання живе у власному потоці (`mcp::relay`); тут — лише стан і міст до вікна з окремими
-//! правами [`Access`], незалежними від локального MCP-сервера.
+//! З’єднання живе у власному потоці (`mcp::relay`) і належить `background::Agent`, а не вікну: воно
+//! не помічає, як вікно відкривають і закривають. Права [`mcp::remote`] окремі від локального
+//! MCP-сервера.
 use crate::{
-    mcp::{Access, Bridge},
+    background::{self, Agent, host::Switch},
     mcp_preferences::{Details, Page, Status, copy_button, status_line},
     preferences::Preferences,
     theme,
@@ -19,11 +20,13 @@ use std::{path::PathBuf, sync::Arc};
 #[derive(Default)]
 pub struct State {
     link: Option<Relay>,
-    tasks: Vec<gpui::Task<()>>,
+    changes: Option<gpui::Task<()>>,
     credentials: Option<Credentials>,
     error: Option<String>,
     /// Токен замінено, а воркер ще про це не знає: до підключення там діє старий.
-    token_pending: bool,
+    pub token_pending: bool,
+    /// Воркер щойно прийняв новий токен; вікно скаже про це людині.
+    token_accepted: bool,
 }
 
 fn credentials_path() -> PathBuf {
@@ -43,72 +46,64 @@ fn current_step(address: bool, connected: bool, used: bool) -> usize {
     }
 }
 
-impl Workspace {
+impl State {
     /// Перезапускає зв’язок за поточними налаштуваннями; вимкнено — лише зупиняє.
-    pub(crate) fn restart_relay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Разом із задачами зникає й приймач: запити в черзі отримують помилку.
-        self.mcp.relay = State { token_pending: self.mcp.relay.token_pending, ..Default::default() };
-        if self.preferences.mcp_relay_enabled && !self.preferences.mcp_relay_url.is_empty()
-            && let Err(err) = self.start_relay(window, cx)
+    pub fn restart(&mut self, preferences: &Preferences, host: Arc<Switch>, cx: &mut Context<Agent>) {
+        *self = State { token_pending: self.token_pending, ..Default::default() };
+        if preferences.mcp_relay_enabled && !preferences.mcp_relay_url.is_empty()
+            && let Err(err) = self.start(preferences, host, cx)
         {
-            self.mcp.relay.error = Some(crate::i18n::tr_error(&err));
+            self.error = Some(crate::i18n::tr_error(&err));
         }
-        cx.notify();
     }
 
-    fn start_relay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let address = Address::parse(&self.preferences.mcp_relay_url)?;
+    fn start(&mut self, preferences: &Preferences, host: Arc<Switch>, cx: &mut Context<Agent>) -> anyhow::Result<()> {
+        let address = Address::parse(&preferences.mcp_relay_url)?;
         let credentials = Credentials::load_or_create(&credentials_path(), &address)?;
-        self.mcp.relay.credentials = Some(credentials.clone());
-        let access = Access { edit: self.preferences.mcp_relay_allow_edit, remote: true };
-        let (jobs, requests) = async_channel::bounded(32);
+        self.credentials = Some(credentials.clone());
         let (changed, changes) = async_channel::bounded(1);
-        self.mcp.relay.link = Some(mcp::relay::start(
+        self.link = Some(mcp::relay::start(
             address,
             credentials,
-            access.edit,
-            Arc::new(Bridge(jobs, access)),
+            preferences.mcp_relay_allow_edit,
+            host,
             &paths::cache_dir().join("relay"),
             // Повна черга означає, що перемальовування вже заплановано.
             move || {
                 let _ = changed.try_send(());
             },
         )?);
-        self.mcp.relay.tasks = vec![
-            Self::serve_mcp(requests, window, cx),
-            cx.spawn(async move |this, cx| {
-                while changes.recv().await.is_ok() {
-                    if this.update(cx, |ws, cx| ws.relay_changed(cx)).is_err() {
-                        break;
-                    }
+        self.changes = Some(cx.spawn(async move |agent, cx| {
+            while changes.recv().await.is_ok() {
+                if agent.update(cx, |agent, cx| agent.relay_changed(cx)).is_err() {
+                    break;
                 }
-            }),
-        ];
+            }
+        }));
         Ok(())
     }
 
-    fn relay_changed(&mut self, cx: &mut Context<Self>) {
-        let relay = &mut self.mcp.relay;
-        // Воркер відповідає на підключення вже з новим хешем токена.
-        if relay.token_pending && relay.link.as_ref().is_some_and(|l| l.state() == mcp::relay::State::Connected) {
-            relay.token_pending = false;
-            self.toast(ToastKind::Success, crate::i18n::tr("Воркер прийняв новий токен, старий більше не діє"), cx);
+    pub fn is_running(&self) -> bool {
+        self.link.is_some()
+    }
+
+    pub fn link_state(&self) -> Option<mcp::relay::State> {
+        self.link.as_ref().map(Relay::state)
+    }
+
+    fn connected(&self) -> bool {
+        self.link_state() == Some(mcp::relay::State::Connected)
+    }
+
+    /// Воркер відповідає на підключення вже з новим хешем токена.
+    pub fn note_connected(&mut self) {
+        if self.token_pending && self.connected() {
+            self.token_pending = false;
+            self.token_accepted = true;
         }
-        cx.notify();
     }
 
-    /// Режим «Повністю офлайн» перемкнули: зв’язок зупиняється або вмикається знову.
-    pub(crate) fn relay_network_changed(&mut self, cx: &mut Context<Self>) {
-        self.mcp.relay = State { token_pending: self.mcp.relay.token_pending, ..Default::default() };
-        let (this, window) = (cx.weak_entity(), self.window_handle);
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
-                let _ = this.update(cx, |ws, cx| ws.restart_relay(window, cx));
-            });
-        });
-    }
-
-    pub(crate) fn relay_status(&self) -> Status {
+    pub fn status(&self, preferences: &Preferences) -> Status {
         use mcp::relay::State as Link;
         let z = theme::zed();
         let tr = crate::i18n::tr;
@@ -116,17 +111,17 @@ impl Workspace {
         let failed = |error: String| {
             status(IconName::TriangleAlert, z.error, "Помилка", crate::tr_format!("Помилка: {error}"), true)
         };
-        if !self.preferences.mcp_relay_enabled {
+        if !preferences.mcp_relay_enabled {
             return status(IconName::Circle, z.text_muted, "Вимкнено", tr("Вимкнено"), false);
         }
-        if self.preferences.mcp_relay_url.is_empty() {
+        if preferences.mcp_relay_url.is_empty() {
             let text = tr("Спершу вкажи адресу воркера в кроці 1");
             return status(IconName::TriangleAlert, z.warning, "Потрібна адреса воркера", text, false);
         }
-        if let Some(error) = &self.mcp.relay.error {
+        if let Some(error) = &self.error {
             return failed(error.clone());
         }
-        match self.mcp.relay.link.as_ref().map(Relay::state) {
+        match self.link_state() {
             Some(Link::Connected) => {
                 let text = tr("Підключено: чат може звертатися до Slicenv");
                 status(IconName::CircleCheck, z.success, "Підключено", text, false)
@@ -142,11 +137,39 @@ impl Workspace {
             }
         }
     }
+}
+
+impl Workspace {
+    pub(crate) fn restart_relay(&mut self, cx: &mut Context<Self>) {
+        let preferences = self.preferences.clone();
+        background::agent(cx).update(cx, |agent, cx| agent.start_relay(&preferences, cx));
+        cx.notify();
+    }
+
+    /// Нове вікно: показувати стан зв’язку й забрати проєкти фону, коли будуть профілі.
+    pub(crate) fn watch_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let agent = background::agent(cx);
+        let preferences = self.preferences.clone();
+        agent.update(cx, |agent, cx| agent.ensure_relay(&preferences, cx));
+        cx.observe(&agent, |ws, agent, cx| {
+            if agent.update(cx, |agent, _| std::mem::take(&mut agent.relay.token_accepted)) {
+                ws.toast(ToastKind::Success, crate::i18n::tr("Воркер прийняв новий токен, старий більше не діє"), cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        // Профілі ще завантажуються з мережі — вкладки не мають на них чекати.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
+            let _ = this.update_in(cx, |ws, window, cx| ws.join_background(window, cx));
+        })
+        .detach();
+    }
 
     /// Чат уперше звернувся: останній крок налаштування пройдено.
     pub(crate) fn relay_used(&mut self, cx: &mut Context<Self>) {
         // Доки воркер не прийняв новий токен, запит міг прийти ще зі старим.
-        if !self.preferences.mcp_relay_used && !self.mcp.relay.token_pending {
+        if !self.preferences.mcp_relay_used && !background::agent(cx).read(cx).relay.token_pending {
             self.preferences.mcp_relay_used = true;
             self.save_preferences(cx);
             cx.notify();
@@ -180,7 +203,8 @@ impl Workspace {
         use crate::preferences::{hint, pref_title, row};
         let z = theme::zed();
         let has_address = !self.preferences.mcp_relay_url.is_empty();
-        let connected = self.mcp.relay.link.as_ref().is_some_and(|l| l.state() == mcp::relay::State::Connected);
+        let agent = background::agent(cx);
+        let connected = agent.read(cx).relay.connected();
         let current = current_step(has_address, connected, self.preferences.mcp_relay_used);
         let titles = ["Вкажи адресу воркера", "Увімкни зв’язок", "Додай конектор у claude.ai"];
         let total = titles.len();
@@ -210,9 +234,9 @@ impl Workspace {
                     .gap(px(8.))
                     .child(div().flex_1().min_w_0().child(widgets::field(address, Input::new(address), window, cx)))
                     .child(ui::ghost_button("relay-apply", None, "Застосувати").on_click(cx.listener(
-                        move |ws, _, window, cx| {
+                        move |ws, _, _, cx| {
                             if ws.save_relay_address(&input, cx) {
-                                ws.restart_relay(window, cx);
+                                ws.restart_relay(cx);
                             }
                         },
                     ))),
@@ -238,14 +262,14 @@ impl Workspace {
         let mut content = content.child(row(
             "Зв’язок із claude.ai",
             None,
-            widgets::switch("relay-enabled", enabled).on_click(cx.listener(move |ws, _, window, cx| {
+            widgets::switch("relay-enabled", enabled).on_click(cx.listener(move |ws, _, _, cx| {
                 // Адресу могли ввести й не натиснути «Застосувати».
                 if !ws.preferences.mcp_relay_enabled && !ws.save_relay_address(&input, cx) {
                     return;
                 }
                 ws.preferences.mcp_relay_enabled = !ws.preferences.mcp_relay_enabled;
                 ws.save_preferences(cx);
-                ws.restart_relay(window, cx);
+                ws.restart_relay(cx);
             })),
         ));
         let local = Address::parse(&self.preferences.mcp_relay_url).is_ok_and(|a| a.is_local());
@@ -253,8 +277,8 @@ impl Workspace {
             content = content.child(self.offline_note("relay-offline", "У режимі офлайн зв’язок із claude.ai вимкнено.", cx));
         } else if enabled {
             let retry = ui::ghost_button("relay-retry", Some(IconName::RefreshCw), "Повторити")
-                .on_click(cx.listener(|ws, _, window, cx| ws.restart_relay(window, cx)));
-            content = content.child(status_line(self.relay_status(), retry));
+                .on_click(cx.listener(|ws, _, _, cx| ws.restart_relay(cx)));
+            content = content.child(status_line(agent.read(cx).relay.status(&self.preferences), retry));
         }
         let line = |label: &str, value: String| {
             div()
@@ -266,7 +290,7 @@ impl Workspace {
                     div().truncate().text_xs().font_family(theme::MONO_FONT).text_color(z.text_muted).child(value),
                 ))
         };
-        let credentials = self.mcp.relay.credentials.clone();
+        let credentials = agent.read(cx).relay.credentials.clone();
         if let Some(credentials) = &credentials {
             let id = credentials.device_id().to_owned();
             content = content
@@ -303,13 +327,14 @@ impl Workspace {
             "Дозволити чату редагувати проєкт",
             Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
             widgets::switch("relay-edit", self.preferences.mcp_relay_allow_edit).on_click(cx.listener(
-                |ws, _, window, cx| {
+                |ws, _, _, cx| {
                     ws.preferences.mcp_relay_allow_edit = !ws.preferences.mcp_relay_allow_edit;
                     ws.save_preferences(cx);
-                    ws.restart_relay(window, cx);
+                    ws.restart_relay(cx);
                 },
             )),
-        ));
+        ))
+        .child(background::settings::rows(self, "relay-background", cx));
         if credentials.is_some() {
             body = body.child(page.disclosure("relay-details", "Замінити токен", Details::Relay, cx));
             if page.is_open(Details::Relay) {
@@ -319,22 +344,26 @@ impl Workspace {
                     ui::ghost_button("relay-token-new", Some(IconName::RefreshCw), "Створити")
                         .border_1()
                         .border_color(z.border_variant)
-                        .on_click(cx.listener(|ws, _, window, cx| ws.regenerate_relay_token(window, cx))),
+                        .on_click(cx.listener(|ws, _, _, cx| ws.regenerate_relay_token(cx))),
                 ));
             }
         }
         body
     }
 
-    fn regenerate_relay_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(credentials) = &mut self.mcp.relay.credentials else { return };
-        match credentials.regenerate_token(&credentials_path()) {
+    fn regenerate_relay_token(&mut self, cx: &mut Context<Self>) {
+        let replaced = background::agent(cx).update(cx, |agent, _| {
+            let result = agent.relay.credentials.as_mut()?.regenerate_token(&credentials_path());
+            agent.relay.token_pending |= result.is_ok();
+            Some(result)
+        });
+        let Some(replaced) = replaced else { return };
+        match replaced {
             Ok(()) => {
-                self.mcp.relay.token_pending = true;
                 // У конекторі ще старий токен: останній крок треба пройти знову.
                 self.preferences.mcp_relay_used = false;
                 self.save_preferences(cx);
-                self.restart_relay(window, cx);
+                self.restart_relay(cx);
                 self.toast(
                     ToastKind::Info,
                     crate::i18n::tr("Новий токен створено. Він запрацює після підключення до воркера, доти діє старий"),

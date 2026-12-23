@@ -244,6 +244,16 @@ impl<T: JobTask> Jobs<T> {
         true
     }
 
+    /// Переносить задачу виду `from` у вид `to` (попередня того виду скасовується): робота триває,
+    /// але вже під іншою назвою. Номер задачі той самий.
+    pub fn rekind(&mut self, from: JobKind, to: JobKind) {
+        let Some(mut slot) = self.slots[from.index()].take() else { return };
+        self.cancel(to);
+        slot.status.kind = to;
+        slot.status.label = to.label().map(|l| crate::i18n::tr(l).into());
+        self.slots[to.index()] = Some(slot);
+    }
+
     /// Скасовує задачу виду `kind`: хук, потім drop `Task`. `true` — щось ішло.
     pub fn cancel(&mut self, kind: JobKind) -> bool {
         let Some(slot) = self.slots[kind.index()].take() else {
@@ -662,6 +672,24 @@ mod tests {
         jobs.on_cancel(id, move || h.set(h.get() + 1));
         drop(jobs);
         assert_eq!(hooks.get(), 3, "drop реєстру скасовує все");
+    }
+
+    #[test]
+    fn rekind_keeps_the_job_alive_under_its_id() {
+        let mut jobs = Jobs::<Probe>::default();
+        let (dropped, hooks) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let id = jobs.begin(JobKind::Slice);
+        jobs.attach(id, probe(&dropped));
+        let h = hooks.clone();
+        jobs.on_cancel(id, move || h.set(h.get() + 1));
+        jobs.rekind(JobKind::Slice, JobKind::McpSlice);
+        assert!(!jobs.is_running(JobKind::Slice));
+        assert_eq!(jobs.current(JobKind::McpSlice), Some(id));
+        // Нова нарізка вікна її не чіпає, а сама вона завершується за своїм номером.
+        jobs.begin(JobKind::Slice);
+        assert_eq!(hooks.get(), 0);
+        assert!(jobs.finish(id));
+        assert_eq!(hooks.get(), 0);
     }
 
     #[test]

@@ -5,14 +5,14 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 (slicenv-mcp). Не редагувати вручну — перегенерувати після зміни Cargo.lock.
 Повні тексти ліцензій постачаються в пакетах як `THIRD-PARTY-LICENSES.txt`.
 
-Усього крейтів: 609.
+Усього крейтів: 619.
 
 ## Зведення за ліцензіями
 
 | Ліцензія (SPDX) | Крейтів |
 |---|---|
-| `MIT OR Apache-2.0` | 264 |
-| `MIT` | 142 |
+| `MIT OR Apache-2.0` | 271 |
+| `MIT` | 144 |
 | `Apache-2.0 OR MIT` | 56 |
 | `Apache-2.0` | 29 |
 | `MIT/Apache-2.0` | 27 |
@@ -44,6 +44,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | `CC0-1.0 OR Apache-2.0` | 1 |
 | `MIT AND BSD-3-Clause` | 1 |
 | `MPL-2.0` | 1 |
+| `Unlicense` | 1 |
 
 ## Перелік
 
@@ -140,6 +141,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | crc32fast | 1.5.3 | `MIT OR Apache-2.0` | https://github.com/srijs/rust-crc32fast |
 | crossbeam-deque | 0.8.8 | `MIT OR Apache-2.0` | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-epoch | 0.9.21 | `MIT OR Apache-2.0` | https://github.com/crossbeam-rs/crossbeam |
+| crossbeam-queue | 0.3.14 | `MIT OR Apache-2.0` | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-utils | 0.8.23 | `MIT OR Apache-2.0` | https://github.com/crossbeam-rs/crossbeam |
 | crunchy | 0.2.4 | `MIT` | https://github.com/eira-fransham/crunchy |
 | crypto-common | 0.1.7 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/traits |
@@ -297,6 +299,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | itertools | 0.14.0 | `MIT OR Apache-2.0` | https://github.com/rust-itertools/itertools |
 | itoa | 1.0.18 | `MIT OR Apache-2.0` | https://github.com/dtolnay/itoa |
 | khronos-egl | 6.0.0 | `MIT/Apache-2.0` | https://github.com/timothee-haudebourg/khronos-egl |
+| ksni | 0.3.9 | `Unlicense` | https://github.com/iovxw/ksni |
 | kurbo | 0.13.1 | `Apache-2.0 OR MIT` | https://github.com/linebender/kurbo |
 | lazy_static | 1.5.1 | `MIT OR Apache-2.0` | https://github.com/rust-lang-nursery/lazy-static.rs |
 | lebe | 0.5.3 | `BSD-3-Clause` | https://github.com/johannesvollmer/lebe |
@@ -437,6 +440,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | regex-syntax | 0.8.11 | `MIT OR Apache-2.0` | https://github.com/rust-lang/regex |
 | renderdoc-sys | 1.1.0 | `MIT OR Apache-2.0` | https://github.com/ebkalderon/renderdoc-rs |
 | resvg | 0.46.0 | `Apache-2.0 OR MIT` | https://github.com/linebender/resvg |
+| rfd | 0.17.2 | `MIT` | https://github.com/PolyMeilex/rfd |
 | rgb | 0.8.53 | `MIT` | https://github.com/kornelski/rust-rgb |
 | ring | 0.17.14 | `Apache-2.0 AND ISC` | https://github.com/briansmith/ring |
 | rmcp | 3.8.0 | `Apache-2.0` | https://github.com/modelcontextprotocol/rust-sdk/ |
@@ -482,7 +486,9 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | serde_path_to_error | 0.1.20 | `MIT OR Apache-2.0` | https://github.com/dtolnay/path-to-error |
 | serde_repr | 0.1.21 | `MIT OR Apache-2.0` | https://github.com/dtolnay/serde-repr |
 | serde_spanned | 0.6.9 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
+| serde_spanned | 1.1.2 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | serde_urlencoded | 0.7.1 | `MIT/Apache-2.0` | https://github.com/nox/serde_urlencoded |
+| sha1 | 0.10.7 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
 | sha1_smol | 1.0.1 | `BSD-3-Clause` | https://github.com/mitsuhiko/sha1-smol |
 | sha2 | 0.10.9 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
 | sha2 | 0.11.1 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
@@ -527,6 +533,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | sys-locale | 0.3.2 | `MIT OR Apache-2.0` | https://github.com/1Password/sys-locale |
 | sysinfo | 0.31.4 | `MIT` | https://github.com/GuillaumeGomez/sysinfo |
 | taffy | 0.15.1 | `MIT` | https://github.com/DioxusLabs/taffy |
+| task-local | 0.1.1 | `MIT OR Apache-2.0` | https://github.com/BugenZhao/task-local |
 | tempfile | 3.27.0 | `MIT OR Apache-2.0` | https://github.com/Stebalien/tempfile |
 | tendril | 0.4.3 | `MIT/Apache-2.0` | https://github.com/servo/tendril |
 | termcolor | 1.4.1 | `Unlicense OR MIT` | https://github.com/BurntSushi/termcolor |
@@ -547,14 +554,17 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | tokio-macros | 2.7.2 | `MIT` | https://github.com/tokio-rs/tokio |
 | tokio-rustls | 0.26.6 | `MIT OR Apache-2.0` | https://github.com/rustls/tokio-rustls |
 | tokio-stream | 0.1.19 | `MIT` | https://github.com/tokio-rs/tokio |
+| tokio-tungstenite | 0.28.0 | `MIT` | https://github.com/snapview/tokio-tungstenite |
 | tokio-util | 0.7.20 | `MIT` | https://github.com/tokio-rs/tokio |
 | toml | 0.8.23 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
+| toml | 1.1.8+spec-1.1.0 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | toml_datetime | 0.6.11 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | toml_datetime | 1.1.2+spec-1.1.0 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | toml_edit | 0.22.27 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | toml_edit | 0.25.17+spec-1.1.0 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | toml_parser | 1.1.5+spec-1.1.0 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | toml_write | 0.1.2 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
+| toml_writer | 1.1.3+spec-1.1.0 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | tower | 0.5.3 | `MIT` | https://github.com/tower-rs/tower |
 | tower-layer | 0.3.3 | `MIT` | https://github.com/tower-rs/tower |
 | tower-service | 0.3.3 | `MIT` | https://github.com/tower-rs/tower |
@@ -564,6 +574,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | triomphe | 0.1.17 | `MIT OR Apache-2.0` | https://github.com/Manishearth/triomphe |
 | try-lock | 0.2.5 | `MIT` | https://github.com/seanmonstar/try-lock |
 | ttf-parser | 0.25.1 | `MIT OR Apache-2.0` | https://github.com/harfbuzz/ttf-parser |
+| tungstenite | 0.28.0 | `MIT OR Apache-2.0` | https://github.com/snapview/tungstenite-rs |
 | typed-path | 0.13.0 | `MIT OR Apache-2.0` | https://github.com/chipsenkbeil/typed-path |
 | typenum | 1.20.1 | `MIT OR Apache-2.0` | https://github.com/paholg/typenum |
 | unicase | 2.10.0 | `MIT OR Apache-2.0` | https://github.com/seanmonstar/unicase |

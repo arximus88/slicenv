@@ -80,6 +80,9 @@ impl Workspace {
     /// Порожній документ (демо-кубик, як після запуску) і «Головна».
     pub(crate) fn reset_document(&mut self, cx: &mut Context<Self>) {
         self.finish_scene_gesture();
+        self.drop_draft();
+        self.origin = Default::default();
+        self.waiting_settings = None;
         self.history.clear();
         self.history_pending = None;
         self.cancel_slice();
@@ -144,8 +147,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         let plates = crate::objects::plates_of(&project)?;
-        let name = crate::i18n::tr("Без назви");
-        let path = untitled_path(&self.library_dir, &name);
+        let (path, name) = untitled(&self.library_dir);
         self.install_open_project(Some(project), plates, path, cx);
         self.model_name = name.into();
         self.untitled = true;
@@ -163,6 +165,12 @@ impl Workspace {
             cx.notify();
         }
     }
+}
+
+/// Запропонований шлях і назва вкладки нового проєкту.
+pub(crate) fn untitled(dir: &Path) -> (PathBuf, String) {
+    let name = crate::i18n::tr("Без назви");
+    (untitled_path(dir, &name), name)
 }
 
 /// Вільне ім’я для безіменного проєкту: `Без назви.3mf`, `Без назви 2.3mf`… Файл не

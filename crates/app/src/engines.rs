@@ -140,6 +140,22 @@ pub(crate) fn engine_catalog(identity: &str) -> Option<Arc<settings::mo::Catalog
     catalogs().lock().unwrap().get(identity).cloned()
 }
 
+/// Версія, схема й профілі рушія; запускає його бінарник, тож не на потоці інтерфейсу.
+pub(crate) fn load_engine(
+    engine: &Engine,
+) -> anyhow::Result<(slicer::EngineInfo, &'static settings::Schema, PresetStore)> {
+    let info = engine.probe()?;
+    let store = PresetStore::open_for_engine(engine)?;
+    let schema = runtime_schema(engine, &info.identity)?;
+    Ok((info, schema, store))
+}
+
+/// Профілі на старті: збережений вибір принтера, інакше — вибране в Bambu Studio чи OrcaSlicer.
+pub(crate) fn startup_selection(printer: &str, store: &PresetStore) -> Option<slicer::Selection> {
+    let saved = (!printer.is_empty()).then(|| store.defaults_for_machine(printer)).flatten();
+    saved.or_else(|| store.studio_selection())
+}
+
 // Cache each binary's runtime-filtered schema for the lifetime of its editors.
 pub(crate) fn runtime_schema(
     engine: &Engine,
@@ -799,12 +815,7 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move {
                     let version = PresetStore::engine_version(&candidate);
-                    let result = (|| {
-                        let info = candidate.probe()?;
-                        let store = PresetStore::open_for_engine(&candidate)?;
-                        let schema = runtime_schema(&candidate, &info.identity)?;
-                        anyhow::Ok((candidate, info, schema, store))
-                    })();
+                    let result = load_engine(&candidate).map(|(info, schema, store)| (candidate, info, schema, store));
                     (result, version)
                 })
                 .await;
@@ -840,12 +851,8 @@ impl Workspace {
                         this.process_editor = None;
                         this.machine_editor = None;
                         this.filament_editor = None;
-                        let saved = Some(this.preferences.printer.clone())
-                            .filter(|m| !m.is_empty())
-                            .and_then(|m| store.defaults_for_machine(&m));
                         let selection = if initial {
-                            saved
-                                .or_else(|| store.studio_selection())
+                            startup_selection(&this.preferences.printer, &store)
                                 .unwrap_or_else(|| this.selection.clone())
                         } else {
                             this.selection.clone()
@@ -854,6 +861,7 @@ impl Workspace {
                         this.set_selection(selection, cx);
                         if initial {
                             this.apply_project_presets(cx);
+                            this.apply_waiting_settings(cx);
                         }
                         this.close_modal(cx);
                         if !carried.is_empty() {
@@ -885,6 +893,9 @@ impl Workspace {
                             cx,
                         );
                     }
+                }
+                if !this.engine_loading {
+                    this.join_background(window, cx);
                 }
                 cx.notify();
             })

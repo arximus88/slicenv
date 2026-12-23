@@ -86,5 +86,9 @@ Root: HKA; Subkey: "Software\Classes\Applications\slicenv.exe\SupportedTypes"; V
 Root: HKA; Subkey: "Software\Classes\Applications\slicenv.exe\SupportedTypes"; ValueType: string; ValueName: ".stl"; ValueData: ""; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Classes\Applications\slicenv.exe\SupportedTypes"; ValueType: string; ValueName: ".gcode"; ValueData: ""; Tasks: fileassoc
 
+; «Запускати разом із системою» вмикає сам застосунок (crates/app/src/background/autostart.rs);
+; інсталятор лише прибирає запис за собою.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Slicenv"; Flags: dontcreatekey uninsdeletevalue
+
 [Run]
 Filename: "{app}\slicenv.exe"; Description: "{cm:LaunchProgram,Slicenv}"; Flags: nowait postinstall skipifsilent

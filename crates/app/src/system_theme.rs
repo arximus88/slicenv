@@ -415,7 +415,14 @@ pub fn spawn_watchers() -> async_channel::Receiver<Event> {
     #[cfg(target_os = "linux")]
     std::thread::Builder::new()
         .name("appearance-portal".into())
-        .spawn(move || futures::executor::block_on(portal_loop(tx)))
+        .spawn(move || {
+            // Портал мовчить годинами: без цього потік пережив би вікно.
+            let closed = tx.clone();
+            futures::executor::block_on(futures::future::select(
+                std::pin::pin!(portal_loop(tx)),
+                std::pin::pin!(closed.closed()),
+            ));
+        })
         .ok();
     rx
 }

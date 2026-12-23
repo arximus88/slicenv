@@ -164,6 +164,7 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo dist/flatpak
 | Рушій, встановлений на хості (пакет, AppImage, Flatpak) через `flatpak-spawn --host` | ❌ потребує `--talk-name=org.freedesktop.Flatpak` — це повний вихід із пісочниці. Linter Flathub дає лише попередження, але рецензенти дозволяють його хіба IDE/терміналам; для слайсера — ні. Код `flatpak-spawn` не використовує. |
 | Чужий Flatpak рушія (`com.bambulab.BambuStudio`, OrcaSlicer) | ❌ його файли в `~/.var/app/<інший id>` — доступ туди linter Flathub забороняє (`finish-args-flatpak-appdata-folder-access`). |
 | Профілі й сесії Bambu Studio / OrcaSlicer з хоста | ✅ лише читання: `--filesystem=xdg-config/BambuStudio:ro`, `xdg-config/OrcaSlicer:ro`; у Flatpak `paths::vendor_config_home()` бере хостовий корінь (`HOST_XDG_CONFIG_HOME`, інакше `~/.config`), а не `~/.var/app/…/config`. Профілі для нарізки беруться з каталогу самого рушія і з бібліотеки профілів Slicenv. |
+| Робота у фоні (типово вимкнена) | Дозволи `--talk-name=org.kde.StatusNotifierWatcher` (іконка в треї) і `org.freedesktop.Notifications`. Власного імені на шині немає, сокет одного екземпляра — у `$XDG_RUNTIME_DIR/app/$FLATPAK_ID`, автозапуск — через портал Background. Додано 2026-12-23, у пісочниці **не перевірено**. |
 
 Перевірено 2026-11-09 (бандл з цього маніфесту, `flatpak install --user`, тимчасовий HOME,
 `--nofilesystem` на хостові теки): майстер першого запуску встановив OrcaSlicer 2.5.0 з

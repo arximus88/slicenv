@@ -159,9 +159,10 @@ impl Workspace {
     /// Дві картки вибору над прокруткою.
     pub(crate) fn mcp_choice(&self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
         let z = theme::zed();
+        let relay = crate::background::agent(cx).read(cx).relay.status(&self.preferences);
         let mut cards = div().flex().flex_none().gap(px(8.)).px(px(20.)).pb(px(12.));
         for (id, web, title, subtitle, status) in [
-            ("mcp-choice-web", true, "Claude у вебі", "Чат на сайті claude.ai", self.relay_status()),
+            ("mcp-choice-web", true, "Claude у вебі", "Чат на сайті claude.ai", relay),
             ("mcp-choice-local", false, "Програми на цьому комп’ютері", "Claude Code, Claude Desktop", self.mcp_status()),
         ] {
             let selected = page.0.web.get() == web;

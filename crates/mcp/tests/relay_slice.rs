@@ -69,6 +69,14 @@ exit 0
     assert_eq!((&result["filament_g"], &result["print_time_s"]), (&json!(1.25), &json!(60)), "{result}");
     assert!(result.get("gcode_3mf").is_none() && !result.to_string().contains(dir.to_str().unwrap()), "{result}");
 
+    // Шари цієї нарізки: зображення й типи ліній, без шляху до G-code.
+    let reply = worker.rpc("tools/call", json!({"name": "render_layers", "arguments": {"plate": 1, "size": 128}})).await;
+    let result = &reply["result"];
+    assert_eq!(result["content"][0]["type"], "image", "{reply}");
+    assert_eq!(result["structuredContent"]["layers_total"], 1, "{reply}");
+    assert!(result["structuredContent"]["line_types"][0]["length_mm"].is_number(), "{reply}");
+    assert!(!reply.to_string().contains(dir.to_str().unwrap()) && !reply.to_string().contains("gcode"), "{reply}");
+
     // Довга нарізка: чужий чат з тим самим номером запиту її не зупиняє, свій — зупиняє.
     fs::write(&slow, "").unwrap();
     let mut other = arguments;

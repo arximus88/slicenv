@@ -198,7 +198,7 @@ impl Workspace {
             return;
         }
         // Як по завершенні: окрема нарізка відкриває «Перегляд», черга — лише якщо він відкритий.
-        let open = !self.slice_batch_running() || self.page == crate::workspace::Page::Preview;
+        let open = self.slice_opens_preview();
         self.early_preview = Some(EarlyPreview::new(plate, gcode.clone(), contours));
         self.load_preview_with(gcode, open, true, contours, false, cx);
     }
@@ -860,7 +860,7 @@ fn slice_progress(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::D
             .child(
                 ui::ghost_button("empty-slice-cancel", Some(IconName::X), "Скасувати")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.stop_slice();
+                        this.abort_slice();
                         cx.notify();
                     })),
             ),

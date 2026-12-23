@@ -47,4 +47,15 @@ impl Host for Mutex<Session> {
             .map_err(|_| anyhow::anyhow!("сесію пошкоджено"))?
             .prepare_slice(args)
     }
+    /// Рушій працює поза блокуванням; нарізка належить стану, з якого її почато.
+    fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
+        let lock = || self.lock().map_err(|_| anyhow::anyhow!("сесію пошкоджено"));
+        let (job, basis) = {
+            let mut session = lock()?;
+            (session.prepare_slice(args)?, session.slice_basis()?)
+        };
+        let value = job.run_cancellable(&cancellation)?;
+        lock()?.record_slice(basis, &value);
+        Ok(value)
+    }
 }
