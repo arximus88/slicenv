@@ -5,6 +5,9 @@
   "compatibility_date": "2026-12-17",
   // Обрив з’єднання клієнтом має дійти до Durable Object як `request.signal`.
   "compatibility_flags": ["request_signal_passthrough"],
+  // Іконка конектора: claude.ai бере favicon домену, а без нього — favicon батьківського домену.
+  // Файли віддаються до воркера; решта шляхів іде в `src/index.ts`.
+  "assets": { "directory": "./public" },
   "durable_objects": {
     "bindings": [{ "name": "DEVICE", "class_name": "Device" }]
   },
