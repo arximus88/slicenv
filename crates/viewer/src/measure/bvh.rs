@@ -14,18 +14,41 @@ struct Node {
     count: u32,
 }
 
+/// Вершина будь-якої сітки застосунку: BVH читає її на місці, без копії в f64.
+pub trait Vertex: Copy {
+    fn dvec(self) -> DVec3;
+}
+
+impl Vertex for DVec3 {
+    fn dvec(self) -> DVec3 {
+        self
+    }
+}
+
+impl Vertex for [f64; 3] {
+    fn dvec(self) -> DVec3 {
+        self.into()
+    }
+}
+
+impl Vertex for [f32; 3] {
+    fn dvec(self) -> DVec3 {
+        glam::Vec3::from(self).as_dvec3()
+    }
+}
+
 pub struct Bvh {
     nodes: Vec<Node>,
     ids: Vec<u32>,
 }
 
 impl Bvh {
-    pub fn build(verts: &[DVec3], faces: &[[u32; 3]]) -> Self {
+    pub fn build<V: Vertex>(verts: &[V], faces: &[[u32; 3]]) -> Self {
         let n = faces.len();
         let mut boxes: Vec<(DVec3, DVec3)> = Vec::with_capacity(n);
         let mut centroids: Vec<DVec3> = Vec::with_capacity(n);
         for f in faces {
-            let (a, b, c) = (verts[f[0] as usize], verts[f[1] as usize], verts[f[2] as usize]);
+            let (a, b, c) = triangle(verts, *f);
             boxes.push((a.min(b).min(c), a.max(b).max(c)));
             centroids.push((a + b + c) / 3.0);
         }
@@ -37,10 +60,15 @@ impl Bvh {
         Self { nodes, ids }
     }
 
+    /// Рамка всієї сітки; `None` — трикутників немає.
+    pub fn bounds(&self) -> Option<(DVec3, DVec3)> {
+        self.nodes.first().map(|n| (n.min, n.max))
+    }
+
     /// Найближче перетинання променя `origin + t·dir` (t ≥ 0) з трикутниками; двобічне.
-    pub fn raycast(
+    pub fn raycast<V: Vertex>(
         &self,
-        verts: &[DVec3],
+        verts: &[V],
         faces: &[[u32; 3]],
         origin: DVec3,
         dir: DVec3,
@@ -69,8 +97,7 @@ impl Bvh {
             } else {
                 let first = node.index as usize;
                 for &id in &self.ids[first..first + node.count as usize] {
-                    let f = faces[id as usize];
-                    let (a, b, c) = (verts[f[0] as usize], verts[f[1] as usize], verts[f[2] as usize]);
+                    let (a, b, c) = triangle(verts, faces[id as usize]);
                     if let Some(t) = moller_trumbore(origin, dir, a, b, c)
                         && t < t_max
                     {
@@ -82,6 +109,10 @@ impl Bvh {
         }
         best
     }
+}
+
+pub fn triangle<V: Vertex>(verts: &[V], f: [u32; 3]) -> (DVec3, DVec3, DVec3) {
+    (verts[f[0] as usize].dvec(), verts[f[1] as usize].dvec(), verts[f[2] as usize].dvec())
 }
 
 fn build_node(
@@ -125,7 +156,7 @@ fn build_node(
     me
 }
 
-fn slab(min: DVec3, max: DVec3, o: DVec3, inv: DVec3, t_max: f64) -> bool {
+pub fn slab(min: DVec3, max: DVec3, o: DVec3, inv: DVec3, t_max: f64) -> bool {
     let t1 = (min - o) * inv;
     let t2 = (max - o) * inv;
     // `f64::min/max` ігнорують NaN (0·∞ на межі плити).
@@ -134,7 +165,7 @@ fn slab(min: DVec3, max: DVec3, o: DVec3, inv: DVec3, t_max: f64) -> bool {
     tf >= tn.max(0.0) && tn <= t_max
 }
 
-fn moller_trumbore(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
+pub fn moller_trumbore(o: DVec3, d: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
     let e1 = b - a;
     let e2 = c - a;
     let p = d.cross(e2);

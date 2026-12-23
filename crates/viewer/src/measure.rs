@@ -15,7 +15,7 @@
 //! [`MeasuringMesh::extract_all`] примусово рахує все.
 
 mod analysis;
-mod bvh;
+pub(crate) mod bvh;
 mod geom;
 mod pairs;
 

@@ -34,6 +34,7 @@ mod group_drag;
 mod objects;
 mod open_plugin;
 mod orient;
+mod pick;
 mod plate_controls;
 mod plate_strip;
 mod packages;
