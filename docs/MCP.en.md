@@ -72,9 +72,10 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `pick` | `x`, `y` + the same frame parameters as `render_view` | what is under a pixel of the frame: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` or `hit: false` (+ `bed_point_mm` when the ray crosses the bed) |
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
 | `add_model` ✎ | exactly one of `path` (`.stl`/`.3mf`/`.obj`) \| `url` (public https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [objects], new_plates, new_project}` ([below](#add-a-model-add_model)) |
+| `replace_model` ✎ | the same single source as `add_model`; `name?`, `objects?: id[]` (all), `mapping?: {name or "#N": id \| id[]}`, `plate?`, `overflow?` | `{replaced, added, missing, warnings}` ([below](#update-a-model-replace_model)) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | the updated object; operations are relative and applied in this order |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | the plate’s objects after contour nesting (bed size from the printer profile) |
-| `orient_plate` ✎ | `plate` | the plate's objects after auto-orient (`project::orient`, the Orca algorithm); rejects a locked plate |
+| `orient_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | `{plate, objects, moved, unplaced, warning?}` after auto-orient (`project::orient`, the Orca algorithm); `moved` / `unplaced` are `[{object, instance}]`; rejects a locked plate |
 | `lay_on_face` ✎ | `object`, `instance?`, `face?` (number from `list_faces`) \| `normal?[3]` | the updated object + `laid_on`; rotates around the bounding box centre and drops onto the bed (`Project::lay_on_normal`, like "lay on face" in the app); rejects a locked plate |
 | `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {key: value\|null}`; `clear?` | the scope's effective values and `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
@@ -88,6 +89,9 @@ that could be placed and the project stays unchanged. See [ARRANGE.md](ARRANGE.m
 
 ✎ — only with `--allow-edit`. `tools/list` returns the JSON schemas of the arguments (generated from the Rust structs in `session.rs`).
 `orient_plate` uses the same `Project::orient_instance` as the Q key in the app; on Phone Stand it gives 95.23 × 80.75 × 98 mm, the same as `orca-slicer --orient 1`.
+Turned parts that overlap others or leave the bed move to a free place (`moved`) with the same spacing as `arrange_plate`;
+without collisions positions stay. Lack of room is not an error: parts are turned, `unplaced` lists those that still
+overlap or stick out, and `warning` explains it ([AUTO-ORIENT.md](AUTO-ORIENT.md), Ukrainian).
 
 ### Add a model (`add_model`)
 
@@ -101,6 +105,37 @@ that could be placed and the project stays unchanged. See [ARRANGE.md](ARRANGE.m
 * **`url` safety.** https and public addresses only: loopback, the local network (printers), link-local and
   Tailscale addresses are refused, also after every redirect, and the connection is pinned to the checked IP.
   Downloads use the system `curl` without `~/.curlrc`. For a file on this machine pass `path`.
+
+### Update a model (`replace_model`)
+
+For the "change the shape in CAD, print again" loop: the new version of the file takes the place of the old one and whatever
+the person set up in Slicenv stays. The logic is `Project::replace_model` (`crates/project/src/replace.rs`).
+
+* **Matching** is by the exact name of the detail (3MF object). One detail on each side is a pair whatever the names.
+  Empty or repeated names, or no match at all, give an error listing the candidates; then pass
+  `mapping: {"bracket": 3, "#2": [4, 5]}`: the key is the detail's name in the file or `#N` (its number from 1), the value
+  is an object `id` or several (copies made by `add_model count`). `objects` limits which objects may be updated; a detail
+  whose object is not listed is skipped with a warning, while a detail the project does not have at all is still added.
+* **Kept:** position, rotation, scale, copies, name, object and part overrides, height ranges, filament and the person's
+  modifiers. The mesh centre stays in place in XY and the detail stands on the bed afterwards. Parts of one object are
+  matched by name and placed relative to each other as in the new file.
+* **Settings from the file are not applied** to existing objects: differences are in `replaced[].setting_differences`
+  (`part`, `key`, `project`, `file`; `project: null` means the project has no such key) and `replaced[].file_layer_ranges`.
+  Object keys can be applied with `set_overrides`; there is no tool
+  for height ranges, the person edits them in the window.
+* **A height range that reaches the top grows with the detail.** If the top range reached the top of the old detail
+  (0.05 mm tolerance) and the new one is taller, its `max_z` is extended to the new height: see
+  `replaced[].extended_layer_range {from, to}` and a line in `warnings`. Values and other ranges do not change. A range
+  that ended below the top stays, with a warning; ranges are not trimmed for a shorter detail. The height includes
+  rotation and scale and is the largest among the copies.
+* **Painting** (supports, seam, colour) is bound to triangles: it is lost on a changed mesh and `warnings` names what was
+  lost. A detail whose shape did not change (`changed: false`) is left as it was, painting included.
+* **New details** go into free space on `plate` (default: the plate of the first replaced one) with their own settings; if
+  they do not fit, the call fails or, with `overflow: true`, uses other plates. Details **absent from the file** are not
+  deleted but listed in `missing`.
+* **`warnings`** also cover overlaps with a neighbour or leaving the bed (nothing is moved apart), a different rotation in
+  the file, and variable layer height or brim ears made for the old shape.
+* All or nothing, one undo step. A locked plate is an error. A mirror baked into the old mesh is not carried over.
 
 ### Lay on face (`list_faces` → `lay_on_face`)
 
@@ -325,7 +360,7 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 
 ### Limits
 
-* **No in-place mesh reload (`reload_mesh`):** calling `open_project` on an updated export resets transforms (`transform_object`, `orient_plate`, `lay_on_face`), undo history, and `object`/`plate` overrides (`process`/`filament`/`machine` overrides stay in the session). The Slicenv window already reloads in place — «Edit in SolidCraft» and file watching ([SOLIDCRAFT.md](SOLIDCRAFT.md)); there is no MCP tool for it yet.
+* **After a CAD change use `replace_model`, not `open_project`:** calling `open_project` on an updated export resets transforms (`transform_object`, `orient_plate`, `lay_on_face`), undo history, and `object`/`plate` overrides (`process`/`filament`/`machine` overrides stay in the session). The Slicenv window also has «Edit in SolidCraft» and file watching ([SOLIDCRAFT.md](SOLIDCRAFT.md)).
 * **No slicer profiles in CAD exports:** a `.3mf`/`.stl` from SolidCraft has `profiles: null`, so in headless mode without a Bambu Studio config pass `machine`, `process`, and `filament` explicitly to `slice_plate` (discover names with `list_profiles`).
 * **STEP** is not read by `slicenv-mcp`, and `open_project` does not take OBJ either (`add_model` does); the GPU plate render (`render_plate`)
   requires connecting over HTTP to the Slicenv desktop window — `render_view`, in contrast, renders on the CPU, headless.

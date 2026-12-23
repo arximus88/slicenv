@@ -543,7 +543,7 @@ impl Session<'_> {
                     let reply = match stored.unwrap_or_else(|_| Err(anyhow::anyhow!("збій під час перевірки файлу"))) {
                         Ok((upload_id, format)) => json!({"t": "up_done", "id": id, "result": {
                             "upload_id": upload_id, "format": format, "size_bytes": size,
-                            "next": "add_model",
+                            "next": "add_model / replace_model",
                         }}),
                         Err(err) => failure(id, 422, &err),
                     };

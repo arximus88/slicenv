@@ -1,6 +1,7 @@
 //! Auto-orientation is an asynchronous action, not a persistent scene tool.
 use crate::{
     jobs::JobKind,
+    widgets::ToastKind,
     workspace::{Page, Workspace},
 };
 use gpui::Context;
@@ -63,17 +64,17 @@ impl Workspace {
             .idle_scene()
             .instances(&result, &keys);
         let targets = keys.clone();
+        let (lo, hi) = self.bed_bounds();
+        let options = project::ArrangeOptions::new(self.preferences.arrange_preset);
         self.spawn_job(
             JobKind::Orient,
             target,
             move || {
-                for key in keys {
-                    result.orient_instance(key)?;
-                }
-                anyhow::Ok(result)
+                let report = result.orient_instances(&keys, lo, hi, options)?;
+                anyhow::Ok((result, report))
             },
             move |this, result, window, cx| match result {
-                Ok(project) => {
+                Ok((project, report)) => {
                     this.checkpoint("Автоорієнтація");
                     // Apply transforms only: preserve unrelated settings edited while working.
                     if let Some(current) = this.project.as_mut() {
@@ -86,6 +87,14 @@ impl Workspace {
                         }
                     }
                     this.project_changed(window, cx);
+                    if !report.unplaced.is_empty() {
+                        let count = report.unplaced.len();
+                        this.toast(
+                            ToastKind::Warning,
+                            crate::tr_format!("Деталі повернуто, але на пластині бракує місця. Перетинаються з іншими або виходять за стіл: {count}."),
+                            cx,
+                        );
+                    }
                 }
                 Err(err) => {
                     let err = crate::i18n::tr_error(&err);

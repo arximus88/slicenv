@@ -140,6 +140,73 @@ fn failed_edit_leaves_project_and_history_untouched() {
     assert!(s.undo().is_err());
 }
 
+/// Скоба 80 × 20 × 80 стоїть, диск стоїть за 5 мм від неї: лягаючи, вона накриває диск.
+fn open_clamp(bed_filler: bool) -> (Session, tempfile::TempDir) {
+    use project::{Instance, InstanceRef, Object, Project, Volume};
+    let mut p = Project::default();
+    p.add_plate("").unwrap();
+    let mut parts = vec![([80., 20., 80.], [100., 118.]), ([24., 3., 24.], [110., 145.])];
+    if bed_filler {
+        parts.push(([250., 6., 250.], [3., 170.]));
+    }
+    for (i, (size, at)) in parts.into_iter().enumerate() {
+        let id = i as u32 + 1;
+        p.objects.push(Object {
+            id,
+            volumes: vec![Volume { mesh: project::Primitive::Cube.mesh().into(), ..Volume::default() }],
+            instances: vec![Instance::default()],
+            ..Object::default()
+        });
+        let key = InstanceRef { object: id, instance: 0 };
+        let cube = p.instance_bounds(key).unwrap().unwrap().size();
+        p.scale(key, project::DVec3::from(size) / cube).unwrap();
+        let min = p.instance_bounds(key).unwrap().unwrap().min;
+        p.translate(key, project::DVec3::new(at[0], at[1], 0.) - min).unwrap();
+    }
+    p.sync_plates();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clamp.3mf");
+    p.save_3mf(&path).unwrap();
+    let mut s = Session::new(true);
+    s.open_project(OpenArgs { path: path.to_str().unwrap().into() }).unwrap();
+    (s, dir)
+}
+
+fn overlap_xy(a: &Value, b: &Value) -> bool {
+    let v = |o: &Value, k: &str, i: usize| o[k][i].as_f64().unwrap();
+    (0..2).all(|i| {
+        v(a, "bounds_min", i) < v(b, "bounds_max", i) && v(b, "bounds_min", i) < v(a, "bounds_max", i)
+    })
+}
+
+#[test]
+fn orient_plate_separates_turned_parts_in_one_undo_step() {
+    let (mut s, _dir) = open_clamp(false);
+    let before = s.project_summary().unwrap();
+    let (a, b) = (object(&before, 1), object(&before, 2));
+    assert!(!overlap_xy(&a, &b));
+    let out = s.orient_plate(args(json!({"plate": 1}))).unwrap();
+    let objects = &out["objects"];
+    assert_eq!(objects[0]["size_mm"][2], 20.0);
+    assert!(!overlap_xy(&objects[0], &objects[1]), "{out}");
+    assert_eq!(out["moved"], json!([{"object": 2, "instance": 0}]));
+    assert_eq!(out["unplaced"], json!([]));
+    assert!(out.get("warning").is_none());
+    s.undo().unwrap();
+    let after = s.project_summary().unwrap();
+    assert_eq!((object(&after, 1), object(&after, 2)), (a, b));
+    assert!(s.undo().is_err());
+}
+
+#[test]
+fn orient_plate_reports_parts_without_room() {
+    let (mut s, _dir) = open_clamp(true);
+    let out = s.orient_plate(args(json!({"plate": 1}))).unwrap();
+    assert_eq!(out["objects"][0]["size_mm"][2], 20.0);
+    assert!(!out["unplaced"].as_array().unwrap().is_empty(), "{out}");
+    assert!(out["warning"].is_string());
+}
+
 #[test]
 fn arrange_separates_objects_inside_bed() {
     let (mut s, _dir) = open(true);
@@ -649,4 +716,75 @@ fn add_model_rejects_bad_arguments_without_changes() {
     assert_eq!(before, s.project_summary().unwrap());
     let (mut s, _dir) = open(false);
     assert!(add(&mut s, json!({"data_base64": cube})).unwrap_err().to_string().contains("allow-edit"));
+}
+
+fn replace(s: &mut Session, v: Value) -> anyhow::Result<Value> {
+    let a: ReplaceModelArgs = args(v);
+    s.replace_model(a.read()?, a)
+}
+
+#[test]
+fn replace_model_updates_in_place_as_one_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (v1, v2) = (dir.path().join("v1.3mf"), dir.path().join("v2.3mf"));
+    common::write_design(&v1, [10.0, 30.0, 4.0]);
+    common::write_design(&v2, [25.0, 30.0, 4.0]);
+    let mut s = Session::new(true);
+    let added = add(&mut s, json!({"path": v1})).unwrap();
+    let id = added["added"][0]["object"].clone();
+    s.set_overrides(args(json!({"scope": "object", "object": id, "values": {"wall_loops": 6}}))).unwrap();
+    s.transform_object(args(json!({"object": id, "translate": [0, 70, 0], "rotate_deg": [0, 0, 30]}))).unwrap();
+    let before = s.project_summary().unwrap();
+
+    let out = replace(&mut s, json!({"path": v2})).unwrap();
+    let r = &out["replaced"][0];
+    assert_eq!((&r["object"], &r["name"], &r["changed"]), (&id, &json!("скоба"), &json!(true)));
+    let old = object(&before, id.as_u64().unwrap());
+    let now = &r["instances"][0];
+    assert_eq!((&now["position"], &now["rotation_deg"]), (&old["position"], &old["rotation_deg"]));
+    assert_eq!((&now["bounds_min"][2], &now["size_mm"][2]), (&json!(0.0), &json!(25.0)));
+    assert_eq!(now["source_files"], json!([v2.canonicalize().unwrap()]));
+    // Діапазон на всю деталь росте разом із нею — і збігається з файлом.
+    assert_eq!(r["extended_layer_range"], json!({"from": 10.0, "to": 25.0}));
+    assert_eq!(r["file_layer_ranges"], Value::Null);
+    assert_eq!((&out["added"], &out["missing"]), (&json!([]), &json!([])));
+    assert_eq!(out["replaced"][1]["changed"], false);
+    assert!(out["warnings"].to_string().contains("діапазон висот подовжено"), "{out}");
+    let kept = s.get_overrides(args(json!({"scope": "object", "object": id}))).unwrap();
+    assert_eq!(kept["values"]["wall_loops"], "6");
+
+    s.undo().unwrap();
+    assert_eq!(s.project_summary().unwrap()["plates"], before["plates"]);
+    assert!(s.redo().is_ok());
+}
+
+#[test]
+fn replace_model_accepts_mapping_and_refuses_bad_calls_without_changes() {
+    let (mut s, _dir) = open(true);
+    let before = s.project_summary().unwrap();
+    let cube = cube_base64(12.0);
+    for bad in [
+        json!({}),
+        json!({"data_base64": cube, "path": "/x.stl"}),
+        json!({"data_base64": cube}),
+        json!({"data_base64": cube, "objects": []}),
+        json!({"data_base64": cube, "objects": [99]}),
+        json!({"data_base64": cube, "mapping": {"інша": 1}}),
+        json!({"data_base64": cube, "mapping": {"model": 99}}),
+        json!({"data_base64": cube, "mapping": {"model": 1}, "objects": [2]}),
+    ] {
+        assert!(replace(&mut s, bad.clone()).is_err(), "{bad}");
+    }
+    assert_eq!(before, s.project_summary().unwrap());
+    let out = replace(&mut s, json!({"data_base64": cube, "name": "cube2"})).unwrap();
+    assert_eq!(out["replaced"][0]["object"], 2);
+    assert_eq!(out["missing"], json!([{"object": 1, "name": "cube1"}]));
+    let out = replace(&mut s, json!({"data_base64": cube_base64(13.0), "mapping": {"model": [1, 2]}})).unwrap();
+    assert_eq!(out["replaced"].as_array().unwrap().len(), 2);
+
+    let (mut s, _dir) = open(false);
+    let err = replace(&mut s, json!({"data_base64": cube, "objects": [1]})).unwrap_err();
+    assert!(err.to_string().contains("allow-edit"));
+    let err = replace(&mut Session::new(true), json!({"data_base64": cube})).unwrap_err();
+    assert!(err.to_string().contains("open_project"));
 }

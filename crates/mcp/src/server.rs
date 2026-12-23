@@ -21,7 +21,7 @@ use crate::session::*;
 #[derive(Clone)]
 pub struct Server {
     host: Arc<dyn crate::host::Host>,
-    tool_router: ToolRouter<Self>,
+    pub(crate) tool_router: ToolRouter<Self>,
 }
 
 /// Як часто `slice_plate` перевіряє лог рушія для `notifications/progress`.
@@ -259,6 +259,28 @@ impl Server {
         )
     }
 
+    /// Replace objects of the open project with a new version of the model (STL, 3MF or OBJ), in
+    /// place: position, rotation, scale, setting overrides, layer ranges and filament stay. Use this
+    /// instead of add_model after changing a design. Pass exactly one of `path`, `url` (public https)
+    /// or `data_base64`. Details match project objects by exact name (one detail and one object
+    /// always match); for empty, repeated or changed names pass `mapping`. Details new to the project
+    /// are added in free space; objects absent from the file are kept and listed in `missing`.
+    /// A height range that covered the old detail to its top is extended to the new height.
+    /// Settings in the file that differ are not applied but listed. Read `warnings`: lost painting,
+    /// layer ranges below the new height, overlaps with neighbours. All or nothing; one undo step.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
+    async fn replace_model(&self, Parameters(a): Parameters<ReplaceModelArgs>) -> CallToolResult {
+        let host = self.host.clone();
+        reply(
+            tokio::task::spawn_blocking(move || {
+                let model = a.read()?;
+                host.call("replace_model", Box::new(move |s| s.replace_model(model, a)))
+            })
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
+        )
+    }
+
     /// Scale / rotate / translate / center / drop an object instance (applied in that order). Undoable.
     #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
     async fn transform_object(&self, Parameters(a): Parameters<TransformArgs>) -> CallToolResult {
@@ -272,7 +294,7 @@ impl Server {
         self.run("arrange_plate", move |s| s.arrange_plate(a)).await
     }
 
-    /// Auto-orient every object on a plate for printing (minimal overhang, OrcaSlicer algorithm), then drop to bed. `spacing_mm` is ignored. Undoable.
+    /// Auto-orient every object on a plate for printing (minimal overhang, OrcaSlicer algorithm), then drop to bed. Turned objects that would overlap others or leave the bed move to a free place (`moved`; gap from `spacing_mm`/`preset` as in arrange_plate); otherwise positions stay. `unplaced` + `warning`: no room, those still overlap or stick out. Undoable.
     #[tool(annotations(destructive_hint = false))]
     async fn orient_plate(&self, Parameters(a): Parameters<ArrangeArgs>) -> CallToolResult {
         self.run("orient_plate", move |s| s.orient_plate(a)).await

@@ -162,6 +162,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
     }
     for edit in [
         "add_model",
+        "replace_model",
         "transform_object",
         "arrange_plate",
         "set_overrides",
@@ -293,6 +294,26 @@ fn allow_edit_server_edits_with_undo() {
     assert_eq!(faces["result"]["structuredContent"]["total"], 6, "{faces}");
     let laid = c.call("lay_on_face", json!({"object": 2, "normal": [0, 0, 1]}));
     assert_eq!(laid["result"]["structuredContent"]["bounds_min"][2], 0.0, "{laid}");
+}
+
+#[test]
+fn replace_model_over_stdio() {
+    let dir = tempfile::tempdir().unwrap();
+    let (v1, v2) = (dir.path().join("v1.3mf"), dir.path().join("v2.3mf"));
+    common::write_design(&v1, [10.0, 30.0, 4.0]);
+    common::write_design(&v2, [10.0, 45.0, 4.0]);
+    let mut c = Client::start(&["--allow-edit"], &[]);
+    c.call("open_project", json!({"path": v1}));
+    let reply = c.call("replace_model", json!({"path": v2}));
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let out = &reply["result"]["structuredContent"];
+    assert_eq!(out["replaced"][1]["instances"][0]["size_mm"][2], 45.0, "{out}");
+    let bad = c.call("replace_model", json!({"path": v2, "mapping": {"немає": 1}}));
+    assert_eq!(bad["result"]["isError"], true, "{bad}");
+    c.call("undo", json!({}));
+    let summary = c.call("project_summary", json!({}));
+    let objects = &summary["result"]["structuredContent"]["plates"][0]["objects"];
+    assert_eq!(objects[1]["size_mm"][2], 30.0, "{summary}");
 }
 
 #[test]

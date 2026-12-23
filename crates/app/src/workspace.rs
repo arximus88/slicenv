@@ -238,6 +238,8 @@ pub struct Workspace {
     /// Сітки частин, завантажені в GPU, за ідентичністю `Arc` меша. Клон `Arc` тримає
     /// адресу зайнятою, тож ключ не може перейти до іншого меша.
     pub gpu_meshes: std::collections::HashMap<u64, (std::sync::Arc<project::IndexedMesh>, glam::DVec3)>,
+    /// Структури вибору під курсором за ідентичністю сітки (`pick.rs`).
+    pub pick_meshes: viewer::pick::PickCache,
     /// Локальні рамки частин для Scale-гізмо (ключ — меш і трансформація частини).
     pub local_box_cache: std::cell::RefCell<std::collections::HashMap<u64, (glam::DVec3, glam::DVec3)>>,
     pub geometry_error: Option<SharedString>,
@@ -555,6 +557,7 @@ impl Workspace {
             boolean: Default::default(),
             window_handle: window.window_handle(),
             gpu_meshes: Default::default(),
+            pick_meshes: Default::default(),
             local_box_cache: Default::default(),
             geometry_error: None,
             cut_enabled: false,

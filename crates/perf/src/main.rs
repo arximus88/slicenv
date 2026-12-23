@@ -240,6 +240,62 @@ fn headless(report: &mut Report, project: &Project, key: InstanceRef) -> Result<
     Ok(())
 }
 
+/// Вибір під курсором на торі з 1 млн трикутників: влучання, просвіт і край просвіту, де
+/// шукається дрібна деталь за кілька пікселів (найдорожчий випадок).
+fn picking(report: &mut Report) -> Result<()> {
+    use viewer::pick::{Item, Pick, PickCache, PickMesh, Source, pick};
+    let source = Source::Indexed(std::sync::Arc::new(IndexedMesh::torus(40., 10., 1000, 500)));
+    assert_eq!(source.triangle_count(), 1_000_000);
+    report.time("pick: BVH build 1M (background)", 1, 5, || {
+        timed(|| drop(std::hint::black_box(PickMesh::build(source.clone()))))
+    });
+    let mut cache = PickCache::default();
+    let item = |cache: &PickCache| {
+        Item::new(1u8, source.clone(), glam::DAffine3::IDENTITY, true, cache, || None).context("порожній тор")
+    };
+    let camera = Camera { target: Vec3::ZERO, distance: 200., ..Camera::default() };
+    let (w, h) = (FRAME.0 as f32, FRAME.1 as f32);
+    let ray = |at: glam::Vec2| {
+        let (o, d) = camera.ray(glam::Vec2::new(at.x / w * 2. - 1., 1. - at.y / h * 2.), w / h);
+        Some((o.as_dvec3(), d.as_dvec3()))
+    };
+    let pixel = |p: Vec3| {
+        let ndc = camera.view_proj(w / h).project_point3(p);
+        glam::Vec2::new((ndc.x + 1.) * 0.5 * w, (1. - ndc.y) * 0.5 * h)
+    };
+    let raw = [item(&cache)?];
+    let (on, gap) = (pixel(Vec3::new(0., -40., 10.)), pixel(Vec3::ZERO));
+    report.time("pick: click before BVH is ready 1M", 1, 10, || {
+        timed(|| assert_eq!(pick(&raw, None, |o| ray(on + o), true), Pick::Hit(1)))
+    });
+    for missing in cache.sync(vec![source.clone()]) {
+        cache.store(PickMesh::build(missing));
+    }
+    let items = [item(&cache)?];
+    // Останній піксель просвіту перед стінкою тора.
+    let mut edge = gap;
+    while pick(&items, None, |o| ray(edge + glam::Vec2::X + o), true) == Pick::Miss {
+        edge.x += 1.;
+    }
+    let mut step = 0.;
+    for (name, at, expected) in [
+        ("pick: hover hit 1M", on, Pick::Hit(1)),
+        ("pick: hover opening 1M", gap, Pick::Miss),
+        ("pick: hover opening edge 1M", edge, Pick::Miss),
+    ] {
+        let median = report.time(name, 20, 500, || {
+            step = (step + 0.37) % 1.;
+            // Кожен рух миші — трохи інший промінь; край просвіту лишається в просвіті.
+            let at = at - glam::Vec2::X * step;
+            timed(|| assert_eq!(pick(&items, None, |o| ray(at + o), false), expected))
+        });
+        if let Some(ms) = median {
+            report.invariant(format!("{name}: {ms:.4} мс ≤ 1 мс"), ms <= 1.);
+        }
+    }
+    Ok(())
+}
+
 fn wait(renderer: &mut Renderer) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -715,6 +771,7 @@ fn run() -> Result<bool> {
         elapsed
     });
     headless(&mut report, &project, key)?;
+    picking(&mut report)?;
     if args.gpu {
         gpu(&mut report, &project, key)?;
         preview_gpu(&mut report)?;

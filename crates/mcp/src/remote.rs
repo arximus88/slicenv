@@ -12,17 +12,20 @@
 
 use std::{
     hash::{DefaultHasher, Hash as _, Hasher as _},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use anyhow::{Result, bail, ensure};
 use rmcp::{
     RoleServer, ServerHandler,
-    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
+    handler::server::{router::tool::{ToolRoute, ToolRouter}, tool::ToolCallContext, wrapper::Parameters},
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-        ProgressNotificationParam, ServerCapabilities, ServerConfig,
+        ProgressNotificationParam, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -35,45 +38,87 @@ use tokio::sync::watch;
 
 use crate::{
     host::{Host, Operation},
-    server::{PROGRESS_INTERVAL, SliceProgress},
+    server::{PROGRESS_INTERVAL, Server, SliceProgress},
     session::{
-        AddModelArgs, ArrangeArgs, ExplainArgs, FacesArgs, GetOverridesArgs, GetProfileArgs,
-        LayOnFaceArgs, ListProfilesArgs, NamedView, OverrideScope, PickArgs, RenderArgs,
-        RenderViewArgs, Session, SetOverridesArgs, SliceArgs, TransformArgs,
+        AddModelArgs, GetOverridesArgs, NamedView, ObjectIds, OverrideScope, PickArgs, RenderArgs, RenderViewArgs,
+        ReplaceModelArgs, Session, SetOverridesArgs, SliceArgs,
     },
     uploads::{self, Uploads},
 };
 
-/// Увесь перелік для читання. Тест звіряє його з `tools/list` дослівно.
-pub const READ_TOOLS: &[&str] = &[
-    "explain_setting",
-    "get_overrides",
-    "get_profile",
-    "list_faces",
-    "list_profiles",
-    "pick",
-    "project_summary",
-    "render_plate",
-    "render_view",
-    "slice_plate",
+/// Що інструмент робить із проєктом. Правка потребує окремого дозволу для віддаленого зв’язку.
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Read,
+    Edit,
+    /// Правка, що скасовує зроблене раніше: чат має спитати людину (`destructiveHint`).
+    Destructive,
+}
+use Access::{Destructive, Edit, Read};
+
+type Filter = fn(&Value) -> Value;
+
+struct Entry {
+    name: &'static str,
+    access: Access,
+    /// `Some` — інструмент локального [`Server`]: опис і схема його, назовні йдуть лише поля з
+    /// фільтра. `None` — власна реалізація в [`RemoteServer`], бо аргументи інші.
+    shared: Option<Filter>,
+}
+
+const fn own(name: &'static str, access: Access) -> Entry {
+    Entry { name, access, shared: None }
+}
+
+const fn shared(name: &'static str, access: Access, filter: Filter) -> Entry {
+    Entry { name, access, shared: Some(filter) }
+}
+
+/// Увесь віддалений перелік. Чого тут немає — закрито.
+///
+/// Відкрити інструмент локального сервера — один рядок `shared(назва, доступ, |v| keep(v, поля))`
+/// і його назва в тесті `the_tool_list_is_explicit`. Решту робить [`RemoteServer::call_shared`]:
+/// зайві аргументи, рядкові параметри рушія й шляхи не проходять у жоден бік. Інструмент, у схемі
+/// якого є шлях, URL чи вміст файлу ([`CLOSED_ARGS`]), так не відкрити — йому потрібна власна
+/// реалізація, як `add_model`.
+const TOOLS: &[Entry] = &[
+    // Читання.
+    shared("explain_setting", Read, Value::clone),
+    shared("get_overrides", Read, overrides),
+    shared("get_profile", Read, profile),
+    shared("list_faces", Read, |v| keep(v, &["object", "instance", "total", "faces"])),
+    shared("list_profiles", Read, |v| keep(v, &["kind", "machine", "count", "names"])),
+    shared("project_summary", Read, summary),
+    own("pick", Read),
+    own("render_plate", Read),
+    own("render_view", Read),
+    own("slice_plate", Read),
+    // Правки.
+    shared("arrange_plate", Edit, plate_objects),
+    shared("lay_on_face", Edit, |v| keep(v, INSTANCE)),
+    shared("orient_plate", Edit, plate_objects),
+    shared("redo", Edit, |v| keep(v, &["applied", "label"])),
+    shared("transform_object", Edit, |v| keep(v, INSTANCE)),
+    shared("undo", Destructive, |v| keep(v, &["applied", "label"])),
+    own("add_model", Edit),
+    own("create_upload", Edit),
+    own("replace_model", Edit),
+    own("set_overrides", Destructive),
 ];
-/// Лише з окремим дозволом «Дозволити редагувати» для віддаленого зв’язку.
-pub const EDIT_TOOLS: &[&str] = &[
-    "add_model",
-    "arrange_plate",
-    "create_upload",
-    "lay_on_face",
-    "orient_plate",
-    "redo",
-    "set_overrides",
-    "transform_object",
-    "undo",
-];
+
+fn entry(name: &str) -> Option<&'static Entry> {
+    TOOLS.iter().find(|t| t.name == name)
+}
 
 /// Чи може віддалений клієнт викликати `name`. Застосунок звіряє з цим переліком ще раз у своєму
 /// мості, тож помилка в сервері не відкриє локального інструмента.
 pub fn allows(name: &str, allow_edit: bool) -> bool {
-    READ_TOOLS.contains(&name) || allow_edit && EDIT_TOOLS.contains(&name)
+    entry(name).is_some_and(|t| allow_edit || t.access == Read)
+}
+
+/// Назви інструментів, доступних віддаленому клієнтові.
+pub fn tools(allow_edit: bool) -> impl Iterator<Item = &'static str> {
+    TOOLS.iter().map(|t| t.name).filter(move |name| allows(name, allow_edit))
 }
 
 /// Claude відкидає результати, довші за ~150 000 символів.
@@ -88,6 +133,79 @@ const INSTANCE: &[&str] = &[
     "object", "instance", "name", "printable", "plate", "parts", "triangles", "position",
     "rotation_deg", "scale", "bounds_min", "bounds_max", "size_mm", "color", "laid_on",
 ];
+
+/// Аргументи, з якими локальний інструмент не відкривається віддаленому клієнтові.
+const CLOSED_ARGS: &[&str] = &["path", "paths", "file", "files", "url", "data_base64", "dir", "engine", "engines", "printer", "serial"];
+/// Поля відповіді з даними цієї машини, на будь-якій глибині.
+const CLOSED_FIELDS: &[&str] = &["path", "file", "source_file", "source_files", "gcode_3mf", "input", "serial", "access_code"];
+/// Словники «параметр → значення»: у них і невідомий ключ закритий.
+const SETTING_MAPS: &[&str] = &["values", "settings", "config", "overrides", "process", "filament", "machine"];
+
+/// Чи є в схемі аргументів (і вкладених) закрите поле.
+fn has_closed_args(schema: &Value) -> bool {
+    match schema {
+        Value::Object(map) => {
+            let own = map.get("properties").and_then(Value::as_object);
+            own.into_iter().flatten().any(|(k, _)| CLOSED_ARGS.contains(&k.as_str()))
+                || map.values().any(has_closed_args)
+        }
+        Value::Array(items) => items.iter().any(has_closed_args),
+        _ => false,
+    }
+}
+
+/// Параметр рушія, закритий для віддаленого клієнта. Назви, яких немає у схемі, — не параметри.
+fn unsafe_option(key: &str) -> bool {
+    !safe_key(key) && crate::session::schemas().iter().any(|(_, s)| s.options.contains_key(key))
+}
+
+/// Закритий параметр в аргументах: ключ словника або значення `key` / `keys`.
+fn unsafe_argument(value: &Value) -> Option<&str> {
+    match value {
+        Value::Object(map) => map.iter().find_map(|(name, v)| {
+            if unsafe_option(name) {
+                return Some(name.as_str());
+            }
+            if SETTING_MAPS.contains(&name.as_str())
+                && let Some((key, _)) = v.as_object().into_iter().flatten().find(|(k, _)| !safe_key(k))
+            {
+                return Some(key.as_str());
+            }
+            if name == "key" || name == "keys" {
+                let one = std::slice::from_ref(v);
+                let named = v.as_array().map_or(one, Vec::as_slice).iter().filter_map(Value::as_str).find(|k| unsafe_option(k));
+                if named.is_some() {
+                    return named;
+                }
+            }
+            unsafe_argument(v)
+        }),
+        Value::Array(items) => items.iter().find_map(unsafe_argument),
+        _ => None,
+    }
+}
+
+/// Останній рубіж для відповіді після фільтра інструмента: закриті поля, рядкові параметри рушія
+/// й шляхи зникають на будь-якій глибині.
+fn clean(value: &mut Value) {
+    match value {
+        Value::String(s) => *s = scrub(s),
+        Value::Array(items) => {
+            items.retain(|v| !v["key"].as_str().is_some_and(unsafe_option));
+            items.iter_mut().for_each(clean);
+        }
+        Value::Object(map) => {
+            map.retain(|k, _| !CLOSED_FIELDS.contains(&k.as_str()) && !unsafe_option(k));
+            for (name, v) in map.iter_mut() {
+                if SETTING_MAPS.contains(&name.as_str()) && v.is_object() {
+                    *v = safe_values(v);
+                }
+                clean(v);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// Лише перелічені поля об’єкта JSON.
 fn keep(value: &Value, fields: &[&str]) -> Value {
@@ -138,15 +256,6 @@ pub(crate) fn scrub(text: &str) -> String {
     out
 }
 
-fn scrub_value(value: &mut Value) {
-    match value {
-        Value::String(s) => *s = scrub(s),
-        Value::Array(items) => items.iter_mut().for_each(scrub_value),
-        Value::Object(map) => map.values_mut().for_each(scrub_value),
-        _ => {}
-    }
-}
-
 /// Рядкові параметри без шляхів, команд і G-code.
 const SAFE_STRINGS: &[&str] = &["filament_colour", "filament_type", "filament_vendor", "printer_model", "printer_variant"];
 /// Параметр, який віддалений клієнт може бачити й змінювати. Невідомий ключ — ні.
@@ -176,6 +285,39 @@ fn safe_values(value: &Value) -> Value {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect::<Map<_, _>>()
         .into()
+}
+
+fn profile(value: &Value) -> Value {
+    let values = safe_values(&value["values"]);
+    let returned = values.as_object().map_or(0, Map::len);
+    json!({"name": value["name"], "returned": returned, "values": values})
+}
+
+fn plate_objects(value: &Value) -> Value {
+    let mut out = keep(value, &["plate", "moved", "unplaced", "warning"]);
+    out["objects"] = keep_each(&value["objects"], INSTANCE);
+    out
+}
+
+fn replaced(value: &Value) -> Value {
+    let mut out = keep(value, &["missing", "warnings"]);
+    out["added"] = keep_each(&value["added"], INSTANCE);
+    out["replaced"] = value["replaced"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let mut one = keep(r, &[
+                "object", "name", "file_name", "changed", "added_parts", "missing_parts",
+                "setting_differences", "extended_layer_range",
+            ]);
+            one["file_layer_ranges"] = keep_each(&r["file_layer_ranges"], &["min_z", "max_z", "values"]);
+            one["instances"] = keep_each(&r["instances"], INSTANCE);
+            one
+        })
+        .collect::<Vec<_>>()
+        .into();
+    out
 }
 
 fn summary(value: &Value) -> Value {
@@ -235,7 +377,7 @@ fn fit(result: CallToolResult) -> CallToolResult {
 fn reply(result: Result<Value>) -> CallToolResult {
     match result {
         Ok(mut value) => {
-            scrub_value(&mut value);
+            clean(&mut value);
             fit(CallToolResult::structured(value))
         }
         Err(err) => CallToolResult::error(vec![ContentBlock::text(error_text(&err))]),
@@ -243,7 +385,7 @@ fn reply(result: Result<Value>) -> CallToolResult {
 }
 
 fn image(png_base64: String, mut meta: Value) -> CallToolResult {
-    scrub_value(&mut meta);
+    clean(&mut meta);
     let mut out = CallToolResult::success(vec![
         ContentBlock::image(png_base64, "image/png"),
         ContentBlock::text(meta.to_string()),
@@ -268,6 +410,26 @@ pub struct RemoteAddModelArgs {
     /// Проміжок між об’єктами, мм (за замовчуванням 5).
     pub spacing_mm: Option<f64>,
     /// Не вміщується на пластині — зайняти наступні пластини й додати нові. Без цього — помилка.
+    pub overflow: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteReplaceModelArgs {
+    /// `upload_id` з відповіді на завантаження нової версії файлу (див. `create_upload`).
+    pub upload_id: String,
+    /// Назва єдиної деталі файлу, за якою її шукати в проєкті.
+    pub name: Option<String>,
+    /// `id` об’єктів проєкту, які можна оновлювати (за замовчуванням усі). Щоб змінити одну деталь
+    /// з кількох, передай лише її `id`.
+    pub objects: Option<Vec<u32>>,
+    /// Явна відповідність `{назва деталі в новому файлі: id об’єкта або [id, …]}`, коли назви порожні,
+    /// повторюються чи змінилися. Замість назви можна `#N` — номер деталі у файлі з 1.
+    #[serde(default)]
+    pub mapping: std::collections::BTreeMap<String, ObjectIds>,
+    /// Пластина для нових деталей (за замовчуванням — де стоїть перша замінена).
+    pub plate: Option<u32>,
+    /// Нові деталі не вміщуються — зайняти наступні пластини й додати нові. Без цього — помилка.
     pub overflow: Option<bool>,
 }
 
@@ -327,7 +489,7 @@ pub struct RemoteSetOverridesArgs {
     /// скрипти, адреси) недоступні. `null` скидає ключ.
     #[serde(default)]
     pub values: std::collections::BTreeMap<String, Value>,
-    /// Спершу скинути всі перевизначення цієї області.
+    /// Спершу скинути всі доступні тут перевизначення цієї області.
     pub clear: Option<bool>,
 }
 
@@ -352,6 +514,8 @@ pub struct Remote {
     /// Адреса, до якої дописується ключ: `https://…/u/<пристрій>/`.
     upload_base: String,
     slicing: Mutex<Option<Slicing>>,
+    /// Скільки разів чат викликав правки: підсумок проєкту показує не кожну з них.
+    edits: AtomicU64,
     slice_wait: Duration,
 }
 
@@ -363,6 +527,7 @@ impl Remote {
             uploads: Uploads::new(cache)?,
             upload_base,
             slicing: Mutex::default(),
+            edits: AtomicU64::new(0),
             slice_wait: SLICE_WAIT,
         })
     }
@@ -387,6 +552,7 @@ impl Remote {
             }),
         )?;
         let mut hasher = DefaultHasher::new();
+        self.edits.load(Ordering::SeqCst).hash(&mut hasher);
         state.to_string().hash(&mut hasher);
         Ok(hasher.finish())
     }
@@ -437,22 +603,103 @@ impl Drop for StopSlice<'_> {
     }
 }
 
+/// `clear` скидає лише те, що чат бачить: власний G-code чи скрипт людини лишається.
+fn set_visible(session: &mut Session, mut args: SetOverridesArgs) -> Result<Value> {
+    if args.clear.take() == Some(true) {
+        let scope = GetOverridesArgs { scope: Some(args.scope), object: args.object, plate: args.plate };
+        let current = session.get_overrides(scope)?;
+        for key in current["values"].as_object().into_iter().flatten().map(|(k, _)| k) {
+            if safe_key(key) && key != "extruder" {
+                args.values.entry(key.clone()).or_insert(Value::Null);
+            }
+        }
+        if args.values.is_empty() {
+            return Ok(current);
+        }
+    }
+    session.set_overrides(args)
+}
+
+/// Маршрут до [`RemoteServer::call_shared`]. `None` — інструмент приймає файли чи шляхи.
+fn shared_route(mut tool: Tool, entry: &'static Entry, filter: Filter) -> Option<ToolRoute<RemoteServer>> {
+    if has_closed_args(&Value::Object((*tool.input_schema).clone())) {
+        return None;
+    }
+    let mut hints = ToolAnnotations::default();
+    hints.read_only_hint = Some(entry.access == Read);
+    hints.destructive_hint = Some(entry.access == Destructive);
+    hints.open_world_hint = Some(false);
+    tool.annotations = Some(hints);
+    Some(ToolRoute::new_dyn(tool, move |ctx: ToolCallContext<'_, RemoteServer>| {
+        let arguments = ctx.arguments.unwrap_or_default();
+        Box::pin(async move {
+            Ok(ctx.service.call_shared(entry.name, filter, arguments, ctx.request_context).await.into())
+        })
+    }))
+}
+
+fn closed_setting(key: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "«{key}» недоступний віддалено: лише числові параметри, перемикачі й варіанти. Решту людина бачить і змінює в Slicenv"
+    )
+}
+
 #[derive(Clone)]
 pub struct RemoteServer {
     remote: Arc<Remote>,
+    /// Локальний сервер над тим самим хостом: виконує інструменти `shared`.
+    local: Server,
     tool_router: ToolRouter<Self>,
 }
 
 impl RemoteServer {
     pub fn new(remote: Arc<Remote>) -> Self {
-        let mut tool_router = Self::tool_router();
-        let names: Vec<_> = tool_router.list_all().into_iter().map(|t| t.name).collect();
-        for name in names {
-            if !allows(&name, remote.allow_edit) {
-                tool_router.remove_route(&name);
+        let local = Server::with_host(remote.allow_edit, remote.host.clone());
+        let mut own = Self::tool_router();
+        let mut tool_router = ToolRouter::new();
+        for tool in TOOLS.iter().filter(|t| allows(t.name, remote.allow_edit)) {
+            let route = match tool.shared {
+                None => own.map.remove(tool.name),
+                Some(filter) => local.tool_router.get(tool.name).and_then(|t| shared_route(t.clone(), tool, filter)),
+            };
+            if let Some(route) = route {
+                tool_router.add_route(route);
             }
         }
-        Self { remote, tool_router }
+        Self { remote, local, tool_router }
+    }
+
+    /// Виклик інструмента локального сервера: аргументи — лише з його схеми й без закритих
+    /// параметрів, відповідь — через фільтр інструмента й [`clean`].
+    async fn call_shared(
+        &self,
+        name: &'static str,
+        filter: Filter,
+        arguments: Map<String, Value>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let schema = self.tool_router.get(name).and_then(|t| t.input_schema.get("properties"));
+        if let Some(extra) = arguments.keys().find(|k| schema.is_none_or(|s| s.get(k.as_str()).is_none())) {
+            return reply(Err(anyhow::anyhow!("невідомий аргумент «{extra}»")));
+        }
+        let arguments = Value::Object(arguments);
+        if let Some(key) = unsafe_argument(&arguments) {
+            return reply(Err(closed_setting(key)));
+        }
+        let mut request = CallToolRequestParams::new(name);
+        request.arguments = arguments.as_object().cloned();
+        let result = self.local.tool_router.call(ToolCallContext::new(&self.local, request, context)).await;
+        let result = match result {
+            Ok(CallToolResponse::Complete(result)) => result,
+            Ok(_) => return reply(Err(anyhow::anyhow!("збій інструмента"))),
+            Err(err) => return reply(Err(anyhow::anyhow!("{}", err.message))),
+        };
+        if result.is_error == Some(true) {
+            let text: Vec<_> = result.content.iter().filter_map(|c| c.as_text()).map(|t| t.text.as_str()).collect();
+            return reply(Err(anyhow::anyhow!("{}", text.join("\n"))));
+        }
+        // Без структурованої відповіді фільтрувати нічого — то й віддавати нічого.
+        reply(result.structured_content.map(|v| filter(&v)).ok_or_else(|| anyhow::anyhow!("збій інструмента")))
     }
 
     /// Синхронна робота поза асинхронним виконавцем.
@@ -476,57 +723,6 @@ impl RemoteServer {
 
 #[tool_router]
 impl RemoteServer {
-    /// Plates, objects, sizes (mm) and transforms of the project open in Slicenv, its profile
-    /// names, `settings_check` (questionable setting combinations) and slicing totals.
-    #[tool(annotations(read_only_hint = true, destructive_hint = false))]
-    async fn project_summary(&self) -> CallToolResult {
-        self.run("project_summary", |s| s.project_summary(), summary).await
-    }
-
-    /// List preset names of a kind (machine/process/filament) compatible with a printer.
-    #[tool(annotations(read_only_hint = true, destructive_hint = false))]
-    async fn list_profiles(&self, Parameters(a): Parameters<ListProfilesArgs>) -> CallToolResult {
-        self.run("list_profiles", move |s| s.list_profiles(a), |v| {
-            keep(v, &["kind", "machine", "count", "names"])
-        })
-        .await
-    }
-
-    /// Flattened preset values. Filter with `keys` / `contains` to keep the output small.
-    /// Text settings (custom G-code, scripts, hosts) are not returned.
-    #[tool(annotations(read_only_hint = true, destructive_hint = false))]
-    async fn get_profile(&self, Parameters(a): Parameters<GetProfileArgs>) -> CallToolResult {
-        self.run("get_profile", move |s| s.get_profile(a), |v| {
-            let values = safe_values(&v["values"]);
-            let returned = values.as_object().map_or(0, Map::len);
-            json!({"name": v["name"], "returned": returned, "values": values})
-        })
-        .await
-    }
-
-    /// Explain a slicer setting key: label, description (en/uk), type, range, default, enum values, docs URL.
-    #[tool(annotations(read_only_hint = true, destructive_hint = false))]
-    async fn explain_setting(&self, Parameters(a): Parameters<ExplainArgs>) -> CallToolResult {
-        self.run("explain_setting", move |s| s.explain_setting(a), Value::clone).await
-    }
-
-    /// Flat faces of an object's convex hull it can rest on, largest first: index, outward
-    /// normal (plate coordinates), area, center, on_bed. Indices are for the current orientation.
-    #[tool(annotations(read_only_hint = true, destructive_hint = false))]
-    async fn list_faces(&self, Parameters(a): Parameters<FacesArgs>) -> CallToolResult {
-        self.run("list_faces", move |s| s.list_faces(a), |v| {
-            keep(v, &["object", "instance", "total", "faces"])
-        })
-        .await
-    }
-
-    /// Current setting overrides: on top of the selected profiles (process/filament/machine),
-    /// per object and per plate. Filter with `scope` (+ `object` / `plate`).
-    #[tool(annotations(read_only_hint = true, destructive_hint = false))]
-    async fn get_overrides(&self, Parameters(a): Parameters<GetOverridesArgs>) -> CallToolResult {
-        self.run("get_overrides", move |s| s.get_overrides(a), overrides).await
-    }
-
     /// Slice one plate of the project open in Slicenv; nothing is printed. Returns time, filament,
     /// layers and warnings. A slice longer than about 3 minutes returns `status: "running"`: call
     /// slice_plate again with the same arguments to keep waiting. Cancelling the call stops the engine.
@@ -644,7 +840,7 @@ impl RemoteServer {
                 "curl": format!("curl -sS --max-time 300 -T model.3mf '{url}'"),
                 "expires_in_s": uploads::KEY_TTL.as_secs(), "max_bytes": uploads::MAX_BYTES,
                 "formats": project::IMPORT_EXTENSIONS,
-                "next": "замінити model.3mf на свій файл, виконати curl, узяти upload_id з відповіді й викликати add_model",
+                "next": "замінити model.3mf на свій файл, виконати curl, узяти upload_id з відповіді й викликати add_model або replace_model",
             })
         }))
     }
@@ -675,29 +871,28 @@ impl RemoteServer {
         }))
     }
 
-    /// Scale / rotate / translate / center / drop an object instance (applied in that order). Undoable.
-    #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
-    async fn transform_object(&self, Parameters(a): Parameters<TransformArgs>) -> CallToolResult {
-        self.run("transform_object", move |s| s.transform_object(a), |v| keep(v, INSTANCE)).await
-    }
-
-    /// Pack the objects of a plate on the printer bed. Undoable.
-    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
-    async fn arrange_plate(&self, Parameters(a): Parameters<ArrangeArgs>) -> CallToolResult {
-        self.run("arrange_plate", move |s| s.arrange_plate(a), plate_objects).await
-    }
-
-    /// Auto-orient every object on a plate for printing (minimal overhang), then drop to bed. Undoable.
-    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
-    async fn orient_plate(&self, Parameters(a): Parameters<ArrangeArgs>) -> CallToolResult {
-        self.run("orient_plate", move |s| s.orient_plate(a), plate_objects).await
-    }
-
-    /// Lay an object instance on the bed by a face: `face` index from list_faces, or `normal`
-    /// (outward normal of the face to put down, plate coordinates). Undoable.
-    #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
-    async fn lay_on_face(&self, Parameters(a): Parameters<LayOnFaceArgs>) -> CallToolResult {
-        self.run("lay_on_face", move |s| s.lay_on_face(a), |v| keep(v, INSTANCE)).await
+    /// Replace objects of the open project with a new version of the model (see create_upload), in
+    /// place: position, rotation, scale, plate, setting overrides and filament stay. Use this instead
+    /// of add_model after changing a design. To change one part of many, pass its id in `objects`, or
+    /// `mapping` {part name in the file: object id} when names are empty, repeated or changed.
+    /// Objects absent from the file are kept and listed in `missing`. Read `warnings`: lost painting,
+    /// overlaps with neighbours. All or nothing; one undo step.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
+    async fn replace_model(&self, Parameters(a): Parameters<RemoteReplaceModelArgs>) -> CallToolResult {
+        let result = self
+            .blocking(move |r| {
+                let model = r.uploads.model(&a.upload_id, a.name.as_deref())?;
+                let args = ReplaceModelArgs {
+                    objects: a.objects,
+                    mapping: a.mapping,
+                    plate: a.plate,
+                    overflow: a.overflow,
+                    ..Default::default()
+                };
+                r.call("replace_model", Box::new(move |s| s.replace_model(model, args)))
+            })
+            .await;
+        reply(result.map(|v| replaced(&v)))
     }
 
     /// Change or reset setting overrides used by slice_plate. scope: process/filament (on top of the
@@ -706,9 +901,7 @@ impl RemoteServer {
     #[tool(annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false))]
     async fn set_overrides(&self, Parameters(a): Parameters<RemoteSetOverridesArgs>) -> CallToolResult {
         if let Some(key) = a.values.keys().find(|k| !safe_key(k)) {
-            return reply(Err(anyhow::anyhow!(
-                "«{key}» не змінюється віддалено: доступні лише числові параметри, перемикачі й варіанти. Решту людина змінює в Slicenv"
-            )));
+            return reply(Err(closed_setting(key)));
         }
         let args = SetOverridesArgs {
             scope: match a.scope {
@@ -722,24 +915,8 @@ impl RemoteServer {
             values: a.values,
             clear: a.clear,
         };
-        self.run("set_overrides", move |s| s.set_overrides(args), overrides).await
+        self.run("set_overrides", move |s| set_visible(s, args), overrides).await
     }
-
-    /// Undo the last project change in Slicenv, including one made by the person.
-    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
-    async fn undo(&self) -> CallToolResult {
-        self.run("undo", |s| s.undo(), |v| keep(v, &["applied", "label"])).await
-    }
-
-    /// Redo the change that was undone.
-    #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
-    async fn redo(&self) -> CallToolResult {
-        self.run("redo", |s| s.redo(), |v| keep(v, &["applied", "label"])).await
-    }
-}
-
-fn plate_objects(value: &Value) -> Value {
-    json!({"plate": value["plate"], "objects": keep_each(&value["objects"], INSTANCE)})
 }
 
 impl RemoteServer {
@@ -791,13 +968,15 @@ impl RemoteServer {
 impl ServerHandler for RemoteServer {
     fn get_info(&self) -> ServerConfig {
         let edit = if self.remote.allow_edit {
-            "To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id."
+            "To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
+             After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
         } else {
             "Editing is off. To add or change models the person turns on Settings (Ctrl+,) → MCP → “Allow editing” for the claude.ai connection."
         };
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(format!(
             "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
              Then look at render_view, call slice_plate and report its warnings. Lengths are mm, times are seconds. \
+             Text settings (custom G-code, scripts, hosts) are neither shown nor changed here. \
              There are no printing tools: the person reviews the settings and prints from Slicenv."
         ));
         config.server_info = Implementation::new("slicenv", env!("CARGO_PKG_VERSION"));
@@ -810,9 +989,13 @@ impl ServerHandler for RemoteServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         // Чат міг запам’ятати інструменти з часу, коли редагування було дозволене.
-        if !self.remote.allow_edit && EDIT_TOOLS.contains(&request.name.as_ref()) {
+        let access = entry(&request.name).map(|t| t.access);
+        if !self.remote.allow_edit && access.is_some_and(|a| a != Read) {
             let text = "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Зв’язок із claude.ai» → дозвіл редагування";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
+        }
+        if access.is_some_and(|a| a != Read) {
+            self.remote.edits.fetch_add(1, Ordering::SeqCst);
         }
         self.tool_router.call(ToolCallContext::new(self, request, context)).await
     }
@@ -858,6 +1041,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Захист спільних інструментів не залежить від того, що напишуть у їхньому рядку таблиці.
+    #[test]
+    fn shared_tools_have_generic_guards() {
+        // Усі рядки таблиці справді відкрилися: жоден не має закритих аргументів чи помилки в назві.
+        let dir = tempfile::tempdir().unwrap();
+        let host: Arc<dyn Host> = Arc::new(Mutex::new(Session::new(true)));
+        let server = RemoteServer::new(Arc::new(Remote::new(host, true, dir.path(), String::new()).unwrap()));
+        assert_eq!(server.tool_router.map.len(), TOOLS.len());
+        // Локальні інструменти з файлами рядком `shared` не відкрити.
+        const CLOSED: [Entry; 7] = [
+            shared("open_project", Read, Value::clone), shared("save_project", Edit, Value::clone),
+            shared("gcode_stats", Read, Value::clone), shared("compare_engines", Read, Value::clone),
+            shared("add_model", Edit, Value::clone), shared("replace_model", Edit, Value::clone),
+            shared("render_view", Read, Value::clone),
+        ];
+        static ENTRIES: [Entry; 7] = CLOSED;
+        for tool in &ENTRIES {
+            let local = server.local.tool_router.get(tool.name).unwrap().clone();
+            assert!(shared_route(local, tool, Value::clone).is_none(), "{}", tool.name);
+        }
+
+        for (arguments, key) in [
+            (json!({"values": {"wall_loops": 2, "post_process": "x"}}), "post_process"),
+            (json!({"ranges": [{"settings": {"machine_start_gcode": null}}]}), "machine_start_gcode"),
+            (json!({"values": {"невідомий": 1}}), "невідомий"),
+            (json!({"keys": ["layer_height", "print_host"]}), "print_host"),
+            (json!({"reset": {"key": "printhost_apikey"}}), "printhost_apikey"),
+        ] {
+            assert_eq!(unsafe_argument(&arguments), Some(key), "{arguments}");
+        }
+        assert_eq!(unsafe_argument(&json!({"plate": 1, "values": {"wall_loops": 2}, "name": "post_process"})), None);
+
+        let mut value = json!({
+            "plate": 1, "path": "/x", "objects": [{"name": "a", "source_files": ["/home/bob/a.stl"]}],
+            "ranges": [{"values": {"layer_height": "0.1", "post_process": "x", "невідомий": "x"}}],
+            "differences": [{"key": "machine_start_gcode", "project": "x"}, {"key": "wall_loops", "project": "2"}],
+            "note": "див. /home/bob/a",
+        });
+        clean(&mut value);
+        assert_eq!(value, json!({
+            "plate": 1, "objects": [{"name": "a"}], "ranges": [{"values": {"layer_height": "0.1"}}],
+            "differences": [{"key": "wall_loops", "project": "2"}], "note": "див. …",
+        }));
     }
 
     /// Нарізка, яка триває, доки тест не дозволить закінчити.

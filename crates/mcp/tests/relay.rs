@@ -61,9 +61,9 @@ const READ: [&str; 10] = [
     "explain_setting", "get_overrides", "get_profile", "list_faces", "list_profiles", "pick", "project_summary",
     "render_plate", "render_view", "slice_plate",
 ];
-const EDIT: [&str; 9] = [
-    "add_model", "arrange_plate", "create_upload", "lay_on_face", "orient_plate", "redo", "set_overrides",
-    "transform_object", "undo",
+const EDIT: [&str; 10] = [
+    "add_model", "arrange_plate", "create_upload", "lay_on_face", "orient_plate", "redo", "replace_model",
+    "set_overrides", "transform_object", "undo",
 ];
 
 /// Перелік дослівний: новий інструмент має свідомо змінити цей тест.
@@ -128,6 +128,12 @@ async fn paths_and_data_are_not_accepted() {
         ("add_model", json!({"upload_id": "x", "data_base64": "AAAA"})),
         ("add_model", json!({"path": path})),
         ("add_model", json!({"upload_id": path})),
+        ("replace_model", json!({"upload_id": "x", "path": path})),
+        ("replace_model", json!({"upload_id": "x", "url": "https://example.com/a.stl"})),
+        ("replace_model", json!({"upload_id": "x", "data_base64": "AAAA"})),
+        ("replace_model", json!({"upload_id": path})),
+        ("list_faces", json!({"object": 1, "path": path})),
+        ("arrange_plate", json!({"plate": 1, "вигаданий": 1})),
         ("set_overrides", json!({"scope": "machine", "values": {"nozzle_diameter": 0.8}})),
     ] {
         assert!(worker.tool(tool, arguments.clone()).await.is_err(), "{tool} {arguments}");
@@ -147,6 +153,7 @@ async fn nothing_local_leaks() {
         ("get_profile", json!({"kind": "machine", "name": "Secret Printer"})),
         ("get_profile", json!({"kind": "process", "name": "немає"})),
         ("get_overrides", json!({})),
+        ("explain_setting", json!({"key": "layer_height"})),
         ("list_faces", json!({"object": 1})),
         ("render_view", json!({"size": 128})),
         ("render_plate", json!({"plate": 1})),
@@ -160,6 +167,7 @@ async fn nothing_local_leaks() {
         ("redo", json!({})),
         ("create_upload", json!({})),
         ("add_model", json!({"upload_id": "00"})),
+        ("replace_model", json!({"upload_id": "00"})),
     ] {
         let reply = worker.rpc("tools/call", json!({"name": tool, "arguments": arguments})).await;
         seen.push((tool, reply.to_string()));
@@ -175,20 +183,151 @@ async fn nothing_local_leaks() {
     }
 }
 
+/// Те, що запускає програми, керує принтером, містить шлях або доступ: ні змінити, ні прочитати.
+const CLOSED: [(&str, &str); 9] = [
+    ("process", "post_process"), ("machine", "layer_change_gcode"), ("process", "filename_format"),
+    ("filament", "filament_start_gcode"), ("filament", "filament_end_gcode"), ("machine", "machine_start_gcode"),
+    ("machine", "print_host"), ("machine", "printhost_apikey"), ("machine", "printhost_cafile"),
+];
+
 #[tokio::test]
 async fn text_settings_cannot_be_changed() {
     let dir = tempfile::tempdir().unwrap();
-    let mut worker = Worker::new(host(dir.path(), true), true, dir.path()).await;
-    for (scope, key) in [
-        ("process", "post_process"), ("process", "layer_change_gcode"), ("filament", "filament_start_gcode"),
-        ("process", "print_host"), ("object", "post_process"),
-    ] {
-        let arguments = json!({"scope": scope, "object": 1, "values": {key: "touch /tmp/x"}});
-        let err = worker.tool("set_overrides", arguments).await.unwrap_err();
-        assert!(err.contains("не змінюється віддалено"), "{key}: {err}");
+    let shared = host(dir.path(), true);
+    let mut worker = Worker::new(shared.clone(), true, dir.path()).await;
+    for (_, key) in CLOSED {
+        for scope in ["process", "filament", "object", "plate"] {
+            for value in [json!("touch /tmp/x"), json!(["touch /tmp/x"]), Value::Null] {
+                let arguments = json!({"scope": scope, "object": 1, "plate": 1, "values": {"wall_loops": 9, key: value}});
+                let err = worker.tool("set_overrides", arguments).await.unwrap_err();
+                assert!(err.contains("недоступний віддалено"), "{key}: {err}");
+            }
+        }
     }
+    // Відмова повна: дозволений сусід теж не змінився.
+    let all = shared.call("get_overrides", Box::new(|s| s.get_overrides(Default::default()))).unwrap();
+    assert!(!all.to_string().contains("wall_loops") && !all.to_string().contains("touch"), "{all}");
     let changed = worker.tool("set_overrides", json!({"scope": "process", "values": {"wall_loops": 4}})).await.unwrap();
     assert_eq!(changed["values"]["wall_loops"], "4");
+}
+
+#[tokio::test]
+async fn text_settings_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = common::write_fixture(dir.path());
+    let mut project = project::Project::load(&path).unwrap();
+    for (_, key) in CLOSED {
+        project.objects[0].config.insert(key.into(), "SECRET".into());
+    }
+    project.objects[0].config.insert("wall_loops".into(), "5".into());
+    let overrides: std::collections::BTreeMap<_, _> = ["process", "filament", "machine"]
+        .map(|scope| {
+            let values = CLOSED.iter().filter(|(s, _)| *s == scope);
+            (scope, values.map(|(_, key)| (key.to_string(), json!("SECRET"))).collect::<serde_json::Map<_, _>>())
+        })
+        .into();
+    let mut session = Session::from_project(project, path, false, true);
+    for (scope, values) in overrides {
+        let args = serde_json::from_value(json!({"scope": scope, "values": values})).unwrap();
+        session.set_overrides(args).unwrap();
+    }
+    let shared = Arc::new(Mutex::new(session));
+    let local = shared.lock().unwrap().get_overrides(Default::default()).unwrap().to_string();
+    assert!(local.contains("post_process") && local.contains("printhost_apikey"), "локально їх видно: {local}");
+
+    let mut worker = Worker::new(shared.clone(), true, dir.path()).await;
+    let all = worker.tool("get_overrides", json!({})).await.unwrap().to_string();
+    assert!(all.contains("wall_loops"), "{all}");
+    let mut replies = vec![all];
+    for scope in ["process", "filament", "machine", "object", "plate"] {
+        replies.push(worker.tool("get_overrides", json!({"scope": scope})).await.unwrap().to_string());
+    }
+    replies.push(worker.tool("project_summary", json!({})).await.unwrap().to_string());
+    replies.push(worker.tool("set_overrides", json!({"scope": "object", "object": 1, "values": {"wall_loops": 6}})).await.unwrap().to_string());
+    for reply in &replies {
+        assert!(!reply.contains("SECRET"), "{reply}");
+        for (_, key) in CLOSED {
+            assert!(!reply.contains(key), "{key}: {reply}");
+        }
+    }
+    // `clear` скидає видиме, а приховане лишає: інакше чат змінював би те, чого не бачить.
+    for scope in ["process", "filament", "object"] {
+        let out = worker.tool("set_overrides", json!({"scope": scope, "object": 1, "clear": true})).await.unwrap();
+        assert!(!out.to_string().contains("wall_loops"), "{out}");
+    }
+    let kept = shared.lock().unwrap().get_overrides(Default::default()).unwrap();
+    assert_eq!(kept["process"]["post_process"], json!(["SECRET"]), "{kept}");
+    assert_eq!(kept["objects"][0]["values"]["post_process"], "SECRET", "{kept}");
+    assert!(!kept.to_string().contains("wall_loops"), "{kept}");
+    for (kind, key) in CLOSED {
+        let err = worker.tool("get_profile", json!({"kind": kind, "name": "Base", "keys": [key]})).await.unwrap_err();
+        assert!(err.contains("недоступний віддалено"), "{key}: {err}");
+    }
+}
+
+fn obj_box([x, y, z]: [f64; 3]) -> String {
+    let mut out = String::new();
+    for i in 0..8 {
+        let side = |bit: u32, size: f64| if i >> bit & 1 == 1 { size } else { 0.0 };
+        out += &format!("v {} {} {}\n", side(0, x), side(1, y), side(2, z));
+    }
+    for quad in ["1 3 4 2", "5 6 8 7", "1 2 6 5", "3 7 8 4", "1 5 7 3", "2 4 8 6"] {
+        out += &format!("f {quad}\n");
+    }
+    out
+}
+
+/// Змінити одну деталь: нова версія стає на місце старої, решта не рухається.
+#[tokio::test]
+async fn one_part_is_replaced_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = common::write_fixture(dir.path());
+    let mut project = project::Project::load(&path).unwrap();
+    project.objects[0].config.insert("post_process".into(), "SECRET".into());
+    project.objects[0].config.insert("wall_loops".into(), "5".into());
+    let object = project.objects[0].id;
+    let before = project.instance_bounds(project::InstanceRef { object, instance: 0 }).unwrap().unwrap();
+    let shared = Arc::new(Mutex::new(Session::from_project(project, path, false, true)));
+    let mut worker = Worker::new(shared.clone(), true, dir.path()).await;
+    let summary = worker.tool("project_summary", json!({})).await.unwrap();
+
+    let key = worker.key().await;
+    let done = worker.upload(&key, None, obj_box([12.0, 8.0, 30.0]).as_bytes()).await;
+    let id = done["result"]["upload_id"].as_str().unwrap().to_owned();
+    // Файл прив’язано лише до `objects`; без пари за назвою вистачає одного об’єкта.
+    let out = worker.tool("replace_model", json!({"upload_id": id, "objects": [object]})).await.unwrap();
+    let replaced = out["replaced"].as_array().unwrap();
+    assert_eq!((replaced.len(), &replaced[0]["object"], out["added"].as_array().unwrap().len()), (1, &json!(object), 0), "{out}");
+    assert_eq!(replaced[0]["instances"][0]["size_mm"], json!([12.0, 8.0, 30.0]), "{out}");
+    for secret in ["SECRET", "post_process", "source_files", dir.path().to_str().unwrap()] {
+        assert!(!out.to_string().contains(secret), "{secret}: {out}");
+    }
+
+    let after = worker.tool("project_summary", json!({})).await.unwrap();
+    let others = |v: &Value| -> Vec<Value> {
+        let plates = v["plates"].as_array().unwrap().iter();
+        plates.flat_map(|p| p["objects"].as_array().unwrap().clone()).filter(|o| o["object"] != object).collect()
+    };
+    assert_eq!(others(&summary), others(&after));
+    {
+        let session = shared.lock().unwrap();
+        let project = session.project().unwrap();
+        let bounds = project.instance_bounds(project::InstanceRef { object, instance: 0 }).unwrap().unwrap();
+        let shift = ((bounds.min + bounds.max) / 2.0 - (before.min + before.max) / 2.0).truncate().length();
+        assert!(shift < 0.01, "деталь зсунулася на {shift}");
+        let config = &project.object(object).unwrap().config;
+        // Налаштування людини лишилися, зокрема ті, яких чат не бачить.
+        assert_eq!(config.get("wall_loops").map(String::as_str), Some("5"));
+        assert_eq!(config.get("post_process").map(String::as_str), Some("SECRET"));
+    }
+    worker.tool("undo", json!({})).await.unwrap();
+    let undone = worker.tool("project_summary", json!({})).await.unwrap();
+    assert_eq!(undone["plates"], summary["plates"]);
+
+    // Той самий файл через mapping.
+    let mapping = json!({"upload_id": id, "mapping": {"#1": object}});
+    assert_eq!(worker.tool("replace_model", mapping).await.unwrap()["replaced"][0]["object"], object);
+    assert!(worker.tool("replace_model", json!({"upload_id": id, "objects": [9999]})).await.is_err());
 }
 
 #[tokio::test]

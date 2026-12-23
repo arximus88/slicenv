@@ -404,6 +404,68 @@ impl Project {
         Ok(keys)
     }
 
+    /// Кладе `count` копій моделі на пластину; з `overflow` — на перші незаблоковані пластини після
+    /// неї, де є місце, а решту на нові.
+    pub fn place_model(
+        &mut self,
+        model: &ImportedModel,
+        count: u32,
+        plate: u32,
+        (lo, hi): ([f64; 2], [f64; 2]),
+        options: crate::ArrangeOptions,
+        overflow: bool,
+    ) -> Result<Vec<InstanceRef>> {
+        let center = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let start = self.plates.iter().position(|pl| pl.index == plate).context("немає пластини")?;
+        let targets: Vec<u32> = if overflow {
+            self.plates[start..].iter().filter(|pl| !pl.locked).map(|pl| pl.index).collect()
+        } else {
+            vec![plate]
+        };
+        let place = |target: u32, overflow: bool| -> Result<(Project, Vec<InstanceRef>)> {
+            let mut next = self.clone();
+            let empty = self.plates.iter().any(|pl| pl.index == target && pl.objects.is_empty());
+            let mut keys = Vec::new();
+            for _ in 0..count {
+                keys.extend(next.add_model(model.clone(), target, center, lo, hi)?);
+            }
+            // Сама на порожній пластині модель лишається в центрі, а 3MF — зі своїм розкладом.
+            let mut size = DVec3::ZERO;
+            if empty && count == 1 {
+                let (mut min, mut max) = (DVec3::MAX, DVec3::MIN);
+                for key in &keys {
+                    if let Some(b) = next.instance_bounds(*key)? {
+                        (min, max) = (min.min(b.min), max.max(b.max));
+                    }
+                }
+                size = max - min;
+            }
+            if !empty || count > 1 || size.x > hi[0] - lo[0] || size.y > hi[1] - lo[1] {
+                next.arrange_contours(target, Some(&keys), lo, hi, options, overflow)?;
+            }
+            Ok((next, keys))
+        };
+        let mut last = None;
+        for &target in &targets {
+            match place(target, false) {
+                Ok((next, keys)) => {
+                    *self = next;
+                    return Ok(keys);
+                }
+                Err(err) if err.is::<crate::ArrangeCapacity>() => last = Some(err),
+                Err(err) => return Err(err),
+            }
+        }
+        let Some(err) = last else { bail!("пластина заблокована") };
+        if !overflow {
+            return Err(err.context("немає місця: передай overflow: true, іншу plate або менший count"));
+        }
+        // Жодна наявна не вмістила всього: заповнюємо останню, решту — на нові.
+        let (next, keys) = place(targets[targets.len() - 1], true)?;
+        *self = next;
+        Ok(keys)
+    }
+
     /// Додає одну сітку (примітив, «зручна» модель) як новий об’єкт.
     pub fn add_mesh_object(
         &mut self,

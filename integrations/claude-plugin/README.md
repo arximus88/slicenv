@@ -1,16 +1,16 @@
 # Slicenv for Claude
 
-Send a 3D model from a Claude chat to [Slicenv](https://slicenv.borys.app) on your computer. Claude exports the model, uploads it, looks at it on the plate, slices it and tells you the time, the filament and the warnings. You review the settings and start the print yourself: Claude has no printer commands.
+Send a 3D model from a Claude chat to [Slicenv](https://slicenv.borys.app) on your computer. Claude exports the model, uploads it, lays the parts out on plates, sets the print settings you ask for, looks at the render, slices it and tells you the time, the filament and the warnings. When you change one part, it replaces only that part: the rest of the layout and your settings stay. You review the settings and start the print yourself: Claude has no printer commands.
 
 ## Set up
 
-1. In Slicenv open Settings (Ctrl+,) → MCP → **Connection to claude.ai**, enter the address of your relay and turn the connection on. Turn on **Allow editing from the chat** if Claude should add models.
+1. In Slicenv open Settings (Ctrl+,) → MCP → **Connection to claude.ai**, enter the address of your relay and turn the connection on. Turn on **Allow editing from the chat** if Claude should add models, move parts or change settings.
 2. In claude.ai open Customize → Connectors → Add custom connector. Paste the **Connector URL** from Slicenv, choose **No sign-in**, and under **Request headers** add `authorization` with the value copied from Slicenv.
 3. Upload this plugin: zip the folder, then Customize → Plugins → Add → Upload plugin.
 
 The connector is added separately because its address and token are yours: a plugin's files go to everyone who installs it, so they must not contain a token. Do not paste the token into a chat.
 
-Then ask, for example: "Send this model to Slicenv and slice it."
+Then ask, for example: "Send this model to Slicenv, put the lid on a second plate and slice both", and later: "Make the lid 2 mm thicker and replace only it."
 
 ## Data
 
