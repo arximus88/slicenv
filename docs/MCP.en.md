@@ -167,7 +167,9 @@ Splitting a 3MF with three details over three plates:
   schema as in `set_overrides`; only part-level keys (`wall_loops`, `sparse_infill_density`…), `layer_height` and
   `extruder` are accepted, because the engine ignores the others in a range. Ranges may touch but not overlap. `warning`
   means a range lies above the object. Without `layer_height` the object's current layer height is written into the range:
-  OrcaSlicer 2.4.2 and 2.5.0 and Bambu Studio 02.07.01 crash (signal 11) without it. After changing the layer height in the process update the ranges too.
+  OrcaSlicer 2.4.2 and 2.5.0 and Bambu Studio 02.07.01 crash (signal 11) without it, so the saved file needs it too.
+  After changing the layer height in the process update the ranges too. Ranges without a height in imported 3MF files get
+  the current one only in the copy sent to the engine: the project is unchanged and such a range follows the process.
 
 ### Selecting profiles (`select_profiles`)
 

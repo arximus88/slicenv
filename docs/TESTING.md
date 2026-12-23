@@ -69,6 +69,9 @@ SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ig
 принтером («Створити принтер»: дельта `inherits` + `from: User` з іншим столом і висотою) —
 `printer_settings_id`, `printable_area`, `printable_height` у CONFIG_BLOCK, G-code від бази.
 
+`crates/slicer/tests/layer_ranges_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — діапазон висот без
+`layer_height`, на якому самі рушії падають із сигналом 11: нарізається, стінки й заповнення діють до верху деталі.
+
 ## Бюджети без вікна: `perf`
 
 ```bash

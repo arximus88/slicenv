@@ -1654,6 +1654,7 @@ impl Session {
                 config.insert(key.clone(), range_wire(schema, key, value)?);
             }
             // Без висоти шару в діапазоні рушії (Orca 2.4–2.5, Bambu 2.7) аварійно завершуються (сигнал 11).
+            // Перед нарізкою її дописує `slicer`, але збережений файл відкривають і без Slicenv.
             config.entry("layer_height".into()).or_insert_with(|| layer_height.clone());
             ranges.push(project::LayerRange {
                 min_z: r.min_z,

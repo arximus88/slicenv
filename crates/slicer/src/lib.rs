@@ -4,6 +4,7 @@ mod cli;
 pub mod compare;
 pub mod condition;
 mod engine;
+mod layer_ranges;
 mod orca_compat;
 pub mod opc;
 mod guide;
