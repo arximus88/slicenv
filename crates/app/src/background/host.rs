@@ -7,10 +7,14 @@
 //! Без вікна чат має лише власні проєкти ([`ChatDoc`]): відкриті людиною сюди не потрапляють.
 //! Права — спільні для обох режимів: [`Access`] будується на кожен виклик із того самого перемикача.
 use crate::mcp::{Access, Bridge, RenderInput, Request, render_image};
+use crate::{
+    mcp_slice::same_profiles,
+    plate_slice::{Answer, Bench, CHANGED, ChatSlice, OTHER_PROFILES, window_note},
+};
 use anyhow::{Result, ensure};
 use mcp::{
     host::{Host, Operation},
-    session::{RenderArgs, Session, SliceArgs, SliceJob},
+    session::{RenderArgs, Session, SliceArgs, SliceJob, SlicedPlate},
 };
 use project::{Project, history::History};
 use serde_json::Value;
@@ -32,6 +36,8 @@ pub(crate) enum Event {
     /// Будь-який виклик: спокій скінчився.
     Called,
     Edited(&'static str),
+    /// Чат нарізав пластину.
+    Sliced,
 }
 
 /// Проєкт, який створив чат, доки ним володіє фон.
@@ -47,6 +53,8 @@ pub(crate) struct ChatDoc {
     pub selection: Option<Selection>,
     pub overrides: Overrides,
     pub edited: bool,
+    /// Нарізки пластин, які вікно може взяти за свої. Застарілі не прибираються: undo їх поверне.
+    pub sliced: Vec<ChatSlice>,
     /// Ім’я теки чернетки (`super::drafts`).
     pub draft: String,
     /// Чат щось змінив, відколи проєкт тут.
@@ -67,6 +75,7 @@ impl ChatDoc {
             selection: None,
             overrides: Overrides::default(),
             edited: false,
+            sliced: Vec::new(),
             draft: super::drafts::new_id(),
             changed: true,
             saved: false,
@@ -81,6 +90,7 @@ impl ChatDoc {
 /// Рушій і профілі; завантажуються на перший виклик і звільняються у спокої.
 struct Loaded {
     engine: slicer::Engine,
+    identity: String,
     schema: &'static settings::Schema,
     store: Arc<PresetStore>,
     my_filaments: Vec<String>,
@@ -93,13 +103,13 @@ impl Loaded {
         // Модульні тести не чіпають рушія й профілів людини.
         ensure!(!cfg!(test), "no engine in tests");
         let engine = crate::engines::startup_engine()?;
-        let (_, schema, store) = crate::engines::load_engine(&engine)?;
+        let (info, schema, store) = crate::engines::load_engine(&engine)?;
         let prefs = crate::preferences::Preferences::load().unwrap_or_default();
         let selection = last
             .cloned()
             .or_else(|| crate::engines::startup_selection(&prefs.printer, &store))
             .map(|s| store.sanitize(s));
-        Ok(Self { engine, schema, store: Arc::new(store), my_filaments: prefs.my_filaments, selection })
+        Ok(Self { engine, identity: info.identity, schema, store: Arc::new(store), my_filaments: prefs.my_filaments, selection })
     }
 }
 
@@ -152,7 +162,10 @@ impl Headless {
         let (mut session, selection, overrides) = match doc {
             Some(doc) => (
                 Session::from_project(doc.project.clone(), doc.path.clone(), doc.edited, edit)
-                    .with_history(std::mem::take(&mut doc.history)),
+                    .with_history(std::mem::take(&mut doc.history))
+                    .with_sliced(doc.sliced.iter().map(|s| {
+                        (s.plate, SlicedPlate::Of(Box::new(s.basis.clone()), s.gcode()))
+                    })),
                 doc.selection.clone(),
                 doc.overrides.clone(),
             ),
@@ -271,12 +284,14 @@ pub(crate) struct Switch {
     window: RwLock<Option<async_channel::Sender<Request>>>,
     headless: Mutex<Headless>,
     edit: AtomicBool,
+    /// Нарізки фону за вмістом: повторна після undo не запускає рушія.
+    cache: Arc<Mutex<crate::slice_cache::SliceCache>>,
     events: async_channel::Sender<Event>,
 }
 
 impl Switch {
     pub fn new(events: async_channel::Sender<Event>) -> Self {
-        Self { window: RwLock::new(None), headless: Mutex::default(), edit: AtomicBool::new(false), events }
+        Self { window: RwLock::new(None), headless: Mutex::default(), edit: AtomicBool::new(false), cache: Arc::default(), events }
     }
 
     /// Дозвіл редагування для чату; діє з наступного виклику в обох режимах.
@@ -425,7 +440,7 @@ impl Host for Switch {
             Ok(bridge) => self.in_window(bridge, |b| b.slice(args, cancellation)),
             // Рушій працює поза блокуванням: відкриття вікна нарізки не обриває.
             Err(headless) => {
-                let result = self.prepare(headless, args)?.run_cancellable(&cancellation);
+                let result = self.slice_here(headless, args, &cancellation);
                 let _ = self.events.try_send(Event::Called);
                 result
             }
@@ -440,7 +455,81 @@ impl Host for Switch {
     }
 }
 
+const WINDOW_OPENED: &str = "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повтори slice_plate";
+
 impl Switch {
+    /// `slice_plate` без вікна — за тими самими правилами, що й у ньому (`crate::mcp_slice`): з
+    /// вибраними профілями результат стане нарізкою вікна, з іншими — лише відповіддю чату.
+    fn slice_here(
+        &self,
+        mut headless: MutexGuard<'_, Headless>,
+        args: SliceArgs,
+        cancellation: &slicer::SliceCancellation,
+    ) -> Result<Value> {
+        headless.read_drafts();
+        let mut session = headless.session(false);
+        let history = session.take_history();
+        let plate = args.plate;
+        let basis = session.slice_basis().ok();
+        let Some((doc, basis)) = headless.current.and_then(|i| headless.docs.get_mut(i)).zip(basis) else {
+            drop(headless);
+            return session.prepare_slice(args)?.run_cancellable(cancellation);
+        };
+        doc.history = history;
+        ensure!(doc.project.plates.iter().any(|p| p.index == plate), "немає пластини {plate}");
+        let own = basis.selection().is_some_and(|s| same_profiles(&args, s));
+        let (draft, path) = (doc.draft.clone(), doc.path.clone());
+        let ready = doc.sliced.iter().find(|s| s.plate == plate && s.basis == basis && s.on_disk()).cloned();
+        let bench = headless.loaded.as_ref().filter(|_| own).map(|l| Bench {
+            engine: l.engine.clone(),
+            engine_identity: l.identity.clone(),
+            schema: l.schema,
+            store: l.store.clone(),
+            cache: self.cache.clone(),
+        });
+        drop(headless);
+        if let Some((ready, bench)) = ready.zip(bench.as_ref())
+            && ready.engine_identity == bench.engine_identity
+            && let Some(selection) = basis.selection().cloned()
+        {
+            return Ok(Answer { plate, engine: bench.engine.kind, selection }.value(&ready.out, true, true));
+        }
+        let path = if path.as_os_str().is_empty() {
+            PathBuf::from(crate::i18n::tr("Без назви")).with_extension("3mf")
+        } else {
+            path
+        };
+        let Some(slicing) = bench.and_then(|bench| ChatSlice::plan(plate, basis, path, bench)) else {
+            // Інші профілі або бракує рушія чи вибору: ріже (чи пояснює, чого бракує) сесія чату.
+            let mut value = session.prepare_slice(args)?.run_cancellable(cancellation)?;
+            value["window"] = window_note(Some(OTHER_PROFILES));
+            return Ok(value);
+        };
+        let answer = slicing.answer.clone();
+        let slice = slicing.run(cancellation)?;
+        let refused = self.keep_slice(&draft, slice.clone());
+        if refused.is_none() {
+            let _ = self.events.try_send(Event::Sliced);
+        }
+        let mut value = answer.value(&slice.out, true, false);
+        value["window"] = window_note(refused);
+        Ok(value)
+    }
+
+    /// Записує нарізку проєкту `draft`; повертає причину, з якої вікно її не візьме.
+    fn keep_slice(&self, draft: &str, slice: ChatSlice) -> Option<&'static str> {
+        let mut headless = self.lock();
+        let fallback = headless.loaded.as_ref().and_then(|l| l.selection.clone());
+        let Some(doc) = headless.docs.iter_mut().find(|d| d.draft == draft) else {
+            return Some(WINDOW_OPENED);
+        };
+        let selection = doc.selection.clone().or(fallback).or_else(|| slice.basis.selection().cloned());
+        let same = selection.is_some_and(|s| slice.basis.matches(&doc.project, &s, &doc.overrides));
+        doc.sliced.retain(|s| s.plate != slice.plate);
+        doc.sliced.push(slice);
+        (!same).then_some(CHANGED)
+    }
+
     fn prepare(&self, mut headless: MutexGuard<'_, Headless>, args: SliceArgs) -> Result<SliceJob> {
         let _ = self.events.try_send(Event::Called);
         headless.read_drafts();
@@ -589,5 +678,67 @@ mod tests {
         assert!(switch.call("update_plates", failing).is_err());
         assert_eq!(plates(&switch), 1);
         assert!(!switch.lock().docs[0].changed);
+    }
+    fn slice_of(doc: &ChatDoc, dir: &std::path::Path, selection: &Selection) -> ChatSlice {
+        std::fs::write(dir.join("plate_1.gcode"), "").unwrap();
+        std::fs::write(dir.join("a.gcode.3mf"), "").unwrap();
+        ChatSlice::for_test(
+            mcp::session::SliceBasis::new(doc.project.clone(), Some(selection.clone()), doc.overrides.clone()),
+            dir.join("a.gcode.3mf"),
+        )
+    }
+
+    #[test]
+    fn a_background_slice_belongs_to_the_state_it_was_made_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let (switch, _events) = switch();
+        switch.set_edit(true);
+        switch.call("new_project", summary()).unwrap();
+        let selection =
+            Selection { machine: "A1".into(), process: "0.20".into(), filament: "PLA".into(), bed_type: "PEI".into() };
+        let (draft, slice) = {
+            let mut headless = switch.lock();
+            headless.docs[0].selection = Some(selection.clone());
+            (headless.docs[0].draft.clone(), slice_of(&headless.docs[0], dir.path(), &selection))
+        };
+        assert_eq!(switch.keep_slice(&draft, slice.clone()), None);
+        assert_eq!(switch.keep_slice(&draft, slice.clone()), None);
+        assert_eq!(switch.lock().docs[0].sliced.len(), 1, "нова нарізка пластини замінює попередню");
+
+        // Правка: нарізка старого стану вікну вже не належить.
+        switch.call("update_plates", add_plate("друга")).unwrap();
+        assert_eq!(switch.keep_slice(&draft, slice.clone()), Some(CHANGED));
+
+        // Проєкт забрало вікно, доки рушій працював.
+        let (jobs, _requests) = async_channel::bounded(1);
+        let handover = switch.attach(jobs).unwrap();
+        assert_eq!(handover.docs[0].sliced.len(), 1);
+        assert_eq!(switch.keep_slice(&draft, slice), Some(WINDOW_OPENED));
+    }
+
+    #[test]
+    fn layers_are_drawn_only_from_a_slice_of_the_current_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let (switch, _events) = switch();
+        switch.set_edit(true);
+        switch.call("new_project", summary()).unwrap();
+        let layers = || {
+            let op: Operation = Box::new(|s| s.render_layers(Default::default(), None));
+            format!("{:#}", switch.call("render_layers", op).unwrap_err())
+        };
+        assert!(layers().contains("не нарізано"), "{}", layers());
+        {
+            let mut headless = switch.lock();
+            let doc = &mut headless.docs[0];
+            // Без рушія сесія не має вибору профілів.
+            let basis = mcp::session::SliceBasis::new(doc.project.clone(), None, doc.overrides.clone());
+            doc.sliced.push(ChatSlice::for_test(basis, dir.path().join("a.gcode.3mf")));
+        }
+        // Нарізка чинна: справа доходить до самого файла, якого тут немає.
+        assert!(!layers().contains("нарізано") && !layers().contains("застаріла"), "{}", layers());
+        switch.call("update_plates", add_plate("друга")).unwrap();
+        assert!(layers().contains("застаріла"), "{}", layers());
+        switch.call("undo", Box::new(|s| s.undo())).unwrap();
+        assert!(!layers().contains("застаріла"), "undo повертає чинну нарізку: {}", layers());
     }
 }

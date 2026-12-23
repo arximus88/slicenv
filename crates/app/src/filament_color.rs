@@ -245,6 +245,19 @@ fn slot_colours_of(editor: Option<&PresetEditor>, config: Option<&Map<String, Va
     colours
 }
 
+/// Те саме без вікна: колір першого слота — з правок філаменту, інакше з його профілю.
+pub(crate) fn slot_colours_without_window(
+    store: &slicer::PresetStore,
+    filament: &str,
+    overrides: &Map<String, Value>,
+    config: &Map<String, Value>,
+) -> SlotColours {
+    let mut colours = slot_colours_of(None, Some(config));
+    let profile = store.flatten(slicer::Kind::Filament, filament).ok();
+    colours[0] = overrides.get(KEY).or_else(|| profile.as_ref()?.get(KEY)).and_then(first_hex);
+    colours
+}
+
 /// Кольори «Перегляду» за слотами G-code: чинний колір слота, інакше — з самого G-code.
 fn preview_colours(toolpath: &gcode::Toolpath, slots: &SlotColours) -> Vec<[f32; 3]> {
     let known = |i: usize| slots.get(i).cloned().flatten().and_then(|hex| hex_rgb(&hex));

@@ -67,7 +67,7 @@ fn plan(plate: u32, same_profiles: bool, sliced: bool, running: Option<Running>)
     }
 }
 
-fn same_profiles(args: &SliceArgs, selection: &slicer::Selection) -> bool {
+pub(crate) fn same_profiles(args: &SliceArgs, selection: &slicer::Selection) -> bool {
     [
         (&args.machine, &selection.machine),
         (&args.process, &selection.process),

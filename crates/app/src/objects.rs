@@ -1733,15 +1733,8 @@ impl Workspace {
     /// пластини у файлі з кроком «стіл × 1.2» саме цього принтера, тож проєкт перед
     /// записом має знати його стіл, а не стіл, з яким файл колись відкрили.
     fn machine_printable_area(&self) -> Option<serde_json::Value> {
-        let mut values = self
-            .presets
-            .as_ref()
-            .and_then(|s| s.flatten(slicer::Kind::Machine, &self.selection.machine).ok())
-            .unwrap_or_default();
-        if let Some(editor) = &self.machine_editor {
-            values.extend(editor.overrides());
-        }
-        values.remove("printable_area")
+        let overrides = self.machine_editor.as_ref().map(|e| e.overrides()).unwrap_or_default();
+        printable_area(self.presets.as_deref(), &self.selection.machine, &overrides)
     }
 
     /// Копія проєкту для запису у файл: стіл — поточного принтера.
@@ -1993,6 +1986,17 @@ mod settings_save_tests {
         let default = editor.preset.effective_value(KEY).and_then(first_hex).unwrap();
         assert_eq!(write(&editor), serde_json::json!([default, "#F6DA5A"]));
     }
+}
+
+/// Стіл принтера `machine` з правками `overrides`, як у профілі.
+pub(crate) fn printable_area(
+    store: Option<&slicer::PresetStore>,
+    machine: &str,
+    overrides: &serde_json::Map<String, serde_json::Value>,
+) -> Option<serde_json::Value> {
+    overrides.get("printable_area").cloned().or_else(|| {
+        store?.flatten(slicer::Kind::Machine, machine).ok()?.remove("printable_area")
+    })
 }
 
 /// Immutable UI snapshot. Migration and serialization only run on the worker.

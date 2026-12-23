@@ -112,6 +112,8 @@ pub(crate) struct Kept {
 /// Усе, що вікно лишає по собі.
 pub(crate) struct Released {
     pub kept: Kept,
+    /// Чинні нарізки активного проєкту, якщо його створив чат.
+    pub sliced: Vec<crate::plate_slice::ChatSlice>,
     pub selection: Option<slicer::Selection>,
     /// «Працювати у фоні, коли вікно закрито».
     pub background: bool,
@@ -534,7 +536,7 @@ pub(crate) fn quit(cx: &mut App) {
             Some(open) => open.workspace.update(cx, |ws, _| ws.release()),
             None => {
                 let background = Preferences::load().is_ok_and(|p| p.background);
-                Released { kept: Kept::default(), selection: None, background }
+                Released { kept: Kept::default(), sliced: Vec::new(), selection: None, background }
             }
         };
         finish(released, true, cx);
@@ -564,7 +566,7 @@ impl Agent {
     /// Забирає вкладки вікна. Повертає чернетки для запису: незбережених вкладок (`all`) або лише
     /// тих, що вже мають чернетку.
     fn keep(&mut self, released: Released, all: bool) -> Vec<Draft> {
-        let Released { kept: Kept { mut tabs, active, epoch }, selection, .. } = released;
+        let Released { kept: Kept { mut tabs, active, epoch }, sliced, selection, .. } = released;
         // Вікно закрили раніше, ніж воно встигло забрати попередні вкладки: вони йдуть першими.
         let offset = self.kept.tabs.len();
         self.kept.tabs.append(&mut tabs);
@@ -581,7 +583,7 @@ impl Agent {
         }
         // Чат бачить далі лише власний проєкт, і лише той, що був перед людиною.
         let chat = active.and_then(|active| match &mut self.kept.tabs[offset + active] {
-            Tab::Parked(doc) => doc.lend_to_chat(offset + active),
+            Tab::Parked(doc) => doc.lend_to_chat(offset + active, sliced),
             Tab::Active => None,
         });
         self.switch.detach(chat, selection);
@@ -663,6 +665,7 @@ impl Agent {
         self.rest(cx);
         match event {
             Event::Called => self.mark_used(),
+            Event::Sliced => notify("chat", "Claude нарізав пластину в Slicenv", "Клацни, щоб переглянути й надрукувати.", cx),
             Event::Edited(tool) => {
                 let switch = self.switch.clone();
                 self.saving = Some(cx.spawn(async move |_, cx| {
@@ -762,7 +765,7 @@ impl Workspace {
             let at = match doc.tab {
                 Some(at) => {
                     if let Some(Tab::Parked(parked)) = tabs.get_mut(at) {
-                        parked.take_from_chat(doc);
+                        parked.take_from_chat(doc, self.presets.clone());
                     }
                     at
                 }

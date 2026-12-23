@@ -19,6 +19,7 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::{
     background::host::ChatDoc,
+    plate_slice::ChatSlice,
     jobs::JobKind,
     preset_editor::PresetEditor,
     theme::zed,
@@ -54,6 +55,9 @@ pub(crate) struct Doc {
     pub origin: Origin,
     /// Правки профілів, які ще треба внести в редактори: проєкт повернувся від чату чи з чернетки.
     waiting: Option<slicer::Overrides>,
+    /// Нарізки, зроблені чатом без вікна, і каталог профілів, з яким їх отримано: стануть
+    /// нарізками пластин, коли документ покажуть, якщо каталог той самий.
+    chat_slices: Option<(std::sync::Arc<slicer::PresetStore>, Vec<ChatSlice>)>,
     /// Проєкт ще не показували: камеру навести на пластини.
     fit: bool,
     path: PathBuf,
@@ -116,7 +120,7 @@ impl Doc {
     }
 
     /// Передає проєкт фоновому хостові, якщо його створив чат. Решта лишається тут.
-    pub fn lend_to_chat(&mut self, tab: usize) -> Option<ChatDoc> {
+    pub fn lend_to_chat(&mut self, tab: usize, sliced: Vec<ChatSlice>) -> Option<ChatDoc> {
         if !self.origin.chat {
             return None;
         }
@@ -130,13 +134,15 @@ impl Doc {
         doc.selection = Some(self.selection.clone());
         doc.overrides = self.overrides();
         doc.edited = self.edited;
+        doc.sliced = sliced;
         doc.changed = false;
         doc.saved = true;
         Some(doc)
     }
 
     /// Проєкт повернувся від чату. Незмінений лишається з усіма нарізками й редакторами.
-    pub fn take_from_chat(&mut self, doc: ChatDoc) {
+    pub fn take_from_chat(&mut self, doc: ChatDoc, store: Option<std::sync::Arc<slicer::PresetStore>>) {
+        self.chat_slices = store.map(|store| (store, doc.sliced));
         if doc.changed {
             if let Ok(plates) = crate::objects::plates_of(&doc.project) {
                 self.plates = plates;
@@ -285,6 +291,7 @@ impl Workspace {
         let doc = Doc {
             origin: std::mem::take(&mut self.origin),
             waiting: waiting.map(|(_, overrides)| overrides),
+            chat_slices: None,
             fit: false,
             path,
             name: self.model_name.clone(),
@@ -406,6 +413,12 @@ impl Workspace {
         if doc.fit {
             self.fit_all_plates();
         }
+        if let Some((_, slices)) = doc
+            .chat_slices
+            .filter(|(store, _)| self.presets.as_ref().is_some_and(|now| std::sync::Arc::ptr_eq(now, store)))
+        {
+            self.install_chat_slices(slices, cx);
+        }
         self.update_highlight();
         self.dirty = true;
         cx.notify();
@@ -503,6 +516,7 @@ impl Workspace {
         Some(Doc {
             origin,
             waiting: Some(doc.overrides),
+            chat_slices: self.presets.clone().map(|store| (store, doc.sliced)),
             fit: true,
             path,
             name: name.into(),
@@ -541,6 +555,7 @@ impl Workspace {
     /// Вікно закривається: усі вкладки припарковано й вийнято.
     pub(crate) fn release(&mut self) -> crate::background::Released {
         self.jobs.cancel_all();
+        let sliced = if self.origin.chat { self.slices_for_chat() } else { Vec::new() };
         let active = self.active_tab().is_some();
         self.park_active();
         let active = (active && self.path.is_none()).then(|| self.tab_cursor.saturating_sub(1));
@@ -553,6 +568,7 @@ impl Workspace {
         let known = self.presets.is_some();
         crate::background::Released {
             kept: crate::background::Kept { tabs, active, epoch: self.epoch_counter },
+            sliced,
             selection: known.then(|| self.selection.clone()),
             background: self.preferences.background,
         }

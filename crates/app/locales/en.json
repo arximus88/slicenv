@@ -2941,5 +2941,8 @@
   "у пікселі {:.2} мм: зазори й тонкі стінки менші за {:.1} мм тут не розрізнити. Звузь кадр через object або region": "one pixel is {:.2} mm: gaps and thin walls below {:.1} mm cannot be told apart here. Narrow the frame with object or region",
   "на пластині {plate} немає об’єкта {id}": "there is no object {id} on plate {plate}",
   "пластину {plate} не нарізано: спершу slice_plate": "plate {plate} is not sliced: call slice_plate first",
-  "нарізка пластини {plate} застаріла: проєкт або налаштування змінено. Спершу slice_plate": "the slice of plate {plate} is out of date: the project or settings changed. Call slice_plate first"
+  "нарізка пластини {plate} застаріла: проєкт або налаштування змінено. Спершу slice_plate": "the slice of plate {plate} is out of date: the project or settings changed. Call slice_plate first",
+  "Claude нарізав пластину в Slicenv": "Claude sliced a plate in Slicenv",
+  "Клацни, щоб переглянути й надрукувати.": "Click to preview and print.",
+  "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повтори slice_plate": "the Slicenv window opened while slicing: the plate is not sliced there yet. Call slice_plate again"
 }

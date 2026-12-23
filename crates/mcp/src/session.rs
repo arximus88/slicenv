@@ -717,6 +717,29 @@ pub struct SliceBasis {
     overrides: Overrides,
 }
 
+impl SliceBasis {
+    pub fn new(project: Project, selection: Option<slicer::Selection>, overrides: Overrides) -> Self {
+        Self { project, selection, overrides }
+    }
+
+    /// Чи дав би цей стан той самий G-code.
+    pub fn matches(&self, project: &Project, selection: &slicer::Selection, overrides: &Overrides) -> bool {
+        self.selection.as_ref() == Some(selection) && self.overrides == *overrides && self.project == *project
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    pub fn selection(&self) -> Option<&slicer::Selection> {
+        self.selection.as_ref()
+    }
+
+    pub fn overrides(&self) -> &Overrides {
+        &self.overrides
+    }
+}
+
 /// Принтер → профілі, які вибираються разом із ним.
 pub type MachineDefaults = Box<dyn Fn(&str) -> slicer::Selection + Send>;
 
@@ -898,7 +921,7 @@ impl Session {
         self
     }
 
-    pub(crate) fn slice_basis(&self) -> Result<SliceBasis> {
+    pub fn slice_basis(&self) -> Result<SliceBasis> {
         Ok(SliceBasis {
             project: self.loaded()?.project.clone(),
             selection: self.selection.clone(),

@@ -290,6 +290,11 @@ impl Workspace {
         (out.gcode_3mf.is_file() && gcode.is_file()).then_some(out)
     }
 
+    /// Кольори слотів у файлі нарізки пластини.
+    pub(crate) fn plate_slice_colours(&self, number: u32) -> Option<SlotColours> {
+        self.plate_result(number).map(|r| r.colours.clone())
+    }
+
     /// Нарізки пластин для `render_layers`: G-code чинної або позначка, що вона застаріла.
     pub(crate) fn sliced_plates(&self) -> Vec<(u32, mcp::session::SlicedPlate)> {
         use mcp::session::SlicedPlate::{Fresh, Stale};

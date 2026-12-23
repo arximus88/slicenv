@@ -60,7 +60,7 @@ pub(crate) fn belongs(started: SliceStamp, now: SliceStamp, plate_exists: bool) 
 }
 
 /// Незмінний знімок усього, з чого ріжеться пластина; `run` виконується у фоні.
-struct SliceWork {
+pub(crate) struct SliceWork {
     plate: u32,
     snapshot: crate::objects::SliceInput,
     request: slicer::SliceRequest,
@@ -72,7 +72,7 @@ struct SliceWork {
 }
 
 impl SliceWork {
-    fn run(self, cancellation: &slicer::SliceCancellation) -> Result<slicer::SliceOutput> {
+    pub(crate) fn run(self, cancellation: &slicer::SliceCancellation) -> Result<slicer::SliceOutput> {
         let Self { plate, mut snapshot, mut request, store, engine, engine_identity, cache } = self;
         let _span = paths::profile::Span::new("slice::background");
         cancellation.check()?;
@@ -135,17 +135,122 @@ impl SliceWork {
     }
 }
 
+/// Рушій і профілі фону (`background::host`), з якими він ріже так само, як вікно.
+pub(crate) struct Bench {
+    pub engine: slicer::Engine,
+    pub engine_identity: String,
+    pub schema: &'static settings::Schema,
+    pub store: Arc<slicer::PresetStore>,
+    pub cache: Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>,
+}
+
+/// Вдала нарізка проєкту чату разом зі станом, з якого її зроблено. Мандрує між фоном і вікном.
+#[derive(Clone)]
+pub(crate) struct ChatSlice {
+    pub plate: u32,
+    pub basis: mcp::session::SliceBasis,
+    pub engine_identity: String,
+    pub out: slicer::SliceOutput,
+    colours: SlotColours,
+}
+
+impl ChatSlice {
+    pub fn gcode(&self) -> PathBuf {
+        self.out.gcode_3mf.with_file_name(format!("plate_{}.gcode", self.plate))
+    }
+
+    #[cfg(test)]
+    pub fn for_test(basis: mcp::session::SliceBasis, gcode_3mf: PathBuf) -> Self {
+        let out = slicer::SliceOutput {
+            gcode_3mf,
+            print_time: Duration::ZERO,
+            filament_grams: 0.0,
+            layer_height: 0.2,
+            warnings: Vec::new(),
+            elapsed: Duration::ZERO,
+            compatibility_note: None,
+        };
+        Self { plate: 1, basis, engine_identity: "test".into(), out, colours: vec![None] }
+    }
+
+    pub fn on_disk(&self) -> bool {
+        self.out.gcode_3mf.is_file() && self.gcode().is_file()
+    }
+
+    /// Нарізка без вікна: ті самі входи, що в [`Workspace::run_plate_slice`], тож вікно може взяти
+    /// її за свою. `None` — вибрано не всі профілі.
+    pub fn plan(plate: u32, basis: mcp::session::SliceBasis, path: PathBuf, bench: Bench) -> Option<ChatSlicing> {
+        let selection = basis.selection().cloned()?;
+        if [&selection.machine, &selection.process, &selection.filament].iter().any(|name| name.is_empty()) {
+            return None;
+        }
+        let mut project = basis.project().clone();
+        let mut overrides = basis.overrides().clone();
+        let colours = crate::filament_color::slot_colours_without_window(
+            &bench.store,
+            &selection.filament,
+            &overrides.filament,
+            &project.config,
+        );
+        if let Some(hex) = colours[0].clone() {
+            overrides.filament.insert(crate::filament_color::KEY.into(), serde_json::json!([hex]));
+        }
+        let cross_product = bench.engine.kind == slicer::EngineKind::Orca && project.from_bambu_studio();
+        if let Some(area) = crate::objects::printable_area(Some(&bench.store), &selection.machine, &overrides.machine) {
+            project.config.insert("printable_area".into(), area);
+        }
+        let answer = Answer { plate, engine: bench.engine.kind, selection: selection.clone() };
+        let work = SliceWork {
+            plate,
+            snapshot: crate::objects::SliceInput {
+                project: Some(project),
+                path: Some(path),
+                settings_schema: bench.schema,
+            },
+            request: slicer::SliceRequest {
+                allow_newer_file: cross_product,
+                input: PathBuf::new(),
+                plate,
+                selection,
+                overrides,
+            },
+            store: bench.store,
+            engine: bench.engine,
+            engine_identity: Some(bench.engine_identity.clone()),
+            cache: bench.cache,
+        };
+        Some(ChatSlicing { basis, engine_identity: bench.engine_identity, colours, answer, work })
+    }
+}
+
+/// Нарізка фону, готова до запуску.
+pub(crate) struct ChatSlicing {
+    basis: mcp::session::SliceBasis,
+    engine_identity: String,
+    colours: SlotColours,
+    pub answer: Answer,
+    work: SliceWork,
+}
+
+impl ChatSlicing {
+    pub fn run(self, cancellation: &slicer::SliceCancellation) -> Result<ChatSlice> {
+        let Self { basis, engine_identity, colours, answer, work } = self;
+        let out = work.run(cancellation)?;
+        Ok(ChatSlice { plate: answer.plate, basis, engine_identity, out, colours })
+    }
+}
+
 /// Відповідь `slice_plate` для результату, який належить вікну.
 #[derive(Clone)]
-struct Answer {
-    plate: u32,
-    engine: slicer::EngineKind,
-    selection: slicer::Selection,
+pub(crate) struct Answer {
+    pub plate: u32,
+    pub engine: slicer::EngineKind,
+    pub selection: slicer::Selection,
 }
 
 impl Answer {
     /// Рахує шари в G-code — поза UI-потоком.
-    fn value(&self, out: &slicer::SliceOutput, applied: bool, reused: bool) -> Value {
+    pub(crate) fn value(&self, out: &slicer::SliceOutput, applied: bool, reused: bool) -> Value {
         let mut value = mcp::session::slice_value(self.plate, self.engine, &self.selection, out);
         value["reused"] = reused.into();
         value["window"] = window_note((!applied).then_some(CHANGED));
@@ -153,7 +258,7 @@ impl Answer {
     }
 }
 
-const CHANGED: &str = "проєкт або налаштування змінено під час нарізки: у вікні пластина лишається ненарізаною. Наріж ще раз";
+pub(crate) const CHANGED: &str = "проєкт або налаштування змінено під час нарізки: у вікні пластина лишається ненарізаною. Наріж ще раз";
 pub(crate) const OTHER_PROFILES: &str = "профілі у виклику інші, ніж вибрано у вікні: там пластина лишається ненарізаною. Для нарізки, яку людина зможе надрукувати, вибери їх через select_profiles і наріж без них";
 
 /// Поле `window` відповіді: чи стала нарізка нарізкою вікна, а якщо ні — чому.
@@ -367,6 +472,44 @@ impl Workspace {
         if self.plate_to_slice() == Some(plate) {
             self.slice_state = SliceState::Done(out);
             self.finish_early_preview(plate, gcode, open, cx);
+        }
+    }
+
+    /// Чинні нарізки активного проєкту — для чату, коли вікно закривається.
+    pub(crate) fn slices_for_chat(&self) -> Vec<ChatSlice> {
+        let (Some(project), Some(identity)) = (&self.project, &self.engine_identity) else { return Vec::new() };
+        let overrides = self.preset_overrides();
+        self.plates
+            .iter()
+            .filter_map(|p| {
+                Some(ChatSlice {
+                    plate: p.number,
+                    out: self.fresh_plate_slice(p.number)?.clone(),
+                    colours: self.plate_slice_colours(p.number)?,
+                    basis: mcp::session::SliceBasis::new(
+                        project.clone(),
+                        Some(self.selection.clone()),
+                        overrides.clone(),
+                    ),
+                    engine_identity: identity.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Нарізки, які чат зробив без вікна, стають нарізками пластин. Лише ті, чий стан досі той
+    /// самий: сумнів — пластина лишається ненарізаною.
+    pub(crate) fn install_chat_slices(&mut self, slices: Vec<ChatSlice>, cx: &mut Context<Self>) {
+        let overrides = self.preset_overrides();
+        for slice in slices {
+            let same = self.engine_identity.as_ref() == Some(&slice.engine_identity)
+                && self.project.as_ref().is_some_and(|p| slice.basis.matches(p, &self.selection, &overrides))
+                && self.plates.iter().any(|p| p.number == slice.plate);
+            if !same || !slice.on_disk() || self.fresh_plate_slice(slice.plate).is_some() {
+                continue;
+            }
+            let ChatSlice { plate, out, colours, .. } = slice;
+            self.install_plate_slice(plate, out, self.slice_stamp(plate), colours, false, cx);
         }
     }
 
