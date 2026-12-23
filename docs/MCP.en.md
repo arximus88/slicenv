@@ -57,6 +57,7 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | Tool | Arguments | Result |
 |---|---|---|
 | `open_project` | `path` (`.3mf`/`.stl`) | same as `project_summary`; resets undo |
+| `new_project` ✎ | — | an empty project with one plate, same data as `project_summary`. The app opens it in a new tab (an empty untitled one is reused); `slicenv-mcp` replaces the open project and refuses if it has unsaved changes |
 | `project_summary` | — | plates, objects (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — the STL / OBJ / 3MF files the parts were added from), profiles in the file (`profiles`) and selected ones (`selected_profiles`), height ranges (`layer_ranges`), `unsaved_changes`, `can_undo/can_redo`, `settings_check` — remarks on the 3MF config settings (`severity`, `rule`, `key`, `message`, `fix`; same as the Remarks block in the Print dock) |
 | `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` of compatible profiles (by default for the selected printer, else the project's) |
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | the fully resolved profile (`inherits` expanded); filter by keys |

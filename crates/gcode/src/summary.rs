@@ -21,12 +21,12 @@ pub struct SlicedPlate {
 impl SlicedPlate {
     /// Вага філаменту пластини, г; `None` — ще обчислюється або невідома для слота.
     pub fn total_g(&self) -> Option<f64> {
-        self.tools.as_ref()?.iter().map(|t| t.g).sum()
+        self.tools.as_ref()?.iter().map(|t| t.g).sum::<Option<f64>>().map(|v| v + 0.0)
     }
 
     /// Вартість філаменту пластини; `None` — ще обчислюється або невідома для слота.
     pub fn cost(&self) -> Option<f64> {
-        self.tools.as_ref()?.iter().map(|t| t.cost).sum()
+        self.tools.as_ref()?.iter().map(|t| t.cost).sum::<Option<f64>>().map(|v| v + 0.0)
     }
 }
 
@@ -49,12 +49,12 @@ pub struct ProjectSummary {
 impl ProjectSummary {
     /// Сумарна вага філаменту, г; `None` — невідома хоча б для одного слота.
     pub fn total_g(&self) -> Option<f64> {
-        self.tools.iter().map(|t| t.g).sum()
+        self.tools.iter().map(|t| t.g).sum::<Option<f64>>().map(|v| v + 0.0)
     }
 
     /// Сумарна вартість; `None` — невідома хоча б для одного слота.
     pub fn cost(&self) -> Option<f64> {
-        self.tools.iter().map(|t| t.cost).sum()
+        self.tools.iter().map(|t| t.cost).sum::<Option<f64>>().map(|v| v + 0.0)
     }
 }
 
@@ -63,7 +63,8 @@ impl ProjectSummary {
 pub fn summarize(sliced: &[SlicedPlate], unsliced: &[u32]) -> ProjectSummary {
     let mut plates = sliced.to_vec();
     plates.sort_by_key(|p| p.plate);
-    let time_s = plates.iter().map(|p| p.time_s).sum();
+    // Сума порожнього переліку в Rust — −0.0; `+ 0.0` прибирає мінус (так само в сумах вище).
+    let time_s = plates.iter().map(|p| p.time_s).sum::<f32>() + 0.0;
     let filament_pending = plates.iter().any(|p| p.tools.is_none());
     // Часткова сума вводить в оману: доки філамент якоїсь пластини не обчислено,
     // слотів не показуємо зовсім.
@@ -130,6 +131,15 @@ mod tests {
         assert_eq!(summary.unsliced, [3]);
         assert!((summary.total_g().unwrap() - 64.7).abs() < 1e-9);
         assert!((summary.cost().unwrap() - 6.47).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_empty_project_has_no_negative_zeros() {
+        let summary = summarize(&[], &[1]);
+        assert!(summary.time_s.is_sign_positive());
+        assert!(summary.cost().unwrap().is_sign_positive() && summary.total_g().unwrap().is_sign_positive());
+        let empty = plate(1, 0.0, Some(Vec::new()));
+        assert!(empty.cost().unwrap().is_sign_positive() && empty.total_g().unwrap().is_sign_positive());
     }
 
     #[test]

@@ -164,6 +164,15 @@ impl Server {
         self.run("open_project", move |s| s.open_project(a)).await
     }
 
+    /// Start an empty project with one plate and the current profiles; returns the same data as
+    /// project_summary. The app opens it in a new tab: the project the person had open stays in its
+    /// own tab, unchanged. Use it before add_model when the open project is about something else;
+    /// add_model alone creates a project when none is open. An open empty project is reused.
+    #[tool(annotations(destructive_hint = false))]
+    async fn new_project(&self) -> CallToolResult {
+        self.run("new_project", |s| s.new_project()).await
+    }
+
     /// Plates (name, lock, bed type), objects, sizes (mm), transforms and height ranges of the open
     /// project, plus profile names saved in the file (`profiles`) and selected now (`selected_profiles`)
     /// and `settings_check`: obviously wrong setting combinations (severity, message, suggested fix).

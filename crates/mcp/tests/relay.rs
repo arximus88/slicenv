@@ -61,9 +61,9 @@ const READ: [&str; 10] = [
     "explain_setting", "get_overrides", "get_profile", "list_faces", "list_profiles", "pick", "project_summary",
     "render_plate", "render_view", "slice_plate",
 ];
-const EDIT: [&str; 18] = [
+const EDIT: [&str; 19] = [
     "add_model", "arrange_plate", "create_upload", "delete_objects", "delete_plate", "duplicate_object",
-    "lay_on_face", "move_to_plate", "orient_plate", "redo", "rename_object", "replace_model", "select_profiles",
+    "lay_on_face", "move_to_plate", "new_project", "orient_plate", "redo", "rename_object", "replace_model", "select_profiles",
     "set_layer_ranges", "set_overrides", "transform_object", "undo", "update_plates",
 ];
 /// Про такі дії Claude має перепитати.
@@ -77,10 +77,9 @@ async fn the_tool_list_is_explicit() {
     for allow_edit in [false, true] {
         let mut worker = Worker::new(host(dir.path(), allow_edit), allow_edit, dir.path()).await;
         let list = worker.rpc("tools/list", json!({})).await["result"].clone();
+        // Однаковий і без дозволу редагування: claude.ai не перечитує переліку після ввімкнення.
         let mut expected: BTreeSet<String> = READ.map(str::to_owned).into();
-        if allow_edit {
-            expected.extend(EDIT.map(str::to_owned));
-        }
+        expected.extend(EDIT.map(str::to_owned));
         assert_eq!(names(&list), expected);
         // Те саме воркер показує, коли застосунку немає.
         assert_eq!(names(&worker.offline["tools/list"]), expected);
@@ -565,4 +564,24 @@ async fn dummy() -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
         None,
     )
     .await
+}
+
+/// Без відкритого проєкту чат або створює його сам, або чує, що саме має ввімкнути людина.
+#[tokio::test]
+async fn a_chat_can_start_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = |edit| -> Arc<dyn Host> { Arc::new(Mutex::new(Session::new(edit))) };
+    let mut worker = Worker::new(empty(true), true, dir.path()).await;
+    let err = worker.tool("project_summary", json!({})).await.unwrap_err();
+    assert!(err.contains("create_upload"), "{err}");
+    let created = worker.tool("new_project", json!({})).await.unwrap();
+    assert_eq!(created["plates"][0]["objects"], json!([]), "{created}");
+    assert!(created.get("path").is_none(), "{created}");
+    worker.tool("project_summary", json!({})).await.unwrap();
+
+    let mut worker = Worker::new(empty(false), false, dir.path()).await;
+    for (tool, arguments) in [("project_summary", json!({})), ("render_view", json!({})), ("get_overrides", json!({}))] {
+        let err = worker.tool(tool, arguments).await.unwrap_err();
+        assert!(err.contains("редагування з чату вимкнено") && err.contains("Дозволити чату редагувати"), "{tool}: {err}");
+    }
 }

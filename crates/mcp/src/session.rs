@@ -26,6 +26,7 @@ use slicer::{Engine, Kind, Overrides, PresetStore, SliceRequest};
 
 /// Інструменти, що змінюють проєкт або пишуть файл; без `--allow-edit` їх немає в `tools/list`.
 pub const EDIT_TOOLS: &[&str] = &[
+    "new_project",
     "add_model",
     "replace_model",
     "update_plates",
@@ -909,6 +910,21 @@ impl Session {
         self.history.clear();
         // Новий файл приносить свої профілі, як у застосунку.
         self.selection = None;
+        self.project_summary()
+    }
+
+    /// Порожній проєкт з однією пластиною. Застосунок ставить його в нову вкладку; тут він заміняє
+    /// відкритий, тому незбережених змін не відкидає.
+    pub fn new_project(&mut self) -> Result<Value> {
+        ensure!(self.allow_edit, "редагування вимкнено: запусти сервер з --allow-edit");
+        ensure!(
+            !self.loaded.as_ref().is_some_and(|l| l.dirty),
+            "у відкритому проєкті є незбережені зміни: спершу виклич save_project"
+        );
+        let mut project = Project::default();
+        project.add_plate("")?;
+        self.loaded = Some(Loaded { project, path: PathBuf::new(), dirty: false });
+        self.history.clear();
         self.project_summary()
     }
 

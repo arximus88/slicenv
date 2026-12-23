@@ -71,12 +71,16 @@ curl у середовищі Claude ──PUT /u/<id>/<ключ>────▶ 
 
 * Читання: `project_summary`, `list_profiles`, `get_profile`, `explain_setting`, `get_overrides`,
   `list_faces`, `render_plate`, `render_view`, `pick`, `slice_plate`.
-* З окремим дозволом редагування: `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
+* З окремим дозволом редагування: `new_project` (нова вкладка), `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
   `transform_object`, `arrange_plate`, `orient_plate`, `lay_on_face`, `update_plates`, `move_to_plate`,
   `duplicate_object`, `rename_object`, `redo`; з позначкою destructive — `delete_objects`, `delete_plate`,
   `set_layer_ranges`, `select_profiles`, `set_overrides`, `undo`.
 * Закрито: `open_project`, `save_project`, `gcode_stats`, `compare_engines`, `printer_status`,
   `ui_state`. Команд принтеру немає взагалі.
+
+Інструменти редагування є в переліку завжди, а без дозволу відмовляють із порадою, що ввімкнути: claude.ai
+запам’ятовує перелік і після ввімкнення дозволу не перечитує його (2026-12-23, чотири перечитування — без
+змін). Новий інструмент у наявному чаті з’явиться лише після оновлення конектора.
 
 **Відкрити ще один локальний інструмент** — один рядок у `TOOLS`: назва, доступ (`Read`, `Edit`,
 `Destructive`) і поля відповіді, які чат побачить.

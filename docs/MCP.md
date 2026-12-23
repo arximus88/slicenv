@@ -57,6 +57,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | Інструмент | Аргументи | Результат |
 |---|---|---|
 | `open_project` | `path` (`.3mf`/`.stl`) | як `project_summary`; скидає undo |
+| `new_project` ✎ | — | порожній проєкт з однією пластиною, як `project_summary`. Застосунок відкриває його в новій вкладці (порожній «Без назви» бере той самий); `slicenv-mcp` заміняє відкритий і відмовляє, якщо в ньому є незбережені зміни |
 | `project_summary` | — | пластини, об’єкти (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — файли STL / OBJ / 3MF, з яких додано частини), профілі у файлі (`profiles`) і вибрані (`selected_profiles`), діапазони висот (`layer_ranges`), `unsaved_changes`, `can_undo/can_redo`, `settings_check` — зауваження до налаштувань конфігу 3MF (`severity`, `rule`, `key`, `message`, `fix`; як блок «Зауваження» в доці «Друк»); лише в застосунку — `slicing` (як «Усі пластини» Перегляду): по кожній нарізаній пластині час (`time_s`) і вага (`filament_g`), суми `time_s` і філаменту по слотах (`tools`: `slot`, `m`, `g`, `cost`), `unsliced` — пластини без чинної нарізки, `filament_pending` — філамент ще обчислюється |
 | `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` сумісних профілів (за замовчуванням — вибраний принтер, інакше принтер проєкту) |
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | розгорнутий (`inherits` розкритий) профіль; фільтр за ключами |
