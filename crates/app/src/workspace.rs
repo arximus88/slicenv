@@ -323,6 +323,26 @@ pub struct Workspace {
     pub _subscriptions: Vec<Subscription>,
 }
 
+/// Профілі, які стають вибраними разом із принтером `machine`: його типові, а філамент — з
+/// «Моїх філаментів», якщо типового серед них немає.
+pub(crate) fn machine_selection(
+    store: &PresetStore,
+    my_filaments: &[String],
+    machine: &str,
+    current: &Selection,
+) -> Selection {
+    let mut selection = mcp::session::machine_defaults(store, machine, Some(current));
+    let names: Vec<String> =
+        store.compatible(Kind::Filament, machine).into_iter().map(|p| p.name.clone()).collect();
+    let default = selection.filament.clone();
+    if let Some(filament) =
+        crate::my_filaments::preferred_filament(&names, Some(&default), &default, my_filaments)
+    {
+        selection.filament = filament;
+    }
+    selection
+}
+
 impl Workspace {
     pub fn new(
         renderer: Renderer,
@@ -1118,16 +1138,8 @@ impl Workspace {
                 // Вибір принтера переживає перезапуск і для керованих рушіїв (без BambuStudio.conf).
                 self.preferences.printer = value.to_string();
                 self.save_preferences(cx);
-                if let Some(defaults) = self
-                    .presets
-                    .as_ref()
-                    .and_then(|s| s.defaults_for_machine(value))
-                {
-                    selection = defaults;
-                }
-                // «Мої філаменти»: на новому принтері — вибраний, якщо поточного серед них немає.
-                if let Some(filament) = self.chosen_filament_for(value, &selection.filament, Some(&selection.filament)) {
-                    selection.filament = filament;
+                if let Some(store) = &self.presets {
+                    selection = machine_selection(store, &self.preferences.my_filaments, value, &self.selection);
                 }
             }
             Kind::Process => selection.process = value.to_string(),

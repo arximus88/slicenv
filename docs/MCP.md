@@ -55,8 +55,8 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | Інструмент | Аргументи | Результат |
 |---|---|---|
 | `open_project` | `path` (`.3mf`/`.stl`) | як `project_summary`; скидає undo |
-| `project_summary` | — | пластини, об’єкти (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — файли STL / OBJ / 3MF, з яких додано частини), профілі проєкту, `unsaved_changes`, `can_undo/can_redo`, `settings_check` — зауваження до налаштувань конфігу 3MF (`severity`, `rule`, `key`, `message`, `fix`; як блок «Зауваження» в доці «Друк»); лише в застосунку — `slicing` (як «Усі пластини» Перегляду): по кожній нарізаній пластині час (`time_s`) і вага (`filament_g`), суми `time_s` і філаменту по слотах (`tools`: `slot`, `m`, `g`, `cost`), `unsliced` — пластини без чинної нарізки, `filament_pending` — філамент ще обчислюється |
-| `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` сумісних профілів (за замовчуванням — принтер проєкту) |
+| `project_summary` | — | пластини, об’єкти (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — файли STL / OBJ / 3MF, з яких додано частини), профілі у файлі (`profiles`) і вибрані (`selected_profiles`), діапазони висот (`layer_ranges`), `unsaved_changes`, `can_undo/can_redo`, `settings_check` — зауваження до налаштувань конфігу 3MF (`severity`, `rule`, `key`, `message`, `fix`; як блок «Зауваження» в доці «Друк»); лише в застосунку — `slicing` (як «Усі пластини» Перегляду): по кожній нарізаній пластині час (`time_s`) і вага (`filament_g`), суми `time_s` і філаменту по слотах (`tools`: `slot`, `m`, `g`, `cost`), `unsliced` — пластини без чинної нарізки, `filament_pending` — філамент ще обчислюється |
+| `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` сумісних профілів (за замовчуванням — вибраний принтер, інакше принтер проєкту) |
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | розгорнутий (`inherits` розкритий) профіль; фільтр за ключами |
 | `explain_setting` | `key` | назва, опис (en/uk), тип, межі, типове, enum, `documentation_url`; для опечатки — схожі ключі |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | шари, час, філамент (г/м/см³), межі, довжина екструзії за ролями |
@@ -71,6 +71,14 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
 | `add_model` ✎ | рівно одне з `path` (`.stl`/`.3mf`/`.obj`) \| `url` (публічний https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [об’єкти], new_plates, new_project}` ([нижче](#додати-модель-add_model)) |
 | `replace_model` ✎ | те саме одне джерело, що в `add_model`; `name?`, `objects?: id[]` (усі), `mapping?: {назва або "#N": id \| id[]}`, `plate?`, `overflow?` | `{replaced, added, missing, warnings}` ([нижче](#оновити-модель-replace_model)) |
+| `update_plates` ✎ | `add?: [{name?, bed_type?, locked?}]`, `update?: [{plate, name?, bed_type?: рядок\|null, locked?}]`, `order?: номери[]` | `{plates: [{index, name, locked, bed_type, objects}]}` ([нижче](#пластини-об’єкти-й-діапазони-висот)) |
+| `delete_plate` ✎ | `plate`, `objects?`: `delete`\|`move`, `to_plate?` (для `move`) | `{plates}`; непорожня пластина без `objects` — помилка |
+| `move_to_plate` ✎ | `moves: [{object, instance?, plate}]`, `create_plates?`, `spacing_mm?` (5) | `{objects, new_plates}`; не вміщується — помилка з переліком, без змін |
+| `duplicate_object` ✎ | `object`, `instance?` (0), `count?` (1–500), `plate?` (та сама), `separate?`, `spacing_mm?` (5) | `{added: [об’єкти]}` |
+| `delete_objects` ✎ | `objects: [{object, instance?}]` | `{deleted, plates}` |
+| `rename_object` ✎ | `object`, `name` | `{object, name}` |
+| `set_layer_ranges` ✎ | `object`, `ranges: [{min_z, max_z, values}]` (`[]` — прибрати) | `{object, name, ranges, warning?}` |
+| `select_profiles` ✎ | `machine?`, `process?`, `filament?`, `discard_edits?` | `{selected, previous, discarded_edits, undoable: false}` ([нижче](#вибір-профілів-select_profiles)) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | об’єкти пластини після контурного розкладання в межах столу з профілю принтера |
 | `orient_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | `{plate, objects, moved, unplaced, warning?}` після автоорієнтації (`project::orient`, алгоритм Orca); `moved` / `unplaced` — `[{object, instance}]`; заблоковану пластину відхиляє |
@@ -118,8 +126,7 @@ Slicenv, лишається. Логіка — `Project::replace_model` (`crates/
   об’єкта зіставляються за назвами й стають одна відносно одної так, як у новому файлі.
 * **Налаштування з файлу не застосовуються** до наявних об’єктів: розбіжності — у `replaced[].setting_differences`
   (`part`, `key`, `project`, `file`; `project: null` — у проєкті ключа немає) і `replaced[].file_layer_ranges`.
-  Ключі об’єкта можна застосувати через `set_overrides`;
-  для діапазонів висот інструмента немає — їх змінює людина у вікні.
+  Ключі об’єкта можна застосувати через `set_overrides`, діапазони висот — через `set_layer_ranges`.
 * **Діапазон висот до верху росте з деталлю.** Якщо верхній діапазон сягав верху старої деталі (допуск 0,05 мм), а нова
   вища, його `max_z` подовжується до нової висоти: `replaced[].extended_layer_range {from, to}` і рядок у `warnings`.
   Значення й решта діапазонів не змінюються. Діапазон, що закінчувався нижче верху, лишається, з попередженням;
@@ -131,6 +138,49 @@ Slicenv, лишається. Логіка — `Project::replace_model` (`crates/
 * **`warnings`** також: перетин із сусідом або вихід за стіл (об’єкти не розсуваються), інший поворот у файлі,
   втрачена відповідність змінної висоти шару й вушок країв.
 * Усе або нічого, одна дія undo. Заблокована пластина — помилка. Дзеркало, вписане у стару сітку, на нову не переноситься.
+
+### Пластини, об’єкти й діапазони висот
+
+Логіка — `crates/project/src/plates.rs`. Кожен виклик — усе або нічого й одна дія undo. Ці інструменти відхиляють зміни на
+заблокованій пластині; розблокувати її можна в `update_plates` (`locked: false`), зокрема разом з іншою зміною. Стан
+читається з `project_summary`: `plates[]` (`name`, `locked`, `bed_type`) і `layer_ranges: [{object, name, ranges}]`.
+
+Розкласти 3MF із трьох деталей на три пластини:
+
+```json
+{"name": "move_to_plate", "arguments": {"create_plates": true, "moves": [{"object": 2, "plate": 2}, {"object": 3, "plate": 3}]}}
+```
+
+* **`update_plates`** виконує `update`, потім `add` (номери — після наявних), потім `order` — перелік усіх номерів у новому
+  порядку: `[3, 1, 2]` ставить третю пластину першою. Об’єкти, назва, тип столу й блокування переїжджають разом.
+* **`delete_plate`**: наступні пластини отримують номери на один менші; остання пластина замінюється порожньою.
+* **`move_to_plate`**: без `instance` — усі копії об’єкта. Деталь стає у вільне місце (може повернутися на 90°, щоб
+  уміститися), єдина на порожній пластині — у центр; об’єкти, що вже там, зокрема й передані, не рухаються.
+  `create_plates` додає пластини підряд після наявних; номер із пропуском — помилка.
+* **`duplicate_object`**: копії спільні за налаштуваннями; `separate: true` — окремі об’єкти зі своїми `id`,
+  перевизначеннями й діапазонами. Назва в них та сама: перед `replace_model` дай іншу через `rename_object` або
+  передай `mapping`.
+* **`delete_objects`**: без `instance` — об’єкт з усіма копіями. Номери наступних копій зсуваються.
+* **`set_layer_ranges`** замінює всі діапазони об’єкта, спільні для його копій. Ключі й значення перевіряє та сама схема,
+  що в `set_overrides`; діють лише ключі рівня частини (`wall_loops`, `sparse_infill_density`…), `layer_height` і
+  `extruder` — інші рушій у діапазоні пропускає, тому вони відхиляються. Діапазони можуть торкатися, але не
+  перекриватися. `warning` — діапазон вищий за об’єкт. Без `layer_height` у діапазон записується чинна висота шару
+  об’єкта: без неї OrcaSlicer 2.4.2 й 2.5.0 та Bambu Studio 02.07.01 аварійно завершуються (сигнал 11), тож і збережений
+  файл мусить її мати. Після зміни висоти шару в процесі онови й діапазони. У діапазони без висоти з чужих 3MF Slicenv
+  дописує чинну лише в копію для нарізки: проєкт не змінюється, і такий діапазон іде за процесом.
+
+### Вибір профілів (`select_profiles`)
+
+У застосунку — та сама дія, що вибір у панелі «Друк»: новий принтер приносить типові процес і філамент (з урахуванням
+«Моїх філаментів»), списки, стіл і нарізка оновлюються. У stdio вибір діє для сесії: його беруть `slice_plate`,
+`list_profiles`, `arrange_plate`, `add_model`, `render_view`, а `save_project` пише профілі у файл; `open_project` його скидає.
+
+* Лише назви з `list_profiles`: несумісний із принтером профіль — помилка.
+* Правки поверх профілю, який замінюється (людини чи `set_overrides`, а також значення, що їх приніс файл проєкту), без
+  попередження не губляться: помилка перелічує їх, `discard_edits: true` відкидає. Правки профілів, які лишаються, і
+  вибраний колір філаменту зберігаються.
+* Undo немає, як і в людини; повернутися — вибрати `previous`. Чинний вибір — `project_summary.selected_profiles`
+  (`null` у stdio, доки нічого не вибрано), а `profiles` — те, що записано у файлі.
 
 ### Покласти на грань (`list_faces` → `lay_on_face`)
 
@@ -380,7 +430,7 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 
 ## Тести
 
-`cargo test -p mcp`: `tests/tools.rs` — шар інструментів на 3MF із двох кубів (зміни, undo/redo, атомарність,
+`cargo test -p mcp`: `tests/plates.rs` — пластини, об’єкти, діапазони висот, вибір профілів і наскрізний шлях «3MF із трьох деталей → 3 пластини → налаштування → `replace_model` → збереження»; `tests/tools.rs` — шар інструментів на 3MF із двох кубів (зміни, undo/redo, атомарність,
 розкладання, збереження, профілі з фейкового каталогу, G-code, перевірка й скидання `set_overrides`, `list_faces` / `lay_on_face` з undo,
 валідація аргументів `compare_engines` до запуску рушіїв);
 `tests/render.rs` — CPU-рендер `render_view`/`pick` без GPU: куб у відомій позиції (піксель покриття, зелена

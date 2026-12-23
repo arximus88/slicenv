@@ -599,6 +599,18 @@ pub fn slice_with_engine_cancellable(
             }
         }
     };
+    let request = if is_stl(&request.input) {
+        request
+    } else {
+        match crate::layer_ranges::with_layer_heights(&request.input, &work.join("input-ranges"), &process) {
+            Ok(Some(input)) => SliceRequest { input, ..request },
+            Ok(None) => request,
+            Err(e) => {
+                eprintln!("[slice] діапазони висот: {e:#}");
+                request
+            }
+        }
+    };
     drop(rewrite_span);
     let selection = &request.selection;
     let write_span = paths::profile::Span::new("slice::write_configs");

@@ -393,6 +393,8 @@ Undo повертає стару сітку.
   `open_project` скидає трансформації, undo та `object`/`plate` overrides).
 - ✅ `add_model` (2026-12-22): файл, https-URL або base64, копії, кілька пластин, новий проєкт без `open_project`.
 - ✅ `replace_model` (2026-12-23): нова версія моделі на місце старої без втрати налаштувань.
+- ✅ Пластини, об’єкти, діапазони висот і вибір профілів через MCP (2026-12-23): `update_plates`, `delete_plate`,
+  `move_to_plate`, `duplicate_object`, `delete_objects`, `rename_object`, `set_layer_ranges`, `select_profiles`.
 - Лишилось: демо-запис для README і допису.
 
 ### 3. Workshop у бібліотеці «Головної»

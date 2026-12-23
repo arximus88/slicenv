@@ -163,6 +163,14 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
     for edit in [
         "add_model",
         "replace_model",
+        "update_plates",
+        "delete_plate",
+        "move_to_plate",
+        "duplicate_object",
+        "delete_objects",
+        "rename_object",
+        "set_layer_ranges",
+        "select_profiles",
         "transform_object",
         "arrange_plate",
         "set_overrides",
@@ -314,6 +322,44 @@ fn replace_model_over_stdio() {
     let summary = c.call("project_summary", json!({}));
     let objects = &summary["result"]["structuredContent"]["plates"][0]["objects"];
     assert_eq!(objects[1]["size_mm"][2], 30.0, "{summary}");
+}
+
+#[test]
+fn plates_and_ranges_over_stdio() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v1.3mf");
+    common::write_design(&path, [10.0, 30.0, 4.0]);
+    let mut c = Client::start(&["--allow-edit"], &[]);
+    let list = c.request("tools/list", json!({}));
+    for (name, destructive) in [
+        ("update_plates", false),
+        ("delete_plate", true),
+        ("move_to_plate", false),
+        ("duplicate_object", false),
+        ("delete_objects", true),
+        ("rename_object", false),
+        ("set_layer_ranges", false),
+        ("select_profiles", true),
+    ] {
+        let tool = list["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["annotations"]["destructiveHint"], destructive, "{name}");
+        assert_ne!(tool["annotations"]["readOnlyHint"], true, "{name}");
+        // Ці інструменти доступні й віддалено: жодних шляхів до файлів.
+        assert!(!tool["inputSchema"].to_string().contains("\"path\""), "{name}");
+    }
+    c.call("open_project", json!({"path": path}));
+    let moves = json!([{"object": 2, "plate": 2}, {"object": 3, "plate": 3}]);
+    let moved = c.call("move_to_plate", json!({"moves": moves, "create_plates": true}));
+    assert_eq!(moved["result"]["structuredContent"]["new_plates"], 2, "{moved}");
+    let bad = c.call("delete_plate", json!({"plate": 2}));
+    assert_eq!(bad["result"]["isError"], true, "{bad}");
+    let ranges = json!([{"min_z": 0, "max_z": 2, "values": {"wall_loops": 5}}]);
+    let set = c.call("set_layer_ranges", json!({"object": 3, "ranges": ranges}));
+    assert_eq!(set["result"]["structuredContent"]["ranges"][0]["values"]["wall_loops"], "5", "{set}");
+    c.call("undo", json!({}));
+    c.call("undo", json!({}));
+    let summary = c.call("project_summary", json!({}));
+    assert_eq!(summary["result"]["structuredContent"]["plates"].as_array().unwrap().len(), 1, "{summary}");
 }
 
 #[test]

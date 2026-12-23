@@ -70,6 +70,9 @@ fn store(dir: &Path) -> PresetStore {
 
 const MODEL_SETTINGS: &str = r#"<config><object id="1"><metadata key="wall_loops" value="5"/></object><plate><metadata key="plater_id" value="1"/></plate></config>"#;
 
+/// Діапазон висот без `layer_height`: справжні рушії на ньому падають на кожній стадії.
+const RANGES: &str = r#"<objects><object id="1"><range min_z="0" max_z="5"><option opt_key="wall_loops">5</option></range></object></objects>"#;
+
 /// Fixture-3MF: модель, налаштування об’єкта й пластини, конфіг проєкту на два філаменти,
 /// вбудований пресет процесу.
 fn project(path: &Path) {
@@ -80,7 +83,7 @@ fn project(path: &Path) {
     for (name, bytes) in [
         ("3D/3dmodel.model", "<model/>"),
         ("Metadata/model_settings.config", MODEL_SETTINGS),
-        ("Metadata/layer_config_ranges.xml", "<objects/>"),
+        ("Metadata/layer_config_ranges.xml", RANGES),
         (
             "Metadata/project_settings.config",
             r##"{"printer_settings_id":"Bambu Lab X1 Carbon 0.4 nozzle","marker":"X1C-PROJECT-CONFIG","filament_settings_id":["a","b"],"filament_colour":["#FF0000","#00FF00"]}"##,
@@ -115,7 +118,10 @@ fn engine_crashing_on_project_settings_slices_without_them() {
             filament: "f".into(),
             bed_type: "Textured PEI Plate".into(),
         },
-        overrides: Overrides::default(),
+        overrides: Overrides {
+            process: serde_json::json!({"layer_height": "0.24"}).as_object().unwrap().clone(),
+            ..Default::default()
+        },
     };
     let (orca, log) = engine(dir.path());
     let out = slice_with_engine(&orca, &store, &request).unwrap();
@@ -146,7 +152,11 @@ fn engine_crashing_on_project_settings_slices_without_them() {
         .unwrap();
     assert_eq!(settings, MODEL_SETTINGS);
     assert!(archive.by_name("3D/3dmodel.model").is_ok());
-    assert!(archive.by_name("Metadata/layer_config_ranges.xml").is_ok());
+    // Висота шару з правок процесу дописана в діапазон і в копії останньої стадії.
+    let mut ranges = String::new();
+    archive.by_name("Metadata/layer_config_ranges.xml").unwrap().read_to_string(&mut ranges).unwrap();
+    let filled = r#"<option opt_key="layer_height">0.24</option></range>"#;
+    assert_eq!(ranges, RANGES.replace("</range>", filled));
     // Конфіг проєкту — з профілів Slicenv (без маркера проєкту), а не прибраний: без нього
     // справжні Orca 2.4.2 і Bambu 2.7 CLI падають.
     let config: serde_json::Value =
