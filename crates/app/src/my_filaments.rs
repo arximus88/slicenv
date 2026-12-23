@@ -522,13 +522,6 @@ impl Workspace {
         });
     }
 
-    /// Заміна для поточного філаменту на принтері `machine`, якщо його немає серед вибраних.
-    pub(crate) fn chosen_filament_for(&self, machine: &str, current: &str, default: Option<&str>) -> Option<String> {
-        let store = self.presets.as_ref()?;
-        let names: Vec<String> = store.compatible(slicer::Kind::Filament, machine).into_iter().map(|p| p.name.clone()).collect();
-        preferred_filament(&names, default, current, &self.preferences.my_filaments)
-    }
-
     /// Для кого показувати сумісні філаменти: усі профілі «Моїх принтерів», інакше поточний.
     fn filament_targets(&mut self, cx: &mut Context<Self>) -> (Vec<String>, SharedString) {
         let machine = self.selection.machine.clone();

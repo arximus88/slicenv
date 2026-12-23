@@ -55,8 +55,8 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | Tool | Arguments | Result |
 |---|---|---|
 | `open_project` | `path` (`.3mf`/`.stl`) | same as `project_summary`; resets undo |
-| `project_summary` | — | plates, objects (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — the STL / OBJ / 3MF files the parts were added from), project profiles, `unsaved_changes`, `can_undo/can_redo`, `settings_check` — remarks on the 3MF config settings (`severity`, `rule`, `key`, `message`, `fix`; same as the Remarks block in the Print dock) |
-| `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` of compatible profiles (the project's printer by default) |
+| `project_summary` | — | plates, objects (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — the STL / OBJ / 3MF files the parts were added from), profiles in the file (`profiles`) and selected ones (`selected_profiles`), height ranges (`layer_ranges`), `unsaved_changes`, `can_undo/can_redo`, `settings_check` — remarks on the 3MF config settings (`severity`, `rule`, `key`, `message`, `fix`; same as the Remarks block in the Print dock) |
+| `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` of compatible profiles (by default for the selected printer, else the project's) |
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | the fully resolved profile (`inherits` expanded); filter by keys |
 | `explain_setting` | `key` | label, description (en/uk), type, limits, default, enum, `documentation_url`; similar keys for a typo |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | layers, time, filament (g/m/cm³), bounds, extrusion length by role |
@@ -71,6 +71,14 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
 | `add_model` ✎ | exactly one of `path` (`.stl`/`.3mf`/`.obj`) \| `url` (public https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [objects], new_plates, new_project}` ([below](#add-a-model-add_model)) |
 | `replace_model` ✎ | the same single source as `add_model`; `name?`, `objects?: id[]` (all), `mapping?: {name or "#N": id \| id[]}`, `plate?`, `overflow?` | `{replaced, added, missing, warnings}` ([below](#update-a-model-replace_model)) |
+| `update_plates` ✎ | `add?: [{name?, bed_type?, locked?}]`, `update?: [{plate, name?, bed_type?: string\|null, locked?}]`, `order?: numbers[]` | `{plates: [{index, name, locked, bed_type, objects}]}` ([below](#plates-objects-and-height-ranges)) |
+| `delete_plate` ✎ | `plate`, `objects?`: `delete`\|`move`, `to_plate?` (for `move`) | `{plates}`; a plate with objects and no `objects` argument is an error |
+| `move_to_plate` ✎ | `moves: [{object, instance?, plate}]`, `create_plates?`, `spacing_mm?` (5) | `{objects, new_plates}`; if something does not fit, an error lists it and nothing changes |
+| `duplicate_object` ✎ | `object`, `instance?` (0), `count?` (1–500), `plate?` (the same one), `separate?`, `spacing_mm?` (5) | `{added: [objects]}` |
+| `delete_objects` ✎ | `objects: [{object, instance?}]` | `{deleted, plates}` |
+| `rename_object` ✎ | `object`, `name` | `{object, name}` |
+| `set_layer_ranges` ✎ | `object`, `ranges: [{min_z, max_z, values}]` (`[]` removes them) | `{object, name, ranges, warning?}` |
+| `select_profiles` ✎ | `machine?`, `process?`, `filament?`, `discard_edits?` | `{selected, previous, discarded_edits, undoable: false}` ([below](#selecting-profiles-select_profiles)) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | the updated object; operations are relative and applied in this order |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | the plate’s objects after contour nesting (bed size from the printer profile) |
 | `orient_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | `{plate, objects, moved, unplaced, warning?}` after auto-orient (`project::orient`, the Orca algorithm); `moved` / `unplaced` are `[{object, instance}]`; rejects a locked plate |
@@ -119,8 +127,7 @@ the person set up in Slicenv stays. The logic is `Project::replace_model` (`crat
   matched by name and placed relative to each other as in the new file.
 * **Settings from the file are not applied** to existing objects: differences are in `replaced[].setting_differences`
   (`part`, `key`, `project`, `file`; `project: null` means the project has no such key) and `replaced[].file_layer_ranges`.
-  Object keys can be applied with `set_overrides`; there is no tool
-  for height ranges, the person edits them in the window.
+  Object keys can be applied with `set_overrides`, height ranges with `set_layer_ranges`.
 * **A height range that reaches the top grows with the detail.** If the top range reached the top of the old detail
   (0.05 mm tolerance) and the new one is taller, its `max_z` is extended to the new height: see
   `replaced[].extended_layer_range {from, to}` and a line in `warnings`. Values and other ranges do not change. A range
@@ -134,6 +141,47 @@ the person set up in Slicenv stays. The logic is `Project::replace_model` (`crat
 * **`warnings`** also cover overlaps with a neighbour or leaving the bed (nothing is moved apart), a different rotation in
   the file, and variable layer height or brim ears made for the old shape.
 * All or nothing, one undo step. A locked plate is an error. A mirror baked into the old mesh is not carried over.
+
+### Plates, objects and height ranges
+
+The logic is in `crates/project/src/plates.rs`. Every call is all or nothing and one undo step. These tools refuse changes on
+a locked plate; `update_plates` unlocks it (`locked: false`), also together with another change. Read the state in
+`project_summary`: `plates[]` (`name`, `locked`, `bed_type`) and `layer_ranges: [{object, name, ranges}]`.
+
+Splitting a 3MF with three details over three plates:
+
+```json
+{"name": "move_to_plate", "arguments": {"create_plates": true, "moves": [{"object": 2, "plate": 2}, {"object": 3, "plate": 3}]}}
+```
+
+* **`update_plates`** applies `update`, then `add` (numbered after the existing ones), then `order` — all plate numbers in
+  the new order: `[3, 1, 2]` puts the third plate first. Objects, name, bed type and lock travel together.
+* **`delete_plate`**: later plates are renumbered down by one; the last plate is replaced by an empty one.
+* **`move_to_plate`**: without `instance` all copies of the object move. A detail goes into free space (it may turn by 90°
+  to fit), a single one on an empty plate is centered; objects already there, listed or not, stay put. `create_plates`
+  adds plates right after the existing ones; a number with a gap is an error.
+* **`duplicate_object`**: copies share settings; `separate: true` makes independent objects with their own `id`, overrides
+  and ranges. They keep the same name: before `replace_model` rename them with `rename_object` or pass `mapping`.
+* **`delete_objects`**: without `instance` the object goes with all its copies. Numbers of later copies shift.
+* **`set_layer_ranges`** replaces all ranges of the object, shared by its copies. Keys and values are checked with the same
+  schema as in `set_overrides`; only part-level keys (`wall_loops`, `sparse_infill_density`…), `layer_height` and
+  `extruder` are accepted, because the engine ignores the others in a range. Ranges may touch but not overlap. `warning`
+  means a range lies above the object. Without `layer_height` the object's current layer height is written into the range:
+  OrcaSlicer 2.4.2 and 2.5.0 and Bambu Studio 02.07.01 crash (signal 11) without it. After changing the layer height in the process update the ranges too.
+
+### Selecting profiles (`select_profiles`)
+
+In the app this is the same action as picking in the Print panel: a new printer brings its default process and filament
+(respecting «My filaments»), and the lists, bed and slicing update. Over stdio the selection lasts for the session: it is used
+by `slice_plate`, `list_profiles`, `arrange_plate`, `add_model` and `render_view`, and `save_project` writes the profiles to
+the file; `open_project` resets it.
+
+* Only names from `list_profiles`: a profile incompatible with the printer is an error.
+* Edits on top of a profile being replaced (the person's, from `set_overrides`, or values brought by the project file) are
+  not lost silently: the error lists them and `discard_edits: true` drops them. Edits of profiles that stay and the chosen
+  filament colour are kept.
+* There is no undo, same as for the person; to go back select `previous`. The current selection is
+  `project_summary.selected_profiles` (`null` over stdio until something is selected); `profiles` is what the file says.
 
 ### Lay on face (`list_faces` → `lay_on_face`)
 
@@ -365,7 +413,7 @@ claude mcp add slicenv -- slicenv-mcp --allow-edit
 
 ## Tests
 
-`cargo test -p mcp`: `tests/tools.rs` covers the tool layer on a 3MF with two cubes (edits, undo/redo, atomicity,
+`cargo test -p mcp`: `tests/plates.rs` covers plates, objects, height ranges, profile selection and the whole path "3MF with three details → 3 plates → settings → `replace_model` → save"; `tests/tools.rs` covers the tool layer on a 3MF with two cubes (edits, undo/redo, atomicity,
 arranging, saving, profiles from a fake directory, G-code, validation and reset of `set_overrides`, `list_faces` / `lay_on_face` with undo);
 `tests/render.rs` covers the `render_view`/`pick` CPU render without a GPU: a cube at a known position (a coverage
 pixel, the green model against the dark background), `pick` at the centre returns the top face in mm, an empty

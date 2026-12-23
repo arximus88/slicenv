@@ -372,3 +372,54 @@ async fn replace_model_over_http_needs_edit_permission() {
         assert_eq!(summary["plates"][0]["objects"][0]["size_mm"][2], 18.0);
     }
 }
+
+/// Розкладка на пластини по HTTP: дозвіл редагування вирішує, чи є інструменти взагалі.
+#[tokio::test]
+async fn plate_tools_over_http_need_edit_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v1.3mf");
+    common::write_design(&path, [10.0, 30.0, 4.0]);
+    for allow_edit in [true, false] {
+        let mut session = Session::new(allow_edit);
+        session.open_project(mcp::session::OpenArgs { path: path.display().to_string() }).unwrap();
+        let host: Arc<dyn Host> = Arc::new(Mutex::new(session));
+        let server = mcp::http::start(0, "token".into(), allow_edit, host.clone()).unwrap();
+        let url = format!("http://127.0.0.1:{}/mcp", server.port);
+        let client = reqwest::Client::new();
+        let post = |session: Option<&str>, body: Value| {
+            let mut request = client
+                .post(&url)
+                .bearer_auth("token")
+                .header("accept", "application/json, text/event-stream");
+            if let Some(session) = session {
+                request = request.header("mcp-session-id", session);
+            }
+            request.json(&body).send()
+        };
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}});
+        let response = post(None, init).await.unwrap();
+        let id = response.headers()["mcp-session-id"].to_str().unwrap().to_owned();
+        post(Some(&id), json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await.unwrap();
+        let list = decode(post(Some(&id), json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})).await.unwrap()).await;
+        let tools = list["result"]["tools"].as_array().unwrap();
+        for name in mcp::session::EDIT_TOOLS {
+            assert_eq!(tools.iter().any(|t| t["name"] == *name), allow_edit, "{name}");
+        }
+        if !allow_edit {
+            continue;
+        }
+        for (name, arguments) in [
+            ("move_to_plate", json!({"moves": [{"object": 2, "plate": 2}, {"object": 3, "plate": 3}], "create_plates": true})),
+            ("update_plates", json!({"update": [{"plate": 2, "name": "гвинт", "locked": true}]})),
+            ("duplicate_object", json!({"object": 1, "count": 2})),
+        ] {
+            let call = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+            let value = decode(post(Some(&id), call).await.unwrap()).await;
+            assert_eq!(value["result"]["isError"], false, "{value}");
+        }
+        let summary = host.call("project_summary", Box::new(|s| s.project_summary())).unwrap();
+        let counts: Vec<_> = summary["plates"].as_array().unwrap().iter().map(|p| p["objects"].as_array().unwrap().len()).collect();
+        assert_eq!(counts, [3, 1, 1]);
+        assert_eq!(summary["plates"][1]["locked"], true);
+    }
+}

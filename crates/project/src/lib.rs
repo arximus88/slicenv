@@ -11,6 +11,7 @@ mod hull;
 pub mod orient;
 mod side_files;
 mod object_ops;
+mod plates;
 mod primitives;
 mod replace;
 mod threemf;
@@ -24,6 +25,7 @@ pub use add::{
 };
 pub use hull::{HullPlane, convex_hull, hull_planes, pick_plane};
 pub use object_ops::{INCH, connected_components};
+pub use plates::{NewPlate, Placing, PlateChange, PlateContents};
 pub use primitives::{Handy, Primitive};
 pub use replace::{ModelReplacement, ReplaceOptions, ReplacedObject, SettingDifference};
 pub use threemf::{MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MeshSource, read_limited};

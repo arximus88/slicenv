@@ -28,6 +28,14 @@ use slicer::{Engine, Kind, Overrides, PresetStore, SliceRequest};
 pub const EDIT_TOOLS: &[&str] = &[
     "add_model",
     "replace_model",
+    "update_plates",
+    "delete_plate",
+    "move_to_plate",
+    "duplicate_object",
+    "delete_objects",
+    "rename_object",
+    "set_layer_ranges",
+    "select_profiles",
     "transform_object",
     "arrange_plate",
     "orient_plate",
@@ -506,6 +514,156 @@ pub struct GetOverridesArgs {
     pub plate: Option<u32>,
 }
 
+/// `null` і відсутній ключ — різне: перше скидає значення, друге лишає як є.
+fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct NewPlateArg {
+    /// Назва пластини.
+    pub name: Option<String>,
+    /// Тип столу, напр. `Textured PEI Plate`; без нього — з налаштувань принтера.
+    pub bed_type: Option<String>,
+    pub locked: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PlateChangeArg {
+    /// Номер пластини з 1 (до перестановки `order`).
+    pub plate: u32,
+    /// Нова назва; порожній рядок прибирає її.
+    pub name: Option<String>,
+    /// Тип столу; `null` — з налаштувань принтера.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schemars(with = "Option<String>")]
+    pub bed_type: Option<Option<String>>,
+    /// Заблокована пластина не приймає змін; `false` разом із `name` чи `bed_type` розблоковує й змінює.
+    pub locked: Option<bool>,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct UpdatePlatesArgs {
+    /// Додати пластини: номери — після наявних, у цьому порядку.
+    #[serde(default)]
+    pub add: Vec<NewPlateArg>,
+    /// Змінити назву, тип столу чи блокування наявних пластин.
+    #[serde(default)]
+    pub update: Vec<PlateChangeArg>,
+    /// Новий порядок: усі номери пластин (разом із доданими), напр. `[3, 1, 2]` ставить третю першою.
+    /// Об’єкти переїжджають разом із пластиною.
+    pub order: Option<Vec<u32>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PlateObjects {
+    /// Видалити разом із пластиною.
+    Delete,
+    /// Перенести на `to_plate` у вільне місце.
+    Move,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DeletePlateArgs {
+    /// Номер пластини з 1. Наступні пластини отримають номери на один менші.
+    pub plate: u32,
+    /// Що робити з об’єктами пластини: `delete` або `move`. Для непорожньої пластини обов’язково.
+    pub objects: Option<PlateObjects>,
+    /// Для `objects: move`: куди перенести (номер до видалення).
+    pub to_plate: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MoveArg {
+    /// `id` об’єкта з `project_summary`.
+    pub object: u32,
+    /// Номер інстанса; без нього — усі копії об’єкта.
+    pub instance: Option<usize>,
+    /// Номер цільової пластини з 1.
+    pub plate: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MoveToPlateArgs {
+    /// Що куди перенести, напр. `[{"object": 2, "plate": 2}, {"object": 3, "plate": 3}]`.
+    pub moves: Vec<MoveArg>,
+    /// Додати пластини, яких бракує (номери — підряд після наявних). Без цього — помилка.
+    pub create_plates: Option<bool>,
+    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    pub spacing_mm: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DuplicateArgs {
+    /// `id` об’єкта з `project_summary`.
+    pub object: u32,
+    /// Номер інстанса, який копіювати (за замовчуванням 0).
+    pub instance: Option<usize>,
+    /// Скільки копій додати (1–500, за замовчуванням 1).
+    pub count: Option<u32>,
+    /// Пластина для копій (за замовчуванням — та сама).
+    pub plate: Option<u32>,
+    /// `true` — окремі об’єкти з власними налаштуваннями; інакше копії того самого об’єкта зі
+    /// спільними налаштуваннями.
+    pub separate: Option<bool>,
+    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    pub spacing_mm: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ObjectArg {
+    /// `id` об’єкта з `project_summary`.
+    pub object: u32,
+    /// Номер інстанса; без нього — об’єкт з усіма копіями.
+    pub instance: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DeleteObjectsArgs {
+    /// Що видалити. Після видалення копії номери наступних копій об’єкта зсуваються.
+    pub objects: Vec<ObjectArg>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RenameObjectArgs {
+    /// `id` об’єкта з `project_summary`.
+    pub object: u32,
+    pub name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct LayerRangeArg {
+    /// Нижня межа, мм від низу об’єкта.
+    pub min_z: f64,
+    /// Верхня межа, мм.
+    pub max_z: f64,
+    /// `{ключ: значення}` — як у `set_overrides`; лише ключі, що діють на частину висоти, напр.
+    /// `wall_loops`, `sparse_infill_density`, `layer_height`. Без `layer_height` записується чинна
+    /// висота шару об’єкта: рушій вимагає її в кожному діапазоні.
+    pub values: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetLayerRangesArgs {
+    /// `id` об’єкта з `project_summary`; діапазони спільні для всіх його копій.
+    pub object: u32,
+    /// Повний новий перелік замість наявного; `[]` прибирає всі. Діапазони не перекриваються.
+    pub ranges: Vec<LayerRangeArg>,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct SelectProfilesArgs {
+    /// Профіль принтера з `list_profiles`. Новий принтер приносить свої типові процес і філамент.
+    pub machine: Option<String>,
+    /// Профіль процесу, сумісний із принтером.
+    pub process: Option<String>,
+    /// Профіль філаменту, сумісний із принтером.
+    pub filament: Option<String>,
+    /// Відкинути незбережені правки профілів, які замінюються. Без цього за наявності правок — помилка.
+    pub discard_edits: Option<bool>,
+}
+
 struct Loaded {
     project: Project,
     path: PathBuf,
@@ -517,6 +675,9 @@ struct Presets {
     store: Arc<PresetStore>,
 }
 
+/// Принтер → профілі, які вибираються разом із ним.
+pub type MachineDefaults = Box<dyn Fn(&str) -> slicer::Selection + Send>;
+
 pub struct Session {
     allow_edit: bool,
     loaded: Option<Loaded>,
@@ -526,6 +687,8 @@ pub struct Session {
     schema: Option<&'static Schema>,
     /// Вибір профілів хоста; без нього — з проєкту, далі з Bambu Studio.
     selection: Option<slicer::Selection>,
+    /// Вибір, який приносить новий принтер; у застосунку — ще й «Мої філаменти».
+    machine_defaults: Option<MachineDefaults>,
     /// Правки поверх профілів (`set_overrides` з `process`/`filament`/`machine`); ідуть у нарізку.
     overrides: Overrides,
 }
@@ -625,6 +788,7 @@ impl Session {
             presets: None,
             schema: None,
             selection: None,
+            machine_defaults: None,
             overrides: Overrides::default(),
         }
     }
@@ -670,6 +834,16 @@ impl Session {
         self.selection = selection;
         self.overrides = overrides;
         self
+    }
+
+    pub fn with_machine_defaults(mut self, defaults: MachineDefaults) -> Self {
+        self.machine_defaults = Some(defaults);
+        self
+    }
+
+    /// Вибрані профілі: хоста або `select_profiles`; `None` — діють профілі проєкту.
+    pub fn selection(&self) -> Option<&slicer::Selection> {
+        self.selection.as_ref()
     }
 
     /// Відкритий проєкт (знімок хоста), якщо є.
@@ -733,6 +907,8 @@ impl Session {
             dirty: false,
         });
         self.history.clear();
+        // Новий файл приносить свої профілі, як у застосунку.
+        self.selection = None;
         self.project_summary()
     }
 
@@ -765,12 +941,17 @@ impl Session {
                 }
             }
         }
-        let profiles = slicer::project_selection(&l.path).map(|s| {
-            json!({"machine": s.machine, "process": s.process, "filament": s.filament, "bed_type": s.bed_type})
-        });
+        let profiles = slicer::project_selection(&l.path).map(|s| selection_json(&s));
+        let layer_ranges: Vec<_> = p
+            .objects
+            .iter()
+            .filter(|o| p.object_layer_ranges(o.id).is_some_and(|r| !r.is_empty()))
+            .map(|o| layer_ranges_info(p, o.id))
+            .collect::<Result<_>>()?;
         Ok(json!({
             "path": l.path, "unsaved_changes": l.dirty, "plates": plates, "unplaced": unplaced,
-            "profiles": profiles, "can_undo": self.history.undo_label(), "can_redo": self.history.redo_label(),
+            "layer_ranges": layer_ranges, "profiles": profiles,
+            "selected_profiles": self.selection.as_ref().map(selection_json), "can_undo": self.history.undo_label(), "can_redo": self.history.redo_label(),
             "settings_check": settings_check(&p.config),
         }))
     }
@@ -778,12 +959,7 @@ impl Session {
     pub fn list_profiles(&mut self, args: ListProfilesArgs) -> Result<Value> {
         let machine = match args.machine {
             Some(m) => m,
-            None => self
-                .loaded
-                .as_ref()
-                .and_then(|l| slicer::project_selection(&l.path))
-                .map(|s| s.machine)
-                .unwrap_or_default(),
+            None => self.machine().unwrap_or_default(),
         };
         let kind = args.kind.kind();
         ensure!(
@@ -857,10 +1033,8 @@ impl Session {
 
     /// Готує нарізку під блокуванням сесії; сам запуск (`SliceJob::run`) можна робити поза нею.
     pub fn prepare_slice(&mut self, args: SliceArgs) -> Result<SliceJob> {
-        let selection = match &self.selection {
-            Some(s) => Some(s.clone()),
-            None => slicer::project_selection(&self.loaded()?.path),
-        };
+        self.loaded()?;
+        let base = self.base_selection()?;
         let overrides = self.overrides.clone();
         let presets = self.presets()?;
         let engine = presets
@@ -868,9 +1042,6 @@ impl Session {
             .clone()
             .context("слайсер не знайдено: встанови Bambu Studio чи OrcaSlicer або задай BAMBU_STUDIO / ORCA_SLICER")?;
         let store = presets.store.clone();
-        let base = selection
-            .or_else(|| store.studio_selection())
-            .map(|s| store.sanitize(s));
         let mut sel = base.unwrap_or_else(|| slicer::Selection {
             machine: String::new(),
             process: String::new(),
@@ -926,14 +1097,18 @@ impl Session {
 
     // ---------- CPU-рендер (render_view / pick, IDEAS п. 15) ----------
 
-    /// Стіл для кадру: з профілю принтера цього проєкту (каталог профілів), інакше
+    /// Стіл для кадру: вибраного принтера, для файлу `path` — принтера з нього, інакше
     /// `printable_area` конфігу проєкту, інакше 256 мм.
     fn bed_for_view(
         &mut self,
-        path: &Path,
+        path: Option<&Path>,
         printable: Option<([f64; 2], [f64; 2])>,
     ) -> Result<([f64; 2], [f64; 2])> {
-        if let Some(machine) = slicer::project_selection(path).map(|s| s.machine) {
+        let machine = match path {
+            Some(path) => slicer::project_selection(path).map(|s| s.machine),
+            None => self.machine(),
+        };
+        if let Some(machine) = machine {
             if let Some(bed) = self.presets().ok().and_then(|p| p.store.bed_bounds(&machine)) {
                 return Ok(bed);
             }
@@ -967,7 +1142,7 @@ impl Session {
                 )
             }
         };
-        let bed = self.bed_for_view(&file, printable)?;
+        let bed = self.bed_for_view(loaded.is_some().then_some(file.as_path()), printable)?;
         let project = match loaded {
             Some(p) => RenderProject::Loaded(Box::new(p)),
             None => RenderProject::Open(&self.loaded()?.project),
@@ -1294,13 +1469,339 @@ impl Session {
         Ok(json!({"replaced": replaced, "added": added, "missing": missing, "warnings": out.warnings}))
     }
 
+    // ---------- пластини й об’єкти ----------
+
+    /// Стіл і проміжок для деталей, які стають у вільне місце.
+    fn placing(&mut self, spacing_mm: Option<f64>) -> project::Placing {
+        let mut arrange = project::ArrangeOptions::new(Default::default());
+        arrange.spacing = spacing_mm.unwrap_or(5.0);
+        arrange.margin = 0.0;
+        project::Placing { bed: self.bed_for_new_model(), arrange }
+    }
+
+    /// Без `instance` — усі копії об’єкта.
+    fn instances(&self, object: u32, instance: Option<usize>) -> Result<Vec<InstanceRef>> {
+        let p = &self.loaded()?.project;
+        let all = 0..p.object(object)?.instances.len();
+        let keys: Vec<_> = match instance {
+            Some(i) => vec![i],
+            None => all.collect(),
+        };
+        keys.into_iter()
+            .map(|instance| {
+                let key = InstanceRef { object, instance };
+                p.instance(key).map(|_| key)
+            })
+            .collect()
+    }
+
+    fn instance_infos(&self, keys: &[InstanceRef]) -> Result<Vec<Value>> {
+        let p = &self.loaded()?.project;
+        keys.iter().map(|k| instance_info(p, *k)).collect()
+    }
+
+    /// Пластини без подробиць об’єктів: повний опис — у `project_summary`.
+    fn plates_info(&self) -> Result<Vec<Value>> {
+        let plates = &self.loaded()?.project.plates;
+        Ok(plates
+            .iter()
+            .map(|pl| {
+                json!({"index": pl.index, "name": pl.name, "locked": pl.locked,
+                       "bed_type": pl.bed_type, "objects": pl.objects.len()})
+            })
+            .collect())
+    }
+
+    pub fn update_plates(&mut self, args: UpdatePlatesArgs) -> Result<Value> {
+        ensure!(
+            !args.add.is_empty() || !args.update.is_empty() || args.order.is_some(),
+            "передай add, update або order"
+        );
+        let beds = args.add.iter().filter_map(|a| a.bed_type.as_deref());
+        for bed in beds.chain(args.update.iter().filter_map(|u| u.bed_type.as_ref()?.as_deref())) {
+            check_bed_type(bed)?;
+        }
+        let add: Vec<_> = args
+            .add
+            .into_iter()
+            .map(|a| project::NewPlate {
+                name: a.name.unwrap_or_default(),
+                bed_type: a.bed_type,
+                locked: a.locked == Some(true),
+            })
+            .collect();
+        let update: Vec<_> = args
+            .update
+            .into_iter()
+            .map(|u| project::PlateChange {
+                plate: u.plate,
+                name: u.name,
+                bed_type: u.bed_type,
+                locked: u.locked,
+            })
+            .collect();
+        self.edit("Зміна пластин (MCP)", |p| p.update_plates(&add, &update, args.order.as_deref()))?;
+        Ok(json!({"plates": self.plates_info()?}))
+    }
+
+    pub fn delete_plate(&mut self, args: DeletePlateArgs) -> Result<Value> {
+        let contents = match (args.objects, args.to_plate) {
+            (None, None) => project::PlateContents::Refuse,
+            (Some(PlateObjects::Delete), None) => project::PlateContents::Delete,
+            (Some(PlateObjects::Move), Some(to)) => project::PlateContents::MoveTo(to),
+            (Some(PlateObjects::Move), None) => bail!("для objects: move потрібен to_plate"),
+            (_, Some(_)) => bail!("to_plate потрібен лише для objects: move"),
+        };
+        let placing = self.placing(None);
+        self.edit("Видалення пластини (MCP)", |p| {
+            let result = p.remove_plate(args.plate, contents, placing);
+            match contents {
+                project::PlateContents::Refuse => {
+                    result.context("пластину не видалено (для непорожньої: objects: delete або objects: move з to_plate)")
+                }
+                _ => result,
+            }
+        })?;
+        Ok(json!({"plates": self.plates_info()?}))
+    }
+
+    pub fn move_to_plate(&mut self, args: MoveToPlateArgs) -> Result<Value> {
+        ensure!(!args.moves.is_empty(), "передай moves: [{{object, instance?, plate}}]");
+        let mut moves = Vec::new();
+        for m in &args.moves {
+            moves.extend(self.instances(m.object, m.instance)?.into_iter().map(|k| (k, m.plate)));
+        }
+        let placing = self.placing(args.spacing_mm);
+        let added = self.edit("Перенесення на пластини (MCP)", |p| {
+            p.move_to_plates(&moves, args.create_plates == Some(true), placing)
+        })?;
+        let mut keys: Vec<_> = moves.iter().map(|(k, _)| *k).collect();
+        keys.sort();
+        keys.dedup();
+        Ok(json!({"objects": self.instance_infos(&keys)?, "new_plates": added}))
+    }
+
+    pub fn duplicate_object(&mut self, args: DuplicateArgs) -> Result<Value> {
+        let count = args.count.unwrap_or(1);
+        ensure!((1..=500).contains(&count), "count: від 1 до 500");
+        let key = InstanceRef { object: args.object, instance: args.instance.unwrap_or(0) };
+        let placing = self.placing(args.spacing_mm);
+        let keys = self.edit("Дублювання об’єкта (MCP)", |p| {
+            p.duplicate_to_plate(key, count, args.plate, args.separate == Some(true), placing)
+        })?;
+        Ok(json!({"added": self.instance_infos(&keys)?}))
+    }
+
+    pub fn delete_objects(&mut self, args: DeleteObjectsArgs) -> Result<Value> {
+        ensure!(!args.objects.is_empty(), "передай objects: [{{object, instance?}}]");
+        let mut keys = Vec::new();
+        for o in &args.objects {
+            keys.extend(self.instances(o.object, o.instance)?);
+        }
+        keys.sort();
+        keys.dedup();
+        let deleted = keys
+            .iter()
+            .map(|k| {
+                let name = &self.loaded()?.project.object(k.object)?.name;
+                Ok(json!({"object": k.object, "instance": k.instance, "name": name}))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.edit("Видалення об’єктів (MCP)", |p| p.remove_instances(&keys))?;
+        Ok(json!({"deleted": deleted, "plates": self.plates_info()?}))
+    }
+
+    pub fn rename_object(&mut self, args: RenameObjectArgs) -> Result<Value> {
+        self.edit("Перейменування об’єкта (MCP)", |p| {
+            p.rename_object(args.object, &args.name)?;
+            Ok(json!({"object": args.object, "name": p.object(args.object)?.name}))
+        })
+    }
+
+    /// Висота шару, з якою об’єкт нарізався б зараз.
+    fn object_layer_height(&mut self, id: u32) -> Result<String> {
+        const KEY: &str = "layer_height";
+        let l = self.loaded()?;
+        let own = l.project.object(id)?.config.get(KEY).cloned();
+        let saved = l.project.config.get(KEY).cloned();
+        let known = self.selection.is_some() || slicer::project_selection(&l.path).is_some();
+        if let Some(height) = own {
+            return Ok(height);
+        }
+        let value = match self.overrides.process.get(KEY) {
+            Some(value) => Some(value.clone()),
+            None if known => self.base_selection().ok().flatten().and_then(|s| {
+                self.presets().ok()?.store.flatten(Kind::Process, &s.process).ok()?.remove(KEY)
+            }),
+            None => None,
+        };
+        Ok(match value.or(saved) {
+            Some(Value::String(s)) => s,
+            Some(Value::Number(n)) => n.to_string(),
+            _ => "0.2".into(),
+        })
+    }
+
+    /// Замінює діапазони висот об’єкта; ключі й значення — за схемою, як у `set_overrides`.
+    pub fn set_layer_ranges(&mut self, args: SetLayerRangesArgs) -> Result<Value> {
+        let schema = self.settings_schema()?;
+        let layer_height = self.object_layer_height(args.object)?;
+        let mut ranges = Vec::new();
+        for r in &args.ranges {
+            ensure!(!r.values.is_empty(), "діапазон {}–{} мм без налаштувань", r.min_z, r.max_z);
+            let mut config = project::Config::new();
+            for (key, value) in &r.values {
+                config.insert(key.clone(), range_wire(schema, key, value)?);
+            }
+            // Без висоти шару в діапазоні рушії (Orca 2.4–2.5, Bambu 2.7) аварійно завершуються (сигнал 11).
+            config.entry("layer_height".into()).or_insert_with(|| layer_height.clone());
+            ranges.push(project::LayerRange {
+                min_z: r.min_z,
+                max_z: r.max_z,
+                config,
+                ..Default::default()
+            });
+        }
+        self.edit("Діапазони висот (MCP)", |p| p.replace_layer_ranges(args.object, ranges))?;
+        let p = &self.loaded()?.project;
+        let mut out = layer_ranges_info(p, args.object)?;
+        let height = (0..p.object(args.object)?.instances.len())
+            .filter_map(|instance| p.instance_bounds(InstanceRef { object: args.object, instance }).ok()?)
+            .map(|b| b.size().z)
+            .fold(0.0, f64::max);
+        if p.object_layer_ranges(args.object).unwrap_or_default().iter().any(|r| r.min_z >= height) {
+            out["warning"] = json!(format!("частина діапазонів вища за об’єкт ({height:.2} мм) і не діє"));
+        }
+        Ok(out)
+    }
+
+    // ---------- вибір профілів ----------
+
+    /// Чинний вибір: хоста чи `select_profiles`, інакше — проєкту, далі Bambu Studio.
+    fn base_selection(&mut self) -> Result<Option<slicer::Selection>> {
+        let selection = self.selection.clone().or_else(|| {
+            self.loaded.as_ref().and_then(|l| slicer::project_selection(&l.path))
+        });
+        let store = &self.presets()?.store;
+        Ok(selection.or_else(|| store.studio_selection()).map(|s| store.sanitize(s)))
+    }
+
+    /// Вибирає профілі для сесії (у застосунку — для вікна) так, як людина в панелі «Друк»:
+    /// новий принтер приносить типові процес і філамент, правки замінених профілів зникають.
+    pub fn select_profiles(&mut self, args: SelectProfilesArgs) -> Result<Value> {
+        ensure!(
+            self.allow_edit,
+            "редагування вимкнено: запусти сервер з --allow-edit"
+        );
+        ensure!(
+            args.machine.is_some() || args.process.is_some() || args.filament.is_some(),
+            "передай machine, process або filament"
+        );
+        let current = self.base_selection()?;
+        let store = self.presets()?.store.clone();
+        let mut next = match (&current, &args.machine) {
+            (Some(s), None) => s.clone(),
+            (Some(s), Some(m)) if s.machine == *m => s.clone(),
+            (None, None) => bail!("принтер не вибрано: передай machine"),
+            (_, Some(machine)) => {
+                check_compatible(&store, Kind::Machine, "", machine)?;
+                match &self.machine_defaults {
+                    Some(defaults) => defaults(machine),
+                    None => machine_defaults(&store, machine, current.as_ref()),
+                }
+            }
+        };
+        for (kind, slot, name) in [
+            (Kind::Process, &mut next.process, args.process),
+            (Kind::Filament, &mut next.filament, args.filament),
+        ] {
+            if let Some(name) = name {
+                check_compatible(&store, kind, &next.machine, &name)?;
+                *slot = name;
+            }
+        }
+        let old = current.clone().unwrap_or_else(|| slicer::Selection {
+            machine: String::new(),
+            process: String::new(),
+            filament: String::new(),
+            bed_type: String::new(),
+        });
+        let mut discarded = Vec::new();
+        let mut replaced = Vec::new();
+        for (kind, before, after) in [
+            (PresetType::Machine, &old.machine, &next.machine),
+            (PresetType::Process, &old.process, &next.process),
+            (PresetType::Filament, &old.filament, &next.filament),
+        ] {
+            if before == after {
+                continue;
+            }
+            replaced.push(kind);
+            // Колір філаменту переходить на новий профіль, як у вікні.
+            let keys = self.preset_values(kind).keys().filter(|k| *k != FILAMENT_COLOUR);
+            discarded.extend(keys.map(|k| format!("{}.{k}", kind.directory())));
+        }
+        ensure!(
+            discarded.is_empty() || args.discard_edits == Some(true),
+            "вибір профілю відкине незбережені правки: {}. Щоб відкинути їх, передай discard_edits: true",
+            discarded.join(", ")
+        );
+        for kind in replaced {
+            self.preset_values_mut(kind).retain(|k, _| k == FILAMENT_COLOUR);
+        }
+        if let Some(l) = self.loaded.as_mut() {
+            l.dirty |= current.as_ref() != Some(&next);
+        }
+        let out = json!({
+            "selected": selection_json(&next), "previous": current.as_ref().map(selection_json),
+            "discarded_edits": discarded, "undoable": false,
+        });
+        self.selection = Some(next);
+        Ok(out)
+    }
+
+    /// Значення вибраних у сесії профілів для `project_settings.config`: лише ті профілі, що
+    /// відрізняються від записаних у проєкті. Застосунок пише свій конфіг сам.
+    fn selected_config(&mut self) -> Result<Map<String, Value>> {
+        let mut out = Map::new();
+        let Some(sel) = self.selection.clone() else { return Ok(out) };
+        let config = self.loaded()?.project.config.clone();
+        let store = self.presets()?.store.clone();
+        // Порядок позначок у `different_settings_to_system`: процес, філаменти, принтер.
+        let mut marks: Vec<Value> = config
+            .get("different_settings_to_system")
+            .and_then(Value::as_array)
+            .filter(|a| a.len() >= 3)
+            .cloned()
+            .unwrap_or_else(|| vec![json!(""); 3]);
+        let last = marks.len() - 1;
+        for (kind, id, name, mark) in [
+            (PresetType::Machine, "printer_settings_id", &sel.machine, last),
+            (PresetType::Process, "print_settings_id", &sel.process, 0),
+            (PresetType::Filament, "filament_settings_id", &sel.filament, 1),
+        ] {
+            let saved = match config.get(id) {
+                Some(Value::Array(a)) => a.first(),
+                other => other,
+            };
+            if name.is_empty() || saved.and_then(Value::as_str) == Some(name) {
+                continue;
+            }
+            out.extend(store.flatten(kind.into(), name)?);
+            let filament = kind == PresetType::Filament;
+            out.insert(id.into(), if filament { json!([name]) } else { json!(name) });
+            let keys: Vec<_> = self.preset_values(kind).keys().map(String::as_str).collect();
+            marks[mark] = json!(keys.join(";"));
+        }
+        if !out.is_empty() {
+            out.insert("different_settings_to_system".into(), json!(marks));
+            out.insert("curr_bed_type".into(), json!(sel.bed_type));
+        }
+        Ok(out)
+    }
+
     /// Стіл вибраного в застосунку принтера, інакше — принтера проєкту, інакше 256 мм.
     fn bed_for_new_model(&mut self) -> ([f64; 2], [f64; 2]) {
-        if let Some(machine) = self.selection.as_ref().map(|s| s.machine.clone())
-            && let Some(bed) = self.presets().ok().and_then(|p| p.store.bed_bounds(&machine))
-        {
-            return bed;
-        }
         let printable = self.loaded.as_ref().and_then(|l| render::printable_area(&l.project.config));
         self.bed_for_project()
             .or(printable)
@@ -1438,9 +1939,18 @@ impl Session {
         Ok(out)
     }
 
-    /// Стіл принтера проєкту, якщо каталог профілів уже доступний; інакше — типовий.
+    /// Вибраний принтер, інакше — принтер файлу проєкту.
+    fn machine(&self) -> Option<String> {
+        match &self.selection {
+            Some(s) => Some(s.machine.clone()),
+            None => Some(slicer::project_selection(&self.loaded.as_ref()?.path)?.machine),
+        }
+        .filter(|m| !m.is_empty())
+    }
+
+    /// Стіл принтера, якщо каталог профілів уже доступний.
     fn bed_for_project(&mut self) -> Option<([f64; 2], [f64; 2])> {
-        let machine = slicer::project_selection(&self.loaded.as_ref()?.path)?.machine;
+        let machine = self.machine()?;
         self.presets().ok()?.store.bed_bounds(&machine)
     }
 
@@ -1589,10 +2099,15 @@ impl Session {
             "редагування вимкнено: запусти сервер з --allow-edit"
         );
         let path = check_ext(&args.path, &["3mf"])?;
+        self.loaded()?;
+        let selected = self.selected_config()?;
         let o = &self.overrides;
         let l = self.loaded.as_mut().context("проєкт не відкрито")?;
         // Правки поверх профілів — у project_settings, як зберігає застосунок.
         let mut project = Cow::Borrowed(&l.project);
+        if !selected.is_empty() {
+            project.to_mut().config.extend(selected);
+        }
         if [&o.machine, &o.process, &o.filament].iter().any(|m| !m.is_empty()) {
             let config = &mut project.to_mut().config;
             for values in [&o.machine, &o.process, &o.filament] {
@@ -1839,6 +2354,74 @@ fn aligned_value(a: &slicer::compare::AlignmentReport) -> Value {
     })
 }
 
+/// Колір слота філаменту: властивість котушки, а не профілю.
+const FILAMENT_COLOUR: &str = "filament_colour";
+
+fn selection_json(s: &slicer::Selection) -> Value {
+    json!({"machine": s.machine, "process": s.process, "filament": s.filament, "bed_type": s.bed_type})
+}
+
+/// Типові профілі принтера; без них — поточні, замінені сумісними.
+pub fn machine_defaults(
+    store: &PresetStore,
+    machine: &str,
+    current: Option<&slicer::Selection>,
+) -> slicer::Selection {
+    store.defaults_for_machine(machine).unwrap_or_else(|| {
+        store.sanitize(slicer::Selection {
+            machine: machine.to_owned(),
+            process: current.map(|s| s.process.clone()).unwrap_or_default(),
+            filament: current.map(|s| s.filament.clone()).unwrap_or_default(),
+            bed_type: current.map(|s| s.bed_type.clone()).unwrap_or_default(),
+        })
+    })
+}
+
+/// Лише те, що показує `list_profiles`.
+fn check_compatible(store: &PresetStore, kind: Kind, machine: &str, name: &str) -> Result<()> {
+    if store.compatible(kind, machine).iter().any(|p| p.name == name) {
+        return Ok(());
+    }
+    if kind != Kind::Machine && store.get(kind, name).is_some() {
+        bail!("профіль «{name}» несумісний із принтером «{machine}»: вибери з list_profiles");
+    }
+    bail!("немає профілю {} «{name}»: вибери з list_profiles", kind.dir())
+}
+
+fn check_bed_type(bed: &str) -> Result<()> {
+    ensure!(
+        slicer::BED_TYPES.contains(&bed),
+        "невідомий тип столу {bed}; допустимі: {}",
+        slicer::BED_TYPES.join(", ")
+    );
+    Ok(())
+}
+
+fn layer_ranges_info(p: &Project, id: u32) -> Result<Value> {
+    let ranges: Vec<_> = p
+        .object_layer_ranges(id)
+        .unwrap_or_default()
+        .iter()
+        .map(|r| json!({"min_z": r.min_z, "max_z": r.max_z, "values": r.config}))
+        .collect();
+    Ok(json!({"object": id, "name": p.object(id)?.name, "ranges": ranges}))
+}
+
+/// Значення діапазону висот. Рушій застосовує в діапазоні лише налаштування рівня частини, висоту
+/// шару й філамент; решту мовчки пропускає — тому помилка.
+fn range_wire(schema: &Schema, key: &str, value: &Value) -> Result<String> {
+    ensure!(!value.is_null(), "«{key}»: null у діапазоні висот не має змісту, прибери ключ");
+    let def = option_def(schema, key)?;
+    if key == "extruder" {
+        return Ok(to_wire(schema, key, value)?.as_str().unwrap_or_default().to_owned());
+    }
+    ensure!(
+        def.can_override_part() || key == "layer_height",
+        "«{key}» не діє в діапазоні висот: задай його для об’єкта через set_overrides (scope: object)"
+    );
+    object_wire(schema, key, value)?.context("порожнє значення")
+}
+
 /// Налаштування об’єкта без службових ключів (`name`, `extruder` тощо).
 fn object_values(config: &project::Config) -> Map<String, Value> {
     config
@@ -2011,11 +2594,7 @@ fn plate_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<String
     }
     if key == "curr_bed_type" {
         let bed = value.as_str().unwrap_or_default();
-        ensure!(
-            slicer::BED_TYPES.contains(&bed),
-            "невідомий тип столу {value}; допустимі: {}",
-            slicer::BED_TYPES.join(", ")
-        );
+        check_bed_type(bed)?;
         return Ok(Some(bed.into()));
     }
     match to_wire(schema, key, value)? {

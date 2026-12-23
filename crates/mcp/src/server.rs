@@ -164,7 +164,8 @@ impl Server {
         self.run("open_project", move |s| s.open_project(a)).await
     }
 
-    /// Plates, objects, sizes (mm) and transforms of the open project, plus its saved profile names
+    /// Plates (name, lock, bed type), objects, sizes (mm), transforms and height ranges of the open
+    /// project, plus profile names saved in the file (`profiles`) and selected now (`selected_profiles`)
     /// and `settings_check`: obviously wrong setting combinations (severity, message, suggested fix).
     #[tool(annotations(read_only_hint = true))]
     async fn project_summary(&self) -> CallToolResult {
@@ -279,6 +280,70 @@ impl Server {
             .await
             .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
         )
+    }
+
+    /// Add plates, rename them, set bed type, lock/unlock and reorder — any combination in one call
+    /// (applied in the order update, add, order). Objects travel with their plate. A locked plate
+    /// only accepts `locked: false`, optionally with other changes. All or nothing; one undo step.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
+    async fn update_plates(&self, Parameters(a): Parameters<UpdatePlatesArgs>) -> CallToolResult {
+        self.run("update_plates", move |s| s.update_plates(a)).await
+    }
+
+    /// Delete a plate; later plates are renumbered. A plate with objects needs `objects`: "delete"
+    /// them or "move" them to `to_plate` (free space, residents stay). The last plate is replaced
+    /// by an empty one. A locked plate is refused. Undoable.
+    #[tool(annotations(destructive_hint = true, idempotent_hint = false))]
+    async fn delete_plate(&self, Parameters(a): Parameters<DeletePlateArgs>) -> CallToolResult {
+        self.run("delete_plate", move |s| s.delete_plate(a)).await
+    }
+
+    /// Move objects or single instances to other plates in one batch, e.g. to split a project over
+    /// 3 plates: `moves: [{object, plate}, …]` with `create_plates: true`. They go into free space
+    /// (a single one on an empty plate is centered; may turn by 90° to fit); objects already there
+    /// stay put. If anything does not fit, nothing changes and the error lists it. One undo step.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = true))]
+    async fn move_to_plate(&self, Parameters(a): Parameters<MoveToPlateArgs>) -> CallToolResult {
+        self.run("move_to_plate", move |s| s.move_to_plate(a)).await
+    }
+
+    /// Copy an object instance into free space of its plate or of `plate`. By default the copies
+    /// share the object's settings; `separate: true` makes independent objects (own id, overrides
+    /// and height ranges). Fails without changes when there is no room. Undoable.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
+    async fn duplicate_object(&self, Parameters(a): Parameters<DuplicateArgs>) -> CallToolResult {
+        self.run("duplicate_object", move |s| s.duplicate_object(a)).await
+    }
+
+    /// Delete objects (all copies) or single instances. Plates stay. All or nothing; one undo step.
+    #[tool(annotations(destructive_hint = true, idempotent_hint = false))]
+    async fn delete_objects(&self, Parameters(a): Parameters<DeleteObjectsArgs>) -> CallToolResult {
+        self.run("delete_objects", move |s| s.delete_objects(a)).await
+    }
+
+    /// Rename an object. replace_model matches details to objects by this name. Undoable.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = true))]
+    async fn rename_object(&self, Parameters(a): Parameters<RenameObjectArgs>) -> CallToolResult {
+        self.run("rename_object", move |s| s.rename_object(a)).await
+    }
+
+    /// Replace all height ranges of an object (walls, infill, layer height… between min_z and max_z);
+    /// `ranges: []` removes them. Read the current ones in project_summary `layer_ranges`. Keys and
+    /// values are validated like in set_overrides; overlapping ranges are refused. The engine needs a
+    /// layer height in every range, so the current one is written when `layer_height` is absent. Undoable.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = true))]
+    async fn set_layer_ranges(&self, Parameters(a): Parameters<SetLayerRangesArgs>) -> CallToolResult {
+        self.run("set_layer_ranges", move |s| s.set_layer_ranges(a)).await
+    }
+
+    /// Select the printer, process and filament profiles used for slicing: in the app window (same
+    /// as picking them in the Print panel) or for this stdio session. Only names from list_profiles
+    /// compatible with the printer. A new printer brings its default process and filament. Unsaved
+    /// edits of a replaced profile are not dropped silently: the call fails and lists them unless
+    /// `discard_edits: true`. Not undoable; `previous` tells what to select to go back.
+    #[tool(annotations(destructive_hint = true, idempotent_hint = true))]
+    async fn select_profiles(&self, Parameters(a): Parameters<SelectProfilesArgs>) -> CallToolResult {
+        self.run("select_profiles", move |s| s.select_profiles(a)).await
     }
 
     /// Scale / rotate / translate / center / drop an object instance (applied in that order). Undoable.
