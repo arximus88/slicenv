@@ -181,6 +181,24 @@ pub fn petg_matte(material: &mut PhotoMaterial) {
     material.color_rule.black = 0.012;
 }
 
+/// Прозорий на вазі: стінка тонка, тож колір профілю видно блідішим (14 фото каталогу Bambu
+/// PETG / PLA Translucent: медіана вази ≈ каталожний колір у степені 0.42), а безбарвний — не
+/// білий, а сірий: межі шарів відхиляють частину світла повз око.
+pub fn clear(material: &mut PhotoMaterial) {
+    let lin = material.color.map(|c| c.max(0.0).powf(2.2));
+    let (lo, hi) = lin.iter().fold((1.0f32, 0.0f32), |(l, h), &c| (l.min(c), h.max(c)));
+    // 0 — кольоровий, 1 — безбарвний.
+    let t = ((lo / hi.max(1e-3) - 0.55) / 0.3).clamp(0.0, 1.0) * hi;
+    // Насичений колір пропускає свій головний канал майже повністю (червоний на фото — 246).
+    let vivid = (1.0 - lo / hi.max(1e-3)).powi(2) * 0.75;
+    let gain = hi.max(0.05).powf(-vivid);
+    material.color = lin.map(|c| (c * gain).min(1.0).powf(1.0 / 2.2) * (1.0 - CLEAR_GRAY * t));
+    material.absorption_distance = CLEAR_DISTANCE;
+    material.roughness = 0.3;
+}
+const CLEAR_GRAY: f32 = 0.27;
+const CLEAR_DISTANCE: f32 = 5.0;
+
 /// Вази в пам’яті GPU: зі звичайною нерівністю шарів і зі слабкою ([`WOBBLE_CALM`]).
 pub struct Specimen {
     rough: ToolpathGpuData,
@@ -196,7 +214,10 @@ impl Specimen {
     /// Знімок зразка (RGBA, `size`×`size`) з матеріалом `material` на світлому тлі каталогу.
     /// Рендериться більшим (щонайменше [`RENDER_MIN`]) і зменшується: лінія, дрібніша за піксель,
     /// закриває його лише частково, і крізь стінку проступав би папір.
-    pub fn shot(&self, renderer: &mut Renderer, material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
+    pub fn shot(&self, renderer: &mut Renderer, mut material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
+        if material.is_transparent() {
+            clear(&mut material);
+        }
         renderer.set_toolpath(if material.lobe > 0.0 && material.metallic == 0.0 { &self.calm } else { &self.rough });
         renderer.set_visible_layers(0..(HEIGHT / LAYER) as usize);
         renderer.set_photo(Some(PhotoSettings { materials: vec![material], stage: Stage::Catalog, ..Default::default() }));
@@ -235,6 +256,24 @@ mod tests {
         assert!((0.4..0.75).contains(&var.sqrt()), "{}", var.sqrt());
         assert!(pair.abs() < 0.2 * var, "{}", pair / var);
         assert!((0..count).all(|l| wobble(l, 0).abs() <= 1.5 * WOBBLE_BAND + 1e-6));
+    }
+
+    /// Прозорий: безбарвний сіріший за папір, колір видно, а під вазою лежить тінь.
+    #[test]
+    fn clear_vase_is_seen_on_paper_and_casts_a_shadow() {
+        let Some(mut r) = crate::test_renderer("specimen_clear") else { return };
+        let table = crate::MaterialTable::builtin();
+        let specimen = Specimen::new(&r);
+        let mut shot = |color| specimen.shot(&mut r, table.resolve(table.index_of("translucent").unwrap(), color), 192).unwrap();
+        let clear = shot([1.0, 1.0, 1.0]);
+        let c = clear.get_pixel(96, 96).0;
+        assert!(c[..3].iter().all(|v| (165..232).contains(v)), "{c:?}");
+        let red = shot([0.85, 0.13, 0.13]);
+        let c = red.get_pixel(96, 96).0.map(u32::from);
+        assert!(c[0] > 200 && c[0] > c[1] + 80, "{c:?}");
+        // Найтемніший зелений канал паперу під вазою: рожева тінь, не сірий папір.
+        let shade = (140..165).map(|y| red.get_pixel(60, y).0).min_by_key(|p| p[1]).unwrap();
+        assert!(shade[1] < 234 && shade[0] > shade[1] + 5, "{shade:?}");
     }
 
     /// Тло — рівно `#F0F0F0`, виріб — кольору філаменту, і після каталогу звичайне «Фото»

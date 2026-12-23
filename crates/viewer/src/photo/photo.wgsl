@@ -1346,6 +1346,10 @@ fn fs_bed(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
 // Тло каталогу (`Stage::Catalog`): #F0F0F0 після перетворення в sRGB, без тонмапу.
 const PAPER: vec3<f32> = vec3<f32>(0.8714);
 
+// Тінь прозорої вази на папері: шлях крізь пластик, мм, і частка світла без кольору.
+const CLEAR_PAPER_PATH: f32 = 0.7;
+const CLEAR_PAPER_SHADE: f32 = 0.86;
+
 // Тінь великого софтбокса на папері: широка пляма вибірок, повернута щокадру накопичення.
 fn paper_shadow(world: vec3<f32>) -> f32 {
     let p = globals.shadow * vec4<f32>(world + globals.light.xyz * globals.params.z, 1.0);
@@ -1380,6 +1384,11 @@ fn paper_contact(world: vec3<f32>) -> f32 {
 @fragment
 fn fs_floor(in: MeshOut) -> @location(0) vec4<f32> {
     if globals.view.w == STAGE_CATALOG {
+        if globals.clear.x != 0u {
+            // Тінь прозорого — світліша й кольору пластику (фото: під червоним — рожева).
+            let tint = exp(-materials[0].p4.rgb * CLEAR_PAPER_PATH) * CLEAR_PAPER_SHADE;
+            return vec4<f32>(PAPER * mix(tint, vec3<f32>(1.0), paper_contact(in.world)), 1.0);
+        }
         return vec4<f32>(PAPER * mix(0.62, 1.0, paper_contact(in.world)) * mix(0.94, 1.0, paper_shadow(in.world)), 1.0);
     }
     let n = vec3<f32>(0.0, 0.0, 1.0);

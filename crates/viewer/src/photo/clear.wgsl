@@ -216,6 +216,41 @@ fn smooth_chord(in: BeadOut, turn: vec2<f32>, rd: vec3<f32>) -> f32 {
     return bead_chord(rd, turn_z(in.side, turn), in.up, in.dims.x, in.dims.z, length(in.b - in.a));
 }
 
+// Знімок каталогу (`Stage::Catalog`): вмикається заміною рядка (photo.rs), тож «Фото» на
+// Preview не змінюється й не дорожчає. Числа — за фото тієї самої вази з Bambu PETG / PLA
+// Translucent (docs/PHOTO-MODE.md, «Прозорі в каталозі»).
+const CATALOG_CLEAR: bool = false;
+// Дві стінки вази (передня й дальня) прямо й під ковзним кутом, мм: на фото центр блідий, а до
+// силуету й ребер колір густішає.
+const VASE_PATH: f32 = 2.0;
+const VASE_EDGE: f32 = 1.1;
+// Тонка густа лінія на самому силуеті й на ребрах стрічок.
+const VASE_RIM: f32 = 3.0;
+// Частка справжньої (трасованої) товщини: дальні стрічки лише вгадуються.
+const VASE_TRACED: f32 = 0.55;
+// Кожен шар — лінза: трохи інакше відхиляє світло, і лінії шарів видно на просвіт. Розмах
+// яскравості, висота шару й довжина лінії (рад довкола осі вази) — як у `specimen::wobble`.
+const VASE_LINES: f32 = 0.055;
+const VASE_LAYER: f32 = 0.2;
+const VASE_LINE_ARC: f32 = 0.16;
+
+// Світло збирається в плямі навпроти софтбокса: додаток до просвіту, центр і різкість плями.
+const VASE_GLOW: f32 = 0.30;
+const VASE_GLOW_DIR: vec3<f32> = vec3<f32>(0.05, -0.985, -0.165);
+const VASE_GLOW_SHARP: f32 = 9.0;
+// Відблиск поверхні: сила й частка кольору пластику під ковзним кутом.
+const VASE_GLOSS: f32 = 2.2;
+
+// Сталий шум лінії: окремий для кожного шару, плавний уздовж нього, −1…1.
+fn layer_line(p: vec3<f32>) -> f32 {
+    let layer = floor(p.z / VASE_LAYER);
+    let x = atan2(p.y, p.x) / VASE_LINE_ARC;
+    let i = floor(x);
+    let f = smoothstep(0.0, 1.0, x - i);
+    let h = fract(sin(vec2<f32>(i, i + 1.0) * 12.9898 + layer * 78.233) * 43758.547);
+    return mix(h.x, h.y, f) * 2.0 - 1.0;
+}
+
 struct ClearShaded {
     // Власне світло поверхні (відбиття, розсіяння), до тонмапінгу.
     color: vec3<f32>,
@@ -252,6 +287,11 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     if globals.screen.w > 0.0 {
         d = max(textureSampleLevel(thickness_blur_map, cube_sampler, uv, 0.0).r, near);
     }
+    let nv = clamp(dot(b.n, b.v), 1e-4, 1.0);
+    if CATALOG_CLEAR {
+        let vase = VASE_PATH * (1.0 + VASE_EDGE * pow(1.0 - nv, 1.5) + VASE_RIM * pow(1.0 - nv, 7.0));
+        d = max(mix(vase, d, VASE_TRACED), vase * 0.9);
+    }
     // Колір густішає з товщиною непропорційно: одна стінка майже безбарвна, чотири — колір
     // профілю, товща — насичений (`effective_path`).
     let dk = effective_path(d);
@@ -274,10 +314,19 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     mirror.sheen = 0.0;
     mirror.translucency = 0.0;
     mirror.emission = 0.0;
-    let reflection = shade(b.n, b.v, mirror);
+    var reflection = shade(b.n, b.v, mirror);
+    if CATALOG_CLEAR {
+        // Під ковзним кутом кімната відбивалась сірим поверх густого кольору.
+        reflection *= VASE_GLOSS * smoothstep(0.15, 0.95, nv) * mix(exp(-sigma_a * dk), vec3<f32>(1.0), nv);
+    }
     // Що пройшло крізь межу (решта — відбилось).
-    let nv = clamp(dot(b.n, b.v), 1e-4, 1.0);
-    let enter = (1.0 - f_schlick1(0.08 * s.specular, nv)) * (1.0 - f_schlick1(0.04, nv) * s.clearcoat);
+    var enter = (1.0 - f_schlick1(0.08 * s.specular, nv)) * (1.0 - f_schlick1(0.04, nv) * s.clearcoat);
+    if CATALOG_CLEAR {
+        // Відбиття кімнати ослаблене (`CATALOG_GLARE`), тож і забирає менше: інакше під
+        // стрічками лягала сіра смуга замість густішого кольору.
+        enter = (1.0 - (1.0 - enter) * CATALOG_GLARE) * (1.0 + VASE_LINES * layer_line(b.pos))
+            * (0.94 + VASE_GLOW * pow(clamp(dot(b.n, VASE_GLOW_DIR), 0.0, 1.0), VASE_GLOW_SHARP));
+    }
 
     // Освітлення всередині: оточення з обох боків (світло заходить і крізь дальню стінку) і
     // ключове світло без різкого термінатора.
