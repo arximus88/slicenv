@@ -65,26 +65,26 @@ def main():
     assert orbit['edited']==initial['edited'],'cube drag edited geometry'
     command('key','--window',args.window,'0')
     iso=wait(lambda s:abs(s['camera'][1]-math.radians(35))<.001)
-    click(x+w/2+54,y+h-35)
+    click(x+w/2+151,y+h-35)
     cut=wait(lambda s:s['section'])
     camera=cut['camera']
-    # Card is below the cube: move the cut to the middle.
-    drag(x+w-30,y+174+53,-110,0)
+    # Card is below the cube; the cut starts in the middle.
+    drag(x+w-142,y+174+131,-40,0)
     middle=wait(lambda s:200<s['section_position']<800)
     assert middle['camera']==camera,'section slider moved camera'
     assert middle['section_ghost'],'ghost guide not enabled by default'
     shot('section-z.png')
     # Plane axes X and Y without changing camera or source geometry.
     for axis,offset in ((0,98),(1,66)):
-        click(x+w-offset,y+174+23)
+        click(x+w-offset,y+174+101)
         changed=wait(lambda s:s['section_axis']==axis)
         assert changed['camera']==camera
         shot(f'section-{axis}.png')
-    click(x+w-150,y+174+83)
+    click(x+w-38,y+174+161)
     hidden=wait(lambda s:not s['section_ghost'])
     assert hidden['section_position']==middle['section_position']
     assert hidden['camera']==camera
-    click(x+w-150,y+174+83)
+    click(x+w-38,y+174+161)
     wait(lambda s:s['section_ghost'])
     final=state()
     assert final['edited']==initial['edited']
