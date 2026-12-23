@@ -364,11 +364,15 @@ impl Workspace {
         });
         let process_select = select(vec![selection.process.clone().into()], window, cx);
         let weak = cx.weak_entity();
+        let guide = weak.clone();
         let filament_select = cx.new(|cx| {
             Dropdown::new(vec![selection.filament.clone().into()], Some(0), cx)
                 .searchable("Пошук…", window, cx)
                 .with_footer("Вибрати філаменти…", crate::ui::IconName::Spool, move |window, cx| {
                     weak.update(cx, |ws, cx| ws.open_my_filaments(window, cx)).ok();
+                })
+                .with_footer("Каталог філаментів…", crate::ui::IconName::Palette, move |window, cx| {
+                    guide.update(cx, |ws, cx| ws.open_filament_guide(window, cx)).ok();
                 })
         });
 

@@ -1320,6 +1320,13 @@ impl Renderer {
     /// Траєкторію для режиму будує [`crate::ToolpathGpuExt::build_photo`] — застосунок
     /// ставить її через [`Self::set_toolpath`] замість звичайної.
     pub fn set_photo(&mut self, settings: Option<photo::PhotoSettings>) {
+        // Каталог має власну студію: світло запікається при вході, тож вхід заново.
+        let catalog = |s: &photo::PhotoSettings| s.stage == photo::Stage::Catalog;
+        if let (Some(new), Some(old)) = (&settings, self.photo_settings())
+            && catalog(new) != catalog(old)
+        {
+            self.photo = None;
+        }
         match (settings, &mut self.photo) {
             (None, _) => {
                 self.photo = None;

@@ -106,6 +106,9 @@ pub enum Stage {
     Bed,
     /// Нейтральна світло-сіра підлога, що зливається з фоном.
     Floor,
+    /// Світле безшовне тло каталогу філаментів (`crate::specimen`): рівний `#F0F0F0`, на
+    /// ньому лише м’яка тінь.
+    Catalog,
 }
 
 /// Налаштування режиму «Фото» з застосунку.
@@ -284,14 +287,14 @@ fn uv_bias() -> Mat4 {
 }
 
 impl LightRig {
-    fn new(lo: Vec3, hi: Vec3) -> (Self, Mat4, Mat4) {
+    fn new(lo: Vec3, hi: Vec3, key: Vec3) -> (Self, Mat4, Mat4) {
         let center = (lo + hi) * 0.5;
         let radius = ((hi - lo) * 0.5).length() + 2.0;
         let back = radius * 2.0 + 10.0;
-        let eye = center + KEY_LIGHT * back;
+        let eye = center + key * back;
         let view = Mat4::look_at_rh(eye, center, Vec3::Z);
         // Тінь найвищої точки падає далі за сферу — дальня площина з запасом на неї.
-        let far = back + radius + (hi.z - lo.z).max(1.0) / KEY_LIGHT.z + 20.0;
+        let far = back + radius + (hi.z - lo.z).max(1.0) / key.z + 20.0;
         let proj = Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.1, far);
         let shadow_vp = proj * view;
 
@@ -615,12 +618,12 @@ fn cube_view(texture: &wgpu::Texture) -> wgpu::TextureView {
 }
 
 /// IBL з процедурної студії: оточення → mip-рівні → розмиті відблиски й опромінення.
-fn bake_ibl(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Texture, wgpu::Texture) {
-    let shader = module(
-        device,
-        "photo_ibl",
-        &[include_str!("photo/env.wgsl"), include_str!("photo/ibl.wgsl")],
-    );
+fn bake_ibl(device: &wgpu::Device, queue: &wgpu::Queue, white_room: bool) -> (wgpu::Texture, wgpu::Texture) {
+    let mut studio = include_str!("photo/env.wgsl").to_owned();
+    if white_room {
+        studio = studio.replace(WHITE_ROOM_OFF, "const WHITE_ROOM: bool = true;");
+    }
+    let shader = module(device, "photo_ibl", &[&studio, include_str!("photo/ibl.wgsl")]);
     let pipeline = |entry: &str| {
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(entry),
@@ -755,13 +758,13 @@ fn color_texture(device: &wgpu::Device, label: &str, (width, height): (u32, u32)
         .create_view(&Default::default())
 }
 
-fn depth_texture(device: &wgpu::Device, label: &str, size: u32) -> wgpu::TextureView {
+fn depth_texture(device: &wgpu::Device, label: &str, (width, height): (u32, u32)) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -774,6 +777,17 @@ fn depth_texture(device: &wgpu::Device, label: &str, size: u32) -> wgpu::Texture
         .create_view(&Default::default())
 }
 
+/// Рядок env.wgsl, який вимикає білу студію каталогу ([`bake_ibl`]).
+const WHITE_ROOM_OFF: &str = "const WHITE_ROOM: bool = false;";
+/// Напрямок ключового світла білої студії (`ROOM_KEY_DIR` в env.wgsl): нижче й ближче до
+/// камери, ніж у звичайному «Фото», — грань до камери освітлена без різкої власної тіні.
+const ROOM_KEY_LIGHT: Vec3 = Vec3::new(-0.486664, -0.811107, 0.324443);
+/// Ключове й заповнювальне світло білої студії відносно звичайного «Фото».
+const ROOM_KEY: f32 = 0.62;
+const ROOM_FILL: f32 = 1.7;
+const ROOM_EXPOSURE: f32 = 0.8;
+/// М’якість тіні в білій студії: радіус вибірок відносно звичайного.
+const ROOM_SHADOW_SOFT: f32 = 14.0;
 /// Рядок photo.wgsl, який вимикає іскри блискіток здалеку (`Photo::ensure_variant`).
 const GLINTS_OFF: &str = "const GLINTS: bool = false;";
 /// Рядок photo.wgsl, який вимикає двоколірну нитку (`Photo::ensure_variant`).
@@ -862,9 +876,9 @@ impl Photo {
         settings: PhotoSettings,
     ) -> Self {
         let started = Instant::now();
-        let (spec, irr) = bake_ibl(device, queue);
-        let shadow_view = depth_texture(device, "photo_shadow", SHADOW_SIZE);
-        let occupancy_view = depth_texture(device, "photo_occupancy", OCCUPANCY_SIZE);
+        let (spec, irr) = bake_ibl(device, queue, settings.stage == Stage::Catalog);
+        let shadow_view = depth_texture(device, "photo_shadow", (SHADOW_SIZE, SHADOW_SIZE));
+        let occupancy_view = depth_texture(device, "photo_occupancy", (OCCUPANCY_SIZE, OCCUPANCY_SIZE));
         let transmit_size = (TRANSMIT_SIZE, TRANSMIT_SIZE);
         let transmit_view = color_texture(device, "photo_transmit", transmit_size, TRANSMIT_FORMAT);
         let transmit_near_view = color_texture(device, "photo_transmit_near", transmit_size, TRANSMIT_NEAR_FORMAT);
@@ -1740,13 +1754,19 @@ impl Photo {
             .bounds
             .map(|(lo, hi)| (lo - Vec3::new(1.0, 1.0, 0.5), hi + Vec3::splat(1.0)))
             .unwrap_or((Vec3::ZERO, Vec3::new(crate::BED_SIZE, crate::BED_SIZE, 1.0)));
-        let (rig, shadow_vp, occupancy_vp) = LightRig::new(lo, hi);
+        let room = self.settings.stage == Stage::Catalog;
+        let light = if room { ROOM_KEY_LIGHT } else { KEY_LIGHT };
+        let (rig, shadow_vp, occupancy_vp) = LightRig::new(lo, hi, light);
         let visible_last = frame.visible.end.saturating_sub(1);
         let view = [
             self.settings.supports.code(),
             frame.visible.start,
             visible_last,
-            u32::from(self.settings.stage == Stage::Bed),
+            match self.settings.stage {
+                Stage::Floor => 0,
+                Stage::Bed => 1,
+                Stage::Catalog => 2,
+            },
         ];
         let mut globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
@@ -1756,11 +1776,20 @@ impl Photo {
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             shadow: rig.shadow.to_cols_array_2d(),
             occupancy: rig.occupancy.to_cols_array_2d(),
-            light: [KEY_LIGHT.x, KEY_LIGHT.y, KEY_LIGHT.z, KEY_INTENSITY],
-            light_color: [KEY_COLOR[0], KEY_COLOR[1], KEY_COLOR[2], ENV_INTENSITY],
+            light: [light.x, light.y, light.z, if room { KEY_INTENSITY * ROOM_KEY / ROOM_FILL } else { KEY_INTENSITY }],
+            light_color: if room {
+                [KEY_COLOR[0] * ROOM_FILL, KEY_COLOR[1] * ROOM_FILL, KEY_COLOR[2] * ROOM_FILL, ENV_INTENSITY]
+            } else {
+                [KEY_COLOR[0], KEY_COLOR[1], KEY_COLOR[2], ENV_INTENSITY]
+            },
             view,
             floor,
-            params: [self.settings.exposure, 1.0 / SHADOW_SIZE as f32, rig.texel_mm, rig.occupancy_top],
+            params: [
+                self.settings.exposure * if room { ROOM_EXPOSURE } else { 1.0 },
+                if room { ROOM_SHADOW_SOFT } else { 1.0 } / SHADOW_SIZE as f32,
+                rig.texel_mm * if room { ROOM_SHADOW_SOFT * 0.5 } else { 1.0 },
+                rig.occupancy_top,
+            ],
             params2: [rig.occupancy_depth, rig.occupancy_mm[0], rig.occupancy_mm[1], 0.0],
             bed_color: [0.05, 0.05, 0.056, 0.55],
             clear: [mask, 0, 0, 0],
@@ -1830,9 +1859,9 @@ impl Photo {
         // і картка під прозорою пластиною 1 мм лишалась у «тіні» до −70 % розсіяного світла
         // (контраст візерунка крізь неї — 0.16 від прямого проти 0.47 на фото).
         let shadow_beads = if mask == 0 { BEADS_ALL } else { BEADS_OPAQUE };
-        queue.write_buffer(&self.shadow_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, KEY_LIGHT, shadow_beads)));
+        queue.write_buffer(&self.shadow_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, light, shadow_beads)));
         queue.write_buffer(&self.occupancy_pass, 0, bytemuck::bytes_of(&pass(occupancy_vp, Vec3::Z, shadow_beads)));
-        queue.write_buffer(&self.transmit_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, KEY_LIGHT, BEADS_CLEAR)));
+        queue.write_buffer(&self.transmit_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, light, BEADS_CLEAR)));
         PhotoPlan { shadows: true, sample }
     }
 
@@ -2022,7 +2051,7 @@ impl Photo {
                 frame.decals.draw_with(pass, &self.decal_pipeline, false);
                 pass.set_bind_group(0, &self.bind_group, &[]);
             }
-            Stage::Floor => {
+            Stage::Floor | Stage::Catalog => {
                 if let Some((buffer, count, _)) = &self.floor_mesh {
                     pass.set_pipeline(&self.floor_pipeline);
                     pass.set_vertex_buffer(0, buffer.slice(..));
@@ -2149,7 +2178,7 @@ mod tests {
     #[test]
     fn light_rig_maps_bounds_inside_both_maps() {
         let (lo, hi) = (Vec3::new(100.0, 90.0, 0.0), Vec3::new(160.0, 150.0, 80.0));
-        let (rig, _, _) = LightRig::new(lo, hi);
+        let (rig, _, _) = LightRig::new(lo, hi, KEY_LIGHT);
         for i in 0..8 {
             let p = Vec3::new(
                 if i & 1 == 0 { lo.x } else { hi.x },

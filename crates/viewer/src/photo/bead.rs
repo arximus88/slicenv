@@ -161,7 +161,163 @@ pub fn instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
     mark_round_joints(&mut out.instances, &closed);
     // Товщина стінки за нормаллю кожного валика (світіння тонкого проти світла, `thin_glow`).
     wall_depths(&mut out.instances, &out.layer_ranges);
+    let outer: Vec<bool> = out
+        .instance_segment
+        .iter()
+        .zip(&out.instances)
+        .map(|(&s, i)| {
+            let role = toolpath.segments[s as usize].role;
+            matches!(role, gcode::Role::ExternalPerimeter | gcode::Role::OverhangPerimeter) && i.from != i.to
+        })
+        .collect();
+    surface_tilts(&mut out.instances, &out.layer_ranges, &outer);
     out
+}
+
+/// Найбільший зсув контуру між сусідніми шарами, за яким це ще та сама поверхня, мм.
+const TILT_REACH: f32 = 1.0;
+/// Клітинка пошуку ліній сусіднього шару, мм.
+const TILT_CELL: f32 = 1.0;
+
+/// Лінії зовнішньої стінки одного шару в клітинках XY (відсортовані пари «клітинка, лінія»).
+struct OuterLines {
+    z: f32,
+    cells: Vec<(u64, u32)>,
+}
+
+fn tilt_key(x: i32, y: i32) -> u64 {
+    u64::from(x as u32) << 32 | u64::from(y as u32)
+}
+
+impl OuterLines {
+    fn new(instances: &[ToolpathInstance], range: &std::ops::Range<u32>, outer: &[bool]) -> Self {
+        let mut cells = Vec::new();
+        let mut z = 0.0;
+        for i in range.clone().filter(|&i| outer[i as usize]) {
+            let (a, b) = (Vec3::from(instances[i as usize].from), Vec3::from(instances[i as usize].to));
+            z = a.z;
+            // Точки вздовж лінії з кроком пів клітинки; пропущений при цьому кутик клітинки
+            // менший за чверть кроку, а запит дивиться сусідні клітинки в межах `TILT_REACH`.
+            let steps = (a.distance(b) / (TILT_CELL * 0.5)).ceil().max(1.0) as i32;
+            let mut last = None;
+            for k in 0..=steps {
+                let p = a.lerp(b, k as f32 / steps as f32) / TILT_CELL;
+                let key = tilt_key(p.x.floor() as i32, p.y.floor() as i32);
+                if last != Some(key) {
+                    cells.push((key, i));
+                    last = Some(key);
+                }
+            }
+        }
+        cells.sort_unstable();
+        Self { z, cells }
+    }
+
+    /// Зсув стінки цього шару вздовж `side` (одиничний) від точки `p` лінії напрямку `dir`:
+    /// найближчий перетин прямої `p + side·u` з лінією того самого напрямку.
+    fn shift(&self, instances: &[ToolpathInstance], p: Vec2, dir: Vec2, side: Vec2) -> Option<f32> {
+        let (lo, hi) = (((p - TILT_REACH) / TILT_CELL).floor(), ((p + TILT_REACH) / TILT_CELL).floor());
+        let mut best: Option<f32> = None;
+        for x in lo.x as i32..=hi.x as i32 {
+            for y in lo.y as i32..=hi.y as i32 {
+                let key = tilt_key(x, y);
+                let from = self.cells.partition_point(|c| c.0 < key);
+                for &(_, i) in self.cells[from..].iter().take_while(|c| c.0 == key) {
+                    let line = &instances[i as usize];
+                    let a = Vec3::from(line.from).truncate() - p;
+                    let d = Vec3::from(line.to).truncate() - p - a;
+                    let along = d.dot(dir);
+                    // Той самий бік стінки: напрямок обходу збігається (кут до 60°).
+                    if along <= 0.0 || along * along < 0.25 * d.length_squared() {
+                        continue;
+                    }
+                    let t = -a.dot(dir) / along;
+                    if !(-1e-3..=1.001).contains(&t) {
+                        continue;
+                    }
+                    let u = (a + d * t).dot(side);
+                    if u.abs() <= TILT_REACH && best.is_none_or(|b| u.abs() < b.abs()) {
+                        best = Some(u);
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+/// Нахил поверхні, яку утворює стос зовнішніх стінок, на кінцях кожної лінії
+/// ([`ToolpathInstance::set_tilts`]): на скільки контур сусідніх шарів зсунутий поперек
+/// лінії. Здалеку, коли шар менший за кілька пікселів, шейдер затінює стінку цим нахилом, а
+/// не вертикаллю, — і на схилі, і під нависанням. Карта висот згори (`envelope`,
+/// photo.wgsl) знала лише верхню огинальну: черево фігурки й низ вази світились як пласка
+/// вертикальна стінка.
+fn surface_tilts(instances: &mut [ToolpathInstance], layers: &[std::ops::Range<u32>], outer: &[bool]) {
+    if layers.len() < 2 {
+        return;
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let chunk = layers.len().div_ceil(threads).max(1);
+    let shared: &[ToolpathInstance] = instances;
+    let found: Vec<Vec<(u32, [f32; 2])>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..layers.len())
+            .step_by(chunk)
+            .map(|first| {
+                scope.spawn(move || {
+                    let last = (first + chunk).min(layers.len());
+                    let lines = |k: usize| OuterLines::new(shared, &layers[k], outer);
+                    let mut out = Vec::new();
+                    let mut below = (first > 0).then(|| lines(first - 1));
+                    let mut own = lines(first);
+                    for k in first..last {
+                        let above = (k + 1 < layers.len()).then(|| lines(k + 1));
+                        for i in layers[k].clone().filter(|&i| outer[i as usize]) {
+                            if let Some(t) = line_tilt(shared, i, own.z, below.as_ref(), above.as_ref()) {
+                                out.push((i, t));
+                            }
+                        }
+                        let Some(above) = above else { break };
+                        below = Some(std::mem::replace(&mut own, above));
+                    }
+                    out
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("нахил стінок")).collect()
+    });
+    for (i, t) in found.into_iter().flatten() {
+        instances[i as usize].set_tilts(t);
+    }
+}
+
+fn line_tilt(instances: &[ToolpathInstance], i: u32, z: f32, below: Option<&OuterLines>, above: Option<&OuterLines>) -> Option<[f32; 2]> {
+    let line = &instances[i as usize];
+    let (a, b) = (Vec3::from(line.from).truncate(), Vec3::from(line.to).truncate());
+    let dir = (b - a).normalize_or_zero();
+    if dir == Vec2::ZERO {
+        return None;
+    }
+    // Бік валика в шейдері: fwd × Z.
+    let side = Vec2::new(dir.y, -dir.x);
+    let slope = |p: Vec2| -> Option<f32> {
+        let of = |layer: Option<&OuterLines>| {
+            let layer = layer?;
+            let dz = layer.z - z;
+            (dz.abs() > 1e-3).then_some(())?;
+            Some(layer.shift(instances, p, dir, side)? / dz)
+        };
+        match (of(below), of(above)) {
+            // Різкий злам (край полиці, фаска) — пологіший з двох: інакше нахил полиці
+            // заходив би на рівну стінку під нею.
+            (Some(d), Some(u)) if (d - u).abs() > 1.0 + 0.5 * d.abs().min(u.abs()) => Some(if d.abs() < u.abs() { d } else { u }),
+            (Some(d), Some(u)) => Some(0.5 * (d + u)),
+            (d, u) => d.or(u),
+        }
+    };
+    let mid = || slope((a + b) * 0.5);
+    let start = slope(a).or_else(mid)?;
+    let end = slope(b).unwrap_or(start);
+    Some([start.atan(), end.atan()])
 }
 
 /// Крок сітки зайнятості шару, мм: у ширині типової лінії (0.42 мм) — дві клітинки,
@@ -1019,6 +1175,36 @@ mod tests {
             let len = (Vec3::from(w[0].to) - Vec3::from(w[0].from)).length();
             assert!((along(&w[1]) - (along(&w[0]) + len).rem_euclid(ALONG_PERIOD)).abs() < 2e-3);
         }
+    }
+
+    /// Нахил зовнішньої стінки — з сусідніх шарів: конус, що розширюється вгору, рівна стінка
+    /// й полиця (різкий злам не нахиляє стінку під нею).
+    #[test]
+    fn outer_wall_tilt_follows_neighbour_layers() {
+        // Квадратні контури (CCW) заданого півбоку на шарах 0.2 мм.
+        let tilt = |halves: &[f32]| -> Vec<[f32; 2]> {
+            let mut t = crate::specimen::vase();
+            let proto = t.segments[0];
+            t.segments.clear();
+            t.layers.truncate(halves.len());
+            for (k, h) in halves.iter().enumerate() {
+                let z = 0.2 * (k + 1) as f32;
+                let first = t.segments.len();
+                let c = [(-h, -h), (*h, -h), (*h, *h), (-h, *h)].map(|(x, y)| Vec3::new(x, y, z));
+                for i in 0..4 {
+                    t.segments.push(gcode::Segment { from: c[i], to: c[(i + 1) % 4], ..proto });
+                }
+                t.layers[k].segment_range = first..t.segments.len();
+            }
+            instances(&t).instances.iter().map(|i| i.tilts().expect("нахил відомий")).collect()
+        };
+        // Розширення 0.2 мм на шар — 45°: стінка йде вгору й назовні (бік `side` — назовні).
+        for t in tilt(&[5.0, 5.2, 5.4, 5.6]) {
+            assert!(t.iter().all(|a| (a - std::f32::consts::FRAC_PI_4).abs() < 0.02), "{t:?}");
+        }
+        assert!(tilt(&[5.0; 4]).iter().flatten().all(|a| a.abs() < 0.01));
+        // Полиця 0.8 мм: стінка під нею й над нею лишається вертикальною.
+        assert!(tilt(&[5.0, 5.0, 5.0, 4.2, 4.2, 4.2]).iter().flatten().all(|a| a.abs() < 0.01));
     }
 
     /// Товщина стінки за нормаллю (`wall_depths`): самотня лінія — власна ширина,

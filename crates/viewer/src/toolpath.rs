@@ -56,6 +56,24 @@ impl ToolpathInstance {
         self.caps = (self.caps & !Self::DEPTH_MASK) | (q << Self::DEPTH_SHIFT);
     }
 
+    /// Біти 14–21 і 22–29 `caps` — нахил поверхні стінки на початку й у кінці сегмента
+    /// («Фото», `photo::bead::surface_tilts`): 0 — невідомий, інакше 128 + кут / 0.0125 рад.
+    pub const TILT_SHIFT: u32 = 14;
+    pub const TILT_STEP: f32 = 0.0125;
+
+    pub fn tilts(&self) -> Option<[f32; 2]> {
+        let code = |s: u32| (self.caps >> (Self::TILT_SHIFT + s)) & 0xff;
+        (code(0) != 0).then(|| [0, 8].map(|s| (code(s) as f32 - 128.0) * Self::TILT_STEP))
+    }
+
+    pub fn set_tilts(&mut self, angles: [f32; 2]) {
+        self.caps &= !(0xffff << Self::TILT_SHIFT);
+        for (i, a) in angles.into_iter().enumerate() {
+            let q = ((a / Self::TILT_STEP).round() + 128.0).clamp(1.0, 255.0) as u32;
+            self.caps |= q << (Self::TILT_SHIFT + 8 * i as u32);
+        }
+    }
+
     /// Маркер-куля діаметра `diameter` з центром у `center`.
     pub fn dot(center: Vec3, color: [f32; 4], diameter: f32) -> Self {
         Self {
@@ -321,7 +339,14 @@ pub fn simplify(
         }
         let wall = first.caps & ToolpathInstance::WALL != 0;
         let to = Vec3::from(instances[j].to);
-        out.push(ToolpathInstance::new(a, to, first.color, first.width, first.height).wall(wall));
+        let mut merged = ToolpathInstance::new(a, to, first.color, first.width, first.height).wall(wall);
+        // «Фото»: товщина й нахил стінки — і в спрощеній копії, інакше загальний план світився б
+        // інакше за крупний.
+        merged.set_wall_depth(first.wall_depth());
+        if let (Some([start, _]), Some([_, end])) = (first.tilts(), instances[j].tilts()) {
+            merged.set_tilts([start, end]);
+        }
+        out.push(merged);
         cover.push(i as u32);
         i = j + 1;
     }

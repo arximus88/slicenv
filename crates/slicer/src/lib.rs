@@ -6,6 +6,8 @@ pub mod condition;
 mod engine;
 mod orca_compat;
 pub mod opc;
+mod guide;
+pub use guide::{Glue, GuideColor, GuideFilament, filament_guide};
 mod presets;
 mod safe_mode;
 
