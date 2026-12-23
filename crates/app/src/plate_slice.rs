@@ -152,6 +152,8 @@ pub(crate) struct ChatSlice {
     pub engine_identity: String,
     pub out: slicer::SliceOutput,
     colours: SlotColours,
+    /// Кеш, у якому лежить нарізка, і шлях проєкту в ньому; `None` — нарізало вікно.
+    cache: Option<(Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>, PathBuf)>,
 }
 
 impl ChatSlice {
@@ -170,7 +172,7 @@ impl ChatSlice {
             elapsed: Duration::ZERO,
             compatibility_note: None,
         };
-        Self { plate: 1, basis, engine_identity: "test".into(), out, colours: vec![None] }
+        Self { plate: 1, basis, engine_identity: "test".into(), out, colours: vec![None], cache: None }
     }
 
     pub fn on_disk(&self) -> bool {
@@ -188,6 +190,7 @@ impl ChatSlice {
         let mut overrides = basis.overrides().clone();
         let colours = crate::filament_color::slot_colours_without_window(
             &bench.store,
+            bench.schema,
             &selection.filament,
             &overrides.filament,
             &project.config,
@@ -235,8 +238,9 @@ pub(crate) struct ChatSlicing {
 impl ChatSlicing {
     pub fn run(self, cancellation: &slicer::SliceCancellation) -> Result<ChatSlice> {
         let Self { basis, engine_identity, colours, answer, work } = self;
+        let cache = work.snapshot.path.clone().map(|path| (work.cache.clone(), path));
         let out = work.run(cancellation)?;
-        Ok(ChatSlice { plate: answer.plate, basis, engine_identity, out, colours })
+        Ok(ChatSlice { plate: answer.plate, basis, engine_identity, out, colours, cache })
     }
 }
 
@@ -492,23 +496,33 @@ impl Workspace {
                         overrides.clone(),
                     ),
                     engine_identity: identity.clone(),
+                    cache: None,
                 })
             })
             .collect()
     }
 
     /// Нарізки, які чат зробив без вікна, стають нарізками пластин. Лише ті, чий стан досі той
-    /// самий: сумнів — пластина лишається ненарізаною.
-    pub(crate) fn install_chat_slices(&mut self, slices: Vec<ChatSlice>, cx: &mut Context<Self>) {
-        let overrides = self.preset_overrides();
+    /// самий: сумнів — пластина лишається ненарізаною. `overrides` — правки, з якими чат віддав
+    /// проєкт і які щойно внесено в редактори.
+    pub(crate) fn install_chat_slices(
+        &mut self,
+        slices: Vec<ChatSlice>,
+        overrides: &slicer::Overrides,
+        cx: &mut Context<Self>,
+    ) {
         for slice in slices {
             let same = self.engine_identity.as_ref() == Some(&slice.engine_identity)
-                && self.project.as_ref().is_some_and(|p| slice.basis.matches(p, &self.selection, &overrides))
+                && self.project.as_ref().is_some_and(|p| slice.basis.matches(p, &self.selection, overrides))
                 && self.plates.iter().any(|p| p.number == slice.plate);
             if !same || !slice.on_disk() || self.fresh_plate_slice(slice.plate).is_some() {
                 continue;
             }
-            let ChatSlice { plate, out, colours, .. } = slice;
+            let ChatSlice { plate, out, colours, cache, .. } = slice;
+            // «Нарізати» без змін віддасть цю саму нарізку, а не запустить рушій.
+            if let (Some((cache, from)), Some(path)) = (cache, &self.path) {
+                self.plate_slicing.cache.lock().unwrap().adopt(path, &cache.lock().unwrap(), &from);
+            }
             self.install_plate_slice(plate, out, self.slice_stamp(plate), colours, false, cx);
         }
     }

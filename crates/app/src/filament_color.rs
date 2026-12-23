@@ -245,16 +245,22 @@ fn slot_colours_of(editor: Option<&PresetEditor>, config: Option<&Map<String, Va
     colours
 }
 
-/// Те саме без вікна: колір першого слота — з правок філаменту, інакше з його профілю.
+/// Те саме без вікна: колір першого слота — з правок філаменту, його профілю або типовий рушія
+/// (`EditablePreset::effective_value`).
 pub(crate) fn slot_colours_without_window(
     store: &slicer::PresetStore,
+    schema: &settings::Schema,
     filament: &str,
     overrides: &Map<String, Value>,
     config: &Map<String, Value>,
 ) -> SlotColours {
     let mut colours = slot_colours_of(None, Some(config));
     let profile = store.flatten(slicer::Kind::Filament, filament).ok();
-    colours[0] = overrides.get(KEY).or_else(|| profile.as_ref()?.get(KEY)).and_then(first_hex);
+    colours[0] = overrides
+        .get(KEY)
+        .or_else(|| profile.as_ref()?.get(KEY))
+        .or_else(|| schema.options.get(KEY).map(|option| &option.default))
+        .and_then(first_hex);
     colours
 }
 

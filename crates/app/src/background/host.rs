@@ -8,7 +8,7 @@
 //! Права — спільні для обох режимів: [`Access`] будується на кожен виклик із того самого перемикача.
 use crate::mcp::{Access, Bridge, RenderInput, Request, render_image};
 use crate::{
-    mcp_slice::same_profiles,
+    mcp_slice::{check_plate, same_profiles},
     plate_slice::{Answer, Bench, CHANGED, ChatSlice, OTHER_PROFILES, window_note},
 };
 use anyhow::{Result, ensure};
@@ -476,7 +476,7 @@ impl Switch {
             return session.prepare_slice(args)?.run_cancellable(cancellation);
         };
         doc.history = history;
-        ensure!(doc.project.plates.iter().any(|p| p.index == plate), "немає пластини {plate}");
+        check_plate(&doc.project, plate)?;
         let own = basis.selection().is_some_and(|s| same_profiles(&args, s));
         let (draft, path) = (doc.draft.clone(), doc.path.clone());
         let ready = doc.sliced.iter().find(|s| s.plate == plate && s.basis == basis && s.on_disk()).cloned();

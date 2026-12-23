@@ -67,6 +67,14 @@ fn plan(plate: u32, same_profiles: bool, sliced: bool, running: Option<Running>)
     }
 }
 
+/// Чи є на пластині що різати: рушій про порожню каже лише «файл не прочитано».
+pub(crate) fn check_plate(project: &project::Project, plate: u32) -> Result<()> {
+    ensure!(project.plates.iter().any(|p| p.index == plate), "немає пластини {plate}");
+    let placed = project.objects.iter().flat_map(|o| &o.instances).any(|i| i.plate == Some(plate));
+    ensure!(placed, "пластина {plate} порожня: спершу add_model");
+    Ok(())
+}
+
 pub(crate) fn same_profiles(args: &SliceArgs, selection: &slicer::Selection) -> bool {
     [
         (&args.machine, &selection.machine),
@@ -126,8 +134,8 @@ impl Workspace {
 
     fn mcp_slice_check(&self, plate: u32) -> Result<()> {
         ensure!(!self.engine_loading, "профілі ще завантажуються: повтори за кілька секунд");
-        if self.project.is_some() {
-            ensure!(self.plates.iter().any(|p| p.number == plate), "немає пластини {plate}");
+        if let Some(project) = &self.project {
+            check_plate(project, plate)?;
         }
         Ok(())
     }
@@ -215,6 +223,14 @@ mod tests {
         assert_eq!(plan(1, true, false, run(1, false)), Plan::Busy(1));
         assert_eq!(plan(1, true, false, run(2, true)), Plan::Busy(2));
         assert_eq!(plan(1, false, false, run(1, true)), Plan::Busy(1));
+    }
+
+    #[test]
+    fn an_empty_or_missing_plate_is_refused_before_the_engine() {
+        let mut project = project::Project::default();
+        project.add_plate("").unwrap();
+        assert!(check_plate(&project, 1).unwrap_err().to_string().contains("порожня"));
+        assert!(check_plate(&project, 2).unwrap_err().to_string().contains("немає"));
     }
 
     #[test]

@@ -384,10 +384,14 @@ impl Workspace {
         keep(machine, &mut self.machine_editor, &selection.machine);
         keep(process, &mut self.process_editor, &selection.process);
         keep(filament, &mut self.filament_editor, &selection.filament);
-        if let Some(overrides) = doc.waiting.filter(|_| self.presets.is_some())
-            && let Err(err) = self.apply_mcp_overrides(overrides, cx)
-        {
-            self.toast(ToastKind::Warning, crate::i18n::tr_error(&err), cx);
+        // Правка, рівна значенню профілю, з редактора зникає, тож нарізки чату звіряються з
+        // правками до застосування.
+        let mut overrides = None;
+        if let Some(waiting) = doc.waiting.filter(|_| self.presets.is_some()) {
+            match self.apply_mcp_overrides(waiting.clone(), cx) {
+                Ok(_) => overrides = Some(waiting),
+                Err(err) => self.toast(ToastKind::Warning, crate::i18n::tr_error(&err), cx),
+            }
         }
         self.sync_model_color();
         // Нарізки — після профілів: зміна вибору вище не повинна їх зістарити.
@@ -417,7 +421,8 @@ impl Workspace {
             .chat_slices
             .filter(|(store, _)| self.presets.as_ref().is_some_and(|now| std::sync::Arc::ptr_eq(now, store)))
         {
-            self.install_chat_slices(slices, cx);
+            let overrides = overrides.unwrap_or_else(|| self.preset_overrides());
+            self.install_chat_slices(slices, &overrides, cx);
         }
         self.update_highlight();
         self.dirty = true;

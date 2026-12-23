@@ -2944,5 +2944,6 @@
   "нарізка пластини {plate} застаріла: проєкт або налаштування змінено. Спершу slice_plate": "the slice of plate {plate} is out of date: the project or settings changed. Call slice_plate first",
   "Claude нарізав пластину в Slicenv": "Claude sliced a plate in Slicenv",
   "Клацни, щоб переглянути й надрукувати.": "Click to preview and print.",
-  "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повтори slice_plate": "the Slicenv window opened while slicing: the plate is not sliced there yet. Call slice_plate again"
+  "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повтори slice_plate": "the Slicenv window opened while slicing: the plate is not sliced there yet. Call slice_plate again",
+  "пластина {plate} порожня: спершу add_model": "plate {plate} is empty: call add_model first"
 }
