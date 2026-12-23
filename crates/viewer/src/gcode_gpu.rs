@@ -79,15 +79,19 @@ impl ToolpathGpuExt for Toolpath {
             [rgb[0], rgb[1], rgb[2], 1.0]
         };
 
-        let mut instances = Vec::with_capacity(self.segments.len());
-        let mut instance_segment = Vec::with_capacity(self.segments.len());
-        let mut layer_ranges = Vec::with_capacity(self.layers.len());
+        let layers = &self.layers;
+        let parts = crate::par::map(crate::par::groups(layers.len(), |k| layers[k].segment_range.end), |group| {
+        let first = layers[group.start].segment_range.start;
+        let count = layers[group.end - 1].segment_range.end - first;
+        let mut instances = Vec::with_capacity(count);
+        let mut instance_segment = Vec::with_capacity(count);
+        let mut layer_ranges = Vec::with_capacity(group.len());
         let mut travel_vertices = Vec::new();
         let mut travel_segment = Vec::new();
-        let mut travel_layer_ranges = Vec::with_capacity(self.layers.len());
+        let mut travel_layer_ranges = Vec::with_capacity(group.len());
 
-        let mut markers = self.markers.iter().peekable();
-        for (layer, time) in self.layers.iter().zip(&times) {
+        let mut markers = self.markers[self.markers.partition_point(|m| (m.segment as usize) < first)..].iter().peekable();
+        for (layer, time) in layers[group.clone()].iter().zip(&times[group]) {
             let start_inst = instances.len() as u32;
             let start_travel = travel_vertices.len() as u32;
 
@@ -159,6 +163,25 @@ impl ToolpathGpuExt for Toolpath {
             layer_ranges.push(start_inst..instances.len() as u32);
             travel_layer_ranges.push(start_travel..travel_vertices.len() as u32);
         }
+        (instances, instance_segment, layer_ranges, travel_vertices, travel_segment, travel_layer_ranges)
+        });
+        let (mut lines, mut segs, mut travel, mut travel_segs) = (vec![], vec![], vec![], vec![]);
+        let (mut layer_ranges, mut travel_layer_ranges) = (Vec::new(), Vec::new());
+        let (mut at, mut travel_at) = (0u32, 0u32);
+        for (i, s, r, t, ts, tr) in parts {
+            layer_ranges.extend(r.iter().map(|r: &std::ops::Range<u32>| r.start + at..r.end + at));
+            travel_layer_ranges.extend(tr.iter().map(|r: &std::ops::Range<u32>| r.start + travel_at..r.end + travel_at));
+            at += i.len() as u32;
+            travel_at += t.len() as u32;
+            lines.push(i);
+            segs.push(s);
+            travel.push(t);
+            travel_segs.push(ts);
+        }
+        let mut instances = if lines.is_empty() { vec![] } else { crate::par::concat(lines) };
+        let instance_segment = if segs.is_empty() { vec![] } else { crate::par::concat(segs) };
+        let travel_vertices = if travel.is_empty() { vec![] } else { crate::par::concat(travel) };
+        let travel_segment = if travel_segs.is_empty() { vec![] } else { crate::par::concat(travel_segs) };
 
         ToolpathInstance::join(&mut instances);
         let gpu = ToolpathGpuData::new(

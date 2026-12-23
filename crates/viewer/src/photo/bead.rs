@@ -74,21 +74,71 @@ fn is_wall(role: gcode::Role) -> bool {
 /// Усі лінії екструзії (без витирань), шви як короткі валики, переміщення — лінії.
 /// Видимість ролей не застосовується: підтримки ховає шейдер за прапорцем, без перебудови.
 pub fn instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
+    let mut out = raw_instances(toolpath);
+    // Петлі, які рушій не домкнув (проміжок шва), — замкнуті: див. `close_loops`.
+    let closed = close_loops(&mut out.instances, &out.layer_ranges);
+    finish_instances(toolpath, &mut out, &closed);
+    out
+}
+
+/// Групи шарів паралельно; наскрізний стан (довжина нитки, слот шва) — коротким
+/// послідовним проходом наперед, тож результат той самий, що й одним потоком.
+fn raw_instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
+    use crate::par;
+    let layers = &toolpath.layers;
+    let groups = par::groups(layers.len(), |k| layers[k].segment_range.end);
+    let (mut along, mut last_slot) = (0f64, 0u8);
+    let jobs: Vec<_> = groups
+        .into_iter()
+        .map(|g| {
+            let start = (g.clone(), along, last_slot);
+            for layer in &layers[g] {
+                for seg in &toolpath.segments[layer.segment_range.clone()] {
+                    if seg.is_extrusion && seg.role != gcode::Role::Wipe {
+                        last_slot = seg.tool;
+                        along += f64::from(seg.length());
+                    }
+                }
+            }
+            start
+        })
+        .collect();
+    let parts = par::map(jobs, |(g, along, slot)| instances_part(toolpath, g, along, slot));
+    let mut out = PhotoInstances::default();
+    let (mut lines, mut segs, mut travel, mut travel_segs) = (vec![], vec![], vec![], vec![]);
+    let (mut at, mut travel_at) = (0u32, 0u32);
+    for p in parts {
+        out.layer_ranges.extend(p.layer_ranges.iter().map(|r| r.start + at..r.end + at));
+        out.travel_layer_ranges.extend(p.travel_layer_ranges.iter().map(|r| r.start + travel_at..r.end + travel_at));
+        at += p.instances.len() as u32;
+        travel_at += p.travel_vertices.len() as u32;
+        lines.push(p.instances);
+        segs.push(p.instance_segment);
+        travel.push(p.travel_vertices);
+        travel_segs.push(p.travel_segment);
+    }
+    if !lines.is_empty() {
+        out.instances = par::concat(lines);
+        out.instance_segment = par::concat(segs);
+        out.travel_vertices = par::concat(travel);
+        out.travel_segment = par::concat(travel_segs);
+    }
+    out
+}
+
+fn instances_part(toolpath: &gcode::Toolpath, group: std::ops::Range<usize>, mut along: f64, mut last_slot: u8) -> PhotoInstances {
+    let first = toolpath.layers[group.start].segment_range.start;
+    let count = toolpath.layers[group.end - 1].segment_range.end - first;
     let mut out = PhotoInstances {
-        instances: Vec::with_capacity(toolpath.segments.len()),
-        instance_segment: Vec::with_capacity(toolpath.segments.len()),
+        instances: Vec::with_capacity(count),
+        instance_segment: Vec::with_capacity(count),
         ..Default::default()
     };
-    let mut markers = toolpath
-        .markers
+    let mut markers = toolpath.markers[toolpath.markers.partition_point(|m| (m.segment as usize) < first)..]
         .iter()
         .filter(|m| m.kind == gcode::Role::Seam)
         .peekable();
-    // Слот останньої лінії екструзії: шов належить філаменту стінки, яку він замикає.
-    let mut last_slot = 0u8;
-    // Довжина нитки від початку друку (f64: на великих друках — кілометри).
-    let mut along = 0f64;
-    for layer in &toolpath.layers {
+    for layer in &toolpath.layers[group] {
         let start_inst = out.instances.len() as u32;
         let start_travel = out.travel_vertices.len() as u32;
         for (offset, seg) in toolpath.segments[layer.segment_range.clone()].iter().enumerate() {
@@ -147,31 +197,32 @@ pub fn instances(toolpath: &gcode::Toolpath) -> PhotoInstances {
         out.travel_layer_ranges
             .push(start_travel..out.travel_vertices.len() as u32);
     }
-    // Петлі, які рушій не домкнув (проміжок шва), — замкнуті: див. `close_loops`.
-    let closed = close_loops(&mut out.instances, &out.layer_ranges);
+    out
+}
+
+fn finish_instances(toolpath: &gcode::Toolpath, out: &mut PhotoInstances, closed: &[(usize, usize)]) {
     // Спільний косий стик сусідніх сегментів: шейдер обрізає ним циліндр валика (без
     // перекриття й щілини); вільні кінці — заокруглені.
     ToolpathInstance::join(&mut out.instances);
-    for &(last, first) in &closed {
+    for &(last, first) in closed {
         ToolpathInstance::join_pair(&mut out.instances, last, first);
     }
     // Косі зрізи, що перетинаються всередині короткого сегмента, — назад на торці.
-    ToolpathInstance::unjoin_crossing(&mut out.instances, &closed);
+    ToolpathInstance::unjoin_crossing(&mut out.instances, closed);
     // Пари заокруглених торців в одній точці — для проходів, що сумують товщину прозорого.
-    mark_round_joints(&mut out.instances, &closed);
+    mark_round_joints(&mut out.instances, closed);
     // Товщина стінки за нормаллю кожного валика (світіння тонкого проти світла, `thin_glow`).
     wall_depths(&mut out.instances, &out.layer_ranges);
-    let outer: Vec<bool> = out
-        .instance_segment
-        .iter()
-        .zip(&out.instances)
-        .map(|(&s, i)| {
-            let role = toolpath.segments[s as usize].role;
-            matches!(role, gcode::Role::ExternalPerimeter | gcode::Role::OverhangPerimeter) && i.from != i.to
-        })
-        .collect();
+    let mut outer = vec![false; out.instances.len()];
+    let ends = crate::par::even(outer.len());
+    crate::par::map(crate::par::split(&mut outer, &ends), |(at, part)| {
+        for (k, flag) in part.iter_mut().enumerate() {
+            let i = &out.instances[at + k];
+            let role = toolpath.segments[out.instance_segment[at + k] as usize].role;
+            *flag = matches!(role, gcode::Role::ExternalPerimeter | gcode::Role::OverhangPerimeter) && i.from != i.to;
+        }
+    });
     surface_tilts(&mut out.instances, &out.layer_ranges, &outer);
-    out
 }
 
 /// Найбільший зсув контуру між сусідніми шарами, за яким це ще та сама поверхня, мм.
@@ -183,6 +234,8 @@ const TILT_CELL: f32 = 1.0;
 struct OuterLines {
     z: f32,
     cells: Vec<(u64, u32)>,
+    /// Початок і вектор лінії кожної клітинки поруч: без стрибків по 68-байтових інстансах.
+    lines: Vec<(Vec2, Vec2)>,
 }
 
 fn tilt_key(x: i32, y: i32) -> u64 {
@@ -210,22 +263,25 @@ impl OuterLines {
             }
         }
         cells.sort_unstable();
-        Self { z, cells }
+        let lines = cells
+            .iter()
+            .map(|&(_, i)| (Vec3::from(instances[i as usize].from).truncate(), Vec3::from(instances[i as usize].to).truncate()))
+            .collect();
+        Self { z, cells, lines }
     }
 
     /// Зсув стінки цього шару вздовж `side` (одиничний) від точки `p` лінії напрямку `dir`:
     /// найближчий перетин прямої `p + side·u` з лінією того самого напрямку.
-    fn shift(&self, instances: &[ToolpathInstance], p: Vec2, dir: Vec2, side: Vec2) -> Option<f32> {
+    fn shift(&self, p: Vec2, dir: Vec2, side: Vec2) -> Option<f32> {
         let (lo, hi) = (((p - TILT_REACH) / TILT_CELL).floor(), ((p + TILT_REACH) / TILT_CELL).floor());
         let mut best: Option<f32> = None;
         for x in lo.x as i32..=hi.x as i32 {
             for y in lo.y as i32..=hi.y as i32 {
                 let key = tilt_key(x, y);
                 let from = self.cells.partition_point(|c| c.0 < key);
-                for &(_, i) in self.cells[from..].iter().take_while(|c| c.0 == key) {
-                    let line = &instances[i as usize];
-                    let a = Vec3::from(line.from).truncate() - p;
-                    let d = Vec3::from(line.to).truncate() - p - a;
+                for (_, &(start, end)) in self.cells[from..].iter().zip(&self.lines[from..]).take_while(|(c, _)| c.0 == key) {
+                    let a = start - p;
+                    let d = end - p - a;
                     let along = d.dot(dir);
                     // Той самий бік стінки: напрямок обходу збігається (кут до 60°).
                     if along <= 0.0 || along * along < 0.25 * d.length_squared() {
@@ -256,15 +312,9 @@ fn surface_tilts(instances: &mut [ToolpathInstance], layers: &[std::ops::Range<u
     if layers.len() < 2 {
         return;
     }
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-    let chunk = layers.len().div_ceil(threads).max(1);
     let shared: &[ToolpathInstance] = instances;
-    let found: Vec<Vec<(u32, [f32; 2])>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..layers.len())
-            .step_by(chunk)
-            .map(|first| {
-                scope.spawn(move || {
-                    let last = (first + chunk).min(layers.len());
+    let found: Vec<Vec<(u32, [f32; 2])>> = crate::par::map(crate::par::groups(layers.len(), |k| layers[k].end as usize), |g| {
+                    let (first, last) = (g.start, g.end);
                     let lines = |k: usize| OuterLines::new(shared, &layers[k], outer);
                     let mut out = Vec::new();
                     let mut below = (first > 0).then(|| lines(first - 1));
@@ -280,10 +330,6 @@ fn surface_tilts(instances: &mut [ToolpathInstance], layers: &[std::ops::Range<u
                         below = Some(std::mem::replace(&mut own, above));
                     }
                     out
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().expect("нахил стінок")).collect()
     });
     for (i, t) in found.into_iter().flatten() {
         instances[i as usize].set_tilts(t);
@@ -304,7 +350,7 @@ fn line_tilt(instances: &[ToolpathInstance], i: u32, z: f32, below: Option<&Oute
             let layer = layer?;
             let dz = layer.z - z;
             (dz.abs() > 1e-3).then_some(())?;
-            Some(layer.shift(instances, p, dir, side)? / dz)
+            Some(layer.shift(p, dir, side)? / dz)
         };
         match (of(below), of(above)) {
             // Різкий злам (край полиці, фаска) — пологіший з двох: інакше нахил полиці
@@ -422,6 +468,56 @@ impl LayerCells {
     }
 }
 
+/// Початки ліній шару в клітинках 1 мм: найближчий до шва — пошуком по кільцях, а не
+/// перебором шару (перебір — швів × ліній — був половиною ціни побудови «Фото»).
+struct LineStarts(Vec<(u64, u32)>);
+
+impl LineStarts {
+    fn new(layer: &[ToolpathInstance]) -> Self {
+        let mut cells: Vec<_> = layer
+            .iter()
+            .enumerate()
+            .filter(|(_, j)| (Vec3::from(j.to) - Vec3::from(j.from)).length_squared() > 1e-10)
+            .map(|(k, j)| (tilt_key(j.from[0].floor() as i32, j.from[1].floor() as i32), k as u32))
+            .collect();
+        cells.sort_unstable();
+        Self(cells)
+    }
+
+    /// Те саме, що `min_by` за відстанню по всьому шару: за рівної відстані — перша лінія.
+    fn nearest(&self, layer: &[ToolpathInstance], a: Vec2) -> Option<usize> {
+        let dist = |k: u32| a.distance_squared(Vec3::from(layer[k as usize].from).truncate());
+        let mut best: Option<(f32, u32)> = None;
+        let take = |best: &mut Option<(f32, u32)>, k: u32| {
+            let d = dist(k);
+            if best.is_none_or(|(b, i)| d.total_cmp(&b).then(k.cmp(&i)).is_lt()) {
+                *best = Some((d, k));
+            }
+        };
+        let (cx, cy) = (a.x.floor() as i32, a.y.floor() as i32);
+        for ring in 0..12i32 {
+            for x in cx - ring..=cx + ring {
+                let step = if (x - cx).abs() == ring { 1 } else { (2 * ring).max(1) };
+                for y in (cy - ring..=cy + ring).step_by(step as usize) {
+                    let key = tilt_key(x, y);
+                    let from = self.0.partition_point(|c| c.0 < key);
+                    for &(_, k) in self.0[from..].iter().take_while(|c| c.0 == key) {
+                        take(&mut best, k);
+                    }
+                }
+            }
+            // Непереглянуті клітинки — не ближче за `ring` мм.
+            if best.is_some_and(|b| b.0 < (ring * ring) as f32 * 0.999) {
+                return best.map(|b| b.1 as usize);
+            }
+        }
+        for &(_, k) in &self.0 {
+            take(&mut best, k);
+        }
+        best.map(|b| b.1 as usize)
+    }
+}
+
 /// Товщина стінки за нормаллю кожного валика шару — [`ToolpathInstance::wall_depth`]
 /// (1/16 мм): наскільки глибоко за видимою поверхнею лежить суцільний пластик у площині
 /// шару. Для валика — промінь із середини осі в обидва боки поперек напрямку (⊥ осі,
@@ -447,13 +543,20 @@ pub fn wall_depths(instances: &mut [ToolpathInstance], layer_ranges: &[std::ops:
             hi = hi.max(p);
         }
     }
-    let mut grid = LayerCells::new(lo - Vec2::splat(DEPTH_MARGIN), hi + Vec2::splat(DEPTH_MARGIN));
     // Сира товщина кожного валика (до згладжування і квантування); для нульових валиків
     // (шви, маркери) — ще й лінія шару, з якої брати згладжену товщину.
-    let mut raw = vec![0f32; instances.len()];
-    let mut dot_line = vec![usize::MAX; instances.len()];
-    for (epoch, range) in layer_ranges.iter().enumerate() {
-        let layer = &mut instances[range.start as usize..range.end as usize];
+    let shared: &[ToolpathInstance] = instances;
+    let groups = crate::par::groups(layer_ranges.len(), |k| layer_ranges[k].end as usize);
+    // Шари незалежні: у кожної групи своя сітка зайнятості.
+    let parts = crate::par::map(groups, |group| {
+    let mut grid = LayerCells::new(lo - Vec2::splat(DEPTH_MARGIN), hi + Vec2::splat(DEPTH_MARGIN));
+    let start = layer_ranges[group.start].start as usize;
+    let count = layer_ranges[group.end - 1].end as usize - start;
+    let mut raw = vec![0f32; count];
+    let mut dot_line = vec![usize::MAX; count];
+    for (epoch, range) in layer_ranges[group].iter().enumerate() {
+        let layer = &shared[range.start as usize..range.end as usize];
+        let mut starts: Option<LineStarts> = None;
         grid.epoch = epoch as u32 + 1;
         // Мітки — злитими ланцюжками: суміжні колінеарні лінії одного перерізу як одна
         // капсула (струна відхиляється від шляху не більш як на півклітинки). Коло з сотень
@@ -497,25 +600,23 @@ pub fn wall_depths(instances: &mut [ToolpathInstance], layer_ranges: &[std::ops:
             if dir.length_squared() < 1e-10 {
                 // Шов стоїть на стінці: напрямок — найближчої лінії шару (власного нема),
                 // згладжену товщину він теж візьме з неї.
-                if let Some((j, line)) = layer
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, j)| (Vec3::from(j.to) - Vec3::from(j.from)).length_squared() > 1e-10)
-                    .min_by(|(_x, j), (_y, k)| {
-                        a.distance_squared(Vec3::from(j.from).truncate())
-                            .total_cmp(&a.distance_squared(Vec3::from(k.from).truncate()))
-                    })
-                {
-                    dot_line[range.start as usize + idx] = range.start as usize + j;
+                let nearest = starts.get_or_insert_with(|| LineStarts::new(layer)).nearest(layer, a);
+                if let Some(j) = nearest {
+                    let line = &layer[j];
+                    dot_line[range.start as usize - start + idx] = range.start as usize + j;
                     dir = (Vec3::from(line.to) - Vec3::from(line.from)).truncate();
                 }
             }
             let perp = Vec2::new(-dir.y, dir.x).normalize_or_zero();
             let mid = (a + b) * 0.5;
             let deep = grid.depth_to_air(mid, perp).max(grid.depth_to_air(mid, -perp));
-            raw[range.start as usize + idx] = width.max(0.02) * 0.5 + deep;
+            raw[range.start as usize - start + idx] = width.max(0.02) * 0.5 + deep;
         }
     }
+    (raw, dot_line)
+    });
+    let (raw, dot_line): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+    let (raw, dot_line) = (crate::par::concat(raw), crate::par::concat(dot_line));
     let mut smooth = smooth_wall_depths(&raw, instances, layer_ranges);
     // Нульові валики (шви) — згладжена товщина стінки, на якій стоять.
     for (i, &j) in dot_line.iter().enumerate() {
@@ -523,9 +624,12 @@ pub fn wall_depths(instances: &mut [ToolpathInstance], layer_ranges: &[std::ops:
             smooth[i] = smooth[j];
         }
     }
-    for (i, d) in smooth.iter().enumerate() {
-        instances[i].set_wall_depth(*d);
-    }
+    let ends = crate::par::even(instances.len());
+    crate::par::map(crate::par::split(instances, &ends), |(at, part)| {
+        for (i, d) in part.iter_mut().zip(&smooth[at..]) {
+            i.set_wall_depth(*d);
+        }
+    });
 }
 
 /// Згладжені товщини: середнє сирої з сусідами вздовж полілінії (вікно
@@ -539,9 +643,27 @@ fn smooth_wall_depths(
     instances: &[ToolpathInstance],
     layer_ranges: &[std::ops::Range<u32>],
 ) -> Vec<f32> {
+    use crate::par;
     let mut out = raw.to_vec();
     // 1. Вздовж полілінії: сусідні сегменти стінки, у тому числі спіраль vase-режиму, що
-    //    переходить із шару в шар.
+    //    переходить із шару в шар. Частини ріжемо там, де ланцюжок обірвано.
+    let mut ends: Vec<usize> = Vec::new();
+    for want in par::even(instances.len()) {
+        let mut e = want;
+        // Обидві лінії ненульові й не стикаються — ланцюжок через межу не проходить.
+        let long = |i: usize| Vec3::from(instances[i].from).distance_squared(Vec3::from(instances[i].to)) >= 1e-10;
+        while e < instances.len()
+            && !(long(e - 1) && Vec3::from(instances[e - 1].to).distance_squared(Vec3::from(instances[e].from)) >= 1e-6)
+        {
+            e += 1;
+        }
+        if ends.last().is_none_or(|&l| l < e) {
+            ends.push(e);
+        }
+    }
+    par::map(par::split(&mut out, &ends), |(base, out)| {
+    let instances = &instances[base..base + out.len()];
+    let raw = &raw[base..base + out.len()];
     for (chain, closed) in depth_chains(instances) {
         let n = chain.len();
         let lens: Vec<f32> = chain
@@ -586,6 +708,7 @@ fn smooth_wall_depths(
             out[i] = sum / cnt;
         }
     }
+    });
     // 2. Між сусідніми шарами: середини осей поруч (клітинка 1 мм, шар ±1). Кліточку шукає
     // відсортований масив (ключ, інстанс) шару — без хеша; береться лише власна клітинка
     // середин осі: шари стінки лежать один на одному, зсув контуру — частки міліметра,
@@ -611,13 +734,19 @@ fn smooth_wall_depths(
             cells.sort_unstable();
             cells
         };
-        let mut prev: Option<Vec<(u64, u32)>> = None;
-        let mut cur = Some(cells_of(&layer_ranges[0]));
         let r2 = DEPTH_SMOOTH_ACROSS * DEPTH_SMOOTH_ACROSS;
         // Читання — з результату проходу вздовж, запис — в окремий буфер: значення шару
         // не впливає на сусідів, які згладжуються ним же.
         let mut across = out.clone();
-        for (li, range) in layer_ranges.iter().enumerate() {
+        let groups = par::groups(layer_ranges.len(), |k| layer_ranges[k].end as usize);
+        let mut ends: Vec<usize> = groups.iter().map(|g| layer_ranges[g.end - 1].end as usize).collect();
+        *ends.last_mut().unwrap() = instances.len();
+        let jobs = groups.into_iter().zip(par::split(&mut across, &ends)).collect();
+        par::map(jobs, |(group, (base, across)): (std::ops::Range<usize>, (usize, &mut [f32]))| {
+        let mut prev = (group.start > 0).then(|| cells_of(&layer_ranges[group.start - 1]));
+        let mut cur = Some(cells_of(&layer_ranges[group.start]));
+        for li in group {
+            let range = &layer_ranges[li];
             let next = if li + 1 < layer_ranges.len() {
                 Some(cells_of(&layer_ranges[li + 1]))
             } else {
@@ -646,11 +775,12 @@ fn smooth_wall_depths(
                         }
                     }
                 }
-                across[k as usize] = sum / cnt;
+                across[k as usize - base] = sum / cnt;
             }
             prev = cur.take();
             cur = next;
         }
+        });
         out = across;
     }
     out
@@ -739,9 +869,7 @@ pub fn mark_round_joints(instances: &mut [ToolpathInstance], wraps: &[(usize, us
         instances[b].caps |= ToolpathInstance::JOINT_START;
         instances[b].side_from = (side * (1.0 + reach)).to_array();
     };
-    for i in 1..instances.len() {
-        mark(instances, i - 1, i);
-    }
+    crate::par::pairs(instances, mark);
     for &(last, first) in wraps {
         mark(instances, last, first);
     }
@@ -780,9 +908,17 @@ pub fn close_loops(
     let link = |a: &ToolpathInstance, b: &ToolpathInstance| {
         Vec3::from(a.to).distance_squared(Vec3::from(b.from)) < 1e-6 && same_bead(a, b)
     };
+    // Шари незалежні; пари лишаються в порядку шарів.
+    let groups = crate::par::groups(layer_ranges.len(), |k| layer_ranges[k].end as usize);
+    let mut ends: Vec<usize> = groups.iter().map(|g| layer_ranges[g.end - 1].end as usize).collect();
+    if let Some(last) = ends.last_mut() {
+        *last = instances.len();
+    }
+    let jobs = groups.into_iter().zip(crate::par::split(instances, &ends)).collect();
+    let parts = crate::par::map(jobs, |(group, (base, instances)): (std::ops::Range<usize>, (usize, &mut [ToolpathInstance]))| {
     let mut closed = Vec::new();
-    for range in layer_ranges {
-        let (end, mut i) = (range.end as usize, range.start as usize);
+    for range in &layer_ranges[group] {
+        let (end, mut i) = (range.end as usize - base, range.start as usize - base);
         while i < end {
             let first = i;
             while i + 1 < end && link(&instances[i], &instances[i + 1]) {
@@ -811,10 +947,12 @@ pub fn close_loops(
             let wall = a.caps & ToolpathInstance::WALL != 0;
             instances[last] =
                 ToolpathInstance::new(Vec3::from(a.from), head, a.color, a.width, a.height).wall(wall);
-            closed.push((last, first));
+            closed.push((base + last, base + first));
         }
     }
     closed
+    });
+    parts.into_iter().flatten().collect()
 }
 
 /// Той самий валик: переріз, слот і прапорці (байти R і G кольору; довжина нитки в B і A

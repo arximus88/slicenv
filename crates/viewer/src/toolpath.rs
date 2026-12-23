@@ -108,9 +108,9 @@ impl ToolpathInstance {
     /// з тим самим перерізом і поворотом до 60°, стик стає спільним косим перерізом;
     /// різкіші повороти й обриви отримують заокруглені торці.
     pub fn join(instances: &mut [Self]) {
-        for i in 1..instances.len() {
-            Self::join_pair(instances, i - 1, i);
-        }
+        // Стик читає `side_to` першої лінії й `side_from` другої — сусідні стики їх не
+        // змінюють, тож пари незалежні.
+        crate::par::pairs(instances, Self::join_pair);
     }
 
     /// Косий стик кінця лінії `a` з початком лінії `b` (див. [`Self::join`]); `b` не
@@ -151,6 +151,30 @@ impl ToolpathInstance {
         // tg половини повороту зі стикового вектора: |m| = 1/cos (як `tan_a` у bead.wgsl);
         // на торці бік — власний, |m| = 1.
         let tan = |m: [f32; 2]| (m[0] * m[0] + m[1] * m[1] - 1.0).max(0.0).sqrt();
+        // Частини ріжемо лише там, де стику немає (обидва торці вільні): крізь таку межу
+        // зняття стиків не переходить. Петлі (`wraps`) лежать у межах шару, тож межа ще й
+        // не може розрізати пару — перевіряємо відсортованими парами.
+        let mut inner: Vec<(usize, usize)> = wraps.iter().map(|&(l, f)| (f.min(l), f.max(l))).collect();
+        inner.sort_unstable();
+        let len = instances.len();
+        let mut ends = Vec::new();
+        for want in crate::par::even(len) {
+            let mut e = want;
+            while e < len {
+                let w = inner.partition_point(|w| w.0 < e);
+                if let Some(&(_, last)) = w.checked_sub(1).and_then(|w| inner.get(w)).filter(|w| w.1 >= e) {
+                    e = last + 1;
+                } else if instances[e - 1].caps & Self::CAP_END == 0 || instances[e].caps & Self::CAP_START == 0 {
+                    e += 1;
+                } else {
+                    break;
+                }
+            }
+            if ends.last().is_none_or(|&l| l < e) {
+                ends.push(e.min(len));
+            }
+        }
+        crate::par::map(crate::par::split(instances, &ends), |(base, instances)| {
         // Один прохід досить: зняття стику лише зменшує потребу обох його сегментів.
         for i in 0..instances.len() {
             let inst = instances[i];
@@ -163,9 +187,9 @@ impl ToolpathInstance {
                 continue;
             }
             let (a, b) = if ta >= tb {
-                (wrap_start.get(&i).copied().unwrap_or(i.wrapping_sub(1)), i)
+                (wrap_start.get(&(base + i)).map_or(i.wrapping_sub(1), |w| w - base), i)
             } else {
-                (i, wrap_end.get(&i).copied().unwrap_or(i + 1))
+                (i, wrap_end.get(&(base + i)).map_or(i + 1, |w| w - base))
             };
             let own = |s: &Self| side_of(Vec3::from(s.from), Vec3::from(s.to));
             instances[a].caps |= Self::CAP_END;
@@ -173,6 +197,7 @@ impl ToolpathInstance {
             instances[b].caps |= Self::CAP_START;
             instances[b].side_from = own(&instances[b]);
         }
+        });
     }
 }
 
@@ -294,10 +319,33 @@ pub fn simplify(
     layer_ranges: &[std::ops::Range<u32>],
     tolerance: f32,
 ) -> (Vec<ToolpathInstance>, Vec<u32>) {
+    use crate::par;
+    // Злиття не переходить межу шару, тож групи шарів незалежні.
+    let whole = layer_ranges.first().is_some_and(|r| r.start == 0)
+        && layer_ranges.last().is_some_and(|r| r.end as usize == instances.len());
+    let groups = if whole { par::groups(layer_ranges.len(), |k| layer_ranges[k].end as usize) } else { vec![0..layer_ranges.len()] };
+    let parts = par::map(groups, |g| {
+        let range = if whole { layer_ranges[g.start].start as usize..layer_ranges[g.end - 1].end as usize } else { 0..instances.len() };
+        simplify_part(&instances[range.clone()], range.start, &layer_ranges[g], tolerance)
+    });
+    let (lines, covers): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+    let mut out = par::concat(lines);
+    let mut cover = par::concat(covers);
+    cover.push(instances.len() as u32);
+    ToolpathInstance::join(&mut out);
+    (out, cover)
+}
+
+fn simplify_part(
+    instances: &[ToolpathInstance],
+    base: usize,
+    layer_ranges: &[std::ops::Range<u32>],
+    tolerance: f32,
+) -> (Vec<ToolpathInstance>, Vec<u32>) {
     let n = instances.len();
     let mut layer_start = vec![false; n + 1];
     for r in layer_ranges {
-        if let Some(flag) = layer_start.get_mut(r.start as usize) {
+        if let Some(flag) = layer_start.get_mut((r.start as usize).wrapping_sub(base)) {
             *flag = true;
         }
     }
@@ -333,7 +381,7 @@ pub fn simplify(
         }
         if first.caps & ToolpathInstance::DOT != 0 {
             out.push(*first);
-            cover.push(i as u32);
+            cover.push((base + i) as u32);
             i += 1;
             continue;
         }
@@ -347,11 +395,9 @@ pub fn simplify(
             merged.set_tilts([start, end]);
         }
         out.push(merged);
-        cover.push(i as u32);
+        cover.push((base + i) as u32);
         i = j + 1;
     }
-    cover.push(n as u32);
-    ToolpathInstance::join(&mut out);
     (out, cover)
 }
 
@@ -389,12 +435,19 @@ impl ToolpathGpuData {
         bounds: Option<(Vec3, Vec3)>,
     ) -> Self {
         let storage = |label, data: &[ToolpathInstance]| {
-            let packed: Vec<GpuInstance> = data.iter().map(GpuInstance::pack).collect();
+            let mut packed = vec![GpuInstance::zeroed(); data.len()];
+            let ends = crate::par::even(data.len());
+            crate::par::map(crate::par::split(&mut packed, &ends), |(at, part)| {
+                for (dst, src) in part.iter_mut().zip(&data[at..]) {
+                    *dst = GpuInstance::pack(src);
+                }
+            });
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents: bytemuck::cast_slice(&packed),
                 // Читається шейдером за vertex_index (див. `Renderer::set_toolpath`).
-                usage: wgpu::BufferUsages::STORAGE,
+                // COPY_SRC — лише для звірки вмісту в examples/load_bench.rs.
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             })
         };
         let instance_buffer = storage("toolpath_instances", instances);

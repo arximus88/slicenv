@@ -13,6 +13,7 @@ mod camera;
 pub mod gizmo;
 pub mod measure;
 mod mesh;
+mod par;
 pub mod pick;
 use paths::profile;
 mod gcode_gpu;
