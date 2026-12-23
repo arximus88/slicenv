@@ -599,6 +599,18 @@ pub fn slice_with_engine_cancellable(
             }
         }
     };
+    let request = if is_stl(&request.input) {
+        request
+    } else {
+        match crate::layer_ranges::with_layer_heights(&request.input, &work.join("input-ranges"), &process) {
+            Ok(Some(input)) => SliceRequest { input, ..request },
+            Ok(None) => request,
+            Err(e) => {
+                eprintln!("[slice] діапазони висот: {e:#}");
+                request
+            }
+        }
+    };
     drop(rewrite_span);
     let selection = &request.selection;
     let write_span = paths::profile::Span::new("slice::write_configs");
@@ -627,6 +639,7 @@ pub fn slice_with_engine_cancellable(
             "selection": { "machine": selection.machine, "process": selection.process, "filament": selection.filament, "bed_type": selection.bed_type },
         }))?,
     )?;
+    let filament_files = slot_filament_files(&work, &package_meta.filament_colours, project_filament_count(&request.input))?;
     drop(write_span);
 
     // Сумісний режим (див. `safe_mode`): після аварії рушія — безпечніша стадія; досягнута
@@ -652,6 +665,7 @@ pub fn slice_with_engine_cancellable(
             log_path: &log_path,
             project_settings: &project_settings,
             package_meta: &package_meta,
+            filament_files: &filament_files,
             started,
         };
         match attempt.run(stage) {
@@ -719,6 +733,8 @@ struct SliceAttempt<'a> {
     log_path: &'a std::path::Path,
     project_settings: &'a serde_json::Map<String, Value>,
     package_meta: &'a crate::safe_mode::PackageMeta,
+    /// `--load-filaments` за слотами (`slot_filament_files`).
+    filament_files: &'a [String],
     started: Instant,
 }
 
@@ -734,8 +750,6 @@ impl SliceAttempt<'_> {
             ..
         } = *self;
         let gcode_only = stage >= Stage::GcodeOnly;
-        // Кількість слотів — з повного проєкту: у копії без налаштувань її вже не прочитати.
-        let filaments = project_filament_count(&self.request.input);
         let gcode_path = work.join(format!("plate_{}.gcode", self.request.plate));
         let gcode_3mf = work.join(output_name);
         let _ = fs::remove_file(&gcode_3mf);
@@ -771,7 +785,7 @@ impl SliceAttempt<'_> {
             // Повтор з `--no-check` перепише G-code: готовим вважається лише новий файл.
             let _ = fs::remove_file(&gcode_path);
             cancellation.watch_gcode(Some(gcode_path.clone()));
-            let mut args = command_args(&request, filaments, export, |f| info.supports_flag(f));
+            let mut args = command_args(&request, self.filament_files, export, |f| info.supports_flag(f));
             if no_check {
                 args.insert(0, "--no-check".into());
             }
@@ -1077,7 +1091,7 @@ pub(crate) fn drop_stale_keys(
 /// помилка. `export` — ім’я `.gcode.3mf`; `None` — лише G-code (сумісний режим).
 fn command_args(
     request: &SliceRequest,
-    filaments: usize,
+    filaments: &[String],
     export: Option<&str>,
     supports: impl Fn(&str) -> bool,
 ) -> Vec<String> {
@@ -1094,9 +1108,7 @@ fn command_args(
         "--load-settings".into(),
         "machine.json;process.json".into(),
         "--load-filaments".into(),
-        // Вибраний філамент — у кожен слот проєкту: інакше решта слотів лишається з
-        // 3MF (наприклад PLA поруч з вибраним ABS), і Bambu відмовляє: -62.
-        vec!["filament.json"; filaments.max(1)].join(";"),
+        filaments.join(";"),
     ]);
     if supports("--load-defaultfila") {
         args.push("--load-defaultfila".into());
@@ -1141,6 +1153,27 @@ fn safe_component(s: &str) -> String {
     format!("{prefix}-{:016x}", hash.finish())
 }
 
+/// Файли `--load-filaments` за слотами. Вибраний філамент — у кожен слот проєкту: інакше
+/// решта слотів лишається з 3MF (наприклад PLA поруч з вибраним ABS), і Bambu відмовляє: -62.
+/// Колір у кожного слота свій (`colours` — з конфігу вхідного 3MF): спільний `filament.json`
+/// перефарбував би всі слоти в колір першого.
+fn slot_filament_files(work: &std::path::Path, colours: &[String], slots: usize) -> Result<Vec<String>> {
+    let first = "filament.json".to_owned();
+    let mut files = vec![first.clone()];
+    for slot in 1..slots {
+        let Some(colour) = colours.get(slot).filter(|c| c.starts_with('#')) else {
+            files.push(first.clone());
+            continue;
+        };
+        let mut config: serde_json::Map<String, Value> = serde_json::from_slice(&fs::read(work.join(&first))?)?;
+        config.insert("filament_colour".into(), json!([colour]));
+        let name = format!("filament_{}.json", slot + 1);
+        fs::write(work.join(&name), serde_json::to_vec_pretty(&config)?)?;
+        files.push(name);
+    }
+    Ok(files)
+}
+
 /// Кількість слотів філаменту в проєкті 3MF (`filament_settings_id`); для STL — 1.
 fn project_filament_count(path: &std::path::Path) -> usize {
     let count = (|| -> Option<usize> {
@@ -1170,18 +1203,11 @@ pub(crate) fn sync_filament_colour(
     .map(str::to_owned) else {
         return false;
     };
-    match config.get_mut("filament_colour") {
-        Some(Value::Array(items)) if !items.is_empty() => {
-            if items[0].as_str() == Some(colour.as_str()) {
-                return false;
-            }
-            items[0] = Value::String(colour);
-        }
-        _ => {
-            config.insert("filament_colour".into(), Value::from(vec![colour]));
-        }
+    if !matches!(config.get("filament_colour"), Some(Value::Array(items)) if !items.is_empty()) {
+        config.insert("filament_colour".into(), Value::from(vec![colour]));
+        return true;
     }
-    true
+    crate::recolour::recolour_config(config, &[(0, colour)])
 }
 
 /// Кольори філаментів із `Metadata/project_settings.config` вхідного 3MF.
@@ -1452,7 +1478,7 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
         )
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        let args = command_args(&request("part.stl"), 1, Some("part-plate3.gcode.3mf"), |_| true);
+        let args = command_args(&request("part.stl"), &["filament.json".into()], Some("part-plate3.gcode.3mf"), |_| true);
         assert!(spawn_retrying_busy(Command::new(script).args(&args)).unwrap().wait().unwrap().success());
         assert_eq!(
             fs::read_to_string(capture).unwrap(),
@@ -1492,15 +1518,29 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
         assert_ne!(result.get("return_code").and_then(Value::as_i64), Some(0));
     }
 
+    /// Колір першого слота не перефарбовує решту: у кожного — свій файл філаменту.
+    #[test]
+    fn every_slot_keeps_its_own_colour() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("filament.json"), r##"{"filament_type":["PLA"],"filament_colour":["#0A2989"]}"##).unwrap();
+        let colours = ["#0A2989".to_owned(), "#F6DA5A".to_owned()];
+        let files = slot_filament_files(dir.path(), &colours, 3).unwrap();
+        // Третього кольору в проєкті немає — файл спільний, як раніше.
+        assert_eq!(files, ["filament.json", "filament_2.json", "filament.json"]);
+        let second: Value = serde_json::from_slice(&fs::read(dir.path().join("filament_2.json")).unwrap()).unwrap();
+        assert_eq!(second, json!({"filament_type": ["PLA"], "filament_colour": ["#F6DA5A"]}));
+        assert_eq!(slot_filament_files(dir.path(), &[], 1).unwrap(), ["filament.json"]);
+    }
+
     #[test]
     fn newer_file_opt_in_is_a_bare_flag() {
         let mut request = request("part.3mf");
         request.allow_newer_file = true;
         assert_eq!(
-            command_args(&request, 1, Some("out.3mf"), |_| true)[0],
+            command_args(&request, &["filament.json".into()], Some("out.3mf"), |_| true)[0],
             "--allow-newer-file"
         );
-        assert_ne!(command_args(&request, 1, Some("out.3mf"), |_| true)[1], "1");
+        assert_ne!(command_args(&request, &["filament.json".into()], Some("out.3mf"), |_| true)[1], "1");
     }
 
     #[test]
@@ -1509,12 +1549,12 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
         request.allow_newer_file = true;
         // Як OrcaSlicer 1.9/2.0: без --allow-newer-file.
         let old = |f: &str| f != "--allow-newer-file";
-        let args = command_args(&request, 1, Some("out.gcode.3mf"), old);
+        let args = command_args(&request, &["filament.json".into()], Some("out.gcode.3mf"), old);
         assert!(!args.contains(&"--allow-newer-file".to_owned()));
         assert!(args.contains(&"--export-3mf".to_owned()));
         let minimal = |f: &str| ["--slice", "--outputdir", "--load-settings", "--load-filaments"].contains(&f);
         assert_eq!(
-            command_args(&request, 1, None, minimal),
+            command_args(&request, &["filament.json".into()], None, minimal),
             ["--load-settings", "machine.json;process.json", "--load-filaments", "filament.json", "--slice", "3", "--outputdir", ".", "part.3mf"]
         );
     }

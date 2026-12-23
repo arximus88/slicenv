@@ -4,8 +4,10 @@ mod cli;
 pub mod compare;
 pub mod condition;
 mod engine;
+mod layer_ranges;
 mod orca_compat;
 pub mod opc;
+mod recolour;
 mod guide;
 pub use guide::{Glue, GuideColor, GuideFilament, filament_guide};
 mod presets;
@@ -23,6 +25,7 @@ pub use safe_mode::{
 };
 pub use cli::{Overrides, SliceOutput, SliceWarning, SliceRequest, cache_dir, find_bambu_studio, slice};
 pub use engine::{Engine, EngineInfo, EngineKind, version_number};
+pub use recolour::recolour;
 pub use orca_compat::{ORCA_LEGACY_FILAMENT_KEYS, normalize_orca_config};
 pub use presets::{
     BED_TYPES, BedResources, FilamentCatalog, FilamentEntry, ImportCheck, ImportProblem, Kind,

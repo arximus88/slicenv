@@ -48,6 +48,7 @@ fn main() -> anyhow::Result<()> {
                 ],
                 _ => Vec::new(),
             },
+            ..Default::default()
         },
     );
     println!("{}: {:?}", scheme.name_uk(), built.range);

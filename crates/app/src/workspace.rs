@@ -323,6 +323,26 @@ pub struct Workspace {
     pub _subscriptions: Vec<Subscription>,
 }
 
+/// Профілі, які стають вибраними разом із принтером `machine`: його типові, а філамент — з
+/// «Моїх філаментів», якщо типового серед них немає.
+pub(crate) fn machine_selection(
+    store: &PresetStore,
+    my_filaments: &[String],
+    machine: &str,
+    current: &Selection,
+) -> Selection {
+    let mut selection = mcp::session::machine_defaults(store, machine, Some(current));
+    let names: Vec<String> =
+        store.compatible(Kind::Filament, machine).into_iter().map(|p| p.name.clone()).collect();
+    let default = selection.filament.clone();
+    if let Some(filament) =
+        crate::my_filaments::preferred_filament(&names, Some(&default), &default, my_filaments)
+    {
+        selection.filament = filament;
+    }
+    selection
+}
+
 impl Workspace {
     pub fn new(
         renderer: Renderer,
@@ -822,7 +842,7 @@ impl Workspace {
         // скинув би `edited`, а зміни лишились би в пам’яті без захисту.
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcode")) {
             self.cancel_slice();
-            self.load_preview(path, true, cx);
+            self.load_foreign_preview(path, cx);
             return;
         }
         // Файл уже відкрито в іншій вкладці — переходимо на неї.
@@ -1119,16 +1139,8 @@ impl Workspace {
                 // Вибір принтера переживає перезапуск і для керованих рушіїв (без BambuStudio.conf).
                 self.preferences.printer = value.to_string();
                 self.save_preferences(cx);
-                if let Some(defaults) = self
-                    .presets
-                    .as_ref()
-                    .and_then(|s| s.defaults_for_machine(value))
-                {
-                    selection = defaults;
-                }
-                // «Мої філаменти»: на новому принтері — вибраний, якщо поточного серед них немає.
-                if let Some(filament) = self.chosen_filament_for(value, &selection.filament, Some(&selection.filament)) {
-                    selection.filament = filament;
+                if let Some(store) = &self.presets {
+                    selection = machine_selection(store, &self.preferences.my_filaments, value, &self.selection);
                 }
             }
             Kind::Process => selection.process = value.to_string(),
@@ -1187,6 +1199,8 @@ impl Workspace {
         // Від чого залежить результат: зміна будь-чого з цього зупиняє нарізку (`stop_slice`),
         // а збережений результат порівнюється з поточним штампом.
         let stamp = self.slice_stamp(plate);
+        // Колір у штамп не входить: змінений під час нарізки потрапить у готовий файл після неї.
+        let colours = self.slot_colours();
         let target = if self.project.is_some() {
             self.job_target().plate_exists(plate)
         } else {
@@ -1198,7 +1212,12 @@ impl Workspace {
             path: self.path.clone(),
             settings_schema: self.settings_schema,
         };
-        let overrides = self.preset_overrides();
+        let mut overrides = self.preset_overrides();
+        // Колір слота — завжди явно: без нього рушій узяв би колір з файла або свій типовий,
+        // а не той, що на зразку.
+        if let Some(hex) = colours[0].clone() {
+            overrides.filament.insert(crate::filament_color::KEY.into(), serde_json::json!([hex]));
+        }
         let cross_product =
             engine.kind == slicer::EngineKind::Orca && self.project_from_bambu_studio();
         let mut request = SliceRequest {
@@ -1310,7 +1329,7 @@ impl Workspace {
                         }
                     }
                     let gcode = out.gcode_3mf.with_file_name(format!("plate_{plate}.gcode"));
-                    this.record_plate_slice(plate, SliceState::Done(out.clone()), false, stamp);
+                    this.record_plate_slice(plate, SliceState::Done(out.clone()), false, stamp, colours);
                     // Фонова статистика для зведення по всіх пластинах (філамент по слотах).
                     this.ensure_plate_stats(cx);
                     if active {
@@ -1340,7 +1359,7 @@ impl Workspace {
                                     .is_some_and(|id| slicer::engine_compat(id).crashes_in_safe_mode))
                     });
                     let state = SliceState::Failed(format!("{err:#}").into(), failure);
-                    this.record_plate_slice(plate, state.clone(), exhausted, stamp);
+                    this.record_plate_slice(plate, state.clone(), exhausted, stamp, colours);
                     if active {
                         this.slice_exhausted = exhausted;
                         this.slice_fallback = if exhausted { this.crash_fallback() } else { None };
@@ -1818,6 +1837,7 @@ impl Render for Workspace {
         self.project_bar.window.set(f32::from(window.viewport_size().width));
         self.sync_source_watch(cx);
         self.sync_window_title(window);
+        self.sync_slot_colours(cx);
         let content = match self.page {
             Page::Home => crate::home::render(self, window, cx).into_any_element(),
             Page::Prepare => crate::prepare::render(self, window, cx).into_any_element(),
@@ -2155,7 +2175,7 @@ impl Drop for Workspace {
 }
 
 /// Мініатюри й `plate_N.json` для `.gcode.3mf`, який Slicenv зібрав сам.
-fn attach_thumbnails(
+pub(crate) fn attach_thumbnails(
     input: &std::path::Path,
     archive: &std::path::Path,
     plate: u32,

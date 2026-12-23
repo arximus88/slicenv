@@ -41,6 +41,27 @@ pub struct PlateSlice {
     /// Філамент по слотах з фонового розбору G-code цієї нарізки; `None` — ще не
     /// обчислено, у зведення по слотах пластина тоді не входить.
     stats: Option<Vec<gcode::ToolRow>>,
+    /// Кольори слотів у файлі цієї нарізки. Не в штампі: шлях друку від кольору не залежить,
+    /// тож інший колір не робить нарізку застарілою — його пише в файл `ensure_slice_colours`.
+    colours: SlotColours,
+    /// Результат рушія й кольори, з якими різав, — доки `state` показує перефарбовану копію.
+    engine: Option<(slicer::SliceOutput, SlotColours)>,
+}
+
+/// Чинний колір кожного слота філаменту (`#RRGGBB`); `None` — колір невідомий.
+pub(crate) type SlotColours = Vec<Option<String>>;
+
+/// Чому друк і збереження на мить недоступні після зміни кольору.
+pub(crate) const RECOLOURING: &str = "Записую новий колір у нарізаний файл — ще мить";
+
+/// Слоти, чий колір у файлі (`from`) треба замінити, щоб вийшов `to`.
+fn colour_changes(from: &SlotColours, to: &SlotColours) -> Vec<(usize, String)> {
+    to.iter()
+        .enumerate()
+        .filter(|(slot, _)| *slot < from.len())
+        .filter(|(slot, colour)| from[*slot] != **colour)
+        .filter_map(|(slot, colour)| Some((slot, colour.clone()?)))
+        .collect()
 }
 
 #[derive(Default)]
@@ -68,6 +89,8 @@ pub struct PlateSlicing {
     /// Нарізки, чий G-code не розібрався: не повторювати розбір на кожен кадр,
     /// доки пластину не перенарізано (інший штамп).
     stats_failed: HashMap<u32, SliceStamp>,
+    /// Запис нового кольору в готовий файл: по одному завданню на пластину.
+    recolour_tasks: HashMap<u32, Task<()>>,
     /// Кеш результатів нарізок за хешем входів (docs/IDEAS.md п. III.7): у пам’яті
     /// на сесію, LRU на кожен відкритий файл; для фонової задачі нарізки — за `Arc`.
     pub(crate) cache: Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>,
@@ -135,6 +158,39 @@ fn thumb_size(count: usize) -> f32 {
 }
 
 const STRIP_PAD: f32 = 6.;
+
+/// Файл нарізки з новими кольорами. Мініатюри пакета, зібраного Slicenv, теж нашого
+/// рендеру — малюються наново; рушій у CLI кольором філаменту їх не фарбує.
+fn recoloured(
+    engine: &slicer::SliceOutput,
+    plate: u32,
+    changes: &[(usize, String)],
+    mut project: crate::objects::SliceInput,
+    bed_type: &str,
+) -> anyhow::Result<slicer::SliceOutput> {
+    if changes.is_empty() {
+        return Ok(engine.clone());
+    }
+    let out = slicer::recolour(engine, plate, changes)?;
+    if slicer::is_slicenv_package(&out.gcode_3mf) {
+        let dir = tempfile::tempdir()?;
+        project.keep_only_plate(plate);
+        let drawn = project
+            .prepare(dir.path())
+            .and_then(|(input, _)| crate::workspace::attach_thumbnails(&input, &out.gcode_3mf, plate, bed_type));
+        if let Err(e) = drawn {
+            eprintln!("[slice] мініатюри для пакета: {e:#}");
+        }
+    }
+    Ok(out)
+}
+
+impl PlateSlicing {
+    /// Незавершений запис кольору припаркованого документа починається заново.
+    pub(crate) fn drop_recolours(&mut self) {
+        self.recolour_tasks.clear();
+    }
+}
 
 impl Workspace {
     fn plate_content_of(&self, number: u32) -> u64 {
@@ -241,6 +297,7 @@ impl Workspace {
         state: SliceState,
         exhausted: bool,
         stamp: SliceStamp,
+        colours: SlotColours,
     ) {
         if self.plate_slicing.batch.is_some() {
             match &state {
@@ -261,8 +318,116 @@ impl Workspace {
                 exhausted,
                 stamp,
                 stats: None,
+                colours,
+                engine: None,
             },
         );
+    }
+
+    /// Файл показаної пластини ще не має чинних кольорів філаменту: друкувати й зберігати рано.
+    pub(crate) fn slice_recolouring(&self) -> bool {
+        self.plate_to_slice().is_some_and(|n| self.colours_behind(n, &self.slot_colours()))
+    }
+
+    fn colours_behind(&self, number: u32, target: &SlotColours) -> bool {
+        self.plate_status(number) == PlateStatus::Sliced
+            && self.plate_result(number).is_some_and(|r| r.colours != *target)
+    }
+
+    /// Чинні кольори слотів — у файли готових нарізок (`slicer::recolour`), у фоні. Завжди з
+    /// результату рушія, а не з попередньої копії. Не вдалося (G-code профілю сам підставляє
+    /// колір) — нарізка стає застарілою: файл зі старим кольором не друкуємо.
+    pub(crate) fn ensure_slice_colours(&mut self, cx: &mut Context<Self>) {
+        let target = self.slot_colours();
+        let wanted: Vec<u32> = self
+            .plates
+            .iter()
+            .map(|p| p.number)
+            .filter(|n| *n > 0 && !self.plate_slicing.recolour_tasks.contains_key(n))
+            .filter(|n| self.colours_behind(*n, &target))
+            .collect();
+        for number in wanted {
+            let stamp = self.slice_stamp(number);
+            let Some(result) = self.plate_slicing.results.get(&number) else { continue };
+            let (engine, colours) = match (&result.engine, &result.state) {
+                (Some(engine), _) => engine.clone(),
+                (None, SliceState::Done(out)) => (out.clone(), result.colours.clone()),
+                _ => continue,
+            };
+            let changes = colour_changes(&colours, &target);
+            let snapshot = crate::objects::SliceInput {
+                project: self.project.clone().map(|p| self.project_for_write(p)),
+                path: self.path.clone(),
+                settings_schema: self.settings_schema,
+            };
+            let bed_type = self.selection.bed_type.clone();
+            let target = target.clone();
+            let task = cx.spawn(async move |this, cx| {
+                let source = engine.clone();
+                let done = cx
+                    .background_executor()
+                    .spawn(async move { recoloured(&source, number, &changes, snapshot, &bed_type) })
+                    .await;
+                this.update(cx, |this, cx| {
+                    // Інша вкладка: її стан не чіпаємо, а свій документ почне заново (`unpark`).
+                    if this.project_epoch != stamp.epoch {
+                        return;
+                    }
+                    this.plate_slicing.recolour_tasks.remove(&number);
+                    this.install_recoloured(number, stamp, done, (engine, colours), target, cx);
+                    cx.notify();
+                })
+                .ok();
+            });
+            self.plate_slicing.recolour_tasks.insert(number, task);
+        }
+    }
+
+    fn install_recoloured(
+        &mut self,
+        number: u32,
+        stamp: SliceStamp,
+        done: anyhow::Result<slicer::SliceOutput>,
+        engine: (slicer::SliceOutput, SlotColours),
+        colours: SlotColours,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(result) = self.plate_slicing.results.get_mut(&number).filter(|r| r.stamp == stamp) else {
+            return;
+        };
+        let active = self.plates.get(self.active_plate).is_some_and(|p| p.number == number);
+        match done {
+            Ok(out) => {
+                let previous = std::mem::replace(&mut result.state, SliceState::Done(out.clone()));
+                result.colours = colours;
+                // Попередня копія більше не потрібна, якщо її ніхто не читає.
+                if let SliceState::Done(old) = previous
+                    && old.gcode_3mf != engine.0.gcode_3mf
+                    && old.gcode_3mf != out.gcode_3mf
+                    && !self.cloud.sending
+                    && !self.jobs.is_running(JobKind::GcodePreview)
+                    && let Some(dir) = old.gcode_3mf.parent()
+                {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+                result.engine = Some(engine);
+                if active && matches!(self.slice_state, SliceState::Done(_)) {
+                    self.slice_state = SliceState::Done(out);
+                }
+            }
+            Err(error) => {
+                eprintln!("[slice] колір у готовому файлі: {error:#}");
+                result.stamp.settings = result.stamp.settings.wrapping_sub(1);
+                if active {
+                    self.restore_slice_state();
+                }
+                self.toast(
+                    ToastKind::Warning,
+                    crate::i18n::tr("Новий колір не вдалося записати в нарізаний файл — наріж пластину ще раз"),
+                    cx,
+                );
+            }
+        }
     }
 
     /// Пластина, яку ріже рушій; `None` — нарізка скінчилась.
@@ -753,4 +918,33 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// У готовий файл іде лише колір, що змінився; невідомий колір і слот, якого в нарізці
+    /// немає, не вигадуються, а повернення до кольору нарізки не переписує нічого.
+    #[test]
+    fn only_changed_slots_go_to_the_sliced_file() {
+        let colours = |all: &[&str]| -> SlotColours {
+            all.iter().map(|c| (!c.is_empty()).then(|| (*c).to_owned())).collect()
+        };
+        let sliced = colours(&["#FFFFFF", "#F6DA5A"]);
+        assert_eq!(colour_changes(&sliced, &colours(&["#0A2989", "#F6DA5A"])), [(0, "#0A2989".to_owned())]);
+        assert_eq!(colour_changes(&sliced, &colours(&["#FFFFFF", "#000000"])), [(1, "#000000".to_owned())]);
+        assert!(colour_changes(&sliced, &sliced).is_empty());
+        assert!(colour_changes(&sliced, &colours(&["", "#F6DA5A", "#000000"])).is_empty());
+    }
+
+    /// Колір не входить у штамп нарізки: пластина лишається «нарізаною».
+    #[test]
+    fn colour_is_not_a_slice_input_but_other_filament_keys_are() {
+        use settings::PresetType::{Filament, Process};
+        assert!(crate::filament_color::is_colour_key(Filament, "filament_colour"));
+        for (kind, key) in [(Filament, "nozzle_temperature"), (Filament, "filament_type"), (Process, "filament_colour")] {
+            assert!(!crate::filament_color::is_colour_key(kind, key));
+        }
+    }
 }

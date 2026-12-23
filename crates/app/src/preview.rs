@@ -41,6 +41,8 @@ pub struct Preview {
     playing: Option<Task<()>>,
     /// Режим «Фото» (`photo_mode`): матеріали й GPU-траєкторія; `None` — ще не вмикався.
     pub photo: Option<crate::photo_mode::PhotoState>,
+    /// Готовий G-code з файлу, а не нарізка цього проєкту: кольори слотів — з нього самого.
+    pub foreign: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -176,7 +178,12 @@ impl Workspace {
     /// Розбирає G-code нарізаної пластини у фоні; `open` — потім відкрити «Перегляд»
     /// (інакше прев’ю лише готується, якщо ця сторінка не відкрита).
     pub fn load_preview(&mut self, gcode: PathBuf, open: bool, cx: &mut Context<Self>) {
-        self.load_preview_with(gcode, open, false, false, cx);
+        self.load_preview_with(gcode, open, false, false, false, cx);
+    }
+
+    /// Готовий G-code з файлу: він не з цього проєкту, тож кольори слотів проєкту не для нього.
+    pub(crate) fn load_foreign_preview(&mut self, gcode: PathBuf, cx: &mut Context<Self>) {
+        self.load_preview_with(gcode, true, false, false, true, cx);
     }
 
     /// Preview з G-code, який рушій уже записав, поки сам ще пише `.gcode.3mf` (0,1–0,9 с):
@@ -193,7 +200,7 @@ impl Workspace {
         // Як по завершенні: окрема нарізка відкриває «Перегляд», черга — лише якщо він відкритий.
         let open = !self.slice_batch_running() || self.page == crate::workspace::Page::Preview;
         self.early_preview = Some(EarlyPreview::new(plate, gcode.clone(), contours));
-        self.load_preview_with(gcode, open, true, contours, cx);
+        self.load_preview_with(gcode, open, true, contours, false, cx);
     }
 
     /// Нарізка показаної пластини `plate` завершилась. Якщо ранній Preview уже показано з того
@@ -261,7 +268,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, contours: bool, cx: &mut Context<Self>) {
+    fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, contours: bool, foreign: bool, cx: &mut Context<Self>) {
         let device = self.renderer.device().clone();
         // Прев’ю належить цій нарізці: тій самій пластині й тому самому входу нарізки.
         self.spawn_job(
@@ -290,7 +297,7 @@ impl Workspace {
             move |this, parsed, window, cx| match parsed {
                 Ok((toolpath, built, report)) => {
                     let _s = paths::profile::Span::new("preview::show");
-                    this.show_preview(toolpath, built, report, contours, open, window, cx)
+                    this.show_preview(toolpath, built, report, contours, foreign, open, window, cx)
                 }
                 Err(err) if early => eprintln!("[preview] ранній G-code: {err:#}"),
                 Err(err) => this.error = Some(format!("G-code: {}", crate::i18n::tr_error(&err)).into()),
@@ -305,6 +312,7 @@ impl Workspace {
         built: viewer::BuiltToolpath,
         report: gcode::Report,
         contours: bool,
+        foreign: bool,
         open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -397,6 +405,7 @@ impl Workspace {
         ];
         let options = ViewOptions {
             scheme: ColorScheme::ALL[scheme_index],
+            filaments: self.preview_filaments(&toolpath, foreign),
             ..Default::default()
         };
         self.remember_photo(false);
@@ -405,6 +414,7 @@ impl Workspace {
             options,
             report,
             contours,
+            foreign,
             shares: Vec::new(),
             toolpath: Arc::new(toolpath),
             layers,
@@ -446,7 +456,7 @@ impl Workspace {
     }
 
     /// Rebuild away from the UI; only the newest result for this toolpath may be installed.
-    fn rebuild_toolpath(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn rebuild_toolpath(&mut self, cx: &mut Context<Self>) {
         let Some(preview) = &mut self.preview else {
             return;
         };
@@ -611,6 +621,11 @@ impl Workspace {
             return;
         };
         let source = out.gcode_3mf.clone();
+        let slicing = (self.project_epoch, self.active_plate);
+        if self.slice_recolouring() {
+            self.toast(crate::widgets::ToastKind::Info, crate::i18n::tr(crate::plate_strip::RECOLOURING), cx);
+            return;
+        }
         let Some(plate) = self.plate_to_slice() else {
             return;
         };
@@ -632,6 +647,19 @@ impl Workspace {
             };
             let plain = target.extension().is_some_and(|e| e == "gcode")
                 && !target.to_string_lossy().ends_with(".gcode.3mf");
+            // Поки діалог був відкритий, колір могли змінити: беремо чинний файл цієї пластини.
+            let source = this
+                .read_with(cx, |this, _| match &this.slice_state {
+                    crate::workspace::SliceState::Done(out)
+                        if (this.project_epoch, this.active_plate) == slicing && !this.slice_recolouring() =>
+                    {
+                        Some(out.gcode_3mf.clone())
+                    }
+                    _ => None,
+                })
+                .ok()
+                .flatten()
+                .unwrap_or(source);
             let from = if plain {
                 source.with_file_name(format!("plate_{plate}.gcode"))
             } else {
@@ -1435,7 +1463,7 @@ fn legend_section(
     match scheme {
         ColorScheme::LineType => out.extend(line_type_table(ws, cx)),
         ColorScheme::Filament => {
-            let colors = gcode::filament_colors(&preview.toolpath);
+            let colors = &preview.options.filaments;
             let with_cost = preview.report.tools.iter().any(|t| t.cost.is_some());
             let m: Vec<String> = preview
                 .report

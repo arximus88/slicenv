@@ -1,6 +1,6 @@
 //! GPUI owns the project. HTTP workers only send jobs and await replies.
 //!
-//! Легкі інструменти виконуються на UI-потоці. Важкі (`add_model`, `replace_model`, `orient_plate`, `arrange_plate`, `lay_on_face`,
+//! Легкі інструменти виконуються на UI-потоці. Важкі ([`BACKGROUND_TOOLS`],
 //! `slice_plate`) — фоновими задачами реєстру [`crate::jobs`]: на UI-потоці лише знімок
 //! і застосування з тією ж перевіркою застарілості, що й у GUI; відповідь чекає завершення.
 use crate::{
@@ -32,7 +32,16 @@ pub(crate) struct RenderInput {
     color: [f32; 3],
 }
 /// Редагувальні інструменти, що рахують усю пластину: не блокують UI.
-const BACKGROUND_TOOLS: &[&str] = &["add_model", "replace_model", "orient_plate", "arrange_plate", "lay_on_face"];
+const BACKGROUND_TOOLS: &[&str] = &[
+    "add_model",
+    "replace_model",
+    "move_to_plate",
+    "duplicate_object",
+    "delete_plate",
+    "orient_plate",
+    "arrange_plate",
+    "lay_on_face",
+];
 
 /// Відповідь UI-потоку. Закритий канал — задачу скасовано, замінено або її результат
 /// застарів (проєкт змінився під час роботи) і не застосовувався.
@@ -246,7 +255,11 @@ impl Workspace {
             self.presets.clone(),
             self.engine.clone().filter(|_| !self.engine_loading),
         ) {
-            session = session.with_presets(Some(engine), store);
+            let my_filaments = self.preferences.my_filaments.clone();
+            let current = self.selection.clone();
+            session = session.with_presets(Some(engine), store.clone()).with_machine_defaults(Box::new(
+                move |machine| crate::workspace::machine_selection(&store, &my_filaments, machine, &current),
+            ));
         }
         let selection = self.presets.is_some().then(|| self.selection.clone());
         session.with_settings(self.settings_schema, selection, self.preset_overrides())
@@ -282,6 +295,27 @@ impl Workspace {
         cx.notify();
         Ok(())
     }
+    /// Вибір профілів агентом — та сама дія, що вибір людини в панелі «Друк».
+    fn apply_mcp_selection(&mut self, selection: slicer::Selection, cx: &mut Context<Self>) {
+        if selection == self.selection {
+            return;
+        }
+        if selection.machine != self.selection.machine {
+            self.preferences.printer = selection.machine.clone();
+            self.save_preferences(cx);
+        }
+        self.set_selection(selection, cx);
+    }
+
+    /// Після видалення копії номери наступних зсуваються: вибір не має перескочити на сусідню.
+    fn drop_shifted_selection(&mut self, after: &project::Project) {
+        let Some(before) = &self.project else { return };
+        let count = |p: &project::Project, id| p.object(id).map_or(0, |o| o.instances.len());
+        let kept = |k: &project::InstanceRef| count(after, k.object) >= count(before, k.object);
+        self.selected = self.selected.filter(kept);
+        self.selected_instances.retain(kept);
+    }
+
     /// Чи можна зараз виконати інструмент `name` (для редагувальних — без жестів у сцені).
     fn mcp_check(&self, name: &str, access: Access) -> Result<bool> {
         let edit = mcp::session::EDIT_TOOLS.contains(&name) || name == "open_project";
@@ -343,6 +377,7 @@ impl Workspace {
                         this.install_untitled(project.clone(), cx)?;
                     } else if let Some(project) = changed {
                         this.checkpoint("Редагування AI-агентом");
+                        this.drop_shifted_selection(&project);
                         this.project = Some(project);
                         this.project_changed(window, cx);
                     }
@@ -435,7 +470,7 @@ impl Workspace {
                 access.edit,
             );
         }
-        if name == "set_overrides" {
+        if name == "set_overrides" || name == "select_profiles" {
             ensure!(
                 self.presets.is_some() && !self.engine_loading,
                 "профілі ще завантажуються: повтори за кілька секунд"
@@ -443,6 +478,7 @@ impl Workspace {
         }
         let mut result = op(&mut session)?;
         let overrides = (name == "set_overrides").then(|| session.preset_overrides().clone());
+        let selection = (name == "select_profiles").then(|| session.selection().cloned()).flatten();
         if edit && let Some((project, path, dirty)) = session.into_project() {
             if name == "open_project" {
                 let plates = crate::objects::plates_of(&project)?;
@@ -451,6 +487,7 @@ impl Workspace {
             }
             if self.project.as_ref() != Some(&project) {
                 self.checkpoint("Редагування AI-агентом");
+                self.drop_shifted_selection(&project);
                 self.project = Some(project);
                 self.project_changed(window, cx);
             }
@@ -474,6 +511,11 @@ impl Workspace {
         }
         if let Some(overrides) = overrides {
             self.apply_mcp_overrides(overrides, cx)?;
+        }
+        if let Some(selection) = selection {
+            self.apply_mcp_selection(selection, cx);
+            // Тип столу, якого новий принтер не має, вікно замінило.
+            result["selected"]["bed_type"] = serde_json::json!(self.selection.bed_type);
         }
         if name == "project_summary" {
             result["can_undo"] = serde_json::json!(self.history.undo_label());

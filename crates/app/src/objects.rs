@@ -1798,10 +1798,16 @@ fn effective_project_config<'a>(
         ),
     >,
 ) -> serde_json::Map<String, serde_json::Value> {
+    let colours = config.get(crate::filament_color::KEY).cloned();
+    let mut slot1 = None;
     for (preset, overrides) in editors {
         config.extend(preset.base().clone());
         config.extend(overrides);
+        if preset.kind() == settings::PresetType::Filament {
+            slot1 = preset.effective_value(crate::filament_color::KEY).and_then(crate::filament_color::first_hex);
+        }
     }
+    crate::filament_color::write_slots(&mut config, colours, slot1);
     config.insert(
         "printer_settings_id".into(),
         serde_json::json!(selection.machine),
@@ -1960,6 +1966,31 @@ mod settings_save_tests {
         // Іде в нарізку як перевизначення філаменту.
         assert_eq!(reopened.overrides().get(KEY), Some(&serde_json::json!(["#FF6A13"])));
         assert!(chosen(&reopened).is_none());
+
+        // Профіль без власного кольору (усі профілі Bambu Lab) і проєкт з двома філаментами:
+        // колір слота 1 після скидання до типового не лишає у файлі старого, слот 2 — свій.
+        let bare = || {
+            crate::preset_editor::PresetEditor::from_preset(settings::EditablePreset::new(
+                schema,
+                settings::PresetType::Filament,
+                "Bambu PLA Basic @BBL A1",
+                serde_json::from_value(serde_json::json!({"filament_type": ["PLA"]})).unwrap(),
+            ))
+        };
+        let config: serde_json::Map<_, _> =
+            serde_json::from_value(serde_json::json!({KEY: ["#F55A74", "#F6DA5A"]})).unwrap();
+        let mut editor = bare();
+        editor.apply_project(&config, &Default::default(), &Default::default());
+        assert_eq!(editor.preset.effective_value(KEY).and_then(first_hex).as_deref(), Some("#F55A74"));
+        let write = |editor: &crate::preset_editor::PresetEditor| {
+            effective_project_config(config.clone(), &selection, [(&editor.preset, editor.overrides())])[KEY].clone()
+        };
+        assert_eq!(write(&editor), serde_json::json!(["#F55A74", "#F6DA5A"]));
+        editor.preset.set(KEY, serde_json::json!(["#0A2989"])).unwrap();
+        assert_eq!(write(&editor), serde_json::json!(["#0A2989", "#F6DA5A"]));
+        editor.preset.reset(KEY);
+        let default = editor.preset.effective_value(KEY).and_then(first_hex).unwrap();
+        assert_eq!(write(&editor), serde_json::json!([default, "#F6DA5A"]));
     }
 }
 
