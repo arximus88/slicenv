@@ -135,6 +135,15 @@ test("без секрету — 401, і невідомий пристрій не
   expect((await fetch(`${BASE}/mcp/нема`)).status).toBe(404);
 });
 
+test("іконка й сторінка віддаються без токена, решта шляхів іде у воркер", async () => {
+  for (const [path, type] of [["/", "text/html"], ["/favicon.ico", "image/"], ["/favicon.svg", "image/svg+xml"]]) {
+    const reply = await fetch(BASE + path);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("content-type")).toStartWith(type!);
+  }
+  expect((await fetch(`${BASE}/other`)).status).toBe(404);
+});
+
 test("ідентифікатор закріплено за першим секретом пристрою", async () => {
   const app = await new App().connect();
   expect(app.connect({ secret: hex(32) })).rejects.toThrow();
