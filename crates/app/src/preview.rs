@@ -19,6 +19,10 @@ use crate::{
 pub struct Preview {
     pub toolpath: Arc<Toolpath>,
     pub built: viewer::BuiltToolpath,
+    /// Вигляд, для якого зібрано `built`: `options` може вже бути новішим.
+    built_for: ViewOptions,
+    /// G-code, з якого прочитано траєкторію, і його розмір та час зміни.
+    source: Option<(PathBuf, FileStamp)>,
     pub options: ViewOptions,
     /// Шари: індекси [lo, hi] включно.
     pub layers: Entity<Slider>,
@@ -44,6 +48,96 @@ pub struct Preview {
     /// Готовий G-code з файлу, а не нарізка цього проєкту: кольори слотів — з нього самого.
     pub foreign: bool,
     _subscriptions: Vec<Subscription>,
+}
+
+type FileStamp = (u64, std::time::SystemTime);
+
+/// Усе важке в «Перегляді» пластини: прочитана траєкторія та її буфери. Готується у фоні,
+/// а після перемикання на іншу пластину чекає на [`PreviewShelf`].
+pub(crate) struct LoadedPreview {
+    source: Option<(PathBuf, FileStamp)>,
+    toolpath: Arc<Toolpath>,
+    built: viewer::BuiltToolpath,
+    built_for: ViewOptions,
+    shares: Vec<f32>,
+    report: gcode::Report,
+    /// Буфер «Фото», якщо режим увімкнено: інакше між пластинами блимали б звичайні шари.
+    photo: Option<viewer::BuiltToolpath>,
+}
+
+/// Нещодавно показані пластини: повернення до них — без повторного читання G-code.
+/// Найдавніші — на початку.
+#[derive(Default)]
+pub(crate) struct PreviewShelf(Vec<LoadedPreview>);
+
+/// Скільки сегментів тримати поза екраном: разом із буферами сегмент займає близько 200 Б,
+/// тож це до ~2 ГБ (чотири-п’ять високих деталей на весь стіл або одна дуже дрібна).
+const SHELF_SEGMENTS: usize = 10_000_000;
+
+/// Які записи лишити, щоб вкластися в `budget`: від найновіших. `next` — номер запису, який
+/// зараз відкриють: він піде з полиці на екран, тож лишається й місця не займає.
+fn shelf_kept(segments: &[usize], next: Option<usize>, budget: usize) -> Vec<bool> {
+    let mut used = 0;
+    let mut kept: Vec<bool> = (0..segments.len())
+        .rev()
+        .map(|i| {
+            if Some(i) == next {
+                return true;
+            }
+            used += segments[i];
+            used <= budget
+        })
+        .collect();
+    kept.reverse();
+    kept
+}
+
+impl PreviewShelf {
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// `next` — G-code пластини, на яку перемикаються.
+    fn put(&mut self, loaded: LoadedPreview, next: Option<&std::path::Path>) {
+        // Файл переписано чи видалено — такий запис уже ніхто не візьме.
+        self.0.retain(|p| p.source != loaded.source && p.source.as_ref().is_some_and(|(path, stamp)| file_stamp(path) == Some(*stamp)));
+        self.0.push(loaded);
+        let segments: Vec<usize> = self.0.iter().map(|p| p.toolpath.segments.len()).collect();
+        let next = self.0.iter().position(|p| next.is_some() && p.source.as_ref().map(|(path, _)| path.as_path()) == next);
+        let mut kept = shelf_kept(&segments, next, SHELF_SEGMENTS).into_iter();
+        self.0.retain(|_| kept.next().unwrap_or(false));
+    }
+
+    fn take(&mut self, gcode: &std::path::Path) -> Option<LoadedPreview> {
+        let stamp = file_stamp(gcode)?;
+        let index = self
+            .0
+            .iter()
+            .position(|p| p.source.as_ref().is_some_and(|(path, s)| path == gcode && *s == stamp))?;
+        Some(self.0.remove(index))
+    }
+}
+
+fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// `built` підходить для вигляду `wanted`: кольори філаментів важать лише в схемі «Філамент».
+fn same_view(built: &ViewOptions, wanted: &ViewOptions) -> bool {
+    built.scheme == wanted.scheme
+        && built.hidden == wanted.hidden
+        && (built.scheme != ColorScheme::Filament || built.filaments == wanted.filaments)
+}
+
+/// Буфери вигляду й частки часу в кольорах градієнтної схеми.
+fn build_view(toolpath: &Toolpath, device: &viewer::wgpu::Device, options: &ViewOptions) -> (viewer::BuiltToolpath, Vec<f32>) {
+    let built = toolpath.build(device, options);
+    let shares = built
+        .range
+        .map(|r| toolpath.time_shares(options, r, gcode::RANGE_COLORS.len()))
+        .unwrap_or_default();
+    (built, shares)
 }
 
 impl Preview {
@@ -149,7 +243,7 @@ fn plate_of(gcode: &std::path::Path) -> Option<u32> {
 pub(crate) struct EarlyPreview {
     plate: u32,
     gcode: PathBuf,
-    stamp: Option<(u64, std::time::SystemTime)>,
+    stamp: Option<FileStamp>,
     /// Лише контури швидкого перегляду (`fast_preview`), а не G-code рушія.
     pub(crate) contours: bool,
     /// Нарізку зупинено (`stop_slice`): спостерігач нарізки поверне попередній Preview.
@@ -158,19 +252,14 @@ pub(crate) struct EarlyPreview {
 
 impl EarlyPreview {
     fn new(plate: u32, gcode: PathBuf, contours: bool) -> Self {
-        let stamp = Self::stamp(&gcode);
+        let stamp = file_stamp(&gcode);
         Self { plate, gcode, stamp, contours, stopped: false }
-    }
-
-    fn stamp(gcode: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
-        let meta = std::fs::metadata(gcode).ok()?;
-        Some((meta.len(), meta.modified().ok()?))
     }
 
     /// Той самий файл: рушій не переписав G-code після показу (повтор з `--no-check`,
     /// наступна стадія сумісного режиму).
     fn unchanged(&self) -> bool {
-        self.stamp.is_some() && Self::stamp(&self.gcode) == self.stamp
+        self.stamp.is_some() && file_stamp(&self.gcode) == self.stamp
     }
 }
 
@@ -270,20 +359,62 @@ impl Workspace {
 
     fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, contours: bool, foreign: bool, cx: &mut Context<Self>) {
         let device = self.renderer.device().clone();
+        // «Фото» попередньої пластини вмикається знову: його буфер — одразу разом із шарами.
+        let photo = !contours && self.photo_memory.as_ref().is_some_and(|m| m.resume);
+        let shelved = if early || foreign { None } else { self.preview_shelf.take(&gcode) };
         // Прев’ю належить цій нарізці: тій самій пластині й тому самому входу нарізки.
+        let target = self.job_target().settings().active_plate();
+        if let Some(mut loaded) = shelved {
+            if !photo || loaded.photo.is_some() {
+                // Усе готове: показуємо до наступного кадру, без екрана завантаження.
+                self.jobs.cancel(JobKind::GcodePreview);
+                let (this, window) = (cx.weak_entity(), self.window_handle);
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            this.update(cx, |this, cx| {
+                                if target.is_current(this) {
+                                    this.show_preview(loaded, false, false, open, window, cx);
+                                    cx.notify();
+                                }
+                            })
+                        })
+                        .ok();
+                });
+                return;
+            }
+            self.spawn_job(
+                JobKind::GcodePreview,
+                target,
+                move || {
+                    loaded.photo = Some(loaded.toolpath.build_photo(&device));
+                    loaded
+                },
+                move |this, loaded, window, cx| this.show_preview(loaded, false, false, open, window, cx),
+                cx,
+            );
+            return;
+        }
+        let options = ViewOptions { scheme: ColorScheme::ALL[self.preview_scheme()], ..Default::default() };
         self.spawn_job(
             JobKind::GcodePreview,
-            self.job_target().settings().active_plate(),
+            target,
             move || {
                 let _total = paths::profile::Span::new("preview::load");
+                // До читання: файл, переписаний посередині, не збіжиться зі знімком.
+                let stamp = file_stamp(&gcode);
                 let toolpath = {
                     let _s = paths::profile::Span::new("preview::parse_gcode");
                     gcode::parse_file(&gcode)?
                 };
-                let built = {
+                let (built, shares) = {
                     let _s = paths::profile::Span::new("preview::build_gpu");
-                    toolpath.build(&device, &ViewOptions::default())
+                    build_view(&toolpath, &device, &options)
                 };
+                let photo = photo.then(|| {
+                    let _s = paths::profile::Span::new("preview::build_photo");
+                    toolpath.build_photo(&device)
+                });
                 // Оцінки рушія лежать поруч: `result.json` у теці нарізки.
                 let plate = plate_of(&gcode);
                 let report = {
@@ -292,12 +423,20 @@ impl Workspace {
                         gcode::EngineReport::read(&gcode.with_file_name("result.json"), plate);
                     toolpath.report(engine.as_ref())
                 };
-                Ok::<_, anyhow::Error>((toolpath, built, report))
+                Ok::<_, anyhow::Error>(LoadedPreview {
+                    source: stamp.map(|s| (gcode, s)),
+                    toolpath: Arc::new(toolpath),
+                    built,
+                    built_for: options,
+                    shares,
+                    report,
+                    photo,
+                })
             },
             move |this, parsed, window, cx| match parsed {
-                Ok((toolpath, built, report)) => {
+                Ok(loaded) => {
                     let _s = paths::profile::Span::new("preview::show");
-                    this.show_preview(toolpath, built, report, contours, foreign, open, window, cx)
+                    this.show_preview(loaded, contours, foreign, open, window, cx)
                 }
                 Err(err) if early => eprintln!("[preview] ранній G-code: {err:#}"),
                 Err(err) => this.error = Some(format!("G-code: {}", crate::i18n::tr_error(&err)).into()),
@@ -306,17 +445,58 @@ impl Workspace {
         );
     }
 
+    /// Номер схеми кольорів, з якої починає «Перегляд».
+    fn preview_scheme(&self) -> usize {
+        if self.preferences.remember_scheme {
+            self.preferences.last_scheme.min(ColorScheme::ALL.len() - 1)
+        } else {
+            0
+        }
+    }
+
+    /// Прибирає показане прев’ю, бо вибрано пластину `next`; прочитане лишається на полиці.
+    /// Ранній Preview туди не йде: його G-code рушій ще може переписати.
+    pub(crate) fn shelve_preview(&mut self, next: u32) {
+        let Some(p) = self.preview.take() else { return };
+        if p.contours || p.foreign || p.source.is_none() || self.early_preview.is_some() {
+            return;
+        }
+        let next = self.plate_gcode(next);
+        let loaded = LoadedPreview {
+            source: p.source,
+            toolpath: p.toolpath,
+            built: p.built,
+            built_for: p.built_for,
+            shares: p.shares,
+            report: p.report,
+            photo: p.photo.and_then(|photo| photo.built),
+        };
+        self.preview_shelf.put(loaded, next.as_deref());
+    }
+
+    /// Шари показаної пластини саме читаються: вона нарізана, просто ще не на екрані.
+    pub(crate) fn preview_loading(&self) -> bool {
+        self.page == crate::workspace::Page::Preview
+            && self.preview.is_none()
+            && self.jobs.is_running(JobKind::GcodePreview)
+    }
+
+    /// «Перегляд» розкладено під шари (лівий док, місце для повзунків) — і тоді, коли вони
+    /// ще читаються, щоб перемикання пластин не пересувало панелі.
+    pub(crate) fn preview_framed(&self) -> bool {
+        self.preview.is_some() || self.preview_loading()
+    }
+
     fn show_preview(
         &mut self,
-        toolpath: Toolpath,
-        built: viewer::BuiltToolpath,
-        report: gcode::Report,
+        loaded: LoadedPreview,
         contours: bool,
         foreign: bool,
         open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let LoadedPreview { source, toolpath, built, built_for, shares, report, photo } = loaded;
         let count = toolpath.layer_count();
         let top_moves = toolpath.layers.last().map_or(0, |l| l.segment_range.len());
         let layers = cx.new(|_| Slider::range(count.saturating_sub(1), true));
@@ -330,11 +510,7 @@ impl Workspace {
             layers.update(cx, |s, cx| s.set(lo, hi, cx));
         }
         let moves = cx.new(|_| Slider::single(top_moves, false));
-        let scheme_index = if self.preferences.remember_scheme {
-            self.preferences.last_scheme.min(ColorScheme::ALL.len() - 1)
-        } else {
-            0
-        };
+        let scheme_index = self.preview_scheme();
         let scheme = cx.new(|cx| {
             Dropdown::new(
                 ColorScheme::ALL
@@ -408,15 +584,18 @@ impl Workspace {
             filaments: self.preview_filaments(&toolpath, foreign),
             ..Default::default()
         };
+        let rebuild = !same_view(&built_for, &options);
         self.remember_photo(false);
         self.preview = Some(Preview {
             built,
+            built_for,
+            source,
             options,
             report,
             contours,
             foreign,
-            shares: Vec::new(),
-            toolpath: Arc::new(toolpath),
+            shares,
+            toolpath,
             layers,
             moves,
             scheme,
@@ -442,7 +621,7 @@ impl Workspace {
         if open || self.page == crate::workspace::Page::Preview {
             self.enter_page(crate::workspace::Page::Preview, cx);
         }
-        if scheme_index != 0 {
+        if rebuild {
             self.rebuild_toolpath(cx);
         }
         // Інша пластина: «Фото» вмикається знову з тими самими правками.
@@ -451,7 +630,7 @@ impl Workspace {
             && let Some(memory) = &mut self.photo_memory
             && std::mem::take(&mut memory.resume)
         {
-            self.set_photo_mode(true, window, cx);
+            self.enter_photo(photo, window, cx);
         }
     }
 
@@ -469,14 +648,10 @@ impl Workspace {
             JobKind::ToolpathBuild,
             JobTarget::any(),
             move || {
-                let built = data.build(&device, &options);
-                let shares = built
-                    .range
-                    .map(|r| data.time_shares(&options, r, gcode::RANGE_COLORS.len()))
-                    .unwrap_or_default();
-                (built, shares)
+                let (built, shares) = build_view(&data, &device, &options);
+                (built, shares, options)
             },
-            move |this, (built, shares), _, cx| {
+            move |this, (built, shares, options), _, cx| {
                 let Some(preview) = &mut this.preview else {
                     return;
                 };
@@ -484,6 +659,7 @@ impl Workspace {
                     return;
                 }
                 preview.built = built;
+                preview.built_for = options;
                 preview.shares = shares;
                 if this.page == crate::workspace::Page::Preview {
                     this.renderer.set_toolpath(&preview.active_built().gpu);
@@ -762,6 +938,14 @@ pub fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoEleme
         if ws.renderer.has_toolpath() {
             ws.enter_page(crate::workspace::Page::Preview, cx);
         }
+        // Нарізана пластина ще читається: панелі стоять на своїх місцях, як і з шарами.
+        if ws.preview_loading() {
+            let left = ws.cached_panel("preview-summary", |ws, _, cx| summary_panel(ws, cx), cx);
+            let center = ws.viewport_view("preview-unsliced", |ws, _, cx| unsliced_center(ws, cx), cx);
+            let settings = ws.cached_panel(crate::prepare::SETTINGS_PANEL, crate::prepare::settings_panel, cx);
+            return crate::prepare::docked("preview-docks", ws, Some(left), center, Some(settings), cx)
+                .into_any_element();
+        }
         // Ще не нарізано (або йде нарізка): та сама сцена, що й на «Підготовці», моделі —
         // силуетом, підказка компактна поверх сцени.
         let center = ws.viewport_view("preview-unsliced", |ws, _, cx| unsliced_center(ws, cx), cx);
@@ -875,6 +1059,16 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
     let no_engine = ws.engine_missing();
     let hint = match slice_progress(ws, cx) {
         Some(progress) => progress,
+        None if ws.preview_loading() => div()
+            .flex()
+            .flex_col()
+            .w(px(280.))
+            .gap(px(6.))
+            .child(div().text_sm().child(match ws.plate_to_slice() {
+                Some(plate) => crate::tr_format!("Відкриваю шари пластини {plate}…", plate = plate),
+                None => crate::i18n::tr("Завантажую G-code…"),
+            }))
+            .child(crate::widgets::progress_indeterminate("preview-loading")),
         None => div()
             .flex()
             .items_center()
@@ -1793,7 +1987,23 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     // Зведення по всіх пластинах — до позички `preview`: воно запускає фоновий розбір.
     let all_plates_rows = all_plates_section(ws, cx);
     let Some(preview) = &ws.preview else {
-        return div().into_any_element();
+        // Шари нової пластини ще читаються: зведення проєкту те саме, решта з’явиться з ними.
+        let photo = ws.photo_memory.as_ref().is_some_and(|m| m.resume);
+        return ui::dock()
+            .child(ui::panel_header(if photo { "Фото" } else { "Нарізка" }, Vec::new()))
+            .child(
+                div()
+                    .id("preview-summary-loading")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pb(px(12.))
+                    .child(note(crate::i18n::tr("Завантажую G-code…")))
+                    .when(!all_plates_rows.is_empty(), |d| {
+                        d.child(ui::divider().mt(px(6.))).children(all_plates_rows)
+                    }),
+            )
+            .into_any_element();
     };
     let contours = preview.contours;
     let mut legend = if contours { Vec::new() } else { legend_section(ws, preview.options.scheme, cx) };
@@ -2196,7 +2406,43 @@ fn failure_card(
 
 #[cfg(test)]
 mod tests {
+    use super::{PreviewShelf, file_stamp, same_view, shelf_kept};
+    use gcode::{ColorScheme, ViewOptions};
     use super::{project_summary_text, slice_stage_text};
+
+    #[test]
+    fn shelf_keeps_the_newest_plates_within_budget() {
+        assert!(shelf_kept(&[], None, 10).is_empty());
+        assert_eq!(shelf_kept(&[4, 4], None, 10), [true, true]);
+        assert_eq!(shelf_kept(&[4, 4, 4], None, 10), [false, true, true]);
+        // Одна завелика пластина не лишається й не тримає старіших.
+        assert_eq!(shelf_kept(&[1, 11], None, 10), [false, false]);
+        // Дві важкі пластини туди-сюди: та, на яку повертаються, не витісняється.
+        assert_eq!(shelf_kept(&[7, 7], Some(0), 10), [true, true]);
+        assert_eq!(shelf_kept(&[4, 7, 7], Some(1), 10), [false, true, true]);
+    }
+
+    #[test]
+    fn shelved_plate_comes_back_only_for_the_same_gcode() {
+        let dir = tempfile::tempdir().unwrap();
+        let gcode = dir.path().join("plate_1.gcode");
+        std::fs::write(&gcode, "G1 X1").unwrap();
+        let stamp = file_stamp(&gcode).unwrap();
+        assert_eq!(file_stamp(&gcode), Some(stamp));
+        std::fs::write(&gcode, "G1 X1 Y2").unwrap();
+        assert_ne!(file_stamp(&gcode), Some(stamp), "рушій переписав файл");
+        assert!(PreviewShelf::default().take(&gcode).is_none());
+    }
+
+    #[test]
+    fn filament_colours_matter_only_in_the_filament_scheme() {
+        let red = ViewOptions { filaments: vec![[1., 0., 0.]], ..Default::default() };
+        assert!(same_view(&ViewOptions::default(), &red));
+        let scheme = |o: &ViewOptions| ViewOptions { scheme: ColorScheme::Filament, ..o.clone() };
+        assert!(!same_view(&scheme(&ViewOptions::default()), &scheme(&red)));
+        assert!(!same_view(&red, &scheme(&red)));
+        assert!(!same_view(&red, &ViewOptions { hidden: Vec::new(), ..red.clone() }));
+    }
 
     #[test]
     fn gcode_stage_shows_layer_number() {

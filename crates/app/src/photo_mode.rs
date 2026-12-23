@@ -311,26 +311,41 @@ fn slot_label(i: usize, slot: &SlotMaterial, used: bool) -> SharedString {
 impl Workspace {
     /// Вигляд Preview: `true` — «Фото», `false` — «Шари».
     pub fn set_photo_mode(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.preview.as_ref().is_none_or(|p| p.photo_on() == on) {
+        if on {
+            self.enter_photo(None, window, cx);
+        } else {
+            self.leave_photo(cx);
+        }
+    }
+
+    fn leave_photo(&mut self, cx: &mut Context<Self>) {
+        if !self.preview.as_ref().is_some_and(|p| p.photo_on()) {
             return;
         }
         self.stop_playback();
         self.close_colour_popover(cx);
-        let Some(preview) = &mut self.preview else {
-            return;
-        };
-        if !on {
-            if let Some(photo) = &mut preview.photo {
-                photo.on = false;
-                // Буфер «Фото» й ресурси рендерера звільняються: звичайний Preview — як був.
-                photo.built = None;
-            }
-            self.renderer.set_photo(None);
-            self.renderer.set_toolpath(&preview.built.gpu);
-            self.apply_preview_view(cx);
-            cx.notify();
+        let Some(preview) = &mut self.preview else { return };
+        if let Some(photo) = &mut preview.photo {
+            photo.on = false;
+            // Буфер «Фото» й ресурси рендерера звільняються: звичайний Preview — як був.
+            photo.built = None;
+        }
+        self.renderer.set_photo(None);
+        self.renderer.set_toolpath(&preview.built.gpu);
+        self.apply_preview_view(cx);
+        cx.notify();
+    }
+
+    /// Вмикає «Фото»; `ready` — буфер, уже зібраний разом із прев’ю, інакше він збирається у фоні.
+    pub(crate) fn enter_photo(&mut self, ready: Option<viewer::BuiltToolpath>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview.as_ref().is_none_or(|p| p.photo_on()) {
             return;
         }
+        self.stop_playback();
+        self.close_colour_popover(cx);
+        let Some(preview) = &self.preview else {
+            return;
+        };
         if preview.photo.is_none() {
             let memory = self.photo_memory.take();
             let toolpath = preview.toolpath.clone();
@@ -342,8 +357,13 @@ impl Workspace {
         }
         if let Some(photo) = self.preview.as_mut().and_then(|p| p.photo.as_mut()) {
             photo.on = true;
+            photo.built = ready;
         }
-        self.build_photo_toolpath(cx);
+        if self.preview.as_ref().and_then(|p| p.photo.as_ref()).is_some_and(|p| p.built.is_some()) {
+            self.sync_photo(cx);
+        } else {
+            self.build_photo_toolpath(cx);
+        }
         cx.notify();
     }
 
