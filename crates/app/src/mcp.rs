@@ -480,6 +480,9 @@ impl Workspace {
             self.restore_history(redo, window, cx);
             return Ok(serde_json::json!({"applied": name, "label": label}));
         }
+        if name == "new_project" {
+            return self.mcp_new_project(access, cx);
+        }
         let mut session = if name == "open_project" {
             Session::new(true)
         } else {
@@ -553,6 +556,19 @@ impl Workspace {
             result["slicing"] = self.slicing_summary_value();
         }
         Ok(result)
+    }
+
+    /// Порожній проєкт у новій вкладці, як Ctrl+N; відкритий лишається у своїй. Порожній «Без назви»
+    /// береться той самий, щоб повторні виклики не плодили вкладок.
+    fn mcp_new_project(&mut self, access: Access, cx: &mut Context<Self>) -> Result<Value> {
+        let empty = self.untitled && self.project.as_ref().is_some_and(|p| p.objects.is_empty());
+        if !empty {
+            ensure!(self.can_leave_document(cx), "іде нарізка відкритого проєкту: дочекайся її");
+            let mut project = project::Project::default();
+            project.add_plate("")?;
+            self.install_untitled(project, cx)?;
+        }
+        self.mcp_snapshot(access)?.project_summary()
     }
 
     /// Розділ `slicing` для `project_summary` (застосунок; stdio-сесія проєкт лише

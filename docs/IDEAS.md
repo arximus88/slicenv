@@ -388,7 +388,7 @@ Undo повертає стару сітку.
 (SolidCraft v0.63.0 `solidcraft-cli mcp --headless --allow-path … --require-allow-path` +
 `slicenv-mcp --allow-edit` + OrcaSlicer 2.4.2; параметричний лоток 60×40×20 / стінка 3 мм →
 1883 с, 14.34 г → після зміни на 14 мм / 1.6 мм → 1246 с, 9.46 г).
-- Знайдені прогалини в `slicenv-mcp` без GUI: немає `add_model` / `new_project` (кілька деталей на
+- Знайдені прогалини в `slicenv-mcp` без GUI: немає `add_model` / `new_project` (обидва вже є; кілька деталей на
   одну пластину доводиться експортувати з CAD одним `.3mf`) і немає `reload_mesh` (повторний
   `open_project` скидає трансформації, undo та `object`/`plate` overrides).
 - ✅ `add_model` (2026-12-22): файл, https-URL або base64, копії, кілька пластин, новий проєкт без `open_project`.

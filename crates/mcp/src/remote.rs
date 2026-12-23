@@ -118,6 +118,7 @@ const TOOLS: &[Entry] = &[
     shared("duplicate_object", Edit, plates).check(few_copies),
     shared("lay_on_face", Edit, |v| keep(v, INSTANCE)),
     shared("move_to_plate", Edit, plates).check(few_plates),
+    shared("new_project", Edit, summary),
     shared("orient_plate", Edit, plate_objects),
     shared("redo", Edit, |v| keep(v, &["applied", "label"])),
     shared("rename_object", Edit, |v| keep(v, &["object", "name"])),
@@ -500,6 +501,9 @@ fn overrides(value: &Value) -> Value {
     }
     out
 }
+
+/// Помилка `project_summary` та інших, коли проєкту немає, а створити його чат не може.
+const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попроси людину відкрити проєкт у Slicenv або ввімкнути Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт» і оновити інструменти конектора";
 
 /// Текст помилки: без шляхів і без порад про недоступні тут інструменти.
 fn error_text(err: &anyhow::Error) -> String {
@@ -1180,10 +1184,11 @@ impl RemoteServer {
 impl ServerHandler for RemoteServer {
     fn get_info(&self) -> ServerConfig {
         let edit = if self.remote.allow_edit {
-            "To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
+            "If the open project is about something else, call new_project first: it opens a new tab. \
+             To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
              After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
         } else {
-            "Editing is off. To add or change models the person turns on Settings (Ctrl+,) → MCP → “Allow editing” for the claude.ai connection."
+            "Editing is off. To add or change models the person turns on Settings (Ctrl+,) → MCP → Claude on the web → “Allow editing from the chat”, then refreshes the tools of this connector."
         };
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(format!(
             "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
@@ -1203,13 +1208,21 @@ impl ServerHandler for RemoteServer {
         // Чат міг запам’ятати інструменти з часу, коли редагування було дозволене.
         let access = entry(&request.name).map(|t| t.access);
         if !self.remote.allow_edit && access.is_some_and(|a| a != Read) {
-            let text = "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Зв’язок із claude.ai» → дозвіл редагування";
+            let text = "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт», а потім оновити інструменти конектора";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
         }
         if access.is_some_and(|a| a != Read) {
             self.remote.edits.fetch_add(1, Ordering::SeqCst);
         }
-        self.tool_router.call(ToolCallContext::new(self, request, context)).await
+        let mut response = self.tool_router.call(ToolCallContext::new(self, request, context)).await?;
+        if !self.remote.allow_edit
+            && let CallToolResponse::Complete(result) = &mut response
+            && result.is_error == Some(true)
+            && result.content.iter().filter_map(|c| c.as_text()).any(|t| t.text.starts_with("проєкт не відкрито"))
+        {
+            result.content = vec![ContentBlock::text(NO_PROJECT_READ_ONLY)];
+        }
+        Ok(response)
     }
 }
 

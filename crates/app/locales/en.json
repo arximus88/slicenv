@@ -2712,7 +2712,7 @@
   "збій інструмента": "the tool failed",
   "замінити model.3mf на свій файл, виконати curl, узяти upload_id з відповіді й викликати add_model або replace_model": "replace model.3mf with your file, run curl, take upload_id from the response and call add_model or replace_model",
   "нарізка ще йде: виклич slice_plate ще раз з тими самими аргументами": "still slicing: call slice_plate again with the same arguments",
-  "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Зв’язок із claude.ai» → дозвіл редагування": "editing is off: ask the user to turn on Settings → MCP → “Connection to claude.ai” → allow editing in Slicenv",
+  "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт», а потім оновити інструменти конектора": "editing is off: ask the user to turn on Settings → MCP → Claude on the web → “Allow editing from the chat” in Slicenv, then refresh the tools of the connector",
   "адреса завантаження недійсна або вже використана: виклич create_upload ще раз": "the upload address is invalid or already used: call create_upload again",
   "файл більший за {} МБ": "the file is larger than {} MB",
   "немає завантаженого файлу з таким upload_id: виклич create_upload і надішли файл ще раз": "no uploaded file with this upload_id: call create_upload and send the file again",
@@ -2874,5 +2874,8 @@
   "Створити": "Create",
   "Claude та інші AI-агенти бачать відкритий проєкт і допомагають з ним.": "Claude and other AI agents see the open project and help with it.",
   "Порт {port} уже зайняла інша програма. Закрий її або візьми вільний порт.": "Port {port} is already used by another app. Close that app or use a free port.",
-  "Система не дозволяє порт {port}: він зарезервований. У Windows так робить Hyper-V, і після перезавантаження резервування змінюються. Візьми вільний порт.": "The system does not allow port {port}: it is reserved. On Windows, Hyper-V does this, and the reservations change after a restart. Use a free port."
+  "Система не дозволяє порт {port}: він зарезервований. У Windows так робить Hyper-V, і після перезавантаження резервування змінюються. Візьми вільний порт.": "The system does not allow port {port}: it is reserved. On Windows, Hyper-V does this, and the reservations change after a restart. Use a free port.",
+  "проєкт не відкрито, а редагування з чату вимкнено. Попроси людину відкрити проєкт у Slicenv або ввімкнути Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт» і оновити інструменти конектора": "no project is open and editing from the chat is off. Ask the user to open a project in Slicenv, or to turn on Settings → MCP → Claude on the web → “Allow editing from the chat” and refresh the tools of the connector",
+  "у відкритому проєкті є незбережені зміни: спершу виклич save_project": "the open project has unsaved changes: call save_project first",
+  "іде нарізка відкритого проєкту: дочекайся її": "the open project is being sliced: wait for it to finish"
 }

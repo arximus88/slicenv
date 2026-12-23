@@ -788,3 +788,23 @@ fn replace_model_accepts_mapping_and_refuses_bad_calls_without_changes() {
     let err = replace(&mut Session::new(true), json!({"data_base64": cube})).unwrap_err();
     assert!(err.to_string().contains("open_project"));
 }
+
+#[test]
+fn new_project_is_empty_and_keeps_unsaved_work() {
+    let (mut s, dir) = open(true);
+    let out = s.new_project().unwrap();
+    assert_eq!(out["plates"].as_array().unwrap().len(), 1);
+    assert_eq!(out["plates"][0]["objects"], json!([]));
+    assert_eq!(out["unsaved_changes"], false);
+    assert!(s.undo().is_err(), "історія попереднього проєкту не переходить у новий");
+    let added = add(&mut s, json!({"data_base64": cube_base64(10.0)})).unwrap();
+    assert_eq!((&added["new_project"], &added["added"][0]["plate"]), (&json!(false), &json!(1)));
+
+    // Незбережене не відкидається мовчки.
+    let err = s.new_project().unwrap_err();
+    assert!(err.to_string().contains("save_project"), "{err}");
+    assert_eq!(s.project().unwrap().objects.len(), 1);
+    drop(dir);
+
+    assert!(Session::new(false).new_project().is_err());
+}

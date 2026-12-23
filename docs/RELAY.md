@@ -71,7 +71,7 @@ curl у середовищі Claude ──PUT /u/<id>/<ключ>────▶ 
 
 * Читання: `project_summary`, `list_profiles`, `get_profile`, `explain_setting`, `get_overrides`,
   `list_faces`, `render_plate`, `render_view`, `pick`, `slice_plate`.
-* З окремим дозволом редагування: `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
+* З окремим дозволом редагування: `new_project` (нова вкладка), `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
   `transform_object`, `arrange_plate`, `orient_plate`, `lay_on_face`, `update_plates`, `move_to_plate`,
   `duplicate_object`, `rename_object`, `redo`; з позначкою destructive — `delete_objects`, `delete_plate`,
   `set_layer_ranges`, `select_profiles`, `set_overrides`, `undo`.
