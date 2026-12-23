@@ -22,6 +22,8 @@ pub struct Preferences {
     pub mcp_relay_enabled: bool,
     pub mcp_relay_url: String,
     pub mcp_relay_allow_edit: bool,
+    /// Чат уже звертався з теперішніми адресою й токеном: останній крок налаштування пройдено.
+    pub mcp_relay_used: bool,
     /// Режим теми; старі файли з `light` мігрує `load_from`.
     pub theme: theme::ThemeChoice,
     /// Моноширинний шрифт Omarchy (fontconfig `monospace`) для інтерфейсу.
@@ -74,10 +76,11 @@ impl Default for Preferences {
         Self {
             mcp_enabled: false,
             mcp_allow_edit: false,
-            mcp_port: 7357,
+            mcp_port: mcp::http::DEFAULT_PORT,
             mcp_relay_enabled: false,
             mcp_relay_url: String::new(),
             mcp_relay_allow_edit: false,
+            mcp_relay_used: false,
             theme: theme::ThemeChoice::System,
             omarchy_font: false,
             language: crate::i18n::system_language().into(),
@@ -225,7 +228,7 @@ impl Section {
             Section::Engines => "Програма, що нарізає модель, і як відкривати чужі 3MF.",
             Section::Plugins => "Додаткові інструменти й хмарні сервіси.",
             Section::Printers => "Вибраний принтер і зв’язок з ним.",
-            Section::Mcp => "Доступ AI-агентів (Claude та інших) до відкритого проєкту.",
+            Section::Mcp => "Claude та інші AI-агенти бачать відкритий проєкт і допомагають з ним.",
             Section::About => "Версія, ліцензія й де лежать файли.",
         }
     }
@@ -442,6 +445,8 @@ impl Workspace {
             gpui_component::input::InputState::new(window, cx)
                 .default_value(self.preferences.mcp_port.to_string())
         });
+        let scroll = gpui::ScrollHandle::new();
+        let mcp_page = crate::mcp_preferences::Page::new(&self.preferences, scroll.clone());
         let relay = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx)
                 .placeholder("wss://slicenv-relay.example.workers.dev")
@@ -457,28 +462,29 @@ impl Workspace {
             let mut nav = div().flex().flex_col().flex_none().w(px(224.)).h_full().p(px(8.)).gap(px(2.))
                 .border_r_1().border_color(z.border_variant).bg(z.panel);
             for (i, item) in Section::ALL.into_iter().enumerate() {
-                let current = current.clone();
+                let (current, scroll) = (current.clone(), scroll.clone());
                 nav = nav.child(div().id(("prefs-section", i)).flex().items_center().gap(px(8.)).h(px(30.)).px(px(8.))
                     .rounded(px(4.)).cursor_pointer().text_sm()
                     .map(|d| if item == section { d.bg(z.element_selected).text_color(z.text) } else { d.text_color(z.text_muted).hover(|s| s.bg(z.element_hover).text_color(z.text)) })
                     .child(ui::icon(item.icon()))
                     .child(crate::i18n::tr(item.title()))
-                    .on_click(cx.listener(move |_,_,_,cx| { current.set(item); cx.notify(); })));
+                    .on_click(cx.listener(move |_,_,_,cx| { current.set(item); scroll.set_offset(Default::default()); cx.notify(); })));
             }
             nav = nav.child(div().flex_1()).child(ui::divider().my(px(6.)))
                 .child(ui::ghost_button("prefs-wizard", Some(IconName::Sparkles), "Майстер налаштування…")
                     .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(crate::i18n::tr("Покроково вибрати рушій нарізки, принтер і профілі")).build(window, cx))
                     .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_wizard(window,cx); })));
 
-            let content = match section {
-                Section::Mcp => ws.mcp_preferences(&port, &relay, window, cx),
-                _ => ws.preferences_section(section, cx),
+            let (pinned, content) = match section {
+                Section::Mcp => (Some(ws.mcp_choice(&mcp_page, cx)), ws.mcp_preferences(&mcp_page, &port, &relay, window, cx)),
+                _ => (None, ws.preferences_section(section, cx)),
             };
             let content = div().flex().flex_col().flex_1().min_w_0()
-                .child(div().flex().flex_col().gap(px(2.)).px(px(20.)).pt(px(16.)).pb(px(10.))
+                .child(div().flex().flex_col().flex_none().gap(px(2.)).px(px(20.)).pt(px(16.)).pb(px(10.))
                     .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::tr(section.title())))
                     .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(section.summary()))))
-                .child(div().id("prefs-content").flex_1().min_h_0().overflow_y_scroll().child(content));
+                .children(pinned)
+                .child(widgets::scroll_area("prefs-content", &scroll, content));
             let body = div().flex().h(px(height)).child(nav).child(content);
             let footer = div().flex().items_center().gap(px(8.))
                 .child(div().text_xs().text_color(z.text_placeholder).child(crate::i18n::tr("Зміни застосовуються одразу · Ctrl+,")))
@@ -577,7 +583,7 @@ impl Workspace {
                 ].into_iter().enumerate() {
                     body = body.child(widgets::radio(("prefs-open-mode", i), self.preferences.open_3mf == mode, false)
                         .items_start().py(px(3.))
-                        .child(div().flex().flex_col().child(div().text_sm().child(crate::i18n::tr(label)))
+                        .child(div().flex().flex_col().flex_1().min_w_0().child(div().text_sm().child(crate::i18n::tr(label)))
                             .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
                         .on_click(cx.listener(move |this,_,window,cx| { this.preferences.open_3mf = mode; this.update_preferences(window, cx); })));
                 }
@@ -591,7 +597,7 @@ impl Workspace {
                 ].into_iter().enumerate() {
                     body = body.child(widgets::radio(("prefs-reload-sources", i), self.preferences.reload_sources == mode, false)
                         .items_start().py(px(3.))
-                        .child(div().flex().flex_col().child(div().text_sm().child(crate::i18n::tr(label)))
+                        .child(div().flex().flex_col().flex_1().min_w_0().child(div().text_sm().child(crate::i18n::tr(label)))
                             .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
                         .on_click(cx.listener(move |this,_,window,cx| { this.preferences.reload_sources = mode; this.update_preferences(window, cx); })));
                 }
@@ -701,14 +707,18 @@ mod tests {
         let mut prefs = Preferences::load_from(&path).unwrap();
         assert!(prefs.theme == theme::ThemeChoice::Light && prefs.zoom_to_cursor);
         assert!(!prefs.extra.contains_key("light"));
+        assert_eq!(Preferences::default().mcp_port, 17357);
         // Старий файл без маркера — давній користувач.
         assert!(prefs.wizard_done);
         assert_eq!(prefs.last_scheme, 0);
         prefs.reverse_zoom = true;
+        // Порт, збережений давнішою версією, лишається: його адресу вже мають інші програми.
+        prefs.mcp_port = 7357;
         prefs.save_to(&path).unwrap();
         let loaded = Preferences::load_from(&path).unwrap();
         assert_eq!(loaded, prefs);
         assert_eq!(loaded.extra["future_editor_option"]["x"], 2);
+        assert_eq!(loaded.mcp_port, 7357);
         assert_eq!(
             Preferences::load_from(&dir.path().join("missing")).unwrap(),
             Preferences::default()
@@ -759,223 +769,5 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["theme"], "omarchy");
         assert!(saved.get("light").is_none());
-    }
-}
-
-impl Workspace {
-    fn mcp_preferences(
-        &mut self,
-        port_input: &gpui::Entity<gpui_component::input::InputState>,
-        relay_input: &gpui::Entity<gpui_component::input::InputState>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let port = self
-            .mcp
-            .server
-            .as_ref()
-            .map_or(self.preferences.mcp_port, |s| s.port);
-        let url = format!("http://127.0.0.1:{port}/mcp");
-        let token = self.mcp.token.clone();
-        let claude = format!(
-            "claude mcp add --transport http slicenv {url} --header \"Authorization: Bearer {token}\""
-        );
-        let config = serde_json::to_string_pretty(&serde_json::json!({"mcpServers":{"slicenv":{"type":"http","url":url,"headers":{"Authorization":format!("Bearer {token}")}}}})).unwrap();
-        // `slicenv-mcp.exe` на Windows.
-        let mcp_name = format!("slicenv-mcp{}", std::env::consts::EXE_SUFFIX);
-        let binary = std::env::current_exe()
-            .ok()
-            .map(|p| p.with_file_name(&mcp_name))
-            .filter(|p| p.is_file())
-            .or_else(|| {
-                std::env::var_os("PATH").and_then(|v| {
-                    std::env::split_paths(&v)
-                        .map(|p| p.join(&mcp_name))
-                        .find(|p| p.is_file())
-                })
-            })
-            .map_or_else(|| "slicenv-mcp".to_owned(), |p| p.display().to_string());
-        let stdio = serde_json::to_string_pretty(
-            &serde_json::json!({"mcpServers":{"slicenv":{"command":binary,"args":[]}}}),
-        )
-        .unwrap();
-        let status = if let Some(err) = &self.mcp.error {
-            crate::tr_format!("Помилка MCP: {}", err)
-        } else if self.mcp.server.is_some() {
-            crate::tr_format!("Слухає 127.0.0.1:{}", port)
-        } else {
-            crate::i18n::tr("Сервер вимкнено")
-        };
-        let mut body = div()
-            .id("mcp-prefs-body")
-            .flex()
-            .flex_col()
-            .p(px(16.))
-            .gap(px(10.))
-            .text_sm()
-            .child(pref_title("Сервер"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(crate::i18n::tr("Увімкнути MCP-сервер")),
-                    )
-                    .child(
-                        widgets::switch("mcp-enabled", self.preferences.mcp_enabled).on_click(
-                            cx.listener(|ws, _, window, cx| {
-                                ws.preferences.mcp_enabled = !ws.preferences.mcp_enabled;
-                                ws.save_preferences(cx);
-                                ws.restart_mcp(window, cx);
-                            }),
-                        ),
-                    ),
-            )
-            .child(div().text_sm().child(status))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(crate::i18n::tr("Дозволити AI-агентам редагувати проєкт")),
-                    )
-                    .child(
-                        widgets::switch("mcp-edit", self.preferences.mcp_allow_edit).on_click(
-                            cx.listener(|ws, _, window, cx| {
-                                ws.preferences.mcp_allow_edit = !ws.preferences.mcp_allow_edit;
-                                ws.save_preferences(cx);
-                                ws.restart_mcp(window, cx);
-                            }),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .items_center()
-                    .child(crate::i18n::tr("Порт (0 — випадковий)"))
-                    .child(div().w(px(90.)).child(widgets::field(
-                        port_input,
-                        gpui_component::input::Input::new(port_input),
-                        window,
-                        cx,
-                    )))
-                    .child({
-                        let input = port_input.clone();
-                        ui::ghost_button("mcp-port-apply", None, "Застосувати").on_click(
-                            cx.listener(move |ws, _, window, cx| {
-                                match input.read(cx).value().trim().parse::<u16>() {
-                                    Ok(p) => {
-                                        ws.preferences.mcp_port = p;
-                                        ws.save_preferences(cx);
-                                        ws.restart_mcp(window, cx);
-                                    }
-                                    Err(_) => ws.toast(
-                                        ToastKind::Error,
-                                        crate::i18n::tr("Порт має бути числом від 0 до 65535"),
-                                        cx,
-                                    ),
-                                }
-                            }),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .items_center()
-                    .child(crate::i18n::tr("Токен: ••••••••••••••••"))
-                    .child({
-                        let token = token.clone();
-                        ui::ghost_button("mcp-token-copy", None, "Копіювати токен").on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    token.clone(),
-                                ))
-                            }),
-                        )
-                    })
-                    .child(
-                        ui::ghost_button("mcp-token-new", None, "Згенерувати новий").on_click(
-                            cx.listener(|ws, _, window, cx| {
-                                match mcp::http::token(
-                                    &Preferences::path().with_file_name("mcp-token"),
-                                    true,
-                                ) {
-                                    Ok(_) => ws.restart_mcp(window, cx),
-                                    Err(e) => ws.toast(ToastKind::Error, crate::i18n::tr_rendered(&e.to_string()), cx),
-                                }
-                            }),
-                        ),
-                    ),
-            )
-            .child(ui::divider());
-        for (id, label, text) in [
-            ("mcp-claude", "Claude Code", claude),
-            ("mcp-json", "JSON: .mcp.json / HTTP-клієнт", config),
-            ("mcp-stdio", "Stdio: окрема копія проєкту", stdio),
-        ] {
-            let display = if token.is_empty() {
-                text.clone()
-            } else {
-                text.replace(&token, "TOKEN")
-            };
-            body = body
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(div().flex_1().text_sm().child(crate::i18n::tr(label)))
-                        .child(
-                            ui::ghost_button(id, None, "Копіювати").on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        text.clone(),
-                                    ))
-                                },
-                            )),
-                        ),
-                )
-                .child(div().text_xs().child(display));
-        }
-        body=body.child(div().text_xs().child(crate::i18n::tr("HTTP працює з відкритим у вікні проєктом і спільним undo. Stdio відкриває власну копію. Для Claude Desktop без підтримки HTTP використай stdio.")))
-            .child(ui::divider())
-            .child(self.relay_preferences(relay_input, window, cx))
-            .child(ui::divider())
-            .child(pref_title("Інструменти"));
-        for label in [
-            "project_summary — пластини, об’єкти, розміри та перетворення",
-            "open_project — відкрити файл (потрібен дозвіл редагування)",
-            "list_profiles / get_profile — профілі слайсера",
-            "explain_setting — опис параметра",
-            "gcode_stats — статистика G-code",
-            "slice_plate — нарізати поточний стан без друку",
-            "render_plate — знімок пластини (PNG), щоб агент бачив розкладку",
-            "printer_status — лише читання стану принтера",
-            "add_model — додати модель із файлу, URL або вмісту",
-            "replace_model — оновити наявну модель новою версією без втрати налаштувань",
-            "update_plates / delete_plate — додати, змінити, переставити чи видалити пластини",
-            "move_to_plate — перенести об’єкти на інші пластини",
-            "duplicate_object / delete_objects / rename_object — копії, видалення й назви об’єктів",
-            "set_layer_ranges — налаштування об’єкта за діапазонами висот",
-            "select_profiles — вибрати профілі принтера, процесу й філаменту",
-            "transform_object — масштаб, поворот, переміщення",
-            "arrange_plate / orient_plate — розкладка й орієнтація",
-            "list_faces / lay_on_face — покласти об’єкт гранню на стіл",
-            "get_overrides / set_overrides — перевизначення налаштувань процесу, об’єкта, пластини",
-            "undo / redo — спільна історія змін",
-            "save_project — зберегти 3MF",
-        ] {
-            body = body.child(div().text_xs().child(crate::i18n::tr(label)));
-        }
-        body.into_any_element()
     }
 }

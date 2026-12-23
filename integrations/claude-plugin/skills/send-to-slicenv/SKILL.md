@@ -10,7 +10,7 @@ This needs the Slicenv connector (tools such as `project_summary` and `create_up
 ## Steps
 
 1. **Check the connection.** Call `project_summary`.
-   - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → MCP → Connection to claude.ai. Stop until they have.
+   - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → MCP → Claude on the web. Stop until they have.
    - "No project is open" is fine: `add_model` creates one.
    - `create_upload` missing or "editing is off": ask the user to turn on "Allow editing from the chat" in the same place.
 2. **Export the model as 3MF** to a file in your sandbox, in millimetres, one object per printed part. Give every part a short unique name and keep the names between versions: they are how a changed part finds its place later. STL and OBJ also work but lose part names and colors. The limit is 30 MB: if the file is larger, reduce the triangle count instead of splitting it.

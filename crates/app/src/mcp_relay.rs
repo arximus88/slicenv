@@ -4,6 +4,7 @@
 //! правами [`Access`], незалежними від локального MCP-сервера.
 use crate::{
     mcp::{Access, Bridge},
+    mcp_preferences::{Details, Page, Status, copy_button, status_line},
     preferences::Preferences,
     theme,
     ui::{self, IconName},
@@ -29,12 +30,17 @@ fn credentials_path() -> PathBuf {
     Preferences::path().with_file_name("mcp-relay.json")
 }
 
-/// Що показати про зв’язок: колір, чи «живий», текст і чи пропонувати «Повторити».
-struct Status {
-    color: gpui::Hsla,
-    live: bool,
-    text: String,
-    retry: bool,
+/// Як розгорнути воркер.
+const RELAY_GUIDE: &str = "https://github.com/arximus88/slicenv/blob/main/docs/RELAY.md";
+
+/// Крок налаштування, на якому людина: 1 — адреса, 2 — зв’язок, 3 — конектор, 4 — усе готово.
+fn current_step(address: bool, connected: bool, used: bool) -> usize {
+    match (address, connected, used) {
+        (false, ..) => 1,
+        (_, false, _) => 2,
+        (.., false) => 3,
+        _ => 4,
+    }
 }
 
 impl Workspace {
@@ -102,149 +108,221 @@ impl Workspace {
         });
     }
 
-    fn relay_status(&self) -> Status {
+    pub(crate) fn relay_status(&self) -> Status {
         use mcp::relay::State as Link;
         let z = theme::zed();
-        let status = |color, live, text, retry| Status { color, live, text, retry };
         let tr = crate::i18n::tr;
+        let status = |icon, color, short, text, retry| Status { icon, color, short: tr(short), text, retry };
+        let failed = |error: String| {
+            status(IconName::TriangleAlert, z.error, "Помилка", crate::tr_format!("Помилка: {error}"), true)
+        };
         if !self.preferences.mcp_relay_enabled {
-            return status(z.text_muted, false, tr("Вимкнено"), false);
+            return status(IconName::Circle, z.text_muted, "Вимкнено", tr("Вимкнено"), false);
         }
         if self.preferences.mcp_relay_url.is_empty() {
-            return status(z.warning, false, tr("Вкажи адресу воркера нижче"), false);
+            let text = tr("Спершу вкажи адресу воркера в кроці 1");
+            return status(IconName::TriangleAlert, z.warning, "Потрібна адреса воркера", text, false);
         }
         if let Some(error) = &self.mcp.relay.error {
-            return status(z.error, false, crate::tr_format!("Помилка: {error}"), true);
+            return failed(error.clone());
         }
         match self.mcp.relay.link.as_ref().map(Relay::state) {
-            Some(Link::Connected) => status(z.success, true, tr("Підключено: чат може звертатися до Slicenv"), false),
+            Some(Link::Connected) => {
+                let text = tr("Підключено: чат може звертатися до Slicenv");
+                status(IconName::CircleCheck, z.success, "Підключено", text, false)
+            }
             Some(Link::Retrying { error, .. }) => {
                 let error = crate::i18n::tr_rendered(&error);
-                status(z.warning, false, crate::tr_format!("Немає зв’язку: {error}. Slicenv спробує ще раз сам"), true)
+                let text = crate::tr_format!("Немає зв’язку: {error}. Slicenv спробує ще раз сам");
+                status(IconName::TriangleAlert, z.warning, "Немає зв’язку", text, true)
             }
-            Some(Link::Stopped(error)) => {
-                let error = crate::i18n::tr_rendered(&error);
-                status(z.error, false, crate::tr_format!("Помилка: {error}"), true)
+            Some(Link::Stopped(error)) => failed(crate::i18n::tr_rendered(&error)),
+            Some(Link::Connecting) | None => {
+                status(IconName::RefreshCw, z.accent, "Підключення…", tr("Підключення…"), false)
             }
-            Some(Link::Connecting) | None => status(z.accent, false, tr("Підключення…"), false),
         }
+    }
+
+    /// Чат уперше звернувся: останній крок налаштування пройдено.
+    pub(crate) fn relay_used(&mut self, cx: &mut Context<Self>) {
+        // Доки воркер не прийняв новий токен, запит міг прийти ще зі старим.
+        if !self.preferences.mcp_relay_used && !self.mcp.relay.token_pending {
+            self.preferences.mcp_relay_used = true;
+            self.save_preferences(cx);
+            cx.notify();
+        }
+    }
+
+    /// Зберігає адресу з поля; `false` — вона некоректна, людині про це сказано.
+    fn save_relay_address(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) -> bool {
+        let text = input.read(cx).value().trim().to_owned();
+        if !text.is_empty()
+            && let Err(err) = Address::parse(&text)
+        {
+            self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
+            return false;
+        }
+        if text != self.preferences.mcp_relay_url {
+            self.preferences.mcp_relay_url = text;
+            self.preferences.mcp_relay_used = false;
+            self.save_preferences(cx);
+        }
+        true
     }
 
     pub(crate) fn relay_preferences(
         &mut self,
+        page: &Page,
         address: &Entity<InputState>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         use crate::preferences::{hint, pref_title, row};
         let z = theme::zed();
-        let status = self.relay_status();
-        let input = address.clone();
+        let has_address = !self.preferences.mcp_relay_url.is_empty();
+        let connected = self.mcp.relay.link.as_ref().is_some_and(|l| l.state() == mcp::relay::State::Connected);
+        let current = current_step(has_address, connected, self.preferences.mcp_relay_used);
+        let titles = ["Вкажи адресу воркера", "Увімкни зв’язок", "Додай конектор у claude.ai"];
+        let total = titles.len();
+        // Теперішній крок названо й тут: у низькому вікні сам він може бути нижче.
+        let heading = match titles.get(current - 1) {
+            Some(title) => crate::tr_format!("Крок {current} з {total}: {title}", title = crate::i18n::tr(title)),
+            None => crate::i18n::tr("Усе налаштовано"),
+        };
         let mut body = div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(pref_title("Зв’язок із claude.ai"))
+            .gap(px(8.))
             .child(
                 hint("Чат у браузері бачить відкритий проєкт, нарізає його й може надіслати сюди модель. Друкуєш лише ти: команд принтеру в чату немає.")
                     .whitespace_normal(),
             )
-            .child(row(
-                "Увімкнути зв’язок",
-                None,
-                widgets::switch("relay-enabled", self.preferences.mcp_relay_enabled).on_click(cx.listener(
-                    |ws, _, window, cx| {
-                        ws.preferences.mcp_relay_enabled = !ws.preferences.mcp_relay_enabled;
-                        ws.save_preferences(cx);
-                        ws.restart_relay(window, cx);
-                    },
-                )),
-            ))
+            .child(pref_title(&heading));
+
+        // 1. Адреса.
+        let (step, content) = Self::step(1, current, titles[0]);
+        let input = address.clone();
+        let content = content
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .min_h(px(28.))
-                    .child(ui::status_dot(status.color, status.live))
-                    .child(div().flex_1().min_w_0().whitespace_normal().child(status.text))
-                    .when(status.retry, |d| {
-                        d.child(
-                            ui::ghost_button("relay-retry", Some(IconName::RefreshCw), "Повторити")
-                                .on_click(cx.listener(|ws, _, window, cx| ws.restart_relay(window, cx))),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(div().flex_none().child(crate::i18n::tr("Адреса воркера")))
                     .child(div().flex_1().min_w_0().child(widgets::field(address, Input::new(address), window, cx)))
                     .child(ui::ghost_button("relay-apply", None, "Застосувати").on_click(cx.listener(
                         move |ws, _, window, cx| {
-                            let text = input.read(cx).value().trim().to_owned();
-                            if !text.is_empty()
-                                && let Err(err) = Address::parse(&text)
-                            {
-                                return ws.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
+                            if ws.save_relay_address(&input, cx) {
+                                ws.restart_relay(window, cx);
                             }
-                            ws.preferences.mcp_relay_url = text;
-                            ws.save_preferences(cx);
-                            ws.restart_relay(window, cx);
                         },
                     ))),
             )
-            .child(row(
-                "Дозволити чату редагувати проєкт",
-                Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
-                widgets::switch("relay-edit", self.preferences.mcp_relay_allow_edit).on_click(cx.listener(
-                    |ws, _, window, cx| {
-                        ws.preferences.mcp_relay_allow_edit = !ws.preferences.mcp_relay_allow_edit;
-                        ws.save_preferences(cx);
-                        ws.restart_relay(window, cx);
-                    },
-                )),
-            ));
-        let Some(credentials) = self.mcp.relay.credentials.clone() else {
-            return body;
-        };
+            .when(!has_address, |d| {
+                d.child(
+                    hint("Воркер — маленька програма у твоєму акаунті Cloudflare. Вона з’єднує сайт claude.ai із цим комп’ютером, бо напряму чат сюди не дістане. Спільного воркера Slicenv не має: розгорни свій (безплатного плану досить) або візьми адресу в того, кому довіряєш, — воркер бачить усе, що ти передаєш.")
+                        .whitespace_normal(),
+                )
+                .child(
+                    ui::ghost_button("relay-guide", Some(IconName::ExternalLink), "Як розгорнути воркер")
+                        .ml(px(-8.))
+                        .self_start()
+                        .on_click(|_, _, cx| cx.open_url(RELAY_GUIDE)),
+                )
+            });
+        body = body.child(step.child(content));
+
+        // 2. Зв’язок.
+        let (step, content) = Self::step(2, current, titles[1]);
+        let input = address.clone();
+        let enabled = self.preferences.mcp_relay_enabled;
+        let mut content = content.child(row(
+            "Зв’язок із claude.ai",
+            None,
+            widgets::switch("relay-enabled", enabled).on_click(cx.listener(move |ws, _, window, cx| {
+                // Адресу могли ввести й не натиснути «Застосувати».
+                if !ws.preferences.mcp_relay_enabled && !ws.save_relay_address(&input, cx) {
+                    return;
+                }
+                ws.preferences.mcp_relay_enabled = !ws.preferences.mcp_relay_enabled;
+                ws.save_preferences(cx);
+                ws.restart_relay(window, cx);
+            })),
+        ));
+        let local = Address::parse(&self.preferences.mcp_relay_url).is_ok_and(|a| a.is_local());
+        if enabled && has_address && !local && paths::offline::active() {
+            content = content.child(self.offline_note("relay-offline", "У режимі офлайн зв’язок із claude.ai вимкнено.", cx));
+        } else if enabled {
+            let retry = ui::ghost_button("relay-retry", Some(IconName::RefreshCw), "Повторити")
+                .on_click(cx.listener(|ws, _, window, cx| ws.restart_relay(window, cx)));
+            content = content.child(status_line(self.relay_status(), retry));
+        }
         let line = |label: &str, value: String| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_none().w(px(176.)).child(crate::i18n::tr(label)))
-                .child(div().flex_1().min_w_0().child(div().truncate().text_xs().text_color(z.text_muted).child(value)))
+                .child(div().flex_none().w(px(168.)).whitespace_normal().child(crate::i18n::tr(label)))
+                .child(div().flex_1().min_w_0().child(
+                    div().truncate().text_xs().font_family(theme::MONO_FONT).text_color(z.text_muted).child(value),
+                ))
         };
-        let copy = |id: &'static str, label: &'static str, text: String| {
-            ui::ghost_button(id, Some(IconName::Copy), label)
-                .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone())))
-        };
-        let url = credentials.mcp_url();
-        let header = format!("Bearer {}", credentials.client_token);
-        body = body
-            .child(div().h(px(6.)))
-            .child(line("Адреса конектора", url.clone()).child(copy("relay-copy-url", "Копіювати", url)))
-            .child(
-                line("Заголовок authorization", "Bearer ••••••••••••••••".into())
+        let credentials = self.mcp.relay.credentials.clone();
+        if let Some(credentials) = &credentials {
+            let id = credentials.device_id().to_owned();
+            content = content
+                .child(line("Ідентифікатор пристрою", id.clone()).child(copy_button("relay-copy-id", "Копіювати", id)))
+                .child(
+                    hint("Не секрет. Впиши його в ALLOWED_DEVICES свого воркера, щоб ним не користувалися чужі.")
+                        .whitespace_normal(),
+                );
+        }
+        body = body.child(step.child(content));
+
+        // 3. Конектор.
+        let (step, content) = Self::step(3, current, titles[2]);
+        let content = match &credentials {
+            None => content.child(hint("Адреса й токен з’являться тут, щойно ввімкнеш зв’язок.").whitespace_normal()),
+            Some(credentials) => {
+                let url = credentials.mcp_url();
+                // Без «Bearer»: claude.ai додає його сам, коли вибрано «Authorization: Bearer».
+                let token = credentials.client_token.clone();
+                content
+                    .child(hint("У claude.ai: Customize → Connectors → Add custom connector. Встав адресу:").whitespace_normal())
+                    .child(line("Адреса конектора", url.clone()).child(copy_button("relay-copy-url", "Копіювати", url)))
+                    .child(hint("У Sign-in method вибери API key, у Send as — Authorization: Bearer. Встав токен і не надсилай його в чат:").whitespace_normal())
                     .child(
-                        ui::ghost_button("relay-token-new", None, "Новий токен")
-                            .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(crate::i18n::tr(
-                                    "Старий токен перестане діяти, щойно Slicenv підключиться: онови його в конекторі claude.ai",
-                                ))
-                                .build(window, cx)
-                            })
-                            .on_click(cx.listener(|ws, _, window, cx| ws.regenerate_relay_token(window, cx))),
+                        line("Токен", "••••••••••••••••".into())
+                            .child(copy_button("relay-copy-token", "Копіювати", token)),
                     )
-                    .child(copy("relay-copy-header", "Копіювати", header)),
-            )
-            .child(
-                hint("У claude.ai: Customize → Connectors → Add custom connector. Встав адресу, вибери No sign-in і в Request headers додай authorization зі скопійованим значенням. Токен не надсилай у чат.")
-                    .whitespace_normal(),
-            );
+                    .when(current <= total, |d| {
+                        d.child(hint("Перевір: запитай у чаті «Що відкрито в Slicenv?». Крок позначиться сам, коли чат звернеться.").whitespace_normal())
+                    })
+            }
+        };
+        body = body.child(step.child(content)).child(ui::divider()).child(row(
+            "Дозволити чату редагувати проєкт",
+            Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
+            widgets::switch("relay-edit", self.preferences.mcp_relay_allow_edit).on_click(cx.listener(
+                |ws, _, window, cx| {
+                    ws.preferences.mcp_relay_allow_edit = !ws.preferences.mcp_relay_allow_edit;
+                    ws.save_preferences(cx);
+                    ws.restart_relay(window, cx);
+                },
+            )),
+        ));
+        if credentials.is_some() {
+            body = body.child(page.disclosure("relay-details", "Замінити токен", Details::Relay, cx));
+            if page.is_open(Details::Relay) {
+                body = body.child(row(
+                    "Новий токен",
+                    Some("Якщо токен побачив хтось чужий. Старий перестане діяти, щойно Slicenv підключиться: видали конектор у claude.ai і додай знову з новим."),
+                    ui::ghost_button("relay-token-new", Some(IconName::RefreshCw), "Створити")
+                        .border_1()
+                        .border_color(z.border_variant)
+                        .on_click(cx.listener(|ws, _, window, cx| ws.regenerate_relay_token(window, cx))),
+                ));
+            }
+        }
         body
     }
 
@@ -253,6 +331,9 @@ impl Workspace {
         match credentials.regenerate_token(&credentials_path()) {
             Ok(()) => {
                 self.mcp.relay.token_pending = true;
+                // У конекторі ще старий токен: останній крок треба пройти знову.
+                self.preferences.mcp_relay_used = false;
+                self.save_preferences(cx);
                 self.restart_relay(window, cx);
                 self.toast(
                     ToastKind::Info,
@@ -262,5 +343,21 @@ impl Workspace {
             }
             Err(err) => self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::current_step;
+
+    #[test]
+    fn the_current_step_is_the_first_unfinished_one() {
+        assert_eq!(current_step(false, false, false), 1);
+        assert_eq!(current_step(true, false, false), 2);
+        assert_eq!(current_step(true, true, false), 3);
+        assert_eq!(current_step(true, true, true), 4);
+        // Зв’язок зник після налаштування — людина знову на кроці 2, а не «готово».
+        assert_eq!(current_step(true, false, true), 2);
+        assert_eq!(current_step(false, false, true), 1);
     }
 }

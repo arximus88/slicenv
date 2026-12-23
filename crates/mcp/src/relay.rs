@@ -178,6 +178,11 @@ impl Credentials {
         Ok(())
     }
 
+    /// Ідентифікатор в адресі конектора; не секрет.
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
     /// Адреса конектора для claude.ai.
     pub fn mcp_url(&self) -> String {
         format!("{}/mcp/{}", self.relay.replacen("ws", "http", 1), self.device_id)

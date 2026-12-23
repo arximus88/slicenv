@@ -818,10 +818,11 @@ mod tests {
             std::fs::create_dir_all(&entry).unwrap();
             std::fs::write(
                 entry.join("manifest.json"),
-                format!(
-                    r#"{{"managed": true, "family": "{family}", "version": "9.9.9", "executable_path": "{}"}}"#,
-                    entry.join("AppRun").display()
-                ),
+                // Через serde: у шляху Windows зворотні риски, їх треба екранувати.
+                serde_json::json!({
+                    "managed": true, "family": family, "version": "9.9.9", "executable_path": entry.join("AppRun"),
+                })
+                .to_string(),
             )
             .unwrap();
             std::fs::write(entry.join("AppRun"), "#!/bin/sh\n").unwrap();

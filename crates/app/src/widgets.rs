@@ -1124,6 +1124,61 @@ fn field_with(state: &Entity<InputState>, input: Input, window: &Window, cx: &Ap
         .child(input.appearance(false))
 }
 
+/// Прокрутка, яку видно: доки є що гортати, смуга стоїть постійно, а край, за яким щось
+/// сховано, затінений. Займає решту висоти стовпчика.
+pub fn scroll_area(id: &'static str, scroll: &gpui::ScrollHandle, content: impl IntoElement) -> gpui::Div {
+    use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+    let edge = |top: bool| {
+        let scroll = scroll.clone();
+        // Малюється після розкладки вмісту, тож тінь не відстає на кадр.
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let above = -scroll.offset().y;
+                let hidden = if top { above } else { scroll.max_offset().y - above };
+                if hidden <= px(1.) {
+                    return;
+                }
+                let shade = gpui::black().opacity(if crate::theme::is_light() { 0.14 } else { 0.42 });
+                window.paint_quad(gpui::fill(
+                    bounds,
+                    gpui::linear_gradient(
+                        if top { 180. } else { 0. },
+                        gpui::linear_color_stop(shade, 0.),
+                        gpui::linear_color_stop(gpui::black().opacity(0.), 1.),
+                    ),
+                ));
+            },
+        )
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(18.))
+        .map(|c| if top { c.top_0() } else { c.bottom_0() })
+    };
+    let thumb = zed().text_muted;
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .child(div().id(id).track_scroll(scroll).size_full().overflow_y_scroll().child(content))
+        .child(edge(true))
+        .child(edge(false))
+        .child(
+            div().absolute().inset_0().child(
+                Scrollbar::vertical(scroll)
+                    .id((id, 1usize))
+                    .mode(ScrollbarMode::Always)
+                    .viewport_from_layout()
+                    .styles(|s| {
+                        s.thumb(|t| t.bg(thumb.opacity(0.6)).radius(px(3.)))
+                            .thumb_hover(|t| t.bg(thumb.opacity(0.8)).radius(px(4.)))
+                            .thumb_active(|t| t.bg(thumb).radius(px(4.)))
+                    }),
+            ),
+        )
+}
+
 // ---- модалка ----
 
 pub type ModalBuilder = Rc<

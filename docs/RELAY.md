@@ -139,8 +139,8 @@ bun run dev                                               # http://127.0.0.1:878
 ```
 
 Без вікна (з тимчасовим HOME): `cargo run -p mcp --example relay_headless -- ws://127.0.0.1:8787 <тека>
---allow-edit [модель.3mf]` друкує адресу конектора й токен. У застосунку — Ctrl+, → MCP → «Зв’язок із
-claude.ai», адреса `ws://127.0.0.1:8787`. Claude Code: `claude mcp add --transport http slicenv-relay
+--allow-edit [модель.3mf]` друкує адресу конектора й токен. У застосунку — Ctrl+, → MCP → «Claude у
+вебі», адреса `ws://127.0.0.1:8787`. Claude Code: `claude mcp add --transport http slicenv-relay
 <адреса> --header "Authorization: Bearer <токен>"`.
 
 Після `kill` батьківського процесу `wrangler dev` може лишити `workerd`: зупиняти групу процесів.
@@ -153,10 +153,13 @@ claude.ai», адреса `ws://127.0.0.1:8787`. Claude Code: `claude mcp add --
 2. `bun run check && bun test`
 3. `bunx wrangler deploy` → адреса `https://slicenv-relay.<піддомен>.workers.dev`. Свій домен — `routes` з
    `custom_domain: true` у `wrangler.jsonc`.
-4. У Slicenv вставити адресу й увімкнути зв’язок. З «Адреси конектора» взяти 32 символи після `/mcp/`,
-   вписати в `ALLOWED_DEVICES` і розгорнути ще раз.
-5. claude.ai: Customize → Connectors → Add custom connector → адреса, **No sign-in**, у **Request headers** —
-   `authorization` зі скопійованим значенням.
+4. У Slicenv: Ctrl+, → MCP → «Claude у вебі» — вставити адресу й увімкнути зв’язок. Скопіювати
+   «Ідентифікатор пристрою» (32 символи, що стоять в адресі після `/mcp/`), вписати в `ALLOWED_DEVICES` і
+   розгорнути ще раз.
+5. claude.ai: Customize → Connectors → Add custom connector → адреса, **Sign-in method** — **API key**,
+   **Send as** — **Authorization: Bearer**, ключ — скопійований токен (слово `Bearer` claude.ai додає сам).
+   Змінити ключ у доданому конекторі не можна: видалити й додати знову. Останній крок у Slicenv позначиться, коли чат уперше
+   викличе інструмент.
 6. Плагін: zip теки `integrations/claude-plugin` → Customize → Plugins → Add → Upload plugin.
 
 Плагін не містить конектора: його файли отримує кожен, хто встановив, тож токена там бути не може, а

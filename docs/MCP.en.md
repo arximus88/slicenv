@@ -307,16 +307,24 @@ a faster engine.
 
 ## Connecting to the open window
 
-Ctrl+, → **MCP (AI agents)** → turn the server on. The status shows the actual port (7357 by default, 0 means random).
-A separate switch allows editing; changing the port, the permission or the token restarts the HTTP sessions.
-The token is masked; buttons copy the full token, the Claude Code command and the JSON with the authorization header.
+Ctrl+, → **MCP (AI agents)** → the **Apps on this computer** card → turn the server on. The status shows the
+actual port. (The **Claude on the web** card is the connection to claude.ai, [RELAY.md](RELAY.md).) A separate
+switch allows editing; changing the port, the permission or the token restarts the HTTP sessions. Buttons copy
+the Claude Code command and the JSON with the token; the port (0 means random) and the token itself are under
+the collapsed **Port and token**.
+
+New installations use port 17357 by default: it is outside the ranges from which Windows with Hyper-V
+(1024–15000 or 49152–65535) and Linux (32768–60999) hand out ports. A port saved earlier (the default was 7357
+up to 0.1.9) is kept. If the port is busy or reserved by the system, the page says so and offers **Use a free
+port**; Slicenv never changes the port by itself, because other apps may already have the address. After the
+port changes, copy the connection command again.
 
 ```sh
-claude mcp add --transport http slicenv http://127.0.0.1:7357/mcp --header "Authorization: Bearer TOKEN"
+claude mcp add --transport http slicenv http://127.0.0.1:17357/mcp --header "Authorization: Bearer TOKEN"
 ```
 
 ```json
-{"mcpServers":{"slicenv":{"type":"http","url":"http://127.0.0.1:7357/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
+{"mcpServers":{"slicenv":{"type":"http","url":"http://127.0.0.1:17357/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
 ```
 
 The JSON works for `.mcp.json` and clients that support Streamable HTTP. For Claude Desktop without support for
@@ -456,7 +464,7 @@ the engine refused (−61, ABS on Cool Plate) — just as it would refuse the Sl
 In an isolated `XDG_CONFIG_HOME` (only a copy of `engines.json`, `SLICENV_CLOUD_OFF=1`), display `:94`:
 
 ```text
-Preferences → MCP → turn the server on: Listening on 127.0.0.1:7357
+Preferences → MCP → turn the server on: Listening on 127.0.0.1:17357
 curl without Authorization → HTTP 401
 initialize → notifications/initialized → tools/call project_summary
 object 2 size_mm: [95.23, 106.64, 79.8]
