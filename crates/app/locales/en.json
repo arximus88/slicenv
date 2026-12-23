@@ -187,7 +187,6 @@
   "Розкласти пластину": "Arrange plate",
   "Показати негативні частини й модифікатори": "Show negative parts and modifiers",
   "Віднімання негативних частин перед нарізкою": "Subtract negative parts before slicing",
-  "Переріз перед нарізкою": "Slice preview before printing",
   "Налаштування вибраного об’єкта / частини": "Settings for selected object / part",
   "Роль частини: деталь, віднімання, модифікатор": "Part role: model, negative, modifier",
   "Дублювати (Ctrl+D)": "Duplicate (Ctrl+D)",
@@ -314,7 +313,6 @@
   "Переріз": "Section",
   "✓ Показувати площину": "✓ Show plane",
   "Показувати площину": "Show plane",
-  "{} = {height:.2} мм · геометрія зберігається": "{} = {height:.2} mm · geometry is preserved",
   "Додати STL": "Add STL",
   "Для додавання обери STL; проєкти 3MF відкриваються через Головну.": "Choose an STL to add; 3MF projects are opened from Home.",
   "Вичерпано ID об’єктів": "Object IDs exhausted",
@@ -2877,5 +2875,11 @@
   "Система не дозволяє порт {port}: він зарезервований. У Windows так робить Hyper-V, і після перезавантаження резервування змінюються. Візьми вільний порт.": "The system does not allow port {port}: it is reserved. On Windows, Hyper-V does this, and the reservations change after a restart. Use a free port.",
   "проєкт не відкрито, а редагування з чату вимкнено. Попроси людину відкрити проєкт у Slicenv або ввімкнути Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт»: тоді модель додадуть create_upload і add_model": "no project is open and editing from the chat is off. Ask the user to open a project in Slicenv, or to turn on Settings → MCP → Claude on the web → “Allow editing from the chat”: then create_upload and add_model can add a model",
   "у відкритому проєкті є незбережені зміни: спершу виклич save_project": "the open project has unsaved changes: call save_project first",
-  "іде нарізка відкритого проєкту: дочекайся її": "the open project is being sliced: wait for it to finish"
+  "іде нарізка відкритого проєкту: дочекайся її": "the open project is being sliced: wait for it to finish",
+  "У розрізі: зазирнути всередину моделі": "Section view: look inside the model",
+  "Вийти з розрізу (Esc)": "Exit section view (Esc)",
+  "Вигляд у розрізі": "Section view",
+  "Показує, що всередині. Сама модель не змінюється.": "Shows what is inside. The model itself does not change.",
+  "{} = {height:.2} мм": "{} = {height:.2} mm",
+  "Напрямок": "Direction"
 }

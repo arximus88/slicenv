@@ -49,7 +49,6 @@ impl Tool {
             Tool::Rotate => IconName::Rotate3d,
             Tool::Scale => IconName::Scale3d,
             Tool::LayOnFace => IconName::ArrowDownToLine,
-            // Відмінна від «Переріз перед нарізкою» (Scissors) в глобальній групі.
             Tool::Cut => IconName::SquareSplitVertical,
             Tool::Measure => IconName::Ruler,
         }
@@ -309,7 +308,7 @@ impl Workspace {
         }
     }
 
-    /// Esc: спершу вимикає інструмент, потім знімає вибір. `false` — нічого не зроблено.
+    /// Esc: спершу вимикає інструмент, потім вигляд у розрізі, потім знімає вибір. `false` — нічого не зроблено.
     pub fn escape_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.page != Page::Prepare {
             return false;
@@ -319,6 +318,9 @@ impl Workspace {
             true
         } else if self.tool.is_some() {
             self.set_tool(None, window, cx);
+            true
+        } else if self.cut_enabled {
+            self.set_section(false, cx);
             true
         } else if self.selected.is_some() {
             self.select_instance(None, window, cx);
@@ -797,13 +799,18 @@ fn scene_tools(
         )
         .child(div().w(px(134.)).flex_none().child(ws.arrange_select.clone()))
         .child(
-            ui::tool_button("tool-section", IconName::Scissors, "Переріз перед нарізкою")
-                .toggled(ws.cut_enabled)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.cut_enabled = !this.cut_enabled;
-                    this.dirty = true;
-                    cx.notify();
-                })),
+            // Не ножиці: вони скрізь означають нарізку.
+            ui::tool_button(
+                "tool-section",
+                IconName::SquareCenterlineDashedHorizontal,
+                if ws.cut_enabled { "Вийти з розрізу (Esc)" } else { "У розрізі: зазирнути всередину моделі" },
+            )
+            .toggled(ws.cut_enabled)
+            .inert(!ws.cut_enabled && !ws.has_objects())
+            .on_click(cx.listener(|this, _, _, cx| {
+                let on = !this.cut_enabled && this.has_objects();
+                this.set_section(on, cx);
+            })),
         )
 }
 
