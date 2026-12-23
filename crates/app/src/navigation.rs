@@ -254,13 +254,13 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let entity = cx.entity();
     let prepare = ws.page == crate::workspace::Page::Prepare;
     // Справа від куба в Preview — повзунок шарів; до нарізки його немає.
-    let right = if prepare || ws.preview.is_none() { 12. } else { 76. };
+    let right = if prepare || !ws.preview_framed() { 12. } else { 76. };
     div()
         .id("navigation-cube")
         .occlude()
         .absolute()
         // Під панеллю режимів і дій проєкту, а в нарізаному «Перегляді» — ще й під рядком шару.
-        .top(px(ws.project_bar.below() + if prepare || ws.preview.is_none() { 0. } else { 36. }))
+        .top(px(ws.project_bar.below() + if prepare || !ws.preview_framed() { 0. } else { 36. }))
         .right(px(right))
         .w(px(SIZE))
         .h(px(SIZE + 22.))

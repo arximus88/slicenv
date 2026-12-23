@@ -208,6 +208,8 @@ pub struct Workspace {
     pub(crate) plate_slicing: crate::plate_strip::PlateSlicing,
 
     pub preview: Option<Preview>,
+    /// Прочитані «Перегляди» пластин, з яких щойно пішли.
+    pub(crate) preview_shelf: crate::preview::PreviewShelf,
     /// Правки «Фото» попереднього прев’ю (інша пластина, нова нарізка), див. `PhotoMemory`.
     pub photo_memory: Option<crate::photo_mode::PhotoMemory>,
     pub cloud: CloudState,
@@ -563,6 +565,7 @@ impl Workspace {
             slice_revision: 0,
             plate_slicing: Default::default(),
             preview: None,
+            preview_shelf: Default::default(),
             photo_memory: None,
             cloud: CloudState::default(),
             open_plugin: Default::default(),
@@ -990,7 +993,13 @@ impl Workspace {
             self.reset_geometry_caches();
             self.rebuild_instance_bounds();
             self.remember_photo(true);
-            self.preview = None;
+            if self.active_plate < self.plates.len() {
+                self.shelve_preview(self.plates[index].number);
+            } else {
+                // Відкрито інший проєкт чи вкладку.
+                self.preview = None;
+                self.preview_shelf.clear();
+            }
             self.early_preview = None;
             self.slice_revision = self.slice_revision.wrapping_add(1);
             self.jobs.cancel(JobKind::GcodePreview);
@@ -1460,7 +1469,7 @@ impl Workspace {
     fn status_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let z = zed();
         let has_left = matches!(self.page, Page::Home | Page::Prepare | Page::Device)
-            || (self.page == Page::Preview && self.preview.is_some());
+            || (self.page == Page::Preview && self.preview_framed());
         let has_right = matches!(self.page, Page::Home | Page::Prepare | Page::Preview);
         let (activity, color): (Option<gpui::AnyElement>, gpui::Hsla) =
             // Встановлення рушія триває й без майстра та вікна пакетів: тут його видно на

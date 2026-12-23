@@ -323,6 +323,7 @@ impl Workspace {
         self.edited = false;
         self.untitled = false;
         self.preview = None;
+        self.preview_shelf.clear();
         self.early_preview = None;
         self.tool = None;
         self.tool_panel = None;

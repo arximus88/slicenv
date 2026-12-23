@@ -16,6 +16,7 @@ mod mesh;
 pub mod pick;
 use paths::profile;
 mod gcode_gpu;
+pub use wgpu;
 pub use gcode_gpu::{BuiltToolpath, ToolpathGpuExt};
 mod renderer;
 pub mod specimen;
