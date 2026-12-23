@@ -78,7 +78,7 @@ pub struct FilamentGuide {
     profiles: Profiles,
     machine: SharedString,
     shots: HashMap<ShotKey, Arc<RenderImage>>,
-    renderer: Arc<Mutex<Option<viewer::Renderer>>>,
+    renderer: Arc<Mutex<Option<(viewer::Renderer, viewer::specimen::Specimen)>>>,
     /// Знімок зараз рендериться.
     busy: bool,
     /// Рендерера немає (GPU недоступний) — картки лишаються з кольоровою плиткою.
@@ -112,6 +112,9 @@ fn photo_material(f: &GuideFilament, index: usize) -> viewer::PhotoMaterial {
     let table = viewer::MaterialTable::builtin();
     let preset = photo_preset(&table, f, index);
     let mut m = table.resolve(preset, hex_rgb(first_hex(f, index)).unwrap_or([0.56; 3]));
+    if f.name == "PETG Matte" {
+        viewer::specimen::petg_matte(&mut m);
+    }
     if table.presets[preset].dual_color {
         m.color2 = color_of(f, index).and_then(|c| c.hex.get(1)).and_then(|h| hex_rgb(h));
     }
@@ -119,15 +122,15 @@ fn photo_material(f: &GuideFilament, index: usize) -> viewer::PhotoMaterial {
 }
 
 /// Знімок у BGRA для `RenderImage`.
-fn render_shot(renderer: &Mutex<Option<viewer::Renderer>>, material: viewer::PhotoMaterial, size: u32) -> anyhow::Result<image::RgbaImage> {
+fn render_shot(renderer: &Mutex<Option<(viewer::Renderer, viewer::specimen::Specimen)>>, material: viewer::PhotoMaterial, size: u32) -> anyhow::Result<image::RgbaImage> {
     let mut slot = renderer.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
-        let mut r = viewer::Renderer::new()?;
-        viewer::specimen::load(&mut r);
-        *slot = Some(r);
+        let r = viewer::Renderer::new()?;
+        let vases = viewer::specimen::Specimen::new(&r);
+        *slot = Some((r, vases));
     }
-    let r = slot.as_mut().expect("рендерер щойно створено");
-    let mut shot = viewer::specimen::shot(r, material, size)?;
+    let (r, vases) = slot.as_mut().expect("рендерер щойно створено");
+    let mut shot = vases.shot(r, material, size)?;
     for p in shot.pixels_mut() {
         p.0.swap(0, 2);
     }

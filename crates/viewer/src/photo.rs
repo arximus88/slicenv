@@ -784,7 +784,7 @@ const WHITE_ROOM_OFF: &str = "const WHITE_ROOM: bool = false;";
 const ROOM_KEY_LIGHT: Vec3 = Vec3::new(-0.713592, -0.620316, 0.325568);
 /// Ключове й заповнювальне світло білої студії відносно звичайного «Фото».
 const ROOM_KEY: f32 = 0.62;
-const ROOM_FILL: f32 = 3.0;
+const ROOM_FILL: f32 = 3.8;
 const ROOM_EXPOSURE: f32 = 0.8;
 /// М’якість тіні в білій студії: радіус вибірок відносно звичайного.
 const ROOM_SHADOW_SOFT: f32 = 26.0;

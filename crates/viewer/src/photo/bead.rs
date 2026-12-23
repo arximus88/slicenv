@@ -1183,7 +1183,7 @@ mod tests {
     fn outer_wall_tilt_follows_neighbour_layers() {
         // Квадратні контури (CCW) заданого півбоку на шарах 0.2 мм.
         let tilt = |halves: &[f32]| -> Vec<[f32; 2]> {
-            let mut t = crate::specimen::vase();
+            let mut t = crate::specimen::vase(0.0);
             let proto = t.segments[0];
             t.segments.clear();
             t.layers.truncate(halves.len());

@@ -12,7 +12,7 @@ use anyhow::Result;
 use gcode::{Layer, Role, Segment, Toolpath};
 use glam::Vec3;
 
-use crate::{Camera, PhotoMaterial, PhotoSettings, Renderer, Stage, ToolpathGpuExt as _};
+use crate::{Camera, PhotoMaterial, PhotoSettings, Renderer, Stage, ToolpathGpuData, ToolpathGpuExt as _};
 
 /// Висота й найбільший радіус, мм.
 const HEIGHT: f32 = 58.0;
@@ -34,8 +34,43 @@ const PHASE: f32 = -PI * 0.5 + 0.2;
 /// Найменша сторона рендера знімка, пікселів (шар — близько двох пікселів).
 const RENDER_MIN: u32 = 960;
 const STEPS: usize = 240;
+/// З них на кожній стрічці.
+const BAND_STEPS: usize = 6;
+/// Нерівність шарів: кожен шар справжнього друку трохи зсунутий відносно сусідів, і на фото
+/// каталогу фактура — саме ця різниця (сусідні рядки незалежні), а не рівні канавки, дрібніші
+/// за піксель. Розмах складників зсуву, мм (СКВ зсуву ≈ 0.58 від нього); нахил між шарами далі
+/// рахує `photo::bead::surface_tilts`.
+pub const WOBBLE: f32 = 0.03;
+/// Те саме для Basic: на фото він гладший.
+pub const WOBBLE_CALM: f32 = 0.008;
+/// Вузлів шуму довкола перерізу: вузол — близько 3 мм, стільки тривають лінії на фото.
+const WOBBLE_NODES: usize = 60;
+/// Частка зсуву на стрічках і їхніх ребрах: повна робить ребро зубчастим, на фото воно чисте.
+const WOBBLE_BAND: f32 = 0.35;
 /// Стінки зовні досередини: крізь стики валиків однієї стінки проступало б світле тло.
 const WALLS: usize = 3;
+
+/// Сталий псевдовипадковий шум −1…1: знімки однакові від запуску до запуску.
+fn noise(layer: usize, node: usize) -> f32 {
+    let mut h = (layer as u32).wrapping_mul(0x9E37_79B1) ^ (node as u32).wrapping_mul(0x85EB_CA77);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    (h ^ (h >> 15)) as f32 / u32::MAX as f32 * 2.0 - 1.0
+}
+
+/// Зсув стінки шару назовні у вершині `step` перерізу, частка розмаху (−1.5…1.5).
+fn wobble(layer: usize, step: usize) -> f32 {
+    let per = STEPS / CORNERS as usize;
+    let k = step % per;
+    // Вершин до найближчої стрічки (0 — на ній): повний зсув — за 5 вершин від ребра.
+    let away = k.saturating_sub(BAND_STEPS).min(per - k) as f32;
+    let weight = WOBBLE_BAND + (1.0 - WOBBLE_BAND) * (away / 5.0).min(1.0);
+    let x = (step * WOBBLE_NODES) as f32 / STEPS as f32;
+    let (i, f) = (x as usize, x.fract());
+    let f = f * f * (3.0 - 2.0 * f);
+    let node = |i: usize| noise(layer, 1 + i % WOBBLE_NODES);
+    weight * (0.5 * noise(layer, 0) + node(i) * (1.0 - f) + node(i + 1) * f)
+}
 
 /// Радіус перерізу (частка найбільшого) в напрямку `a` від осі стрічки.
 fn section(a: f32, band: f32) -> f32 {
@@ -53,15 +88,14 @@ fn radius(t: f32) -> f32 {
     RADIUS * (RIM + (1.0 - RIM) * (PI * t).sin().powf(0.8))
 }
 
-/// Траєкторія вази навколо (0, 0), низ на z = 0.
-pub fn vase() -> Toolpath {
+/// Траєкторія вази навколо (0, 0), низ на z = 0; `rough` — нерівність шарів, мм ([`WOBBLE`]).
+pub fn vase(rough: f32) -> Toolpath {
     let count = (HEIGHT / LAYER) as usize;
     let mut segments = Vec::with_capacity(count * STEPS * WALLS);
     let mut layers = Vec::with_capacity(count);
     // Вершини кроку йдуть за ребрами стрічок, тож ребро гостре на кожному шарі.
     let sector = TAU / CORNERS;
     let per = STEPS / CORNERS as usize;
-    let band_steps = 6;
     for l in 0..count {
         let z = (l + 1) as f32 * LAYER;
         let t = (z - LAYER * 0.5) / HEIGHT;
@@ -72,9 +106,9 @@ pub fn vase() -> Toolpath {
             .flat_map(|c| {
                 let start = c as f32 * sector - band;
                 let face = sector - 2.0 * band;
-                (0..band_steps)
-                    .map(move |i| start + 2.0 * band * i as f32 / band_steps as f32)
-                    .chain((0..per - band_steps).map(move |i| start + 2.0 * band + face * i as f32 / (per - band_steps) as f32))
+                (0..BAND_STEPS)
+                    .map(move |i| start + 2.0 * band * i as f32 / BAND_STEPS as f32)
+                    .chain((0..per - BAND_STEPS).map(move |i| start + 2.0 * band + face * i as f32 / (per - BAND_STEPS) as f32))
             })
             .collect();
         let first = segments.len();
@@ -82,9 +116,11 @@ pub fn vase() -> Toolpath {
             let inset = 1.0 - wall as f32 * WIDTH * 0.85 / r;
             let ring: Vec<Vec3> = offsets
                 .iter()
-                .map(|&o| {
+                .enumerate()
+                .map(|(i, &o)| {
                     let (s, c) = (o + turn).sin_cos();
-                    Vec3::new(c, s, 0.0) * (r * section(o, band) * inset) + Vec3::Z * z
+                    let out = r * section(o, band) * inset + rough * wobble(l, i);
+                    Vec3::new(c, s, 0.0) * out + Vec3::Z * z
                 })
                 .collect();
             for i in 0..ring.len() {
@@ -126,21 +162,37 @@ pub fn camera() -> Camera {
     c
 }
 
-/// Кладе вазу в рендерер; далі — [`shot`] для кожного матеріалу й кольору.
-pub fn load(renderer: &mut Renderer) {
-    let built = vase().build_photo(renderer.device());
-    renderer.set_toolpath(&built.gpu);
-    renderer.set_visible_layers(0..(HEIGHT / LAYER) as usize);
+/// PETG Matte — сатин, а не крейда: на фото каталогу чорний має темні грані (16) і широку
+/// світлу смугу (47), а пресет `matte` (PLA з мінеральним наповнювачем) дає рівне сіре.
+/// Лише для знімків каталогу: у «Фото» рівень чорного підігнаний за іншими фото.
+pub fn petg_matte(material: &mut PhotoMaterial) {
+    material.roughness = 0.45;
+    material.color_rule.black = 0.012;
 }
 
-/// Знімок зразка (RGBA, `size`×`size`) з матеріалом `material` на світлому тлі каталогу.
-/// Рендериться більшим (щонайменше [`RENDER_MIN`]) і зменшується: лінія, дрібніша за піксель,
-/// закриває його лише частково, і крізь стінку проступав би папір.
-pub fn shot(renderer: &mut Renderer, material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
-    renderer.set_photo(Some(PhotoSettings { materials: vec![material], stage: Stage::Catalog, ..Default::default() }));
-    let side = (size * 2).max(RENDER_MIN);
-    let big = image::load_from_memory(&renderer.render_photo_png(side, side, &camera())?)?.into_rgba8();
-    Ok(image::imageops::resize(&big, size, size, image::imageops::FilterType::Triangle))
+/// Вази в пам’яті GPU: зі звичайною нерівністю шарів і зі слабкою ([`WOBBLE_CALM`]).
+pub struct Specimen {
+    rough: ToolpathGpuData,
+    calm: ToolpathGpuData,
+}
+
+impl Specimen {
+    pub fn new(renderer: &Renderer) -> Self {
+        let build = |rough| vase(rough).build_photo(renderer.device()).gpu;
+        Self { rough: build(WOBBLE), calm: build(WOBBLE_CALM) }
+    }
+
+    /// Знімок зразка (RGBA, `size`×`size`) з матеріалом `material` на світлому тлі каталогу.
+    /// Рендериться більшим (щонайменше [`RENDER_MIN`]) і зменшується: лінія, дрібніша за піксель,
+    /// закриває його лише частково, і крізь стінку проступав би папір.
+    pub fn shot(&self, renderer: &mut Renderer, material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
+        renderer.set_toolpath(if material.lobe > 0.0 && material.metallic == 0.0 { &self.calm } else { &self.rough });
+        renderer.set_visible_layers(0..(HEIGHT / LAYER) as usize);
+        renderer.set_photo(Some(PhotoSettings { materials: vec![material], stage: Stage::Catalog, ..Default::default() }));
+        let side = (size * 2).max(RENDER_MIN);
+        let big = image::load_from_memory(&renderer.render_photo_png(side, side, &camera())?)?.into_rgba8();
+        Ok(image::imageops::resize(&big, size, size, image::imageops::FilterType::Triangle))
+    }
 }
 
 #[cfg(test)]
@@ -149,7 +201,7 @@ mod tests {
 
     #[test]
     fn vase_layers_are_closed_loops_within_size() {
-        let t = vase();
+        let t = vase(WOBBLE);
         assert_eq!(t.layers.len(), (HEIGHT / LAYER) as usize);
         for l in &t.layers {
             let s = &t.segments[l.segment_range.clone()];
@@ -157,7 +209,21 @@ mod tests {
             assert!(s[..STEPS].windows(2).all(|w| w[0].to == w[1].from) && s[STEPS - 1].to == s[0].from);
         }
         let (lo, hi) = t.bounds().unwrap();
-        assert!(hi.x <= RADIUS + 0.01 && lo.x >= -RADIUS - 0.01 && (hi.z - HEIGHT).abs() < 0.01);
+        let r = RADIUS + 1.5 * WOBBLE;
+        assert!(hi.x <= r && lo.x >= -r && (hi.z - HEIGHT).abs() < 0.01);
+    }
+
+    /// Сусідні шари зсунуті незалежно (інакше фактура — рівні смуги), на стрічці зсув малий.
+    #[test]
+    fn layers_wobble_independently_and_ribs_stay_clean() {
+        let count = (HEIGHT / LAYER) as usize;
+        let face = BAND_STEPS + (STEPS / CORNERS as usize - BAND_STEPS) / 2;
+        let d: Vec<f32> = (0..count).map(|l| wobble(l, face)).collect();
+        let var = d.iter().map(|v| v * v).sum::<f32>() / count as f32;
+        let pair = d.windows(2).map(|w| w[0] * w[1]).sum::<f32>() / (count - 1) as f32;
+        assert!((0.4..0.75).contains(&var.sqrt()), "{}", var.sqrt());
+        assert!(pair.abs() < 0.2 * var, "{}", pair / var);
+        assert!((0..count).all(|l| wobble(l, 0).abs() <= 1.5 * WOBBLE_BAND + 1e-6));
     }
 
     /// Тло — рівно `#F0F0F0`, виріб — кольору філаменту, і після каталогу звичайне «Фото»
@@ -167,11 +233,13 @@ mod tests {
         let Some(mut r) = crate::test_renderer("specimen") else { return };
         let table = crate::MaterialTable::builtin();
         let red = table.resolve(table.index_of("basic").unwrap(), [0.76, 0.18, 0.12]);
-        load(&mut r);
+        let specimen = Specimen::new(&r);
+        // Кладе вазу: звичайне «Фото» порівнюється на тому самому виробі.
+        specimen.shot(&mut r, red, 96).unwrap();
         let floor = PhotoSettings { materials: vec![red], stage: Stage::Floor, ..Default::default() };
         r.set_photo(Some(floor.clone()));
         let before = r.render_photo_png(96, 96, &camera()).unwrap();
-        let img = shot(&mut r, red, 96).unwrap();
+        let img = specimen.shot(&mut r, red, 96).unwrap();
         let corner = img.get_pixel(2, 2).0;
         assert!(corner[..3].iter().all(|c| c.abs_diff(240) <= 1), "{corner:?}");
         let c = img.get_pixel(48, 48).0.map(u32::from);

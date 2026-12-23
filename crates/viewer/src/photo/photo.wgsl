@@ -474,11 +474,15 @@ const PEARL_HALO_ALONG: f32 = 0.13;
 // `FILL`). `METAL` — частка metallic: дзеркальне F0 0.9 забирало в дифузу червоний, і золото
 // ставало оливковим. `FLOOR` — найтемніший перламутр (чорний Silk — темно-сірий).
 const CATALOG_PEARL_ALONG: f32 = 0.25;
-const CATALOG_PEARL_BASE: f32 = 1.08;
+const CATALOG_PEARL_BASE: f32 = 0.9;
 const CATALOG_PEARL_FLOOR: f32 = 0.08;
 const CATALOG_PEARL_GAIN: f32 = 1.7;
-const CATALOG_PEARL_TINT: f32 = 0.17;
+const CATALOG_PEARL_TINT: f32 = 0.5;
 const CATALOG_PEARL_FILL: f32 = 0.4;
+// Ореол у каталозі ширший і сильніший: на фото золото переливається від жовтого біля смуги до
+// помаранчевого далі від неї, а не рівне.
+const CATALOG_PEARL_HALO: f32 = 0.34;
+const CATALOG_PEARL_HALO_ALONG: f32 = 0.30;
 const CATALOG_PEARL_METAL: f32 = 0.25;
 // М’яка смуга решти пластиків у каталозі (ABS, PETG, матові): та сама геометрія. Приріст на фото —
 // ≈ √основи: чорний PETG Matte +0.02, білий Matte +0.11, ABS +0.19 (лінійно).
@@ -1224,7 +1228,8 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
             }
             let tb = max(inv * inv - 1.0 - ta * ta, 0.0);
             q = ta * ta / (sa * sa) + tb / (across * across);
-            halo = metal * PEARL_HALO / (1.0 + ta * ta / (PEARL_HALO_ALONG * PEARL_HALO_ALONG) + tb / (across * across));
+            let ha = select(PEARL_HALO_ALONG, CATALOG_PEARL_HALO_ALONG, catalog);
+            halo = metal * select(PEARL_HALO, CATALOG_PEARL_HALO, catalog) / (1.0 + ta * ta / (ha * ha) + tb / (across * across));
         }
         let cover = gain * (1.0 / (1.0 + 0.125 * q * q * q) + halo) * select(0.0, 1.0, hn > 0.0);
         let peak = max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));

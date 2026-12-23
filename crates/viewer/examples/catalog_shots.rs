@@ -10,7 +10,7 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&out)?;
     let table = MaterialTable::builtin();
     let mut renderer = viewer::Renderer::new()?;
-    specimen::load(&mut renderer);
+    let vases = specimen::Specimen::new(&renderer);
     let mut sets = Vec::new();
     let mut shots = Vec::new();
     let mut rest = args[2..].iter();
@@ -27,6 +27,9 @@ fn main() -> Result<()> {
         let (preset, color) = (p.next().context("пресет")?, p.next().context("колір")?);
         let name = p.next().unwrap_or(preset);
         let mut m = table.resolve(table.index_of(preset).context("пресет")?, parse_hex(color).context("колір")?);
+        if name == "petg-matte" {
+            specimen::petg_matte(&mut m);
+        }
         for (k, v) in &sets {
             *match k.as_str() {
                 "roughness" => &mut m.roughness,
@@ -37,11 +40,12 @@ fn main() -> Result<()> {
                 "translucency" => &mut m.translucency,
                 "lobe" => &mut m.lobe,
                 "relief" => &mut m.relief,
+                "black" => &mut m.color_rule.black,
                 other => anyhow::bail!("--set {other}"),
             } = *v;
         }
         let started = std::time::Instant::now();
-        specimen::shot(&mut renderer, m, size)?.save(out.join(format!("{name}.png")))?;
+        vases.shot(&mut renderer, m, size)?.save(out.join(format!("{name}.png")))?;
         eprintln!("{name}: {:.0} мс", started.elapsed().as_secs_f64() * 1e3);
     }
     Ok(())
