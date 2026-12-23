@@ -61,10 +61,14 @@ const READ: [&str; 10] = [
     "explain_setting", "get_overrides", "get_profile", "list_faces", "list_profiles", "pick", "project_summary",
     "render_plate", "render_view", "slice_plate",
 ];
-const EDIT: [&str; 10] = [
-    "add_model", "arrange_plate", "create_upload", "lay_on_face", "orient_plate", "redo", "replace_model",
-    "set_overrides", "transform_object", "undo",
+const EDIT: [&str; 18] = [
+    "add_model", "arrange_plate", "create_upload", "delete_objects", "delete_plate", "duplicate_object",
+    "lay_on_face", "move_to_plate", "orient_plate", "redo", "rename_object", "replace_model", "select_profiles",
+    "set_layer_ranges", "set_overrides", "transform_object", "undo", "update_plates",
 ];
+/// Про такі дії Claude має перепитати.
+const DESTRUCTIVE: [&str; 6] =
+    ["delete_objects", "delete_plate", "select_profiles", "set_layer_ranges", "set_overrides", "undo"];
 
 /// Перелік дослівний: новий інструмент має свідомо змінити цей тест.
 #[tokio::test]
@@ -87,10 +91,12 @@ async fn the_tool_list_is_explicit() {
         for tool in list["tools"].as_array().unwrap() {
             let hints = &tool["annotations"];
             assert!(hints["readOnlyHint"].is_boolean() && hints["destructiveHint"].is_boolean(), "{tool}");
-            assert_eq!(hints["readOnlyHint"] == true, READ.contains(&tool["name"].as_str().unwrap()), "{tool}");
+            let name = tool["name"].as_str().unwrap();
+            assert_eq!(hints["readOnlyHint"] == true, READ.contains(&name), "{tool}");
+            assert_eq!(hints["destructiveHint"] == true, DESTRUCTIVE.contains(&name), "{tool}");
             property_names(&tool["inputSchema"], &mut properties);
         }
-        for closed in ["path", "url", "data_base64", "file", "engines", "printer"] {
+        for closed in ["discard_edits", "path", "url", "data_base64", "file", "engines", "printer"] {
             assert!(!properties.contains(closed), "{closed}");
         }
     }
@@ -134,6 +140,8 @@ async fn paths_and_data_are_not_accepted() {
         ("replace_model", json!({"upload_id": path})),
         ("list_faces", json!({"object": 1, "path": path})),
         ("arrange_plate", json!({"plate": 1, "вигаданий": 1})),
+        ("select_profiles", json!({"process": "Fine", "discard_edits": true})),
+        ("update_plates", json!({"add": vec![json!({}); 37]})),
         ("set_overrides", json!({"scope": "machine", "values": {"nozzle_diameter": 0.8}})),
     ] {
         assert!(worker.tool(tool, arguments.clone()).await.is_err(), "{tool} {arguments}");
@@ -163,6 +171,15 @@ async fn nothing_local_leaks() {
         ("arrange_plate", json!({"plate": 1})),
         ("orient_plate", json!({"plate": 1})),
         ("lay_on_face", json!({"object": 1, "face": 0})),
+        ("rename_object", json!({"object": 1, "name": "нова\nM104 S300"})),
+        ("duplicate_object", json!({"object": 1})),
+        ("update_plates", json!({"add": [{"name": "друга"}]})),
+        ("move_to_plate", json!({"moves": [{"object": 2, "plate": 2}]})),
+        ("set_layer_ranges", json!({"object": 2, "ranges": [{"min_z": 0, "max_z": 1, "values": {"wall_loops": 3}}]})),
+        ("select_profiles", json!({"machine": "Printer A", "process": "Fine", "filament": "PLA"})),
+        ("project_summary", json!({})),
+        ("delete_objects", json!({"objects": [{"object": 1, "instance": 1}]})),
+        ("delete_plate", json!({"plate": 2, "objects": "move", "to_plate": 1})),
         ("undo", json!({})),
         ("redo", json!({})),
         ("create_upload", json!({})),
@@ -175,6 +192,13 @@ async fn nothing_local_leaks() {
     let summary = &seen[0].1;
     assert!(summary.contains("cube1") && !summary.contains("source_files"), "{summary}");
     assert!(seen[2].1.contains("layer_height"), "{}", seen[2].1);
+    // Нові інструменти справді спрацювали, а не лише «нічого не витекло».
+    for (tool, reply) in &seen {
+        let missing = matches!(*tool, "add_model" | "replace_model" | "slice_plate" | "render_plate");
+        let expected_error = missing || reply.contains("немає");
+        assert!(expected_error || reply.contains("\"isError\":false"), "{tool}: {reply}");
+    }
+    assert!(seen.iter().any(|(t, r)| *t == "rename_object" && r.contains("нова M104 S300")));
     let home = std::env::var("HOME").unwrap();
     for (tool, reply) in &seen {
         for secret in [dir.path().to_str().unwrap(), "джерело", "fixture.3mf", "SECRET", "run.sh", "/home/", &home] {
@@ -209,6 +233,99 @@ async fn text_settings_cannot_be_changed() {
     assert!(!all.to_string().contains("wall_loops") && !all.to_string().contains("touch"), "{all}");
     let changed = worker.tool("set_overrides", json!({"scope": "process", "values": {"wall_loops": 4}})).await.unwrap();
     assert_eq!(changed["values"]["wall_loops"], "4");
+}
+
+/// Рядок, який стартовий G-code підставляє дослівно, з переведенням рядка дає команду принтеру.
+#[tokio::test]
+async fn text_values_cannot_carry_gcode() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = host(dir.path(), true);
+    let mut worker = Worker::new(shared.clone(), true, dir.path()).await;
+    for (key, value) in [
+        ("filament_type", "PLA\nM104 S300\n;"), ("filament_type", "PLA"), ("filament_vendor", "x"),
+        ("printer_model", "x"), ("printer_variant", "0.4"), ("filament_colour", "#FF8800\nM104 S300"),
+        ("filament_colour", "red"), ("nozzle_temperature", "220\nM104 S300"),
+    ] {
+        for value in [json!(value), json!([value])] {
+            let arguments = json!({"scope": "filament", "values": {key: value}});
+            assert!(worker.tool("set_overrides", arguments).await.is_err(), "{key}={value}");
+        }
+    }
+    let ranges = |values: Value| json!({"object": 1, "ranges": [{"min_z": 0, "max_z": 5, "values": values}]});
+    for values in [
+        json!({"wall_loops": 3, "post_process": "x"}), json!({"filament_type": "PLA"}), json!({"layer_change_gcode": "M104"}),
+        json!({"wall_loops": "3\nM104 S300"}), json!({"вигаданий": 1}),
+    ] {
+        assert!(worker.tool("set_layer_ranges", ranges(values.clone())).await.is_err(), "{values}");
+    }
+    let colour = json!({"scope": "filament", "values": {"filament_colour": "#FF8800"}});
+    assert_eq!(worker.tool("set_overrides", colour).await.unwrap()["values"]["filament_colour"], json!(["#FF8800"]));
+    let set = worker.tool("set_layer_ranges", ranges(json!({"wall_loops": 3, "extruder": 1}))).await.unwrap();
+    assert_eq!(set["ranges"][0]["values"]["wall_loops"], "3");
+    // Діапазон, у якому людина задала недоступне чатові, чат не стирає.
+    {
+        shared.call("get_overrides", Box::new(|s| {
+            let mut p = s.project().unwrap().clone();
+            let mut ranges: Vec<_> = p.object_layer_ranges(1).unwrap().into_iter().cloned().collect();
+            ranges[0].config.insert("post_process".into(), "SECRET".into());
+            p.replace_layer_ranges(1, ranges)?;
+            *s = Session::from_project(p, Default::default(), false, true);
+            Ok(Value::Null)
+        })).unwrap();
+    }
+    let err = worker.tool("set_layer_ranges", json!({"object": 1, "ranges": []})).await.unwrap_err();
+    assert!(err.contains("людина задала") && !err.contains("SECRET"), "{err}");
+}
+
+/// Вибір профілю не відкидає правок людини, а порада не веде до недоступного аргументу.
+#[tokio::test]
+async fn profiles_change_only_without_unsaved_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = host(dir.path(), true);
+    let mut worker = Worker::new(shared.clone(), true, dir.path()).await;
+    let selected = worker.tool("select_profiles", json!({"machine": "Printer A", "process": "Fine"})).await.unwrap();
+    assert_eq!(selected["selected"]["process"], "Fine");
+    let edit = serde_json::from_value(json!({"scope": "process", "values": {"wall_loops": 7}})).unwrap();
+    shared.call("set_overrides", Box::new(|s| s.set_overrides(edit))).unwrap();
+    let err = worker.tool("select_profiles", json!({"process": "Secret"})).await.unwrap_err();
+    assert!(err.contains("process.wall_loops") && err.contains("попроси людину") && !err.contains("discard_edits"), "{err}");
+    let kept = shared.call("get_overrides", Box::new(|s| s.get_overrides(Default::default()))).unwrap();
+    assert_eq!(kept["process"]["wall_loops"], "7");
+}
+
+/// Мета людини: три деталі → три пластини одним викликом → параметри однієї → заміна однієї.
+#[tokio::test]
+async fn three_parts_go_to_three_plates_and_one_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let foreign = tempfile::tempdir().unwrap();
+    let design = foreign.path().join("design.3mf");
+    common::write_design(&design, [10.0, 30.0, 4.0]);
+    let shared = Arc::new(Mutex::new(session(dir.path(), true)));
+    let mut worker = Worker::new(shared, true, dir.path()).await;
+    let key = worker.key().await;
+    let upload = worker.upload(&key, None, &std::fs::read(&design).unwrap()).await["result"]["upload_id"].clone();
+    let added = worker.tool("add_model", json!({"upload_id": upload})).await.unwrap();
+    let ids: Vec<u64> = (0..3).map(|i| added["added"][i]["object"].as_u64().unwrap()).collect();
+
+    let moves: Vec<_> = ids.iter().zip(1..).map(|(id, plate)| json!({"object": id, "plate": plate})).collect();
+    let moved = worker.tool("move_to_plate", json!({"moves": moves, "create_plates": true})).await.unwrap();
+    assert_eq!(moved["new_plates"], 2, "{moved}");
+    let tune = json!({"scope": "object", "object": ids[1], "values": {"wall_loops": 6}});
+    worker.tool("set_overrides", tune).await.unwrap();
+    let before = worker.tool("project_summary", json!({})).await.unwrap();
+
+    let key = worker.key().await;
+    let part = worker.upload(&key, None, obj_box([20.0, 20.0, 45.0]).as_bytes()).await["result"]["upload_id"].clone();
+    let replaced = worker.tool("replace_model", json!({"upload_id": part, "objects": [ids[1]]})).await.unwrap();
+    assert_eq!(replaced["replaced"][0]["instances"][0]["size_mm"][2], 45.0, "{replaced}");
+    let after = worker.tool("project_summary", json!({})).await.unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        let (old, new) = (&before["plates"][i]["objects"], &after["plates"][i]["objects"]);
+        assert_eq!((new.as_array().unwrap().len(), new[0]["object"].as_u64()), (1, Some(*id)), "{after}");
+        assert_eq!(i == 1, old != new, "змінилася лише друга деталь");
+    }
+    let own = worker.tool("get_overrides", json!({"scope": "object", "object": ids[1]})).await.unwrap();
+    assert_eq!(own["values"]["wall_loops"], "6");
 }
 
 #[tokio::test]
@@ -340,6 +457,8 @@ async fn an_uploaded_model_reaches_the_project() {
     let config = &mut project.objects[0].config;
     config.insert("post_process".into(), "touch /tmp/x".into());
     config.insert("wall_loops".into(), "5".into());
+    config.insert("top_shell_layers".into(), "5\nM104 S300".into());
+    config.insert("filament_type".into(), "PLA\nM104 S300".into());
     project.objects[0].volumes[0].set_source_file(Path::new("/etc/passwd"));
     project.save_3mf(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
@@ -361,6 +480,12 @@ async fn an_uploaded_model_reaches_the_project() {
     let added = worker.tool("add_model", json!({"upload_id": id})).await.unwrap();
     assert_eq!(added["added"].as_array().unwrap().len(), 2, "{added}");
     assert_eq!(added["new_project"], true);
+    // Відкинуте названо, але без значень.
+    let warnings = added["warnings"].to_string();
+    for key in ["post_process", "top_shell_layers", "filament_type"] {
+        assert!(warnings.contains(key), "{key}: {warnings}");
+    }
+    assert!(!warnings.contains("wall_loops") && !warnings.contains("M104"), "{warnings}");
     let view = worker.rpc("tools/call", json!({"name": "render_view", "arguments": {}})).await;
     assert_eq!(view["result"]["content"][0]["type"], "image");
     assert!(view.to_string().len() < 150_000 + 5_000);
@@ -368,7 +493,9 @@ async fn an_uploaded_model_reaches_the_project() {
     let session = shared.lock().unwrap();
     let object = &session.project().unwrap().objects[0];
     assert_eq!(object.config.get("wall_loops").map(String::as_str), Some("5"));
-    assert!(!object.config.contains_key("post_process"));
+    for key in ["post_process", "top_shell_layers", "filament_type"] {
+        assert!(!object.config.contains_key(key), "{key}");
+    }
     assert!(object.volumes[0].source_file().is_none());
 }
 
@@ -385,6 +512,18 @@ async fn oversized_and_wrong_files_are_refused() {
     assert_eq!((reply["t"].as_str(), reply["status"].as_u64()), (Some("up_fail"), Some(413)));
     let key = worker.key().await;
     assert_eq!(worker.upload(&key, None, b"<html>").await["status"], 422);
+    // Стиснене до мегабайта, а розпаковане — понад бюджет завантаження (512 МБ).
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("3D/3dmodel.model", zip::write::SimpleFileOptions::default()).unwrap();
+    let zeros = vec![0u8; 1 << 20];
+    for _ in 0..513 {
+        std::io::Write::write_all(&mut zip, &zeros).unwrap();
+    }
+    let bomb = zip.finish().unwrap().into_inner();
+    let key = worker.key().await;
+    let id = worker.upload(&key, None, &bomb).await["result"]["upload_id"].clone();
+    let err = worker.tool("add_model", json!({"upload_id": id})).await.unwrap_err();
+    assert!(err.contains("zip-бомба"), "{err}");
     assert_eq!(worker.upload(&"0".repeat(64), None, b"PK").await["t"], "up_fail");
 }
 

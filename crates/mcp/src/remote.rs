@@ -58,20 +58,38 @@ use Access::{Destructive, Edit, Read};
 
 type Filter = fn(&Value) -> Value;
 
+/// Перевірка перед викликом спільного інструмента: проєкт і вже очищені аргументи.
+type Check = fn(&Session, &Value) -> Result<()>;
+
 struct Entry {
     name: &'static str,
     access: Access,
+    /// Аргументи локального інструмента, яких віддалений клієнт не має.
+    hidden: &'static [&'static str],
+    check: Option<Check>,
     /// `Some` — інструмент локального [`Server`]: опис і схема його, назовні йдуть лише поля з
     /// фільтра. `None` — власна реалізація в [`RemoteServer`], бо аргументи інші.
     shared: Option<Filter>,
 }
 
 const fn own(name: &'static str, access: Access) -> Entry {
-    Entry { name, access, shared: None }
+    Entry { name, access, hidden: &[], check: None, shared: None }
 }
 
 const fn shared(name: &'static str, access: Access, filter: Filter) -> Entry {
-    Entry { name, access, shared: Some(filter) }
+    Entry { name, access, hidden: &[], check: None, shared: Some(filter) }
+}
+
+impl Entry {
+    const fn hide(mut self, arguments: &'static [&'static str]) -> Self {
+        self.hidden = arguments;
+        self
+    }
+
+    const fn check(mut self, check: Check) -> Self {
+        self.check = Some(check);
+        self
+    }
 }
 
 /// Увесь віддалений перелік. Чого тут немає — закрито.
@@ -95,11 +113,20 @@ const TOOLS: &[Entry] = &[
     own("slice_plate", Read),
     // Правки.
     shared("arrange_plate", Edit, plate_objects),
+    shared("delete_objects", Destructive, plates),
+    shared("delete_plate", Destructive, plates),
+    shared("duplicate_object", Edit, plates),
     shared("lay_on_face", Edit, |v| keep(v, INSTANCE)),
+    shared("move_to_plate", Edit, plates),
     shared("orient_plate", Edit, plate_objects),
     shared("redo", Edit, |v| keep(v, &["applied", "label"])),
+    shared("rename_object", Edit, |v| keep(v, &["object", "name"])),
+    // Правки профілів, яких немає у файлі, відкидає лише людина.
+    shared("select_profiles", Destructive, |v| keep(v, &["selected", "previous", "undoable"])).hide(&["discard_edits"]),
+    shared("set_layer_ranges", Destructive, layer_ranges).check(no_hidden_ranges),
     shared("transform_object", Edit, |v| keep(v, INSTANCE)),
     shared("undo", Destructive, |v| keep(v, &["applied", "label"])),
+    shared("update_plates", Edit, plates).check(few_plates),
     own("add_model", Edit),
     own("create_upload", Edit),
     own("replace_model", Edit),
@@ -159,29 +186,28 @@ fn unsafe_option(key: &str) -> bool {
     !safe_key(key) && crate::session::schemas().iter().any(|(_, s)| s.options.contains_key(key))
 }
 
-/// Закритий параметр в аргументах: ключ словника або значення `key` / `keys`.
-fn unsafe_argument(value: &Value) -> Option<&str> {
+/// Перший параметр в аргументах, якого віддалений клієнт не може читати (`key` / `keys`) чи
+/// змінювати ([`writable`] — у словниках «параметр → значення»).
+fn check_arguments(value: &Value) -> Result<()> {
     match value {
-        Value::Object(map) => map.iter().find_map(|(name, v)| {
+        Value::Object(map) => map.iter().try_for_each(|(name, v)| {
             if unsafe_option(name) {
-                return Some(name.as_str());
+                return Err(closed_setting(name));
             }
-            if SETTING_MAPS.contains(&name.as_str())
-                && let Some((key, _)) = v.as_object().into_iter().flatten().find(|(k, _)| !safe_key(k))
-            {
-                return Some(key.as_str());
+            if SETTING_MAPS.contains(&name.as_str()) {
+                v.as_object().into_iter().flatten().try_for_each(|(k, v)| writable(k, v))?;
             }
             if name == "key" || name == "keys" {
                 let one = std::slice::from_ref(v);
-                let named = v.as_array().map_or(one, Vec::as_slice).iter().filter_map(Value::as_str).find(|k| unsafe_option(k));
-                if named.is_some() {
-                    return named;
+                let named = v.as_array().map_or(one, Vec::as_slice).iter().filter_map(Value::as_str);
+                if let Some(key) = named.into_iter().find(|k| unsafe_option(k)) {
+                    return Err(closed_setting(key));
                 }
             }
-            unsafe_argument(v)
+            check_arguments(v)
         }),
-        Value::Array(items) => items.iter().find_map(unsafe_argument),
-        _ => None,
+        Value::Array(items) => items.iter().try_for_each(check_arguments),
+        _ => Ok(()),
     }
 }
 
@@ -256,9 +282,12 @@ pub(crate) fn scrub(text: &str) -> String {
     out
 }
 
-/// Рядкові параметри без шляхів, команд і G-code.
+/// Рядкові параметри без шляхів, команд і G-code: їх видно, але з них змінюється лише колір.
+/// Решту стартовий G-code підставляє дослівно (`M1002 set_filament_type:{filament_type[…]}`), тож
+/// переведення рядка в значенні дало б принтеру будь-яку команду.
 const SAFE_STRINGS: &[&str] = &["filament_colour", "filament_type", "filament_vendor", "printer_model", "printer_variant"];
-/// Параметр, який віддалений клієнт може бачити й змінювати. Невідомий ключ — ні.
+
+/// Параметр, який віддалений клієнт може бачити. Невідомий ключ — ні.
 pub(crate) fn safe_key(key: &str) -> bool {
     // Адреса й доступ до принтера (`print_host`, `host_type`…), хоч би якого типу був параметр.
     if key.contains("host") {
@@ -271,9 +300,48 @@ pub(crate) fn safe_key(key: &str) -> bool {
     kinds.peek().is_some() && kinds.all(|o| !matches!(o.kind, OptionType::String | OptionType::Strings))
 }
 
-/// Ключ налаштувань об’єкта чи частини, який лишається в моделі з чужого файлу.
-pub(crate) fn model_key(key: &str) -> bool {
-    matches!(key, "name" | "extruder" | "matrix") || safe_key(key)
+/// Параметр, який віддалений клієнт може змінити: видимий і не рядковий, а з рядкових — колір.
+fn writable_key(key: &str) -> bool {
+    safe_key(key) && (key == "filament_colour" || !SAFE_STRINGS.contains(&key))
+}
+
+fn is_colour(value: &str) -> bool {
+    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Чи можна віддалено задати `key` це значення. Числа, перемикачі й варіанти далі перевіряє схема
+/// в самому інструменті; `null` скидає ключ.
+fn writable(key: &str, value: &Value) -> Result<()> {
+    if !writable_key(key) {
+        return Err(closed_setting(key));
+    }
+    if key == "filament_colour" && !value.is_null() {
+        let one = std::slice::from_ref(value);
+        let items = value.as_array().map_or(one, Vec::as_slice);
+        ensure!(
+            items.iter().all(|v| v.as_str().is_some_and(is_colour)),
+            "filament_colour: віддалено приймається лише #RRGGBB"
+        );
+    }
+    Ok(())
+}
+
+/// Налаштування об’єкта, частини чи діапазону, яке лишається в моделі з чужого файлу: таке, що
+/// віддалений клієнт міг би задати сам, і зі значенням, яке приймає схема.
+pub(crate) fn model_setting(key: &str, value: &str) -> bool {
+    let numbers = |count: usize| {
+        let items: Vec<_> = value.split_ascii_whitespace().map(str::parse::<f64>).collect();
+        items.len() == count && items.iter().all(|n| n.as_ref().is_ok_and(|n| n.is_finite()))
+    };
+    match key {
+        "extruder" => value.parse::<u8>().is_ok(),
+        "matrix" => numbers(16),
+        "filament_colour" => is_colour(value),
+        _ => {
+            let wire = Value::String(value.to_owned());
+            writable_key(key) && crate::session::schemas().iter().any(|(_, s)| s.validate(key, &wire).is_ok())
+        }
+    }
 }
 
 fn safe_values(value: &Value) -> Value {
@@ -297,6 +365,63 @@ fn plate_objects(value: &Value) -> Value {
     let mut out = keep(value, &["plate", "moved", "unplaced", "warning"]);
     out["objects"] = keep_each(&value["objects"], INSTANCE);
     out
+}
+
+/// Відповіді інструментів пластин і об’єктів: пластини з кількістю об’єктів і самі об’єкти.
+fn plates(value: &Value) -> Value {
+    let mut out = keep(value, &["new_plates"]);
+    for (list, fields) in [
+        ("plates", &["index", "name", "locked", "bed_type", "objects"][..]),
+        ("deleted", &["object", "instance", "name"]),
+        ("objects", INSTANCE),
+        ("added", INSTANCE),
+    ] {
+        if value.get(list).is_some() {
+            out[list] = keep_each(&value[list], fields);
+        }
+    }
+    out
+}
+
+fn layer_ranges(value: &Value) -> Value {
+    let mut out = keep(value, &["object", "name", "warning"]);
+    out["ranges"] = keep_each(&value["ranges"], &["min_z", "max_z", "values"]);
+    out
+}
+
+/// Скільки копій можна додати за раз: та сама межа, що в `count`, але на всі об’єкти файлу.
+const MAX_COPIES: usize = 500;
+/// Стільки пластин має проєкт Bambu Studio й OrcaSlicer.
+const MAX_PLATES: usize = 36;
+
+fn few_plates(_: &Session, arguments: &Value) -> Result<()> {
+    let added = arguments["add"].as_array().map_or(0, Vec::len);
+    ensure!(added <= MAX_PLATES, "за раз можна додати не більше {MAX_PLATES} пластин");
+    Ok(())
+}
+
+/// Інструмент замінює всі діапазони об’єкта. Якщо серед них є параметри, яких чат не бачить,
+/// заміна мовчки їх стерла б.
+fn no_hidden_ranges(session: &Session, arguments: &Value) -> Result<()> {
+    let (Some(id), Some(project)) = (arguments["object"].as_u64(), session.project()) else { return Ok(()) };
+    let ranges = project.object_layer_ranges(u32::try_from(id)?).unwrap_or_default();
+    let hidden = ranges.iter().flat_map(|r| r.config.keys()).find(|k| *k != "extruder" && !writable_key(k));
+    match hidden {
+        Some(key) => bail!("у діапазонах цього об’єкта людина задала «{key}», який віддалено недоступний: зміни їх у Slicenv"),
+        None => Ok(()),
+    }
+}
+
+/// Попередження про параметри чужого файлу, яких не взято.
+fn with_dropped(out: &mut Value, dropped: &[String]) {
+    if dropped.is_empty() {
+        return;
+    }
+    let text = format!("з файлу не взято параметри з недозволеним ключем або значенням: {}", dropped.join(", "));
+    match out["warnings"].as_array_mut() {
+        Some(list) => list.push(text.into()),
+        None => out["warnings"] = json!([text]),
+    }
 }
 
 fn replaced(value: &Value) -> Value {
@@ -323,7 +448,7 @@ fn replaced(value: &Value) -> Value {
 fn summary(value: &Value) -> Value {
     let mut out = keep(
         value,
-        &["unsaved_changes", "profiles", "can_undo", "can_redo", "settings_check", "slicing"],
+        &["unsaved_changes", "profiles", "selected_profiles", "can_undo", "can_redo", "settings_check", "slicing"],
     );
     out["plates"] = value["plates"]
         .as_array()
@@ -337,6 +462,7 @@ fn summary(value: &Value) -> Value {
         .collect::<Vec<_>>()
         .into();
     out["unplaced"] = keep_each(&value["unplaced"], INSTANCE);
+    out["layer_ranges"] = value["layer_ranges"].as_array().into_iter().flatten().map(layer_ranges).collect::<Vec<_>>().into();
     out
 }
 
@@ -357,10 +483,15 @@ fn overrides(value: &Value) -> Value {
 
 /// Текст помилки: без шляхів і без порад про недоступні тут інструменти.
 fn error_text(err: &anyhow::Error) -> String {
-    let text = format!("{err:#}").replace(
-        "спершу виклич open_project",
-        "попроси людину відкрити проєкт у Slicenv або додай модель через create_upload і add_model",
-    );
+    let text = format!("{err:#}")
+        .replace(
+            "спершу виклич open_project",
+            "попроси людину відкрити проєкт у Slicenv або додай модель через create_upload і add_model",
+        )
+        .replace(
+            "Щоб відкинути їх, передай discard_edits: true",
+            "Віддалено їх не відкинути: попроси людину зберегти чи скинути їх у Slicenv",
+        );
     scrub(&text)
 }
 
@@ -504,6 +635,8 @@ struct Slicing {
     project: u64,
     cancellation: slicer::SliceCancellation,
     done: watch::Receiver<Outcome>,
+    /// Хто чекає на результат: один екземпляр тут і по одному в кожному виклику [`Waiting`].
+    waiters: Arc<()>,
 }
 
 /// Спільний стан зв’язку: запити stateless, тож усе, що живе довше за виклик, — тут.
@@ -520,11 +653,11 @@ pub struct Remote {
 }
 
 impl Remote {
-    pub fn new(host: Arc<dyn Host>, allow_edit: bool, cache: &std::path::Path, upload_base: String) -> Result<Self> {
+    pub fn new(host: Arc<dyn Host>, allow_edit: bool, cache: &std::path::Path, upload_base: String, client: [u8; 32]) -> Result<Self> {
         Ok(Self {
             host,
             allow_edit,
-            uploads: Uploads::new(cache)?,
+            uploads: Uploads::new(cache, client)?,
             upload_base,
             slicing: Mutex::default(),
             edits: AtomicU64::new(0),
@@ -548,7 +681,7 @@ impl Remote {
             Box::new(|s| {
                 let project = summary(&s.project_summary()?);
                 let edits = s.get_overrides(GetOverridesArgs::default())?;
-                Ok(json!([project["plates"], project["unplaced"], edits]))
+                Ok(json!([project["plates"], project["unplaced"], project["layer_ranges"], project["selected_profiles"], edits]))
             }),
         )?;
         let mut hasher = DefaultHasher::new();
@@ -558,12 +691,11 @@ impl Remote {
     }
 
     /// Приєднується до вже запущеної такої самої нарізки або починає нову.
-    fn slice(self: &Arc<Self>, key: String, project: u64, args: SliceArgs) -> Result<(slicer::SliceCancellation, watch::Receiver<Outcome>)> {
+    fn slice(self: &Arc<Self>, key: String, project: u64, args: SliceArgs) -> Result<Waiting> {
         let mut slot = self.slot();
         if let Some(current) = slot.as_ref() {
-            let same = current.key == key && current.project == project;
-            if same {
-                return Ok((current.cancellation.clone(), current.done.clone()));
+            if current.key == key && current.project == project {
+                return Ok(Waiting::new(self, current));
             }
             let running = current.done.borrow().is_none();
             ensure!(
@@ -579,8 +711,8 @@ impl Remote {
             let result = host.slice(args, token).map_err(|e| error_text(&e));
             let _ = tx.send(Some(result));
         });
-        *slot = Some(Slicing { key, project, cancellation: cancellation.clone(), done: done.clone() });
-        Ok((cancellation, done))
+        let slicing = Slicing { key, project, cancellation, done, waiters: Arc::default() };
+        Ok(Waiting::new(self, slot.insert(slicing)))
     }
 }
 
@@ -592,14 +724,48 @@ impl Drop for Remote {
     }
 }
 
-/// Клієнт скасував виклик або пішов: зупинити рушій і забути нарізку.
-struct StopSlice<'a>(Option<&'a Remote>);
+/// Виклик `slice_plate`, що чекає на нарізку. Кинули (клієнт скасував виклик або пішов) — рушій
+/// зупиняється, якщо на той самий результат не чекає ще хтось.
+struct Waiting {
+    remote: Arc<Remote>,
+    cancellation: slicer::SliceCancellation,
+    done: watch::Receiver<Outcome>,
+    waiters: Arc<()>,
+    /// Нарізка триває далі без цього виклику: чат повернеться по результат.
+    detached: bool,
+}
 
-impl Drop for StopSlice<'_> {
-    fn drop(&mut self) {
-        if let Some(slicing) = self.0.and_then(|r| r.slot().take()) {
-            slicing.cancellation.cancel();
+impl Waiting {
+    fn new(remote: &Arc<Remote>, slicing: &Slicing) -> Self {
+        Self {
+            remote: remote.clone(),
+            cancellation: slicing.cancellation.clone(),
+            done: slicing.done.clone(),
+            waiters: slicing.waiters.clone(),
+            detached: false,
         }
+    }
+
+    /// Прибирає свою нарізку (не чужу, що встигла початися після неї).
+    fn forget(&self, slot: &mut Option<Slicing>) {
+        if slot.as_ref().is_some_and(|s| Arc::ptr_eq(&s.waiters, &self.waiters)) {
+            slot.take();
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let remote = self.remote.clone();
+        // Лічильник змінюється лише під цим замком: нове приєднання або вже враховане, або почне заново.
+        let mut slot = remote.slot();
+        let shared = slot.as_ref().is_some_and(|s| Arc::ptr_eq(&s.waiters, &self.waiters));
+        let last = Arc::strong_count(&self.waiters) <= if shared { 2 } else { 1 };
+        if last && !self.detached {
+            self.cancellation.cancel();
+            self.forget(&mut slot);
+        }
+        self.waiters = Arc::default();
     }
 }
 
@@ -609,7 +775,7 @@ fn set_visible(session: &mut Session, mut args: SetOverridesArgs) -> Result<Valu
         let scope = GetOverridesArgs { scope: Some(args.scope), object: args.object, plate: args.plate };
         let current = session.get_overrides(scope)?;
         for key in current["values"].as_object().into_iter().flatten().map(|(k, _)| k) {
-            if safe_key(key) && key != "extruder" {
+            if writable_key(key) && key != "extruder" {
                 args.values.entry(key.clone()).or_insert(Value::Null);
             }
         }
@@ -625,6 +791,11 @@ fn shared_route(mut tool: Tool, entry: &'static Entry, filter: Filter) -> Option
     if has_closed_args(&Value::Object((*tool.input_schema).clone())) {
         return None;
     }
+    if !entry.hidden.is_empty()
+        && let Some(Value::Object(properties)) = Arc::make_mut(&mut tool.input_schema).get_mut("properties")
+    {
+        properties.retain(|k, _| !entry.hidden.contains(&k.as_str()));
+    }
     let mut hints = ToolAnnotations::default();
     hints.read_only_hint = Some(entry.access == Read);
     hints.destructive_hint = Some(entry.access == Destructive);
@@ -633,7 +804,7 @@ fn shared_route(mut tool: Tool, entry: &'static Entry, filter: Filter) -> Option
     Some(ToolRoute::new_dyn(tool, move |ctx: ToolCallContext<'_, RemoteServer>| {
         let arguments = ctx.arguments.unwrap_or_default();
         Box::pin(async move {
-            Ok(ctx.service.call_shared(entry.name, filter, arguments, ctx.request_context).await.into())
+            Ok(ctx.service.call_shared(entry, filter, arguments, ctx.request_context).await.into())
         })
     }))
 }
@@ -673,18 +844,28 @@ impl RemoteServer {
     /// параметрів, відповідь — через фільтр інструмента й [`clean`].
     async fn call_shared(
         &self,
-        name: &'static str,
+        entry: &'static Entry,
         filter: Filter,
         arguments: Map<String, Value>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let name = entry.name;
         let schema = self.tool_router.get(name).and_then(|t| t.input_schema.get("properties"));
         if let Some(extra) = arguments.keys().find(|k| schema.is_none_or(|s| s.get(k.as_str()).is_none())) {
             return reply(Err(anyhow::anyhow!("невідомий аргумент «{extra}»")));
         }
         let arguments = Value::Object(arguments);
-        if let Some(key) = unsafe_argument(&arguments) {
-            return reply(Err(closed_setting(key)));
+        if let Err(err) = check_arguments(&arguments) {
+            return reply(Err(err));
+        }
+        if let Some(check) = entry.check {
+            let arguments = arguments.clone();
+            let checked = self
+                .blocking(move |r| r.call("project_summary", Box::new(move |s| check(s, &arguments).map(|()| Value::Null))))
+                .await;
+            if let Err(err) = checked {
+                return reply(Err(err));
+            }
         }
         let mut request = CallToolRequestParams::new(name);
         request.arguments = arguments.as_object().cloned();
@@ -853,7 +1034,13 @@ impl RemoteServer {
     async fn add_model(&self, Parameters(a): Parameters<RemoteAddModelArgs>) -> CallToolResult {
         let result = self
             .blocking(move |r| {
-                let model = r.uploads.model(&a.upload_id, a.name.as_deref())?;
+                let (model, dropped) = r.uploads.model(&a.upload_id, a.name.as_deref())?;
+                let copies: usize = model.objects.iter().map(|o| o.instances.len()).sum();
+                let count = a.count.unwrap_or(1);
+                ensure!(
+                    copies * count as usize <= MAX_COPIES || count == 1,
+                    "разом вийде понад {MAX_COPIES} об’єктів: зменш count"
+                );
                 let args = AddModelArgs {
                     plate: a.plate,
                     count: a.count,
@@ -861,12 +1048,13 @@ impl RemoteServer {
                     overflow: a.overflow,
                     ..Default::default()
                 };
-                r.call("add_model", Box::new(move |s| s.add_model(model, args)))
+                Ok((r.call("add_model", Box::new(move |s| s.add_model(model, args)))?, dropped))
             })
             .await;
-        reply(result.map(|v| {
+        reply(result.map(|(v, dropped)| {
             let mut out = keep(&v, &["new_plates", "new_project"]);
             out["added"] = keep_each(&v["added"], INSTANCE);
+            with_dropped(&mut out, &dropped);
             out
         }))
     }
@@ -881,7 +1069,7 @@ impl RemoteServer {
     async fn replace_model(&self, Parameters(a): Parameters<RemoteReplaceModelArgs>) -> CallToolResult {
         let result = self
             .blocking(move |r| {
-                let model = r.uploads.model(&a.upload_id, a.name.as_deref())?;
+                let (model, dropped) = r.uploads.model(&a.upload_id, a.name.as_deref())?;
                 let args = ReplaceModelArgs {
                     objects: a.objects,
                     mapping: a.mapping,
@@ -889,10 +1077,14 @@ impl RemoteServer {
                     overflow: a.overflow,
                     ..Default::default()
                 };
-                r.call("replace_model", Box::new(move |s| s.replace_model(model, args)))
+                Ok((r.call("replace_model", Box::new(move |s| s.replace_model(model, args)))?, dropped))
             })
             .await;
-        reply(result.map(|v| replaced(&v)))
+        reply(result.map(|(v, dropped)| {
+            let mut out = replaced(&v);
+            with_dropped(&mut out, &dropped);
+            out
+        }))
     }
 
     /// Change or reset setting overrides used by slice_plate. scope: process/filament (on top of the
@@ -900,8 +1092,8 @@ impl RemoteServer {
     /// settings; keys and values are validated against the slicer schema; `null` resets a key.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false))]
     async fn set_overrides(&self, Parameters(a): Parameters<RemoteSetOverridesArgs>) -> CallToolResult {
-        if let Some(key) = a.values.keys().find(|k| !safe_key(k)) {
-            return reply(Err(closed_setting(key)));
+        if let Err(err) = a.values.iter().try_for_each(|(k, v)| writable(k, v)) {
+            return reply(Err(err));
         }
         let args = SetOverridesArgs {
             scope: match a.scope {
@@ -923,8 +1115,8 @@ impl RemoteServer {
     async fn slice(&self, args: SliceArgs, context: RequestContext<RoleServer>) -> Result<Value> {
         let key = json!([args.plate, args.machine, args.process, args.filament]).to_string();
         let project = self.blocking(|r| r.fingerprint()).await?;
-        let (cancellation, mut done) = self.remote.slice(key, project, args)?;
-        let mut stop = StopSlice(Some(&self.remote));
+        let mut waiting = self.remote.slice(key, project, args)?;
+        let (cancellation, mut done) = (waiting.cancellation.clone(), waiting.done.clone());
         let token = context.meta.get_progress_token();
         let mut progress = SliceProgress::default();
         let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
@@ -934,8 +1126,8 @@ impl RemoteServer {
             tokio::select! {
                 result = async { done.wait_for(Option::is_some).await.ok().and_then(|r| r.clone()) } => {
                     // Результат віддано: наступний виклик нарізає заново.
-                    stop.0 = None;
-                    self.remote.slot().take();
+                    waiting.detached = true;
+                    waiting.forget(&mut self.remote.slot());
                     return match result {
                         Some(Ok(value)) => Ok(value),
                         Some(Err(text)) => Err(anyhow::anyhow!(text)),
@@ -944,7 +1136,7 @@ impl RemoteServer {
                 }
                 _ = context.ct.cancelled() => bail!("нарізку скасовано"),
                 _ = &mut deadline => {
-                    stop.0 = None;
+                    waiting.detached = true;
                     return Ok(json!({
                         "status": "running",
                         "progress_percent": cancellation.progress(),
@@ -1049,7 +1241,7 @@ mod tests {
         // Усі рядки таблиці справді відкрилися: жоден не має закритих аргументів чи помилки в назві.
         let dir = tempfile::tempdir().unwrap();
         let host: Arc<dyn Host> = Arc::new(Mutex::new(Session::new(true)));
-        let server = RemoteServer::new(Arc::new(Remote::new(host, true, dir.path(), String::new()).unwrap()));
+        let server = RemoteServer::new(Arc::new(Remote::new(host, true, dir.path(), String::new(), [0; 32]).unwrap()));
         assert_eq!(server.tool_router.map.len(), TOOLS.len());
         // Локальні інструменти з файлами рядком `shared` не відкрити.
         const CLOSED: [Entry; 7] = [
@@ -1059,21 +1251,25 @@ mod tests {
             shared("render_view", Read, Value::clone),
         ];
         static ENTRIES: [Entry; 7] = CLOSED;
+        let select = &server.tool_router.get("select_profiles").unwrap().input_schema["properties"];
+        assert!(select.get("process").is_some() && select.get("discard_edits").is_none(), "{select}");
         for tool in &ENTRIES {
             let local = server.local.tool_router.get(tool.name).unwrap().clone();
             assert!(shared_route(local, tool, Value::clone).is_none(), "{}", tool.name);
         }
 
         for (arguments, key) in [
+            (json!({"values": {"filament_type": "PLA"}}), "filament_type"),
             (json!({"values": {"wall_loops": 2, "post_process": "x"}}), "post_process"),
             (json!({"ranges": [{"settings": {"machine_start_gcode": null}}]}), "machine_start_gcode"),
             (json!({"values": {"невідомий": 1}}), "невідомий"),
             (json!({"keys": ["layer_height", "print_host"]}), "print_host"),
             (json!({"reset": {"key": "printhost_apikey"}}), "printhost_apikey"),
         ] {
-            assert_eq!(unsafe_argument(&arguments), Some(key), "{arguments}");
+            let err = check_arguments(&arguments).unwrap_err().to_string();
+            assert!(err.contains(&format!("«{key}» недоступний")), "{arguments}: {err}");
         }
-        assert_eq!(unsafe_argument(&json!({"plate": 1, "values": {"wall_loops": 2}, "name": "post_process"})), None);
+        check_arguments(&json!({"plate": 1, "values": {"wall_loops": 2}, "name": "post_process"})).unwrap();
 
         let mut value = json!({
             "plate": 1, "path": "/x", "objects": [{"name": "a", "source_files": ["/home/bob/a.stl"]}],
@@ -1088,11 +1284,43 @@ mod tests {
         }));
     }
 
+    #[test]
+    fn text_values_never_carry_a_line_break() {
+        for value in [json!("#FF8800"), json!(["#ff8800", "#000000"]), Value::Null] {
+            writable("filament_colour", &value).unwrap();
+        }
+        for value in [json!("#FF8800\nM104 S300"), json!(["#FF8800", "red"]), json!("#FF880"), json!("#FF8800FF"), json!("#ГГ88"), json!(1), json!({"a": 1})] {
+            assert!(writable("filament_colour", &value).is_err(), "{value}");
+        }
+        for key in ["filament_type", "filament_vendor", "printer_model", "printer_variant"] {
+            assert!(safe_key(key) && writable(key, &json!("PLA")).is_err() && writable(key, &Value::Null).is_err(), "{key}");
+        }
+        // Жоден рядковий параметр, крім кольору, не змінюється.
+        for (_, schema) in crate::session::schemas() {
+            for (key, option) in &schema.options {
+                let text = matches!(option.kind, OptionType::String | OptionType::Strings);
+                assert!(!text || !writable_key(key) || key == "filament_colour", "{key}");
+            }
+        }
+        // Чужий 3MF: значення теж, а не лише ключі.
+        for (key, value, keep) in [
+            ("wall_loops", "4", true), ("wall_loops", "4\nM104 S300", false), ("wall_loops", "багато", false),
+            ("sparse_infill_density", "15%", true), ("sparse_infill_pattern", "gyroid", true),
+            ("sparse_infill_pattern", "gyroid\nM104", false), ("filament_type", "PLA", false),
+            ("filament_colour", "#FF8800", true), ("filament_colour", "#FF8800\n", false),
+            ("extruder", "2", true), ("extruder", "2\nM104", false), ("post_process", "x", false),
+            ("matrix", "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1", true), ("matrix", "1 0\nM104", false),
+        ] {
+            assert_eq!(model_setting(key, value), keep, "{key}={value:?}");
+        }
+    }
+
     /// Нарізка, яка триває, доки тест не дозволить закінчити.
     struct SlowHost {
         session: Mutex<Session>,
         finish: Mutex<std::sync::mpsc::Receiver<()>>,
         started: std::sync::atomic::AtomicUsize,
+        token: Mutex<Option<slicer::SliceCancellation>>,
     }
 
     impl Host for SlowHost {
@@ -1102,8 +1330,9 @@ mod tests {
         fn prepare_slice(&self, _: SliceArgs) -> Result<crate::session::SliceJob> {
             bail!("не потрібно")
         }
-        fn slice(&self, args: SliceArgs, _: slicer::SliceCancellation) -> Result<Value> {
+        fn slice(&self, args: SliceArgs, token: slicer::SliceCancellation) -> Result<Value> {
             let n = 1 + self.started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            *self.token.lock().unwrap() = Some(token);
             self.finish.lock().unwrap().recv()?;
             Ok(json!({"plate": args.plate, "layers": n, "gcode_3mf": "/home/bob/x.gcode.3mf", "warnings": ["див. /home/bob/лог"]}))
         }
@@ -1142,8 +1371,9 @@ mod tests {
             session: Mutex::new(Session::from_project(project, Default::default(), false, true)),
             finish: Mutex::new(wait),
             started: Default::default(),
+            token: Default::default(),
         });
-        let mut remote = Remote::new(host.clone(), true, dir.path(), String::new()).unwrap();
+        let mut remote = Remote::new(host.clone(), true, dir.path(), String::new(), [0; 32]).unwrap();
         remote.slice_wait = Duration::from_millis(100);
         let remote = Arc::new(remote);
 
@@ -1170,5 +1400,52 @@ mod tests {
         finish.send(()).unwrap();
         finish.send(()).unwrap();
         assert_eq!(slice_once(&remote, 1).await["structuredContent"]["layers"], 3);
+    }
+
+    /// Два чати чекають на ту саму нарізку: хто пішов, не забирає її в іншого.
+    #[tokio::test]
+    async fn one_of_two_waiters_does_not_stop_the_slice() {
+        let dir = tempfile::tempdir().unwrap();
+        let (finish, wait) = std::sync::mpsc::channel();
+        let mut project = project::Project::default();
+        project.add_plate("").unwrap();
+        let host = Arc::new(SlowHost {
+            session: Mutex::new(Session::from_project(project, Default::default(), false, true)),
+            finish: Mutex::new(wait),
+            started: Default::default(),
+            token: Default::default(),
+        });
+        let remote = Arc::new(Remote::new(host.clone(), true, dir.path(), String::new(), [0; 32]).unwrap());
+        let call = || {
+            let remote = remote.clone();
+            tokio::spawn(async move { slice_once(&remote, 1).await })
+        };
+        let cancelled = || host.token.lock().unwrap().as_ref().is_some_and(|t| t.is_cancelled());
+        let attached = async |count: usize| {
+            for _ in 0..200 {
+                if remote.slot().as_ref().map_or(0, |s| Arc::strong_count(&s.waiters) - 1) == count {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("чекають не {count}");
+        };
+        let (first, second) = (call(), call());
+        attached(2).await;
+        first.abort();
+        attached(1).await;
+        assert!(!cancelled(), "другий ще чекає");
+        finish.send(()).unwrap();
+        assert_eq!(second.await.unwrap()["structuredContent"]["layers"], 1);
+        assert_eq!(host.started.load(Ordering::SeqCst), 1);
+
+        // Пішли обидва — рушій зупиняється.
+        let (first, second) = (call(), call());
+        attached(2).await;
+        first.abort();
+        second.abort();
+        attached(0).await;
+        assert!(cancelled());
+        finish.send(()).unwrap();
     }
 }

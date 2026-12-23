@@ -73,6 +73,10 @@ SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ig
 `crates/slicer/tests/layer_ranges_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — діапазон висот без
 `layer_height`, на якому самі рушії падають із сигналом 11: нарізається, стінки й заповнення діють до верху деталі.
 
+`crates/mcp/tests/gcode_injection_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи стає назва або рядковий
+параметр із переведенням рядка командою в G-code. Через Slicenv — ні. Для порівняння друкує й поведінку самих
+рушіїв: назва об’єкта з чужого 3MF (Orca) і `filament_type` (обидва) потрапляють у виконувані рядки.
+
 ## Бюджети без вікна: `perf`
 
 ```bash

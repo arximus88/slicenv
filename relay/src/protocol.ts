@@ -39,11 +39,15 @@ export const LIMITS = {
   requestBytes: 256 * 1024,
   responseBytes: 4 * MB,
   requests: 8,
+  /** Сповіщення рахуються окремо: скасування має пройти й тоді, коли всі місця зайняті. */
+  notifications: 8,
   uploads: 2,
   /** На хвилину. */
   requestRate: 120,
   uploadRate: 20,
   failedAuthRate: 30,
+  /** Вигадані ключі завантаження: своєї межі, щоб не займати `uploadRate` справжніх. */
+  badKeyRate: 30,
 } as const;
 
 export const TIMES = {

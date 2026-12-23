@@ -21,6 +21,8 @@ pub struct State {
     tasks: Vec<gpui::Task<()>>,
     credentials: Option<Credentials>,
     error: Option<String>,
+    /// Токен замінено, а воркер ще про це не знає: до підключення там діє старий.
+    token_pending: bool,
 }
 
 fn credentials_path() -> PathBuf {
@@ -39,7 +41,7 @@ impl Workspace {
     /// Перезапускає зв’язок за поточними налаштуваннями; вимкнено — лише зупиняє.
     pub(crate) fn restart_relay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Разом із задачами зникає й приймач: запити в черзі отримують помилку.
-        self.mcp.relay = State::default();
+        self.mcp.relay = State { token_pending: self.mcp.relay.token_pending, ..Default::default() };
         if self.preferences.mcp_relay_enabled && !self.preferences.mcp_relay_url.is_empty()
             && let Err(err) = self.start_relay(window, cx)
         {
@@ -70,7 +72,7 @@ impl Workspace {
             Self::serve_mcp(requests, window, cx),
             cx.spawn(async move |this, cx| {
                 while changes.recv().await.is_ok() {
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    if this.update(cx, |ws, cx| ws.relay_changed(cx)).is_err() {
                         break;
                     }
                 }
@@ -79,9 +81,19 @@ impl Workspace {
         Ok(())
     }
 
+    fn relay_changed(&mut self, cx: &mut Context<Self>) {
+        let relay = &mut self.mcp.relay;
+        // Воркер відповідає на підключення вже з новим хешем токена.
+        if relay.token_pending && relay.link.as_ref().is_some_and(|l| l.state() == mcp::relay::State::Connected) {
+            relay.token_pending = false;
+            self.toast(ToastKind::Success, crate::i18n::tr("Воркер прийняв новий токен, старий більше не діє"), cx);
+        }
+        cx.notify();
+    }
+
     /// Режим «Повністю офлайн» перемкнули: зв’язок зупиняється або вмикається знову.
     pub(crate) fn relay_network_changed(&mut self, cx: &mut Context<Self>) {
-        self.mcp.relay = State::default();
+        self.mcp.relay = State { token_pending: self.mcp.relay.token_pending, ..Default::default() };
         let (this, window) = (cx.weak_entity(), self.window_handle);
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
@@ -221,7 +233,7 @@ impl Workspace {
                         ui::ghost_button("relay-token-new", None, "Новий токен")
                             .tooltip(|window, cx| {
                                 gpui_component::tooltip::Tooltip::new(crate::i18n::tr(
-                                    "Старий токен одразу перестане діяти: онови його в конекторі claude.ai",
+                                    "Старий токен перестане діяти, щойно Slicenv підключиться: онови його в конекторі claude.ai",
                                 ))
                                 .build(window, cx)
                             })
@@ -240,8 +252,13 @@ impl Workspace {
         let Some(credentials) = &mut self.mcp.relay.credentials else { return };
         match credentials.regenerate_token(&credentials_path()) {
             Ok(()) => {
+                self.mcp.relay.token_pending = true;
                 self.restart_relay(window, cx);
-                self.toast(ToastKind::Success, crate::i18n::tr("Новий токен створено, старий більше не діє"), cx);
+                self.toast(
+                    ToastKind::Info,
+                    crate::i18n::tr("Новий токен створено. Він запрацює після підключення до воркера, доти діє старий"),
+                    cx,
+                );
             }
             Err(err) => self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx),
         }

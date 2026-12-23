@@ -4,7 +4,7 @@
 //! шляху файлу й не вибирає його: інструменти приймають тільки `upload_id`.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io::Write as _,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
-use project::ImportedModel;
+use project::{ImportedModel, LoadLimits};
 
 /// Межа Claude на файл, який він бере у своє середовище.
 pub const MAX_BYTES: u64 = 30 * 1024 * 1024;
@@ -26,6 +26,8 @@ const STALE: Duration = Duration::from_secs(24 * 3600);
 
 pub struct Uploads {
     dir: tempfile::TempDir,
+    /// SHA-256 токена клієнта: ним воркер відрізняє видану адресу від вигаданої ([`seal`]).
+    client: [u8; 32],
     inner: Mutex<Inner>,
 }
 
@@ -63,6 +65,15 @@ pub(crate) fn random_hex<const N: usize>() -> Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Печатка ключа: воркер перевіряє її сам, тож вигадані ключі не доходять до застосунку й не
+/// витрачають ліміту справжніх передач. Один раз і 10 хвилин — це вже перевірка застосунку.
+/// Довжини сталі, тож простого SHA-256 замість HMAC досить. Те саме — `sealed` у relay/src/http.ts.
+pub(crate) fn seal(client: &[u8; 32], nonce: &[u8; 16]) -> [u8; 16] {
+    use sha2::Digest as _;
+    let hash = sha2::Sha256::new().chain_update(b"slicenv-upload").chain_update(client).chain_update(nonce).finalize();
+    hash[..16].try_into().expect("16 байтів")
+}
+
 fn hash(key: &str) -> [u8; 32] {
     use sha2::Digest as _;
     sha2::Sha256::digest(key).into()
@@ -70,12 +81,12 @@ fn hash(key: &str) -> [u8; 32] {
 
 impl Uploads {
     /// Власна тимчасова тека (0700) у `root`; зникає разом із `Uploads`.
-    pub fn new(root: &Path) -> Result<Self> {
+    pub fn new(root: &Path, client: [u8; 32]) -> Result<Self> {
         std::fs::create_dir_all(root)?;
         remove_stale(root);
         let dir = tempfile::Builder::new().prefix("upload-").tempdir_in(root)?;
         paths::fs_mode::set_mode(dir.path(), 0o700)?;
-        Ok(Self { dir, inner: Mutex::default() })
+        Ok(Self { dir, client, inner: Mutex::default() })
     }
 
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -87,7 +98,9 @@ impl Uploads {
 
     /// Новий одноразовий ключ адреси завантаження.
     pub fn open(&self) -> Result<String> {
-        let key = random_hex::<32>()?;
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).map_err(|e| anyhow::anyhow!("генерація токена: {e}"))?;
+        let key: String = nonce.iter().chain(&seal(&self.client, &nonce)).map(|b| format!("{b:02x}")).collect();
         let mut inner = self.inner();
         if inner.keys.len() >= MAX_KEYS
             && let Some(oldest) = inner.keys.iter().min_by_key(|(_, at)| **at).map(|(k, _)| *k)
@@ -126,30 +139,39 @@ impl Uploads {
     }
 
     /// Модель із завантаженого файлу — єдиний шлях, яким віддалений інструмент отримує геометрію
-    /// (`add_model`, а далі й `replace_model`). Файл лишається: його можна додати ще раз.
-    pub fn model(&self, upload_id: &str, name: Option<&str>) -> Result<ImportedModel> {
+    /// (`add_model` і `replace_model`). Файл лишається: його можна додати ще раз. Друге значення —
+    /// параметри файлу, яких не взято.
+    pub fn model(&self, upload_id: &str, name: Option<&str>) -> Result<(ImportedModel, Vec<String>)> {
         let path: PathBuf = match self.inner().files.get(upload_id) {
             Some(stored) => stored.path.to_path_buf(),
             None => bail!("немає завантаженого файлу з таким upload_id: виклич create_upload і надішли файл ще раз"),
         };
         let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("model");
-        let mut model = crate::import::read_bytes(&std::fs::read(path)?, name)?;
+        let mut model = crate::import::read_bytes(&std::fs::read(path)?, name, LoadLimits::UPLOAD)?;
         // Файл чужий: лишаються тільки налаштування, які віддалений клієнт міг би задати й сам.
+        let mut dropped = BTreeSet::new();
+        let mut filter = |config: &mut project::Config| {
+            config.retain(|key, value| {
+                let keep = crate::remote::model_setting(key, value);
+                // Службові ключі рушій пише в кожен файл; довільний текст замість ключа — не для звіту.
+                let known = crate::session::schemas().iter().any(|(_, s)| s.options.contains_key(key));
+                if !keep && known && !settings::is_metadata_key(key) {
+                    dropped.insert(key.clone());
+                }
+                keep
+            });
+        };
         for object in &mut model.objects {
-            object.config.retain(|k, _| crate::remote::model_key(k));
-            for volume in &mut object.volumes {
-                volume.config.retain(|k, _| crate::remote::model_key(k));
-            }
+            filter(&mut object.config);
+            object.volumes.iter_mut().for_each(|v| filter(&mut v.config));
         }
-        for range in &mut model.layer_ranges {
-            range.config.retain(|k, _| crate::remote::model_key(k));
-        }
+        model.layer_ranges.iter_mut().for_each(|r| filter(&mut r.config));
         if let [object] = model.objects.as_mut_slice()
             && name != "model"
         {
-            object.name = name.to_owned();
+            object.name = project::clean_name(name);
         }
-        Ok(model)
+        Ok((model, dropped.into_iter().collect()))
     }
 }
 
@@ -170,6 +192,7 @@ fn remove_stale(root: &Path) {
 mod tests {
     use super::*;
 
+    const SEAL: &str = "eec244620e887576f5379844a6ffdff4";
     const OBJ: &[u8] = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
 
     fn stored(uploads: &Uploads, bytes: &[u8]) -> Result<String> {
@@ -181,10 +204,12 @@ mod tests {
     #[test]
     fn keys_work_once_and_only_when_issued() {
         let root = tempfile::tempdir().unwrap();
-        let uploads = Uploads::new(root.path()).unwrap();
+        let uploads = Uploads::new(root.path(), [7; 32]).unwrap();
         assert!(uploads.begin(&"0".repeat(64), None).is_err());
         let key = uploads.open().unwrap();
         assert_eq!(key.len(), 64);
+        // Той самий розрахунок, що й у тесті воркера.
+        assert_eq!(seal(&[7; 32], &[1; 16]).map(|b| format!("{b:02x}")).concat(), SEAL);
         assert!(uploads.begin(&key, None).is_ok());
         assert!(uploads.begin(&key, None).is_err());
         // Прострочений ключ не діє.
@@ -198,7 +223,7 @@ mod tests {
     #[test]
     fn size_is_limited_whatever_the_sender_declares() {
         let root = tempfile::tempdir().unwrap();
-        let uploads = Uploads::new(root.path()).unwrap();
+        let uploads = Uploads::new(root.path(), [7; 32]).unwrap();
         assert!(uploads.begin(&uploads.open().unwrap(), Some(MAX_BYTES + 1)).is_err());
         let mut incoming = uploads.begin(&uploads.open().unwrap(), Some(1)).unwrap();
         incoming.write(&vec![0; MAX_BYTES as usize]).unwrap();
@@ -208,14 +233,14 @@ mod tests {
     #[test]
     fn files_are_private_limited_and_temporary() {
         let root = tempfile::tempdir().unwrap();
-        let uploads = Uploads::new(root.path()).unwrap();
+        let uploads = Uploads::new(root.path(), [7; 32]).unwrap();
         #[cfg(unix)]
         assert_eq!(
             paths::fs_mode::mode(&std::fs::metadata(uploads.dir.path()).unwrap()).map(|m| m & 0o777),
             Some(0o700)
         );
         let first = stored(&uploads, OBJ).unwrap();
-        assert_eq!(uploads.model(&first, Some("куб")).unwrap().objects[0].name, "куб");
+        assert_eq!(uploads.model(&first, Some("к\nуб")).unwrap().0.objects[0].name, "к уб");
         for _ in 0..MAX_FILES {
             stored(&uploads, OBJ).unwrap();
         }

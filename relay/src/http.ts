@@ -16,6 +16,29 @@ export function sameHash(a: Uint8Array, b: Uint8Array): boolean {
   return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
 }
 
+/** `content-length` запиту: `null` — не заявлено, `undefined` — некоректний (`-1`, `1.5`, `1e9`). */
+export function declaredLength(request: Request): number | null | undefined {
+  const text = request.headers.get("content-length");
+  if (text === null) return null;
+  return /^\d{1,15}$/.test(text) ? Number(text) : undefined;
+}
+
+/**
+ * Чи видав цей ключ завантаження застосунок: друга половина — печатка першої, зроблена з хешу токена
+ * клієнта (`seal` у crates/mcp/src/uploads.rs). Вигадані ключі відпадають тут, без запиту до застосунку.
+ */
+export async function sealed(key: string, client: Uint8Array): Promise<boolean> {
+  const bytes = fromHex(key);
+  if (!bytes) return false;
+  const prefix = encoder.encode("slicenv-upload");
+  const input = new Uint8Array(prefix.length + 48);
+  input.set(prefix);
+  input.set(client, prefix.length);
+  input.set(bytes.subarray(0, 16), prefix.length + 32);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+  return sameHash(hash.slice(0, 16), bytes.slice(16));
+}
+
 export function fromHex(hex: string): Uint8Array | null {
   if (!/^[0-9a-f]{64}$/.test(hex)) return null;
   return Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
@@ -23,7 +46,7 @@ export function fromHex(hex: string): Uint8Array | null {
 
 /** Тіло як текст, не більше `limit` байтів; `null` — завелике. */
 export async function readText(request: Request, limit: number): Promise<string | null> {
-  if (Number(request.headers.get("content-length") ?? 0) > limit) return null;
+  if ((declaredLength(request) ?? 0) > limit) return null;
   if (!request.body) return "";
   const decoder = new TextDecoder();
   let text = "";

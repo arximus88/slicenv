@@ -1,6 +1,7 @@
 //! Воркер у справжньому workerd (`wrangler dev`, без входу в Cloudflare) з удаваним застосунком.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import { declaredLength, sealed, Signal } from "../src/http";
 import { OFFLINE } from "../src/rpc";
 
 const PORT = 18787;
@@ -28,7 +29,7 @@ afterAll(async () => {
 });
 
 const hex = (bytes: number) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
-const sha = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+const sha = (text: string | Uint8Array) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 const apps: App[] = [];
 afterEach(() => apps.splice(0).forEach((app) => app.ws?.close()));
 
@@ -106,7 +107,12 @@ class App {
     });
   }
 
-  upload(body: BodyInit, key = hex(32)) {
+  /** Ключ із печаткою, як `Uploads::open` у застосунку. */
+  key(token = this.token, nonce = hex(16)) {
+    return nonce + sha(Buffer.concat([Buffer.from("slicenv-upload"), Buffer.from(sha(token) + nonce, "hex")])).slice(0, 32);
+  }
+
+  upload(body: BodyInit, key = this.key()) {
     return fetch(`${BASE}/u/${this.id}/${key}`, { method: "PUT", body });
   }
 }
@@ -285,6 +291,80 @@ test("ключ перевіряє застосунок: відмова дохо�
   expect(reply.status).toBe(404);
   expect(await reply.json()).toEqual({ error: "адреса недійсна" });
   expect((await fetch(`${BASE}/u/${app.id}/short`, { method: "PUT", body: "x" })).status).toBe(404);
+});
+
+/** Запит дослівно: `fetch` сам не надішле некоректного заголовка. Повертає статус або 0. */
+async function raw(path: string, headers: string[], body: string) {
+  let reply = "";
+  const done = new Signal<void>();
+  const socket = await Bun.connect({
+    hostname: "127.0.0.1",
+    port: PORT,
+    socket: { data: (_, d) => { reply += d.toString(); done.resolve(); }, close: () => done.resolve() },
+  });
+  socket.write([`POST ${path} HTTP/1.1`, "host: x", ...headers, "", body].join("\r\n"));
+  await done.within(5000);
+  socket.end();
+  return Number(/^HTTP\/1.1 (\d+)/.exec(reply)?.[1] ?? 0);
+}
+
+test("печатка ключа — та сама, що в застосунку", async () => {
+  // Порівняння за сталий час є лише у workerd; тут — для виклику функції напряму.
+  Object.assign(crypto.subtle, { timingSafeEqual: (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b)) });
+  const client = new Uint8Array(32).fill(7);
+  // Рядок SEAL з crates/mcp/src/uploads.rs.
+  const key = "01".repeat(16) + "eec244620e887576f5379844a6ffdff4";
+  expect(await sealed(key, client)).toBe(true);
+  expect(await sealed(key.replace(/.$/, "x"), client)).toBe(false);
+  expect(await sealed(key, new Uint8Array(32))).toBe(false);
+});
+
+test("вигадані ключі не доходять до застосунку й не займають меж справжніх", async () => {
+  const app = new App();
+  app.onFrame = accept(app);
+  await app.connect();
+  const codes = await Promise.all(Array.from({ length: 40 }, () => app.upload("PK", hex(32)).then((r) => r.status)));
+  expect(new Set(codes)).toEqual(new Set([403, 429]));
+  expect(codes.filter((c) => c === 403).length).toBe(30);
+  expect(app.frames).toEqual([]);
+  // Ключ, виданий за старим токеном, — теж вигаданий.
+  expect((await app.upload("PK", app.key(hex(32)))).status).toBe(429);
+  expect((await app.upload("PK")).status).toBe(200);
+});
+
+test("некоректний Content-Length — відмова", async () => {
+  const app = new App();
+  app.onFrame = accept(app);
+  await app.connect();
+  for (const length of ["-1", "1.5", "1e3", "0x10"]) {
+    const headers = [`content-length: ${length}`];
+    expect(await raw(`/u/${app.id}/${app.key()}`, headers, "PK")).toBe(400);
+    expect(await raw(`/mcp/${app.id}`, [...headers, `authorization: Bearer ${app.token}`], "{}")).toBe(400);
+    expect(declaredLength(new Request("http://x", { headers: { "content-length": length } }))).toBeUndefined();
+  }
+  expect(app.frames).toEqual([]);
+});
+
+test("сповіщення теж мають межу, але скасування проходить і за зайнятих місць", async () => {
+  const app = new App();
+  await app.connect();
+  const stop = new AbortController();
+  const notify = () =>
+    fetch(`${BASE}/mcp/${app.id}`, {
+      method: "POST",
+      signal: stop.signal,
+      headers: { authorization: `Bearer ${app.token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } }),
+    }).then((r) => r.status, () => 0);
+  // Застосунок підтверджує отримання, але не відповідає: усі місця зайняті.
+  app.onFrame = (f) => f.t === "req" && app.send({ t: "ack", id: f.id });
+  const calls = Array.from({ length: 8 }, () => app.rpc("tools/call", {}, { signal: stop.signal }).catch(() => null));
+  await until(() => app.frames.length === 8);
+  const notes = Array.from({ length: 8 }, notify);
+  await until(() => app.frames.length === 16);
+  expect(await notify()).toBe(429);
+  stop.abort();
+  await Promise.all([...calls, ...notes]);
 });
 
 test("обрив під час передачі файлу — помилка, а не очікування", async () => {

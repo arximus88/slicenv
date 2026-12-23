@@ -50,10 +50,26 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const PING: Duration = Duration::from_secs(30);
 /// Стільки тиші (жодного pong) означає обрив без FIN.
 const SILENCE: Duration = Duration::from_secs(75);
-const BACKOFF: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
+/// Скільки одне повідомлення може йти в сокет. При мовчазному обриві запис стоїть, доки ядро не
+/// здасться (хвилини), а повідомлення до 2 МБ за цей час пройде й на 0.3 Мбіт/с.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+const TIMING: Timing = Timing {
+    backoff: (Duration::from_secs(1), Duration::from_secs(60)),
+    ping: PING,
+    silence: SILENCE,
+    write: WRITE_TIMEOUT,
+};
 const MAX_MESSAGE: usize = 2 * 1024 * 1024;
 const MAX_REQUESTS: usize = 16;
 const MAX_UPLOADS: usize = 4;
+
+#[derive(Clone, Copy)]
+struct Timing {
+    backoff: (Duration, Duration),
+    ping: Duration,
+    silence: Duration,
+    write: Duration,
+}
 
 // ---------- адреса й секрети ----------
 
@@ -213,7 +229,7 @@ struct Link {
     remote: Arc<Remote>,
     service: StreamableHttpService<RemoteServer, LocalSessionManager>,
     cancel: CancellationToken,
-    backoff: (Duration, Duration),
+    timing: Timing,
 }
 
 /// Тримає зв’язок у власному потоці. `changed` кличеться після кожної зміни стану.
@@ -226,7 +242,7 @@ pub fn start(
     cache: &Path,
     changed: impl Fn() + Send + Sync + 'static,
 ) -> Result<Relay> {
-    start_with(address, credentials, allow_edit, host, cache, BACKOFF, changed)
+    start_with(address, credentials, allow_edit, host, cache, TIMING, changed)
 }
 
 fn start_with(
@@ -235,14 +251,14 @@ fn start_with(
     allow_edit: bool,
     host: Arc<dyn Host>,
     cache: &Path,
-    backoff: (Duration, Duration),
+    timing: Timing,
     changed: impl Fn() + Send + Sync + 'static,
 ) -> Result<Relay> {
     if !address.is_local() {
         paths::offline::ensure_online()?;
     }
     let upload_base = format!("{}/u/{}/", address.http(), credentials.device_id);
-    let remote = Arc::new(Remote::new(host, allow_edit, cache, upload_base)?);
+    let remote = Arc::new(Remote::new(host, allow_edit, cache, upload_base, sha256(&credentials.client_token))?);
     let cancel = CancellationToken::new();
     let mut config = StreamableHttpServerConfig::default();
     // Без сесій: кожен запит самодостатній, тож перезапуск застосунку чату не заважає.
@@ -257,7 +273,7 @@ fn start_with(
     };
     let state = Arc::new(Mutex::new(State::Connecting));
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-    let link = Link { address, credentials, remote, service, cancel: cancel.clone(), backoff };
+    let link = Link { address, credentials, remote, service, cancel: cancel.clone(), timing };
     let set = {
         let state = state.clone();
         move |next: State| {
@@ -284,7 +300,8 @@ enum Ended {
 impl Link {
     async fn run(self, set: &impl Fn(State)) {
         let tls = tls_config();
-        let mut delay = self.backoff.0;
+        let backoff = self.timing.backoff;
+        let mut delay = backoff.0;
         loop {
             set(State::Connecting);
             let mut connected = None;
@@ -298,11 +315,11 @@ impl Link {
                 Ended::Lost(error) => error,
             };
             // Короткі підключення паузи не скидають: інакше воркер, що одразу рве зв’язок, — це цикл.
-            if connected.is_some_and(|at| at.elapsed() > self.backoff.1) {
-                delay = self.backoff.0;
+            if connected.is_some_and(|at| at.elapsed() > backoff.1) {
+                delay = backoff.0;
             }
             let after = delay.mul_f64(0.75 + 0.5 * random_unit());
-            delay = (delay * 2).min(self.backoff.1);
+            delay = (delay * 2).min(backoff.1);
             set(State::Retrying { error, after });
             tokio::select! {
                 _ = self.cancel.cancelled() => return,
@@ -321,6 +338,11 @@ impl Link {
         headers.insert("x-slicenv-protocol", PROTOCOL.parse()?);
         headers.insert("x-slicenv-client-hash", sha256_hex(&c.client_token).parse()?);
         Ok(request)
+    }
+
+    /// Обробка кадру теж пише в чергу. Повна вона не довше, ніж триває мовчазний обрив.
+    async fn in_time(&self, work: impl Future<Output = ()>) -> bool {
+        tokio::time::timeout(self.timing.silence, work).await.is_ok()
     }
 
     async fn session(&self, tls: Arc<rustls::ClientConfig>, connected: impl FnOnce()) -> Ended {
@@ -344,33 +366,45 @@ impl Link {
         let mut session = Session { link: self, out, tasks: JoinSet::new(), calls: HashMap::new(), uploads: HashMap::new() };
         let writer = async {
             while let Some(message) = queue.recv().await {
-                sink.send(message).await?;
+                // Без межі тут зупинилося б усе: черга заповнюється, а за нею чекає й читач.
+                if !matches!(tokio::time::timeout(self.timing.write, sink.send(message)).await, Ok(Ok(()))) {
+                    return;
+                }
             }
-            Ok::<_, tungstenite::Error>(())
         };
         let reader = async {
             connected();
             session.hello().await;
-            let mut ping = tokio::time::interval(PING);
+            let mut ping = tokio::time::interval(self.timing.ping);
             let mut heard = Instant::now();
             loop {
                 let message = tokio::select! {
                     message = stream.next() => message,
                     _ = ping.tick() => {
-                        if heard.elapsed() > SILENCE {
+                        if heard.elapsed() > self.timing.silence {
                             return Ended::Lost("зв’язок обірвався".into());
                         }
-                        let _ = session.out.send(Message::Ping(Default::default())).await;
+                        // Повна черга — запис і так іде, а чекати на неї не можна: тоді
+                        // тиші нікому було б помітити.
+                        let _ = session.out.try_send(Message::Ping(Default::default()));
                         continue;
                     }
                 };
                 heard = Instant::now();
                 match message {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
-                        Ok(frame) => session.frame(frame).await,
+                        Ok(frame) => {
+                            if !self.in_time(session.frame(frame)).await {
+                                return Ended::Lost("зв’язок обірвався".into());
+                            }
+                        }
                         Err(_) => return Ended::Lost("незрозуміла відповідь воркера".into()),
                     },
-                    Some(Ok(Message::Binary(bytes))) => session.chunk(&bytes).await,
+                    Some(Ok(Message::Binary(bytes))) => {
+                        if !self.in_time(session.chunk(&bytes)).await {
+                            return Ended::Lost("зв’язок обірвався".into());
+                        }
+                    }
                     Some(Ok(Message::Close(frame))) => {
                         return match frame.map(|f| f.code) {
                             Some(CloseCode::Library(CLOSE_REPLACED)) => Ended::Fatal(
@@ -420,9 +454,13 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
     )
 }
 
-fn sha256_hex(text: &str) -> String {
+fn sha256(text: &str) -> [u8; 32] {
     use sha2::Digest as _;
-    sha2::Sha256::digest(text).iter().map(|b| format!("{b:02x}")).collect()
+    sha2::Sha256::digest(text).into()
+}
+
+fn sha256_hex(text: &str) -> String {
+    sha256(text).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn random_unit() -> f64 {
@@ -684,6 +722,44 @@ mod tests {
         let other = Credentials::load_or_create(&path, &Address::parse("wss://b.example").unwrap()).unwrap();
         assert_ne!(other.device_secret, first.device_secret);
         assert_ne!(other.device_id, first.device_id);
+    }
+
+    /// Мережа зникла без FIN: воркер не читає, запис стоїть. Застосунок мусить помітити це сам.
+    #[tokio::test]
+    async fn a_silent_drop_is_noticed_while_writes_are_stuck() {
+        let ms = Duration::from_millis;
+        for timing in [
+            // Рятує межа запису…
+            Timing { backoff: (ms(50), ms(50)), ping: ms(100), silence: Duration::from_secs(600), write: ms(700) },
+            // …і окремо — межа тиші, хоч запис ще чекає.
+            Timing { backoff: (ms(50), ms(50)), ping: ms(100), silence: ms(700), write: Duration::from_secs(600) },
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let listener = tokio::net::TcpSocket::new_v4().unwrap();
+            listener.set_recv_buffer_size(4096).unwrap();
+            listener.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+            let listener = listener.listen(4).unwrap();
+            let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+            let credentials = Credentials::load_or_create(&dir.path().join("c"), &address).unwrap();
+            let host: Arc<dyn Host> = Arc::new(Mutex::new(crate::Session::new(true)));
+            let link = start_with(address, credentials, true, host, dir.path(), timing, || {}).unwrap();
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            // Відповіді ніхто не читає: буфери ядра й черга заповнюються.
+            for id in 0..3000 {
+                let body = json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": {}}).to_string();
+                let frame = json!({"t": "req", "id": id, "session": "", "headers": {}, "body": body}).to_string();
+                if !matches!(tokio::time::timeout(ms(300), socket.send(Message::text(frame))).await, Ok(Ok(()))) {
+                    break;
+                }
+            }
+            let noticed = async {
+                while link.state() == State::Connected {
+                    tokio::time::sleep(ms(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), noticed).await.expect("обрив не помічено");
+        }
     }
 
     #[test]

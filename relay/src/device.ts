@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { bearerHash, fail, fromHex, Rate, readText, sameHash, Signal } from "./http";
+import { bearerHash, declaredLength, fail, fromHex, Rate, readText, sameHash, sealed, Signal } from "./http";
 import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, PROTOCOL, TIMES, type ToApp } from "./protocol";
 import { LOST, OFFLINE, offlineReply, parseRpc, type Rpc, TIMEOUT } from "./rpc";
 
@@ -11,6 +11,7 @@ interface Head {
 /** Запит MCP, на який ще відповідає застосунок. */
 interface Call {
   link: string;
+  notification: boolean;
   ack: Signal<true | "lost">;
   head: Signal<Head | "lost">;
   /** Тіло відповіді; дані, що прийшли раніше за потік, чекають тут. */
@@ -55,6 +56,7 @@ export class Device extends DurableObject<Env> {
   #next = crypto.getRandomValues(new Uint32Array(1))[0]! >>> 1;
   #requests = new Rate(LIMITS.requestRate);
   #uploadRate = new Rate(LIMITS.uploadRate);
+  #badKeys = new Rate(LIMITS.badKeyRate);
   #failures = new Rate(LIMITS.failedAuthRate);
 
   async fetch(request: Request): Promise<Response> {
@@ -175,6 +177,7 @@ export class Device extends DurableObject<Env> {
     // Потоку без запиту й сесій на сервері немає: стан живе в застосунку.
     if (request.method !== "POST") return fail(405, "use POST", { allow: "POST" });
     if (!this.#requests.hit()) return fail(429, "too many requests");
+    if (declaredLength(request) === undefined) return fail(400, "bad content-length");
     const body = await readText(request, LIMITS.requestBytes);
     if (body === null) return fail(413, "request is too large");
     const rpc = parseRpc(body);
@@ -184,7 +187,9 @@ export class Device extends DurableObject<Env> {
         { status: 400 },
       );
     }
-    if (rpc.id !== undefined && this.#calls.size >= LIMITS.requests) return fail(429, "too many concurrent requests");
+    const notification = rpc.id === undefined;
+    const busy = [...this.#calls.values()].filter((c) => c.notification === notification).length;
+    if (busy >= (notification ? LIMITS.notifications : LIMITS.requests)) return fail(429, "too many concurrent requests");
 
     // Сесію видає релей лише для того, щоб скасування не зачепило однаковий номер іншого чату.
     const given = request.headers.get("mcp-session-id") ?? "";
@@ -205,6 +210,7 @@ export class Device extends DurableObject<Env> {
     const id = this.#id();
     const call: Call = {
       link: socket.link,
+      notification,
       ack: new Signal(),
       head: new Signal(),
       early: [],
@@ -276,15 +282,25 @@ export class Device extends DurableObject<Env> {
           release();
           if (call.sink !== sink) return;
           call.sink = undefined;
-          if (why !== undefined && sse) {
-            sink.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(offlineReply(rpc, version, {}, why))}\n\n`));
+          try {
+            if (why !== undefined && sse) {
+              sink.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(offlineReply(rpc, version, {}, why))}\n\n`));
+            }
+            sink.close();
+          } catch {
+            // Клієнт уже закрив потік: відповідати нікому.
           }
-          sink.close();
         };
         for (const text of call.early.splice(0)) this.#push(call, text);
         if (call.ended) return call.finish();
         if (call.lost) return call.finish(LOST);
-        if (sse) ping = setInterval(() => call.sink?.enqueue(encoder.encode(": ping\n\n")), TIMES.pingMs);
+        if (sse) {
+          ping = setInterval(() => {
+            if (this.#write(call, encoder.encode(": ping\n\n"))) return;
+            stop();
+            cancel();
+          }, TIMES.pingMs);
+        }
         deadline = setTimeout(() => {
           cancel();
           call.finish(TIMEOUT);
@@ -299,11 +315,22 @@ export class Device extends DurableObject<Env> {
     });
   }
 
+  /** `false` — потік уже закрито: клієнт пішов, а подія про це ще не дійшла. */
+  #write(call: Call, bytes: Uint8Array): boolean {
+    try {
+      call.sink?.enqueue(bytes);
+      return call.sink !== undefined;
+    } catch {
+      call.sink = undefined;
+      return false;
+    }
+  }
+
   #push(call: Call, text: string): void {
     const bytes = encoder.encode(text);
     call.bytes += bytes.byteLength;
     if (call.bytes > LIMITS.responseBytes) call.finish(TIMEOUT);
-    else call.sink?.enqueue(bytes);
+    else this.#write(call, bytes);
   }
 
   #onCall(frame: FromApp, call: Call): void {
@@ -328,11 +355,16 @@ export class Device extends DurableObject<Env> {
   async #upload(request: Request, key: string): Promise<Response> {
     if (request.method !== "PUT" && request.method !== "POST") return fail(405, "use PUT", { allow: "PUT, POST" });
     if (!/^[0-9a-f]{64}$/.test(key)) return fail(404, "not found");
+    // Ідентифікатор пристрою не секрет. Вигаданий ключ не чіпає ні застосунку, ні меж справжніх передач.
+    const client = this.ctx.storage.kv.get<Uint8Array>("client");
+    if (!client || !(await sealed(key, client))) {
+      return this.#badKeys.hit() ? fail(403, "bad upload address: call create_upload again") : fail(429, "too many failed attempts");
+    }
+    const size = declaredLength(request);
+    if (size === undefined) return fail(400, "bad content-length");
     if (!this.#uploadRate.hit()) return fail(429, "too many uploads");
     if (this.#uploads.size >= LIMITS.uploads) return fail(429, "another upload is running");
     const tooLarge = () => fail(413, `file is larger than ${LIMITS.uploadBytes / 1024 / 1024} MB`);
-    const length = request.headers.get("content-length");
-    const size = length === null ? null : Number(length);
     if (size !== null && size > LIMITS.uploadBytes) return tooLarge();
     if (!request.body || size === 0) return fail(400, "empty body");
 

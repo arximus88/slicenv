@@ -784,7 +784,8 @@ impl Workspace {
         );
     }
 
-    /// Файл-джерело об’єкта, що існує на диску: перша деталь, інакше будь-яка частина.
+    /// Файл-джерело об’єкта, що існує на диску (мережевий — без перевірки): перша деталь, інакше
+    /// будь-яка частина.
     pub(crate) fn cad_source(&self, object: u32) -> Option<PathBuf> {
         let object = self.project.as_ref()?.object(object).ok()?;
         let mut volumes: Vec<_> = object.volumes.iter().collect();
@@ -792,7 +793,7 @@ impl Workspace {
         volumes
             .into_iter()
             .filter_map(|v| v.source_file())
-            .find(|p| p.is_file())
+            .find(|p| project::is_network_path(p) || p.is_file())
     }
 
     /// «Редагувати в SolidCraft»: відкриває `.sc` поруч або сам файл-джерело окремим процесом
