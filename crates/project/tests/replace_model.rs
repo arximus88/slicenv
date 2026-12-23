@@ -310,3 +310,78 @@ fn parts_of_one_object_keep_the_layout_of_the_new_file() {
     assert!(format!("{err:#}").contains("частини не зіставити"), "{err:#}");
     assert_eq!(p, before);
 }
+
+/// Замінює скобу (10 мм) з діапазонами `ranges` новою висотою; результат — після збереження й читання.
+fn resize_with_ranges(ranges: &[(f64, f64)], height: f64) -> (Vec<(f64, f64)>, ModelReplacement) {
+    let mut p = project();
+    let bracket = id(&p, "скоба");
+    let ranges = ranges.iter().zip(5..).map(|(&(min_z, max_z), walls)| LayerRange {
+        min_z,
+        max_z,
+        config: cfg(&[("wall_loops", &walls.to_string())]),
+        ..Default::default()
+    });
+    p.set_layer_ranges(bracket, ranges.collect()).unwrap();
+    let before = p.clone();
+    let out = p.replace_model(&model(&[("скоба", [40., 20., height])], "3"), &options()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.3mf");
+    p.save_3mf(&path).unwrap();
+    let saved = Project::load_3mf(&path).unwrap();
+    let read = |p: &Project, name| -> Vec<LayerRange> {
+        p.object_layer_ranges(id(p, name)).unwrap().into_iter().cloned().collect()
+    };
+    let (old, new) = (read(&before, "скоба"), read(&saved, "скоба"));
+    assert!(old.iter().map(|r| &r.config).eq(new.iter().map(|r| &r.config)), "значення людини");
+    let screw = |p: &Project| read(p, "гвинт").iter().map(|r| (r.min_z, r.max_z)).collect::<Vec<_>>();
+    assert_eq!(screw(&before), screw(&saved), "інші об’єкти");
+    (new.iter().map(|r| (r.min_z, r.max_z)).collect(), out)
+}
+
+#[test]
+fn full_height_range_grows_with_the_detail_and_reaches_the_saved_file() {
+    let (ranges, out) = resize_with_ranges(&[(0., 10.)], 25.);
+    assert_eq!(ranges, [(0., 25.)]);
+    assert_eq!(out.replaced[0].extended_layer_range, Some((10., 25.)));
+    assert!(warned(&out, "подовжено з 10.00 до 25.00") && !warned(&out, "сягають"), "{:?}", out.warnings);
+    // Допуск на округлення й діапазон із запасом над деталлю.
+    assert_eq!(resize_with_ranges(&[(0., 9.96)], 25.).0, [(0., 25.)]);
+    assert_eq!(resize_with_ranges(&[(0., 20.)], 25.).0, [(0., 25.)]);
+    let (ranges, out) = resize_with_ranges(&[(0., 30.)], 25.);
+    assert_eq!((ranges, out.replaced[0].extended_layer_range), (vec![(0., 30.)], None));
+
+    // Два діапазони поспіль: росте лише верхній, незалежно від порядку.
+    assert_eq!(resize_with_ranges(&[(0., 4.), (4., 10.)], 25.).0, [(0., 4.), (4., 25.)]);
+    assert_eq!(resize_with_ranges(&[(4., 10.), (0., 4.)], 25.).0, [(4., 25.), (0., 4.)]);
+}
+
+#[test]
+fn partial_ranges_and_shorter_details_keep_their_ranges() {
+    let (ranges, out) = resize_with_ranges(&[(0., 5.)], 25.);
+    assert_eq!((ranges, out.replaced[0].extended_layer_range), (vec![(0., 5.)], None));
+    assert!(warned(&out, "сягають 5.00 мм, а деталь тепер 25.00 мм") && !warned(&out, "подовжено"));
+    let (ranges, out) = resize_with_ranges(&[(0., 10.)], 6.);
+    assert_eq!((ranges, out.replaced[0].extended_layer_range), (vec![(0., 10.)], None));
+    assert!(!warned(&out, "сягають") && !warned(&out, "подовжено"), "{:?}", out.warnings);
+}
+
+#[test]
+fn range_height_follows_rotation_scale_and_the_tallest_copy() {
+    // Гвинт 8×8×30 лежить: висота 8, у більшої копії — 16.
+    let grow = |max_z: f64| {
+        let mut p = project();
+        let screw = key(&p, "гвинт");
+        p.lay_on_normal(screw, DVec3::X).unwrap();
+        let copy = p.duplicate_instance(screw).unwrap();
+        p.scale(copy, DVec3::splat(2.0)).unwrap();
+        p.drop_to_bed(copy).unwrap();
+        let range = LayerRange { max_z, config: cfg(&[("wall_loops", "5")]), ..Default::default() };
+        p.set_layer_ranges(screw.object, vec![range]).unwrap();
+        let before = p.clone();
+        p.replace_model(&model(&[("гвинт", [11., 11., 30.])], "3"), &options()).unwrap();
+        let top = p.object_layer_ranges(screw.object).unwrap()[0].max_z;
+        assert_ne!(p, before);
+        top
+    };
+    assert_eq!((grow(16.), grow(8.)), (22., 8.));
+}

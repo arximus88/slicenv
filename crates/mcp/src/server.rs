@@ -265,6 +265,7 @@ impl Server {
     /// or `data_base64`. Details match project objects by exact name (one detail and one object
     /// always match); for empty, repeated or changed names pass `mapping`. Details new to the project
     /// are added in free space; objects absent from the file are kept and listed in `missing`.
+    /// A height range that covered the old detail to its top is extended to the new height.
     /// Settings in the file that differ are not applied but listed. Read `warnings`: lost painting,
     /// layer ranges below the new height, overlaps with neighbours. All or nothing; one undo step.
     #[tool(annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = true))]

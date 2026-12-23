@@ -2719,5 +2719,6 @@
   "опори": "supports",
   "шов": "seam",
   "колір": "color",
-  "нечітка поверхня": "fuzzy skin"
+  "нечітка поверхня": "fuzzy skin",
+  "{label}: верхній діапазон висот подовжено з {from:.2} до {to:.2} мм — він покривав деталь до верху": "{label}: the top height range was extended from {from:.2} to {to:.2} mm — it covered the detail to its top"
 }

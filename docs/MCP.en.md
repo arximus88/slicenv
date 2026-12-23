@@ -116,8 +116,13 @@ the person set up in Slicenv stays. The logic is `Project::replace_model` (`crat
   matched by name and placed relative to each other as in the new file.
 * **Settings from the file are not applied** to existing objects: differences are in `replaced[].setting_differences`
   (`part`, `key`, `project`, `file`; `project: null` means the project has no such key) and `replaced[].file_layer_ranges`.
-  Ranges that end below the new height give a warning. Object keys can be applied with `set_overrides`; there is no tool
+  Object keys can be applied with `set_overrides`; there is no tool
   for height ranges, the person edits them in the window.
+* **A height range that reaches the top grows with the detail.** If the top range reached the top of the old detail
+  (0.05 mm tolerance) and the new one is taller, its `max_z` is extended to the new height: see
+  `replaced[].extended_layer_range {from, to}` and a line in `warnings`. Values and other ranges do not change. A range
+  that ended below the top stays, with a warning; ranges are not trimmed for a shorter detail. The height includes
+  rotation and scale and is the largest among the copies.
 * **Painting** (supports, seam, colour) is bound to triangles: it is lost on a changed mesh and `warnings` names what was
   lost. A detail whose shape did not change (`changed: false`) is left as it was, painting included.
 * **New details** go into free space on `plate` (default: the plate of the first replaced one) with their own settings; if

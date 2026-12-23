@@ -677,10 +677,12 @@ fn replace_model_updates_in_place_as_one_undo_step() {
     assert_eq!((&now["position"], &now["rotation_deg"]), (&old["position"], &old["rotation_deg"]));
     assert_eq!((&now["bounds_min"][2], &now["size_mm"][2]), (&json!(0.0), &json!(25.0)));
     assert_eq!(now["source_files"], json!([v2.canonicalize().unwrap()]));
-    assert_eq!(r["file_layer_ranges"], json!([{"min_z": 0.0, "max_z": 25.0, "values": {"wall_loops": "4"}}]));
+    // Діапазон на всю деталь росте разом із нею — і збігається з файлом.
+    assert_eq!(r["extended_layer_range"], json!({"from": 10.0, "to": 25.0}));
+    assert_eq!(r["file_layer_ranges"], Value::Null);
     assert_eq!((&out["added"], &out["missing"]), (&json!([]), &json!([])));
     assert_eq!(out["replaced"][1]["changed"], false);
-    assert!(out["warnings"].to_string().contains("діапазони висот"), "{out}");
+    assert!(out["warnings"].to_string().contains("діапазон висот подовжено"), "{out}");
     let kept = s.get_overrides(args(json!({"scope": "object", "object": id}))).unwrap();
     assert_eq!(kept["values"]["wall_loops"], "6");
 

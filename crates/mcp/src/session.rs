@@ -2066,7 +2066,9 @@ fn replaced_info(p: &Project, r: &project::ReplacedObject) -> Result<Value> {
     Ok(json!({
         "object": r.object, "name": object.name, "file_name": r.file_name, "changed": r.changed,
         "added_parts": r.added_parts, "missing_parts": r.missing_parts,
-        "setting_differences": differences, "file_layer_ranges": ranges, "instances": instances,
+        "setting_differences": differences, "file_layer_ranges": ranges,
+        "extended_layer_range": r.extended_layer_range.map(|(from, to)| json!({"from": r2(from), "to": r2(to)})),
+        "instances": instances,
     }))
 }
 

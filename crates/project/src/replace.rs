@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Допуск порівняння координат, мм: різниця запису чисел у файлі — не зміна форми.
 const EPS: f64 = 1e-4;
+/// Допуск «діапазон сягає верху деталі», мм: менший за найтонший шар.
+const TOP_EPS: f64 = 0.05;
 
 #[derive(Clone, Debug)]
 pub struct ReplaceOptions {
@@ -47,6 +49,8 @@ pub struct ReplacedObject {
     pub setting_differences: Vec<SettingDifference>,
     /// Діапазони висот з файлу, якщо вони інші, ніж у проєкті (там лишилися свої).
     pub file_layer_ranges: Option<Vec<LayerRange>>,
+    /// Верхній діапазон покривав стару деталь до верху, тож подовжений до нового: (було, стало) `max_z`.
+    pub extended_layer_range: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -281,16 +285,6 @@ impl Project {
             let (old, new) = (&old.volumes[o].config, &detail.volumes[n].config);
             config_differences(Some(name), old, new, &mut out.setting_differences);
         }
-        let own_ranges: Vec<_> =
-            self.layer_ranges.iter().filter(|r| r.source_object_id == id).cloned().collect();
-        if !file_ranges.is_empty() && !same_ranges(&own_ranges, file_ranges) {
-            out.file_layer_ranges = Some(file_ranges.iter().map(|r| (*r).clone()).collect());
-        }
-        if !out.setting_differences.is_empty() || out.file_layer_ranges.is_some() {
-            warnings.push(format!(
-                "{label}: у файлі інші налаштування, лишено ті, що в проєкті (setting_differences, file_layer_ranges)"
-            ));
-        }
         if !out.missing_parts.is_empty() {
             warnings.push(format!(
                 "{label}: частин немає в новому файлі, лишено старі: {}",
@@ -323,26 +317,36 @@ impl Project {
         }
         out.changed = !parts.new.is_empty() || !same_shape(&old, detail, &parts.pairs);
         if !out.changed {
+            self.report_differences(&mut out, file_ranges, &label, warnings);
             return Ok(out);
         }
         self.replace_volumes(&old, detail, &parts, &label, warnings)?;
 
-        let mut height: f64 = 0.0;
+        let (mut old_height, mut height) = (0.0_f64, 0.0_f64);
         for (instance, placement) in old.instances.iter().enumerate() {
             let key = InstanceRef { object: id, instance };
             let bounds = self.instance_bounds(key)?.context("порожня сітка")?;
             height = height.max(bounds.size().z);
-            if placement.plate.is_none() {
-                continue;
-            }
             let before = bounds_of(old.volumes.iter().filter(|v| v.kind == VolumeKind::Part).map(
                 |v| (&*v.mesh, placement.transform * v.transform),
             ));
+            old_height = old_height.max(before.map_or(0.0, |b| b.size().z));
+            if placement.plate.is_none() {
+                continue;
+            }
             if before.is_some_and(|b| b.min.z.abs() > 0.05) {
                 warnings.push(format!("{label}: стояв не на столі, після заміни опущено на стіл"));
             }
             self.drop_to_bed(key)?;
         }
+        out.extended_layer_range = self.extend_top_range(id, old_height, height);
+        if let Some((from, to)) = out.extended_layer_range {
+            warnings.push(format!(
+                "{label}: верхній діапазон висот подовжено з {from:.2} до {to:.2} мм — він покривав деталь до верху"
+            ));
+        }
+        self.report_differences(&mut out, file_ranges, &label, warnings);
+        let own_ranges = self.object_layer_ranges(id).unwrap_or_default();
         if let Some(top) = own_ranges.iter().map(|r| r.max_z).reduce(f64::max)
             && top + 0.01 < height
         {
@@ -359,6 +363,40 @@ impl Project {
             ));
         }
         Ok(out)
+    }
+
+    /// Діапазон до самого верху означає «вся деталь»: вища деталь не має лишитися вгорі без нього.
+    fn extend_top_range(&mut self, id: ObjectId, old_height: f64, height: f64) -> Option<(f64, f64)> {
+        let top = self
+            .layer_ranges
+            .iter_mut()
+            .filter(|r| r.source_object_id == id)
+            .max_by(|a, b| a.max_z.total_cmp(&b.max_z))?;
+        // Без похибки обчислень у файлі: 25, а не 25.000000000000004.
+        let to = (height * 1e6).round() / 1e6;
+        if top.max_z < old_height - TOP_EPS || top.max_z + EPS >= to {
+            return None;
+        }
+        Some((std::mem::replace(&mut top.max_z, to), to))
+    }
+
+    /// Діапазони порівнюються після подовження: однакові з файлом — не розбіжність.
+    fn report_differences(
+        &self,
+        out: &mut ReplacedObject,
+        file_ranges: &[&LayerRange],
+        label: &str,
+        warnings: &mut Vec<String>,
+    ) {
+        let own = self.object_layer_ranges(out.object).unwrap_or_default();
+        if !file_ranges.is_empty() && !same_ranges(&own, file_ranges) {
+            out.file_layer_ranges = Some(file_ranges.iter().map(|r| (*r).clone()).collect());
+        }
+        if !out.setting_differences.is_empty() || out.file_layer_ranges.is_some() {
+            warnings.push(format!(
+                "{label}: у файлі інші налаштування, лишено ті, що в проєкті (setting_differences, file_layer_ranges)"
+            ));
+        }
     }
 
     fn replace_volumes(
@@ -616,7 +654,7 @@ fn config_differences(
     ));
 }
 
-fn same_ranges(a: &[LayerRange], b: &[&LayerRange]) -> bool {
+fn same_ranges(a: &[&LayerRange], b: &[&LayerRange]) -> bool {
     a.len() == b.len()
         && a.iter().all(|a| {
             b.iter().any(|b| {
