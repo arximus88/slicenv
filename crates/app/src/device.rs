@@ -2657,6 +2657,10 @@ fn filament_slots(gcode_3mf: &std::path::Path) -> usize {
 
 impl Workspace {
     pub fn can_send_print(&self) -> bool {
+        // У готовий файл ще пишеться новий колір: інакше на принтер пішов би старий.
+        if self.slice_recolouring() {
+            return false;
+        }
         // Klipper: модель не звіряється (профіль користувача), попередження — у діалозі.
         if self.cloud.selected.as_ref().is_some_and(|d| self.cloud.klipper.has(d)) {
             return !self.engine_loading
@@ -2687,6 +2691,9 @@ impl Workspace {
         let why = |text: &str| Some(SharedString::from(tr(text)));
         if self.cloud.sending {
             return why("Попереднє завдання ще надсилається");
+        }
+        if self.slice_recolouring() {
+            return why(crate::plate_strip::RECOLOURING);
         }
         if !matches!(self.slice_state, crate::workspace::SliceState::Done(_)) {
             return why("Спершу наріжте модель");

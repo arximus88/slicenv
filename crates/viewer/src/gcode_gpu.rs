@@ -51,7 +51,11 @@ impl ToolpathGpuExt for Toolpath {
     fn build(&self, device: &wgpu::Device, options: &ViewOptions) -> BuiltToolpath {
         let times = self.layer_times();
         let range = self.value_range_with_times(options, &times);
-        let filaments = filament_colors(self);
+        let filaments = if options.filaments.is_empty() {
+            filament_colors(self)
+        } else {
+            options.filaments.clone()
+        };
         let color = |seg: &gcode::Segment, time: f32| -> [f32; 4] {
             let rgb = match options.scheme {
                 ColorScheme::LineType => {

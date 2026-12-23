@@ -2724,5 +2724,20 @@
   "шов": "seam",
   "колір": "color",
   "нечітка поверхня": "fuzzy skin",
-  "{label}: верхній діапазон висот подовжено з {from:.2} до {to:.2} мм — він покривав деталь до верху": "{label}: the top height range was extended from {from:.2} to {to:.2} mm — it covered the detail to its top"
+  "{label}: верхній діапазон висот подовжено з {from:.2} до {to:.2} мм — він покривав деталь до верху": "{label}: the top height range was extended from {from:.2} to {to:.2} mm — it covered the detail to its top",
+  "Відтінки": "Shades",
+  "Копіювати HEX": "Copy HEX",
+  "Скопійовано {hex}": "Copied {hex}",
+  "Колір філаменту {n}": "Filament {n} color",
+  "Дібрати автоматично": "Pick automatically",
+  "Другий колір із профілю або в пару до основного": "Second color from the profile, or one that pairs with the main color",
+  "Записую новий колір у нарізаний файл — ще мить": "Writing the new color to the sliced file — one moment",
+  "Новий колір не вдалося записати в нарізаний файл — наріж пластину ще раз": "The new color couldn’t be written to the sliced file — slice the plate again",
+  "у нарізці немає slice_info.config": "the sliced file has no slice_info.config",
+  "нарізка без теки": "the sliced file has no folder",
+  "нарізка без назви": "the sliced file has no name",
+  "{key} залежить від кольору філаменту": "{key} depends on the filament color",
+  "G-code шарів залежить від кольору філаменту": "the per-layer G-code depends on the filament color",
+  "у нарізці немає філаменту {}": "the sliced file has no filament {}",
+  "у G-code немає {COLOUR}": "the G-code has no {COLOUR}"
 }
