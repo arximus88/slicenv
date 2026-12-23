@@ -326,3 +326,49 @@ async fn add_model_accepts_a_multi_megabyte_body() {
     let out = &value["result"]["structuredContent"];
     assert_eq!(out["added"][0]["triangles"], count, "{value}");
 }
+
+/// Веб-агент надсилає нову версію 3MF вмістом: заміна видима в тому самому проєкті хоста.
+#[tokio::test]
+async fn replace_model_over_http_needs_edit_permission() {
+    use base64::Engine as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (v1, v2) = (dir.path().join("v1.3mf"), dir.path().join("v2.3mf"));
+    common::write_design(&v1, [10.0, 30.0, 4.0]);
+    common::write_design(&v2, [18.0, 30.0, 4.0]);
+    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&v2).unwrap());
+    for allow_edit in [true, false] {
+        let mut session = Session::new(allow_edit);
+        session.open_project(mcp::session::OpenArgs { path: v1.display().to_string() }).unwrap();
+        let host: Arc<dyn Host> = Arc::new(Mutex::new(session));
+        let server = mcp::http::start(0, "token".into(), allow_edit, host.clone()).unwrap();
+        let url = format!("http://127.0.0.1:{}/mcp", server.port);
+        let client = reqwest::Client::new();
+        let post = |session: Option<String>, body: Value| {
+            let mut request = client
+                .post(&url)
+                .bearer_auth("token")
+                .header("accept", "application/json, text/event-stream");
+            if let Some(session) = session {
+                request = request.header("mcp-session-id", session);
+            }
+            request.json(&body).send()
+        };
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}});
+        let response = post(None, init).await.unwrap();
+        let id = response.headers()["mcp-session-id"].to_str().unwrap().to_owned();
+        post(Some(id.clone()), json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await.unwrap();
+        let list = post(Some(id.clone()), json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})).await.unwrap();
+        let list = decode(list).await;
+        let listed = list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "replace_model");
+        assert_eq!(listed, allow_edit);
+        if !allow_edit {
+            continue;
+        }
+        let call = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"replace_model","arguments":{"data_base64":data}}});
+        let value = decode(post(Some(id), call).await.unwrap()).await;
+        let out = &value["result"]["structuredContent"];
+        assert_eq!(out["replaced"][0]["instances"][0]["size_mm"][2], 18.0, "{value}");
+        let summary = host.call("project_summary", Box::new(|s| s.project_summary())).unwrap();
+        assert_eq!(summary["plates"][0]["objects"][0]["size_mm"][2], 18.0);
+    }
+}

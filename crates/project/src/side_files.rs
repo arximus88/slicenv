@@ -12,7 +12,7 @@ const SLICE_INFO: &str = "Metadata/slice_info.config";
 const FILAMENT_SEQUENCE: &str = "Metadata/filament_sequence.json";
 const CUT_INFO: &str = "Metadata/cut_information.xml";
 /// Рядки `object_id=<номер з 1>|…`.
-const OBJECT_LINES: &[&str] = &["Metadata/layer_heights_profile.txt", "Metadata/brim_ear_points.txt"];
+pub(crate) const OBJECT_LINES: &[&str] = &["Metadata/layer_heights_profile.txt", "Metadata/brim_ear_points.txt"];
 
 fn parse(bytes: &[u8]) -> Option<XmlNode> {
     XmlNode::parse(std::str::from_utf8(bytes).ok()?.into()).ok()

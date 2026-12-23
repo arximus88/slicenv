@@ -60,6 +60,26 @@ pub fn write_fixture(dir: &Path) -> PathBuf {
     path
 }
 
+/// 3MF від конструктора: скоба, гвинт і п’ятка заданої висоти, кожна з діапазоном висот.
+pub fn write_design(path: &Path, heights: [f64; 3]) {
+    let mut p = Project::default();
+    p.add_plate("").unwrap();
+    p.archive.insert(
+        "Metadata/layer_config_ranges.xml".into(),
+        std::sync::Arc::from(b"<objects/>".as_slice()),
+    );
+    for (i, (name, height)) in ["скоба", "гвинт", "п’ятка"].into_iter().zip(heights).enumerate() {
+        let mut mesh = cube(20.0);
+        mesh.positions.iter_mut().for_each(|v| v[2] *= height / 20.0);
+        let at = [50.0 + 50.0 * i as f64, 50.0];
+        let key = p.add_mesh_object(name, mesh, 1, at, [0.0; 2], [256.0; 2]).unwrap();
+        let config = [("wall_loops".to_owned(), "4".to_owned())].into();
+        let range = project::LayerRange { max_z: height, config, ..Default::default() };
+        p.set_layer_ranges(key.object, vec![range]).unwrap();
+    }
+    p.save_3mf(path).unwrap();
+}
+
 /// Мінімальний G-code у форматі Bambu: 2 шари, одна екструзія на шар.
 pub const GCODE: &str = "\
 ; HEADER_BLOCK_START

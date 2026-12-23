@@ -27,6 +27,7 @@ use slicer::{Engine, Kind, Overrides, PresetStore, SliceRequest};
 /// Інструменти, що змінюють проєкт або пишуть файл; без `--allow-edit` їх немає в `tools/list`.
 pub const EDIT_TOOLS: &[&str] = &[
     "add_model",
+    "replace_model",
     "transform_object",
     "arrange_plate",
     "orient_plate",
@@ -60,6 +61,36 @@ pub struct AddModelArgs {
     /// Проміжок між об’єктами, мм (за замовчуванням 5).
     pub spacing_mm: Option<f64>,
     /// Не вміщується на пластині — зайняти наступні пластини й додати нові. Без цього — помилка.
+    pub overflow: Option<bool>,
+}
+
+/// Один об’єкт або кілька (копії тієї самої деталі).
+#[derive(Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ObjectIds {
+    One(u32),
+    Many(Vec<u32>),
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct ReplaceModelArgs {
+    /// Шлях до `.stl`, `.3mf` або `.obj` на машині сервера. Рівно одне з `path`, `url`, `data_base64`.
+    pub path: Option<String>,
+    /// Публічний `https://` URL файлу моделі (до 256 МБ). Адреси локальної мережі відхиляються.
+    pub url: Option<String>,
+    /// Вміст файлу STL, 3MF або OBJ у base64 (до 64 МБ); формат визначається за вмістом.
+    pub data_base64: Option<String>,
+    /// Назва єдиної деталі файлу, за якою її шукати в проєкті. За замовчуванням — як у `add_model`.
+    pub name: Option<String>,
+    /// `id` об’єктів проєкту, які можна оновлювати (за замовчуванням усі).
+    pub objects: Option<Vec<u32>>,
+    /// Явна відповідність `{назва деталі в новому файлі: id об’єкта або [id, …]}`, коли назви порожні,
+    /// повторюються чи змінилися. Замість назви можна `#N` — номер деталі у файлі з 1.
+    #[serde(default)]
+    pub mapping: BTreeMap<String, ObjectIds>,
+    /// Пластина для нових деталей (за замовчуванням — де стоїть перша замінена).
+    pub plate: Option<u32>,
+    /// Нові деталі не вміщуються — зайняти наступні пластини й додати нові. Без цього — помилка.
     pub overflow: Option<bool>,
 }
 
@@ -1207,7 +1238,7 @@ impl Session {
         }
         let plates_before = self.loaded()?.project.plates.len();
         let result = self.edit("Додавання моделі (MCP)", |p| {
-            place_model(p, &model, count, plate, (lo, hi), options, args.overflow == Some(true))
+            p.place_model(&model, count, plate, (lo, hi), options, args.overflow == Some(true))
         });
         let keys = match result {
             Ok(keys) => keys,
@@ -1226,6 +1257,41 @@ impl Session {
             "new_plates": p.plates.len() - plates_before,
             "new_project": created,
         }))
+    }
+
+    /// Ставить нову версію моделі ([`ReplaceModelArgs::read`]) на місце наявних об’єктів:
+    /// розташування й налаштування лишаються. Логіка — [`Project::replace_model`].
+    pub fn replace_model(&mut self, model: project::ImportedModel, args: ReplaceModelArgs) -> Result<Value> {
+        let mut arrange = project::ArrangeOptions::new(Default::default());
+        arrange.spacing = 5.0;
+        arrange.margin = 0.0;
+        let options = project::ReplaceOptions {
+            objects: args.objects,
+            mapping: args
+                .mapping
+                .into_iter()
+                .map(|(name, ids)| {
+                    (name, match ids {
+                        ObjectIds::One(id) => vec![id],
+                        ObjectIds::Many(ids) => ids,
+                    })
+                })
+                .collect(),
+            plate: args.plate,
+            bed: self.bed_for_new_model(),
+            arrange,
+            overflow: args.overflow == Some(true),
+        };
+        let out = self.edit("Заміна моделі (MCP)", |p| p.replace_model(&model, &options))?;
+        let p = &self.loaded()?.project;
+        let replaced = out.replaced.iter().map(|r| replaced_info(p, r)).collect::<Result<Vec<_>>>()?;
+        let added = out.added.iter().map(|k| instance_info(p, *k)).collect::<Result<Vec<_>>>()?;
+        let missing = out
+            .missing
+            .iter()
+            .map(|id| Ok(json!({"object": id, "name": p.object(*id)?.name})))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json!({"replaced": replaced, "added": added, "missing": missing, "warnings": out.warnings}))
     }
 
     /// Стіл вибраного в застосунку принтера, інакше — принтера проєкту, інакше 256 мм.
@@ -2003,66 +2069,28 @@ fn face_json(index: usize, f: &HullFace) -> Value {
     })
 }
 
-/// Кладе `count` копій моделі на пластину; з `overflow` — на перші незаблоковані пластини після
-/// неї, де є місце, а решту на нові.
-fn place_model(
-    p: &mut Project,
-    model: &project::ImportedModel,
-    count: u32,
-    plate: u32,
-    (lo, hi): ([f64; 2], [f64; 2]),
-    options: project::ArrangeOptions,
-    overflow: bool,
-) -> Result<Vec<InstanceRef>> {
-    let center = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-    let start = p.plates.iter().position(|pl| pl.index == plate).context("немає пластини")?;
-    let targets: Vec<u32> = if overflow {
-        p.plates[start..].iter().filter(|pl| !pl.locked).map(|pl| pl.index).collect()
-    } else {
-        vec![plate]
-    };
-    let place = |target: u32, overflow: bool| -> Result<(Project, Vec<InstanceRef>)> {
-        let mut next = p.clone();
-        let empty = p.plates.iter().any(|pl| pl.index == target && pl.objects.is_empty());
-        let mut keys = Vec::new();
-        for _ in 0..count {
-            keys.extend(next.add_model(model.clone(), target, center, lo, hi)?);
-        }
-        // Сама на порожній пластині модель лишається в центрі, а 3MF — зі своїм розкладом.
-        let mut size = DVec3::ZERO;
-        if empty && count == 1 {
-            let (mut min, mut max) = (DVec3::MAX, DVec3::MIN);
-            for key in &keys {
-                if let Some(b) = next.instance_bounds(*key)? {
-                    (min, max) = (min.min(b.min), max.max(b.max));
-                }
-            }
-            size = max - min;
-        }
-        if !empty || count > 1 || size.x > hi[0] - lo[0] || size.y > hi[1] - lo[1] {
-            next.arrange_contours(target, Some(&keys), lo, hi, options, overflow)?;
-        }
-        Ok((next, keys))
-    };
-    let mut last = None;
-    for &target in &targets {
-        match place(target, false) {
-            Ok((next, keys)) => {
-                *p = next;
-                return Ok(keys);
-            }
-            Err(err) if err.is::<project::ArrangeCapacity>() => last = Some(err),
-            Err(err) => return Err(err),
-        }
-    }
-    let Some(err) = last else { bail!("пластина заблокована") };
-    if !overflow {
-        return Err(err.context("немає місця: передай overflow: true, іншу plate або менший count"));
-    }
-    // Жодна наявна не вмістила всього: заповнюємо останню, решту — на нові.
-    let (next, keys) = place(targets[targets.len() - 1], true)?;
-    *p = next;
-    Ok(keys)
+fn replaced_info(p: &Project, r: &project::ReplacedObject) -> Result<Value> {
+    let object = p.object(r.object)?;
+    let instances = (0..object.instances.len())
+        .map(|instance| instance_info(p, InstanceRef { object: r.object, instance }))
+        .collect::<Result<Vec<_>>>()?;
+    let differences: Vec<_> = r
+        .setting_differences
+        .iter()
+        .map(|d| json!({"part": d.part, "key": d.key, "project": d.project, "file": d.file}))
+        .collect();
+    let ranges = r.file_layer_ranges.as_ref().map(|list| {
+        list.iter()
+            .map(|r| json!({"min_z": r2(r.min_z), "max_z": r2(r.max_z), "values": r.config}))
+            .collect::<Vec<_>>()
+    });
+    Ok(json!({
+        "object": r.object, "name": object.name, "file_name": r.file_name, "changed": r.changed,
+        "added_parts": r.added_parts, "missing_parts": r.missing_parts,
+        "setting_differences": differences, "file_layer_ranges": ranges,
+        "extended_layer_range": r.extended_layer_range.map(|(from, to)| json!({"from": r2(from), "to": r2(to)})),
+        "instances": instances,
+    }))
 }
 
 fn instance_info(p: &Project, key: InstanceRef) -> Result<Value> {

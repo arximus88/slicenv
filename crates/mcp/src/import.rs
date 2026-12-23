@@ -1,4 +1,4 @@
-//! Джерело моделі для `add_model`: шлях, публічний https-URL або вміст у base64.
+//! Джерело моделі для `add_model` і `replace_model`: шлях, публічний https-URL або вміст у base64.
 //!
 //! Читання й завантаження — до звернення до хоста: ні сесія, ні вікно на мережу не чекають.
 
@@ -12,7 +12,7 @@ use std::{
 use anyhow::{Context as _, Result, bail, ensure};
 use project::ImportedModel;
 
-use crate::session::AddModelArgs;
+use crate::session::{AddModelArgs, ReplaceModelArgs};
 
 /// Найбільший файл моделі з URL.
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -26,7 +26,28 @@ const TIMEOUT_S: &str = "120";
 impl AddModelArgs {
     /// Читає модель з єдиного вказаного джерела.
     pub fn read(&self) -> Result<ImportedModel> {
-        let mut model = match (&self.path, &self.url, &self.data_base64) {
+        Source { path: &self.path, url: &self.url, data_base64: &self.data_base64, name: &self.name }.read()
+    }
+}
+
+impl ReplaceModelArgs {
+    /// Читає модель з єдиного вказаного джерела.
+    pub fn read(&self) -> Result<ImportedModel> {
+        Source { path: &self.path, url: &self.url, data_base64: &self.data_base64, name: &self.name }.read()
+    }
+}
+
+/// Спільні аргументи джерела.
+struct Source<'a> {
+    path: &'a Option<String>,
+    url: &'a Option<String>,
+    data_base64: &'a Option<String>,
+    name: &'a Option<String>,
+}
+
+impl Source<'_> {
+    fn read(&self) -> Result<ImportedModel> {
+        let mut model = match (self.path, self.url, self.data_base64) {
             (Some(path), None, None) => {
                 let path = crate::session::check_ext(path, project::IMPORT_EXTENSIONS)?;
                 project::read_model(&path)
@@ -195,7 +216,7 @@ fn check_url(url: &url::Url) -> Result<SocketAddr> {
     };
     ensure!(
         addresses.iter().all(|a| is_public(a.ip())),
-        "адреса в локальній мережі: add_model завантажує лише з інтернету, для місцевого файлу передай path"
+        "адреса в локальній мережі: модель завантажується лише з інтернету, для місцевого файлу передай path"
     );
     // IPv4 надійніший там, де IPv6 оголошено, але не маршрутизується.
     addresses

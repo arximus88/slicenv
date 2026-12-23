@@ -944,6 +944,7 @@ impl Workspace {
             "render_plate — знімок пластини (PNG), щоб агент бачив розкладку",
             "printer_status — лише читання стану принтера",
             "add_model — додати модель із файлу, URL або вмісту",
+            "replace_model — оновити наявну модель новою версією без втрати налаштувань",
             "transform_object — масштаб, поворот, переміщення",
             "arrange_plate / orient_plate — розкладка й орієнтація",
             "list_faces / lay_on_face — покласти об’єкт гранню на стіл",
