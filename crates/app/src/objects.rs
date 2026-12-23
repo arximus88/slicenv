@@ -170,12 +170,19 @@ impl Workspace {
 
     /// Бліда рамка під курсором; кадр перерендерюється лише коли обʼєкт під курсором змінився.
     pub fn update_hover(&mut self, position: Option<gpui::Point<gpui::Pixels>>) -> bool {
-        let hit = if self.page == crate::workspace::Page::Prepare {
-            position.and_then(|p| self.hit_test(p))
-        } else {
-            None
+        let hit = match position.filter(|_| self.page == crate::workspace::Page::Prepare) {
+            Some(position) => match self.hover_test(position) {
+                viewer::pick::Pick::Hit(key) => Some(key),
+                viewer::pick::Pick::Miss => None,
+                // Структуру великої сітки ще будує фон: наведення лишається як було.
+                viewer::pick::Pick::Pending => return false,
+            },
+            None => None,
         };
-        self.set_hovered(hit)
+        let on_selected = hit.is_some() && hit == self.selected;
+        let changed = on_selected != self.hover_on_selected;
+        self.hover_on_selected = on_selected;
+        self.set_hovered(hit) | changed
     }
 
     /// Наведення з будь-якого боку — зі сцени чи з дерева; вибраний обʼєкт уже має свою рамку.
@@ -715,49 +722,6 @@ impl Workspace {
             1.0 - f32::from(local.y) / h * 2.0,
         );
         Some(self.camera.ray(ndc, w / h))
-    }
-
-    /// Найближча рамка об’єкта на промені камери.
-    pub fn hit_test(&self, position: gpui::Point<gpui::Pixels>) -> Option<InstanceRef> {
-        let (origin, dir) = self.ray_at(position)?;
-        // Рамки з кешу: hover викликає це на кожен рух миші, обхід вершин тут неприйнятний.
-        let project = self.project.as_ref()?;
-        project
-            .objects
-            .iter()
-            .flat_map(|o| {
-                (0..o.instances.len()).map(|instance| InstanceRef {
-                    object: o.id,
-                    instance,
-                })
-            })
-            .filter_map(|key| Some((key, self.cached_instance_bounds(key)?)))
-            .filter_map(|(key, b)| {
-                let offset = self.instance_offset(key);
-                ray_box(origin - offset, dir, b.min.as_vec3(), b.max.as_vec3()).map(|t| (t, key))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, key)| key)
-    }
-
-    /// Частина інстансу під курсором, найближча до камери, серед видимих у сцені: деталі
-    /// завжди, негативні частини й модифікатори — коли їх показано або вибрано.
-    /// Об’єкт з однієї частини «всередину» не відкривається.
-    pub fn volume_at(&self, key: InstanceRef, position: gpui::Point<gpui::Pixels>) -> Option<usize> {
-        let (origin, dir) = self.ray_at(position)?;
-        let origin = origin - self.instance_offset(key);
-        let project = self.project.as_ref()?;
-        if project.object(key.object).ok()?.volumes.len() < 2 {
-            return None;
-        }
-        let selected = (self.selected == Some(key)).then_some(self.selected_volume).flatten();
-        let show = self.show_modifiers;
-        project
-            .raycast_volumes(key, origin.as_dvec3(), dir.as_dvec3(), |index, volume| {
-                volume.kind == project::VolumeKind::Part || show || selected == Some(index)
-            })
-            .ok()?
-            .map(|(_, index)| index)
     }
 
     /// Точка на площині столу (Z=0) під курсором.

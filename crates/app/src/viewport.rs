@@ -57,6 +57,7 @@ impl Workspace {
         if self.page == crate::workspace::Page::Prepare {
             let _s = settings::profile::Span::new("viewport::geometry_preview");
             self.ensure_geometry_preview(cx);
+            self.ensure_pick_meshes(cx);
         }
         if !self.viewport_failed {
             let ready = {
@@ -238,8 +239,11 @@ impl Workspace {
                         return;
                     }
                     let clicked = this.drag_from.is_some() && !this.drag_moved;
+                    // Влучання потрібне лише для кліку: після обертання камери шукати нічого.
                     let was_moving = this.moving.is_some()
-                        || this.hit_test(this.drag_from.unwrap_or_default()).is_some();
+                        || (clicked
+                            && this.page == crate::workspace::Page::Prepare
+                            && this.drag_from.is_some_and(|p| this.hit_test(p).is_some()));
                     let was_gizmo = this.end_gizmo(window, cx);
                     this.drag_from = None;
                     this.end_drag(window, cx);
@@ -319,14 +323,9 @@ impl Workspace {
                     return;
                 }
                 if e.pressed_button.is_none() {
-                    let over_selected = this.page == crate::workspace::Page::Prepare
-                        && this.selected.is_some()
-                        && this.hit_test(e.position) == this.selected;
                     let changed = this.update_plate_hover(e.position)
                         | this.update_hover(Some(e.position))
-                        | this.update_tool_hover(e.position)
-                        | (over_selected != this.hover_on_selected);
-                    this.hover_on_selected = over_selected;
+                        | this.update_tool_hover(e.position);
                     if changed {
                         cx.notify();
                     }
