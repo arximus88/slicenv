@@ -36,6 +36,9 @@ copy of fd 1 and redirects the plugin's output to `/dev/null`.
 
 A third way in is the claude.ai chat through a relay worker: a separate, narrower tool list with its own permission ([RELAY.md](RELAY.md), Ukrainian).
 
+When the window is closed and background mode is on, the same windowless `Session` serves the claude.ai chat
+(`crates/app/src/background/host.rs`, [RELAY.md](RELAY.md#робота-у-фоні), Ukrainian); the local HTTP server closes with the window.
+
 ### Security
 
 * HTTP listens on `127.0.0.1` only. Every request (including initialize and GET) needs `Authorization: Bearer TOKEN`.
