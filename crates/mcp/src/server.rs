@@ -77,6 +77,33 @@ fn reply(result: Result<Value>) -> CallToolResult {
     }
 }
 
+/// Зображення з `image_base64` окремим блоком, решта полів — JSON.
+fn image_reply(result: Result<Value>) -> CallToolResult {
+    match result {
+        Ok(mut value) => {
+            let image = value
+                .as_object()
+                .and_then(|o| o.get("image_base64"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            if let Some(o) = value.as_object_mut() {
+                o.remove("image_base64");
+            }
+            if image.is_empty() {
+                return reply(Err(anyhow::anyhow!("кадр без зображення")));
+            }
+            let mut out = CallToolResult::success(vec![
+                rmcp::model::ContentBlock::image(image, "image/png"),
+                rmcp::model::ContentBlock::text(value.to_string()),
+            ]);
+            out.structured_content = Some(value);
+            out
+        }
+        Err(err) => reply(Err(err)),
+    }
+}
+
 /// Спільна петля довгих нарізок (`slice_plate`, `compare_engines`): прогрес із логу
 /// рушія кожні 250 мс, зупинка процесів на `notifications/cancelled` і на обриві
 /// обробника (обрив HTTP-сесії, зупинка сервера).
@@ -468,29 +495,25 @@ impl Server {
         })
         .await
         .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
-        match result {
-            Ok(mut value) => {
-                let image = value
-                    .as_object()
-                    .and_then(|o| o.get("image_base64"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                if let Some(o) = value.as_object_mut() {
-                    o.remove("image_base64");
-                }
-                if image.is_empty() {
-                    return reply(Err(anyhow::anyhow!("кадр без зображення")));
-                }
-                let mut out = CallToolResult::success(vec![
-                    rmcp::model::ContentBlock::image(image, "image/png"),
-                    rmcp::model::ContentBlock::text(value.to_string()),
-                ]);
-                out.structured_content = Some(value);
-                out
-            }
-            Err(err) => reply(Err(err)),
-        }
+        image_reply(result)
+    }
+
+    /// Look at the sliced layers of a plate: the picture shows real line widths, so gaps between parts are true.
+    /// Needs a current slice_plate result; after any change slice again. `view: top` (default) shows one
+    /// layer (`layer` number or `z_mm`, first layer by default) or `layer_from`…`layer` stacked; iso/front/left/right
+    /// show the print up to `layer`. Narrow the frame with `object` (id) or `region` [x0, y0, x1, y1] in mm to
+    /// see small gaps: `mm_per_px` tells what is visible; side views are cut by the region. JSON: `line_types`
+    /// (engine names, colors as in the app Preview, lengths, widths), layer number, z, height, frame, and
+    /// `whole_plate`: on which layers there is brim, skirt, support, bridge, overhang wall, prime tower, ironing.
+    #[tool(annotations(read_only_hint = true))]
+    async fn render_layers(&self, Parameters(a): Parameters<RenderLayersArgs>) -> CallToolResult {
+        let host = self.host.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            host.call("render_layers", Box::new(move |s| s.render_layers(a, None)))
+        })
+        .await
+        .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
+        image_reply(result)
     }
 
     /// What is under a pixel of a render_view frame: the same CPU rasterizer (ID buffer) and

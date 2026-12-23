@@ -71,6 +71,7 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | app only: a PNG of the plate with the bed (`image` content) + JSON `{plate, size_px, view, bed_mm, objects}` (objects as in `project_summary`); `slicenv-mcp` answers with an "app only" error |
 | `render_view` | `path?` (`.3mf`/`.stl`, read-only), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` or `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | a PNG of the frame (`image` content) + JSON: `camera`, `bed_mm`, `objects` (with `color`), `triangles`, `render_ms`; CPU rendering, works over stdio too ([below](#cpu-rendering-render_view-and-pick)) |
 | `pick` | `x`, `y` + the same frame parameters as `render_view` | what is under a pixel of the frame: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` or `hit: false` (+ `bed_point_mm` when the ray crosses the bed) |
+| `render_layers` | `plate?` (1), `layer?` \| `z_mm?`, `layer_from?`, `view?`: `top`\|`iso`\|`front`\|`left`\|`right`, `object?` \| `region?: [x0, y0, x1, y1]` mm, `size?` (64–1024, 768) | a PNG of the layers of the current slice (`image` content) + JSON: layer, frame in mm, `mm_per_px`, `line_types`, `whole_plate` ([below](#sliced-layers-render_layers)) |
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
 | `add_model` ✎ | exactly one of `path` (`.stl`/`.3mf`/`.obj`) \| `url` (public https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [objects], new_plates, new_project}` ([below](#add-a-model-add_model)) |
 | `replace_model` ✎ | the same single source as `add_model`; `name?`, `objects?: id[]` (all), `mapping?: {name or "#N": id \| id[]}`, `plate?`, `overflow?` | `{replaced, added, missing, warnings}` ([below](#update-a-model-replace_model)) |
@@ -232,6 +233,43 @@ read-only): `render_view {plate: 1, view: "iso"}` → a 768×768 PNG, 42 496 △
 and white, from the 3MF's own `filament_colour`); `pick` at the centre of the top view → `hit: true`,
 `sleepy_fat_capybara.stl`, `point_mm [90.14, 89.86, 23.75]`. Artifacts: `/tmp/render-capybara-iso.png`,
 `/tmp/render-capybara-top.png`.
+
+### Sliced layers: `render_layers`
+
+Draws the layers from the G-code of the plate's current slice: on the CPU, no GPU or window (`crates/mcp/src/layers.rs`), so it
+works over stdio too. No slice, or anything changed since — an error asking for `slice_plate` first. The answer has neither the
+G-code path nor its text.
+
+* **From above** (`top`, default) it draws one layer: `layer` from 1 (numbered as in Preview), or `z_mm` — the layer that contains
+  this height — or the first one. With `layer_from` it draws several, upper over lower. Lines have their real width from the
+  G-code, so a 0.3 mm gap is 0.3 mm in the frame.
+* **The frame** is what is printed in these layers, or `object` (all its copies on the plate), or `region`. `mm_per_px` tells what can
+  be seen at all: above 0.1 mm per pixel the answer has a `note` advising a narrower frame. For a hinge gap use a 5–20 mm region.
+* **`iso`, `front`, `left`, `right`** show the print up to `layer` (all of it by default). There `region` cuts the model: the ends of
+  the lines are visible on the cut, for example a hinge pin inside its hole.
+* **`line_types`** — line types of the chosen layers with the engine's names, Preview colours, length on the plate and in the frame,
+  smallest and largest width. **`whole_plate`** answers without the picture: on which layers there is brim, skirt, support, support
+  interface, bridge, overhang wall, prime tower, ironing; `false` means nowhere. At most 24 ranges: closer neighbours are merged,
+  `layer_count` is exact.
+* **Limits.** G-code up to 400 MB; side views up to 3 million lines; drawing up to 20 s; coordinates beyond 10 m are dropped. The
+  parsed file stays in memory for 5 minutes after the last frame, so the next frames do not read it again.
+
+Example — two 20 × 20 mm parts with a 0.3 mm gap, `{"layer": 5, "region": [135.15, 125, 141.15, 131]}` (shortened):
+
+```json
+{"plate": 1, "view": "top", "size_px": 768, "layers_total": 33,
+ "layer": {"number": 5, "z_mm": 0.68, "height_mm": 0.12},
+ "frame_mm": {"min": [135.15, 125.0], "max": [141.15, 131.0]}, "mm_per_px": 0.00781, "grid_mm": 1.0,
+ "line_types": [
+   {"line_type": "Internal solid infill", "color": "#9654CC", "length_mm": 1715, "in_frame_mm": 62, "width_mm": [0.42, 0.567]},
+   {"line_type": "Outer wall", "color": "#FF7D38", "length_mm": 157, "in_frame_mm": 12, "width_mm": [0.42, 0.42]}],
+ "whole_plate": {"brim": {"layers": [[1, 1]], "layer_count": 1}, "support": false, "bridge": false, "overhang_wall": false},
+ "objects": [{"object": 1, "name": "a", "bounds_min": [118, 118, 0], "bounds_max": [138, 138, 4]}]}
+```
+
+Speed (release, this machine): a 53 MB G-code (1043 layers, 1.7 million lines) parses in 0.4 s, then a layer takes 26 ms, all
+layers from above 1.5 s, isometric 2.3 s, memory 78 MB (192 MB peak while parsing). An artificial 354 MB file (11.9 million lines):
+parsing 2.8 s, a layer 28 ms, all layers from above 10 s, 426 MB (1.2 GB peak).
 
 ### Setting overrides (`set_overrides`)
 
@@ -452,7 +490,8 @@ pixel, the green model against the dark background), `pick` at the centre return
 corner is empty with a bed hint, of two objects the nearer one overshadows (from above and from the front), the
 top/front/left/right views give the expected faces, free azimuth/elevation, rendering by path leaves the session
 untouched, size/triangle/extension limits, and a 100 000 △ sphere (a timing measurement);
-`tests/slice_mock.rs` covers `slice_plate` with a fake engine: `set_overrides` edits reach `process.json`,
+`src/layers.rs` covers `render_layers`: choice by z, types and lengths, gap width in pixels, overlap, cuts, junk coordinates, time;
+`tests/slice_mock.rs` covers `render_layers` after a slice call (current, stale, after undo) and `slice_plate` with a fake engine: `set_overrides` edits reach `process.json`,
 `filament.json` and the 3MF the engine slices; `tests/stdio.rs` runs the real process:
 initialize → tools/list → tools/call (including the absence of editing tools without `--allow-edit`, a clean stdout, and the real
 `~/Downloads/Phone+Stand+v3.3mf` if present; on Linux, `notifications/progress` from a fake managed OrcaSlicer that writes

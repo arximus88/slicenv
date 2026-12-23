@@ -95,6 +95,7 @@ impl Host for Bridge {
             "get_overrides",
             "list_faces",
             "render_view",
+            "render_layers",
             "pick",
         ]
         .contains(&name)
@@ -272,7 +273,7 @@ impl Workspace {
             ),
             None => Session::new(access.edit),
         };
-        Ok(self.mcp_settings(session))
+        Ok(self.mcp_settings(session).with_sliced(self.sliced_plates()))
     }
 
     /// Схема, профілі й правки вікна: агент бачить і нарізає те саме, що людина.

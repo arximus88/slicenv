@@ -281,6 +281,18 @@ impl Workspace {
         (out.gcode_3mf.is_file() && gcode.is_file()).then_some(out)
     }
 
+    /// Нарізки пластин для `render_layers`: G-code чинної або позначка, що вона застаріла.
+    pub(crate) fn sliced_plates(&self) -> Vec<(u32, mcp::session::SlicedPlate)> {
+        use mcp::session::SlicedPlate::{Fresh, Stale};
+        self.plates
+            .iter()
+            .filter_map(|p| {
+                let gcode = self.plate_gcode(p.number)?;
+                Some((p.number, if self.fresh_plate_slice(p.number).is_some() { Fresh(gcode) } else { Stale }))
+            })
+            .collect()
+    }
+
     /// Попередження чинної (не застарілої) вдалої нарізки показаної пластини: номер і список.
     /// Перенарізка замінює результат, застаріла нарізка нічого не показує.
     pub(crate) fn after_slice_warnings(&self) -> Option<(u32, &[slicer::SliceWarning])> {

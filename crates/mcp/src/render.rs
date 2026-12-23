@@ -136,7 +136,7 @@ impl Camera {
 }
 
 /// Будує камеру під сцену: кадр вміщує `bounds` з полями, обидві осі — цілком.
-fn camera_for(spec: ViewSpec, bounds: Bounds, size: u32) -> Camera {
+pub(crate) fn camera_for(spec: ViewSpec, bounds: Bounds, size: u32) -> Camera {
     let (forward, right, up) = spec.basis();
     let center = bounds.center();
     let (mut lo, mut hi) = ([f64::MAX, f64::MAX], [f64::MIN, f64::MIN]);
@@ -266,7 +266,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn new(size: u32) -> Self {
+    pub(crate) fn new(size: u32) -> Self {
         let pixels = size as usize * size as usize;
         Self {
             size,
@@ -285,7 +285,7 @@ impl Frame {
 
     /// Трикутник із плоским кольором. `depth_bias` віддаляє фрагмент за камеру (стіл),
     /// тест глибини лишається за справжньою глибиною трикутника.
-    fn fill_tri(&mut self, cam: &Camera, tri: [DVec3; 3], color: [u8; 3], id: u32, depth_bias: f64) {
+    pub(crate) fn fill_tri(&mut self, cam: &Camera, tri: [DVec3; 3], color: [u8; 3], id: u32, depth_bias: f64) {
         let (v0, v1, v2) = (cam.project(tri[0]), cam.project(tri[1]), cam.project(tri[2]));
         if !(v0.0.is_finite() && v0.1.is_finite() && v1.0.is_finite() && v1.1.is_finite() && v2.0.is_finite() && v2.1.is_finite()) {
             return;
@@ -410,7 +410,7 @@ impl Frame {
     }
 
     /// Сітка столу через 10 мм і контур printable_area; після об’єктів, тож що за об’єктом — не видно.
-    fn draw_grid(&mut self, cam: &Camera, bed: ([f64; 2], [f64; 2])) {
+    pub(crate) fn draw_grid(&mut self, cam: &Camera, bed: ([f64; 2], [f64; 2])) {
         let (lo, hi) = bed;
         let mut lines = Vec::new();
         let mut x = (lo[0] / 10.0).ceil() * 10.0;

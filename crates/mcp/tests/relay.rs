@@ -57,9 +57,9 @@ fn property_names(schema: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-const READ: [&str; 10] = [
+const READ: [&str; 11] = [
     "explain_setting", "get_overrides", "get_profile", "list_faces", "list_profiles", "pick", "project_summary",
-    "render_plate", "render_view", "slice_plate",
+    "render_layers", "render_plate", "render_view", "slice_plate",
 ];
 const EDIT: [&str; 19] = [
     "add_model", "arrange_plate", "create_upload", "delete_objects", "delete_plate", "duplicate_object",
@@ -127,6 +127,7 @@ async fn paths_and_data_are_not_accepted() {
     let mut worker = Worker::new(host(dir.path(), true), true, dir.path()).await;
     for (tool, arguments) in [
         ("render_view", json!({"path": path})),
+        ("render_layers", json!({"path": path})),
         ("pick", json!({"x": 1, "y": 1, "path": path})),
         ("add_model", json!({"upload_id": "x", "path": path})),
         ("add_model", json!({"upload_id": "x", "url": "https://example.com/a.stl"})),
@@ -163,6 +164,7 @@ async fn nothing_local_leaks() {
         ("explain_setting", json!({"key": "layer_height"})),
         ("list_faces", json!({"object": 1})),
         ("render_view", json!({"size": 128})),
+        ("render_layers", json!({"plate": 1})),
         ("render_plate", json!({"plate": 1})),
         ("pick", json!({"x": 64, "y": 64, "size": 128})),
         ("slice_plate", json!({"plate": 1})),
@@ -193,7 +195,7 @@ async fn nothing_local_leaks() {
     assert!(seen[2].1.contains("layer_height"), "{}", seen[2].1);
     // Нові інструменти справді спрацювали, а не лише «нічого не витекло».
     for (tool, reply) in &seen {
-        let missing = matches!(*tool, "add_model" | "replace_model" | "slice_plate" | "render_plate");
+        let missing = matches!(*tool, "add_model" | "replace_model" | "slice_plate" | "render_plate" | "render_layers");
         let expected_error = missing || reply.contains("немає");
         assert!(expected_error || reply.contains("\"isError\":false"), "{tool}: {reply}");
     }

@@ -84,4 +84,42 @@ exit 0
     std::io::Read::read_to_string(&mut zip.by_name("Metadata/model_settings.config").unwrap(), &mut text).unwrap();
     assert!(text.contains(r#"key="wall_loops" value="6""#), "{text}");
     assert!(text.contains(r#"key="print_sequence" value="by object""#), "{text}");
+
+    // Шари беруться з чинної нарізки; будь-яка зміна її знецінює, а повернення — ні.
+    use mcp::host::Host as _;
+    let host = std::sync::Mutex::new(s);
+    let layers = |a: Value| host.call("render_layers", Box::new(move |s: &mut Session| s.render_layers(args(a), None)));
+    let missing = layers(json!({"plate": 1})).unwrap_err().to_string();
+    assert!(missing.contains("спершу slice_plate"), "{missing}");
+    let slice = || host.slice(args(json!({"plate": 1, "machine": "Printer A", "process": "Fine", "filament": "PLA"})), Default::default());
+    slice().unwrap();
+    let shown = layers(json!({"plate": 1, "size": 128})).unwrap();
+    assert_eq!((&shown["layers_total"], &shown["layer"]["number"]), (&json!(1), &json!(1)), "{shown}");
+    assert!(shown["image_base64"].as_str().unwrap().len() > 100);
+    assert!(!shown.to_string().contains(dir.path().to_str().unwrap()), "{shown}");
+    assert_eq!(shown["objects"][0]["object"], 1);
+    for (bad, text) in [
+        (json!({"layer": 2}), "у нарізці 1 шарів"),
+        (json!({"layer": 1, "z_mm": 0.2}), "не разом"),
+        (json!({"object": 77}), "немає об’єкта 77"),
+        (json!({"region": [5, 5, 5, 9]}), "region"),
+        (json!({"region": [0, 0, 1e300, 9]}), "region"),
+        (json!({"size": 4096}), "size"),
+        (json!({"plate": 9}), "немає пластини 9"),
+    ] {
+        let err = layers(bad.clone()).unwrap_err().to_string();
+        assert!(err.contains(text), "{bad}: {err}");
+    }
+    let moved = json!({"object": 1, "translate": [5, 0, 0]});
+    host.call("transform_object", Box::new(move |s| s.transform_object(args(moved)))).unwrap();
+    let stale = layers(json!({"plate": 1})).unwrap_err().to_string();
+    assert!(stale.contains("застаріла"), "{stale}");
+    host.call("undo", Box::new(|s| s.undo())).unwrap();
+    layers(json!({"plate": 1})).unwrap();
+    host.call("set_overrides", Box::new(|s| s.set_overrides(args(json!({"scope": "process", "values": {"wall_loops": 3}}))))).unwrap();
+    assert!(layers(json!({"plate": 1})).is_err());
+    // Завеликий кадр зменшується, а не губиться.
+    slice().unwrap();
+    let small = host.call("render_layers", Box::new(|s| s.render_layers(args(json!({"plate": 1})), Some(100)))).unwrap();
+    assert_eq!(small["size_px"], 256);
 }

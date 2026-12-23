@@ -13,6 +13,7 @@ This needs the Slicenv connector (tools such as `project_summary` and `create_up
    - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → MCP → Claude on the web. Stop until they have.
    - "No project is open" is fine when you can edit: `add_model` creates one.
    - A project about something else is open: call `new_project`. It opens a new tab and leaves the user's project as it is. Add to the open project only when the user asks for that or it already holds this model.
+   - `render_layers` missing: the same, the tool list is out of date.
    - "Editing is off": ask the user to turn on "Allow editing from the chat" in the same place, then call the tool again.
    - `create_upload` missing: the tool list is out of date. Ask the user to refresh the connector in claude.ai (or remove and add it) and to open a new chat.
 2. **Export the model as 3MF** to a file in your sandbox, in millimetres, one object per printed part. Give every part a short unique name and keep the names between versions: they are how a changed part finds its place later. STL and OBJ also work but lose part names and colors. The limit is 30 MB: if the file is larger, reduce the triangle count instead of splitting it.
@@ -27,8 +28,14 @@ This needs the Slicenv connector (tools such as `project_summary` and `create_up
    - Keep a list of part name → object id → plate from the `added` answer. You need the ids to change one part later.
 6. **Set the print settings** the user asked for with `set_overrides`: scope `process` or `filament` for everything, `object` for one part, `plate` for the bed type and print order. Settings for a height range of one part: `set_layer_ranges`, which replaces all ranges of that part, so include the ones to keep. Another printer, process or filament profile: `select_profiles` with a name from `list_profiles`; it refuses while the user has unsaved profile edits, so ask them to save or discard those in Slicenv. Unsure about a key: `explain_setting`. See what is set now with `get_overrides` and `get_profile`. Object settings, height ranges and layout can be undone; process and filament settings and the choice of profiles cannot, so note the old value first.
 7. **Look at the result.** Call `render_view` for every plate you used (and `view: "front"` or `"top"` when it helps). Check the sizes against what the user asked for, that the parts rest on the bed and that they fit. Fix and look again, then show or describe the layout to the user.
-8. **Slice** each plate with `slice_plate`. If it returns `status: "running"`, call it again with the same arguments.
-9. **Report.** Per plate: print time, filament weight and the profiles used. List every slicing warning and every `settings_check` message in plain words. Do not call the model ready to print while a warning is unexplained.
+8. **Slice** each plate with `slice_plate`. If it returns `status: "running"`, call it again with the same arguments. Do not pass `machine`, `process` or `filament`: with the profiles selected in Slicenv the result becomes the slice in the user's window, ready to view and print. If the answer has `window.sliced: false`, the window did not take it: read `reason`, fix that and slice again.
+9. **Look at the sliced layers** with `render_layers` and compare them with what the design needs.
+   - The first layer of every plate (the default): every part is there and separate, holes are open, the brim is where it should be and does not lock moving parts together.
+   - `whole_plate` in the answer: on which layers there is brim, support, bridge and overhang wall. Support inside a hinge or a pocket is a problem; a bridge over a pocket is expected.
+   - Every critical place: a hinge gap, a pocket for a magnet or a nut, a thin wall, a snap fit. Take the height with `z_mm` and a 5 to 20 mm `region` around it, so that `mm_per_px` is 0.03 or less, and measure the gap in the picture. `view: "front"` or `"left"` with the same `region` shows a cut, for example the pin inside its hole.
+   - Something is wrong: change the model or, if the user agrees, a setting, slice again and look again.
+   - Say "checked" only about the layers and places you have looked at, and name them. If you did not look, say so.
+10. **Report.** Per plate: print time, filament weight, the profiles used and what you saw in the layers. List every slicing warning and every `settings_check` message in plain words. Do not call the model ready to print while a warning is unexplained.
 
 ## Change one part
 
@@ -40,7 +47,7 @@ Do not send the whole model again and do not use `add_model`: it would put a sec
    - `objects: [id]` when the file holds one part, or
    - `mapping: {"part name in the file": id}` when names are empty, repeated or changed. `"#2"` means the second part of the file; `[id, id]` updates several copies.
 4. The part keeps its plate, position, rotation, settings and filament; the others do not move. Check the answer: `replaced` must list only the part you meant, `added` must be empty, and `warnings` may mention lost painting or an overlap with a neighbour. If something is wrong, `undo` once reverts the whole replacement.
-5. Look at that plate with `render_view`, slice it again, and tell the user what changed: old and new time, weight and warnings.
+5. Look at that plate with `render_view`, slice it again, look at the changed place with `render_layers`, and tell the user what changed: old and new time, weight and warnings.
 
 ## Limits
 
