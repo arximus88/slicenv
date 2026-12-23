@@ -779,6 +779,7 @@ fn depth_texture(device: &wgpu::Device, label: &str, (width, height): (u32, u32)
 
 /// Рядок env.wgsl, який вимикає білу студію каталогу ([`bake_ibl`]).
 const WHITE_ROOM_OFF: &str = "const WHITE_ROOM: bool = false;";
+const CATALOG_CLEAR_OFF: &str = "const CATALOG_CLEAR: bool = false;";
 /// Напрямок ключового світла білої студії (`ROOM_KEY_DIR` в env.wgsl): нижче й ближче до
 /// камери, ніж у звичайному «Фото», — грань до камери освітлена без різкої власної тіні.
 const ROOM_KEY_LIGHT: Vec3 = Vec3::new(-0.638274, -0.749969, 0.173648);
@@ -1174,11 +1175,15 @@ impl Photo {
 
         // Прозорі. Модуль із dual-source — лише коли пристрій його вміє (директива `enable`
         // інакше не скомпілюється).
+        let mut clear = include_str!("photo/clear.wgsl").to_owned();
+        if settings.stage == Stage::Catalog {
+            clear = clear.replace(CATALOG_CLEAR_OFF, "const CATALOG_CLEAR: bool = true;");
+        }
         let clear_parts = [
             include_str!("photo/env.wgsl"),
             include_str!("photo/bead.wgsl"),
             include_str!("photo/photo.wgsl"),
-            include_str!("photo/clear.wgsl"),
+            clear.as_str(),
         ];
         let clear_shader = if dual_source {
             let mut parts = vec!["enable dual_source_blending;\n"];
@@ -1859,8 +1864,10 @@ impl Photo {
         // і картка під прозорою пластиною 1 мм лишалась у «тіні» до −70 % розсіяного світла
         // (контраст візерунка крізь неї — 0.16 від прямого проти 0.47 на фото).
         let shadow_beads = if mask == 0 { BEADS_ALL } else { BEADS_OPAQUE };
+        // У каталозі карта висот — лише контактна тінь на папері: прозора ваза її теж кидає.
+        let contact_beads = if room { BEADS_ALL } else { shadow_beads };
         queue.write_buffer(&self.shadow_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, light, shadow_beads)));
-        queue.write_buffer(&self.occupancy_pass, 0, bytemuck::bytes_of(&pass(occupancy_vp, Vec3::Z, shadow_beads)));
+        queue.write_buffer(&self.occupancy_pass, 0, bytemuck::bytes_of(&pass(occupancy_vp, Vec3::Z, contact_beads)));
         queue.write_buffer(&self.transmit_pass, 0, bytemuck::bytes_of(&pass(shadow_vp, light, BEADS_CLEAR)));
         PhotoPlan { shadows: true, sample }
     }
@@ -2173,6 +2180,7 @@ mod tests {
     fn glints_switch_is_in_shader() {
         assert_eq!(include_str!("photo/photo.wgsl").matches(GLINTS_OFF).count(), 1);
         assert_eq!(include_str!("photo/photo.wgsl").matches(DUAL_OFF).count(), 1);
+        assert_eq!(include_str!("photo/clear.wgsl").matches(CATALOG_CLEAR_OFF).count(), 1);
     }
 
     #[test]
