@@ -808,3 +808,24 @@ fn new_project_is_empty_and_keeps_unsaved_work() {
 
     assert!(Session::new(false).new_project().is_err());
 }
+
+/// Велика деталь поруч із вузькою: не розвертається й лишає місце під brim, доки може.
+#[test]
+fn an_added_model_keeps_its_orientation_and_room_for_a_brim() {
+    let (mut s, _dir) = open(true);
+    s.new_project().unwrap();
+    // Клин: розворот на 180° дав би іншу форму, тож його видно по куту.
+    let wedge = "v 0 0 0\nv 200 0 0\nv 0 60 0\nv 0 0 20\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(wedge);
+    for i in 0..3 {
+        let out = add(&mut s, json!({"data_base64": data, "name": format!("w{i}")})).unwrap();
+        let o = &out["added"][0];
+        assert_eq!(o["rotation_deg"], json!([0.0, 0.0, 0.0]), "{o}");
+        for axis in 0..2 {
+            assert!(o["bounds_min"][axis].as_f64().unwrap() >= 5.0, "{o}");
+            assert!(o["bounds_max"][axis].as_f64().unwrap() <= project::BED_SIZE - 5.0, "{o}");
+        }
+    }
+    assert_apart(&s.project_summary().unwrap()["plates"][0]);
+}
