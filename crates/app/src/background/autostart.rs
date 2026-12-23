@@ -102,6 +102,7 @@ fn entry_path() -> PathBuf {
 }
 
 /// Аргумент `Exec` за Desktop Entry Specification: лапки, екранування й подвоєний `%`.
+#[cfg(any(target_os = "linux", test))]
 fn exec_argument(path: &Path) -> String {
     let mut out = String::from("\"");
     for c in path.to_string_lossy().chars() {
@@ -120,6 +121,7 @@ fn exec_argument(path: &Path) -> String {
     out
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn desktop_entry(exe: &Path) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName=Slicenv\nComment=Slicenv in the background\nExec={} {ARGUMENT}\nIcon={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
