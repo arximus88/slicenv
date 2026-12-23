@@ -2069,6 +2069,7 @@ version = "0.1.9"
 dependencies = [
  "anyhow",
  "glam",
+ "memchr",
  "serde_json",
 ]
 

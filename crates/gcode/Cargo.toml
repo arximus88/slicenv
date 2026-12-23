@@ -8,4 +8,5 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 glam.workspace = true
+memchr = "2"
 serde_json.workspace = true
