@@ -13,7 +13,8 @@ This needs the Slicenv connector (tools such as `project_summary` and `create_up
    - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → MCP → Claude on the web. Stop until they have.
    - "No project is open" is fine when you can edit: `add_model` creates one.
    - A project about something else is open: call `new_project`. It opens a new tab and leaves the user's project as it is. Add to the open project only when the user asks for that or it already holds this model.
-   - `create_upload` missing or "editing is off": ask the user to turn on "Allow editing from the chat" in the same place.
+   - "Editing is off": ask the user to turn on "Allow editing from the chat" in the same place, then call the tool again.
+   - `create_upload` missing: the tool list is out of date. Ask the user to refresh the connector in claude.ai (or remove and add it) and to open a new chat.
 2. **Export the model as 3MF** to a file in your sandbox, in millimetres, one object per printed part. Give every part a short unique name and keep the names between versions: they are how a changed part finds its place later. STL and OBJ also work but lose part names and colors. The limit is 30 MB: if the file is larger, reduce the triangle count instead of splitting it.
 3. **Get an upload address.** Call `create_upload`. The address works once and for 10 minutes.
 4. **Send the file.** Run the returned `curl` command in your sandbox with your file name. Success is a JSON answer with `upload_id`. After any error call `create_upload` again, because the old address no longer works. If the sandbox cannot reach the address at all, say so and give the user the file to open in Slicenv by hand.

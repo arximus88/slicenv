@@ -503,7 +503,7 @@ fn overrides(value: &Value) -> Value {
 }
 
 /// Помилка `project_summary` та інших, коли проєкту немає, а створити його чат не може.
-const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попроси людину відкрити проєкт у Slicenv або ввімкнути Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт» і оновити інструменти конектора";
+const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попроси людину відкрити проєкт у Slicenv або ввімкнути Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт»: тоді модель додадуть create_upload і add_model";
 
 /// Текст помилки: без шляхів і без порад про недоступні тут інструменти.
 fn error_text(err: &anyhow::Error) -> String {
@@ -849,10 +849,12 @@ pub struct RemoteServer {
 
 impl RemoteServer {
     pub fn new(remote: Arc<Remote>) -> Self {
-        let local = Server::with_host(remote.allow_edit, remote.host.clone());
+        // Перелік повний і без дозволу редагування: claude.ai запам’ятовує його й після ввімкнення не
+        // перечитує. Самі правки зупиняють `call_tool`, [`Remote::call`] і міст застосунку.
+        let local = Server::with_host(true, remote.host.clone());
         let mut own = Self::tool_router();
         let mut tool_router = ToolRouter::new();
-        for tool in TOOLS.iter().filter(|t| allows(t.name, remote.allow_edit)) {
+        for tool in TOOLS {
             let route = match tool.shared {
                 None => own.map.remove(tool.name),
                 Some(filter) => local.tool_router.get(tool.name).and_then(|t| shared_route(t.clone(), tool, filter)),
@@ -1188,7 +1190,7 @@ impl ServerHandler for RemoteServer {
              To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
              After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
         } else {
-            "Editing is off. To add or change models the person turns on Settings (Ctrl+,) → MCP → Claude on the web → “Allow editing from the chat”, then refreshes the tools of this connector."
+            "Editing is off: create_upload, add_model and the other editing tools refuse. To add or change models the person turns on Settings (Ctrl+,) → MCP → Claude on the web → “Allow editing from the chat”; after that just call the tool again."
         };
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(format!(
             "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
@@ -1205,10 +1207,10 @@ impl ServerHandler for RemoteServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
-        // Чат міг запам’ятати інструменти з часу, коли редагування було дозволене.
+        // Інструменти редагування видно завжди (див. `RemoteServer::new`), а працюють лише з дозволом.
         let access = entry(&request.name).map(|t| t.access);
         if !self.remote.allow_edit && access.is_some_and(|a| a != Read) {
-            let text = "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт», а потім оновити інструменти конектора";
+            let text = "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт» і повтори виклик";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
         }
         if access.is_some_and(|a| a != Read) {

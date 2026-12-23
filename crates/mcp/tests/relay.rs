@@ -77,10 +77,9 @@ async fn the_tool_list_is_explicit() {
     for allow_edit in [false, true] {
         let mut worker = Worker::new(host(dir.path(), allow_edit), allow_edit, dir.path()).await;
         let list = worker.rpc("tools/list", json!({})).await["result"].clone();
+        // Однаковий і без дозволу редагування: claude.ai не перечитує переліку після ввімкнення.
         let mut expected: BTreeSet<String> = READ.map(str::to_owned).into();
-        if allow_edit {
-            expected.extend(EDIT.map(str::to_owned));
-        }
+        expected.extend(EDIT.map(str::to_owned));
         assert_eq!(names(&list), expected);
         // Те саме воркер показує, коли застосунку немає.
         assert_eq!(names(&worker.offline["tools/list"]), expected);
@@ -583,6 +582,6 @@ async fn a_chat_can_start_a_project() {
     let mut worker = Worker::new(empty(false), false, dir.path()).await;
     for (tool, arguments) in [("project_summary", json!({})), ("render_view", json!({})), ("get_overrides", json!({}))] {
         let err = worker.tool(tool, arguments).await.unwrap_err();
-        assert!(err.contains("Дозволити чату редагувати") && !err.contains("create_upload"), "{tool}: {err}");
+        assert!(err.contains("редагування з чату вимкнено") && err.contains("Дозволити чату редагувати"), "{tool}: {err}");
     }
 }
