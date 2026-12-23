@@ -72,7 +72,7 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `add_model` ✎ | рівно одне з `path` (`.stl`/`.3mf`/`.obj`) \| `url` (публічний https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [об’єкти], new_plates, new_project}` ([нижче](#додати-модель-add_model)) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | оновлений об’єкт; операції — відносні, у цьому порядку |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | об’єкти пластини після контурного розкладання в межах столу з профілю принтера |
-| `orient_plate` ✎ | `plate` | об’єкти пластини після автоорієнтації (`project::orient`, алгоритм Orca); заблоковану пластину відхиляє |
+| `orient_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | `{plate, objects, moved, unplaced, warning?}` після автоорієнтації (`project::orient`, алгоритм Orca); `moved` / `unplaced` — `[{object, instance}]`; заблоковану пластину відхиляє |
 | `lay_on_face` ✎ | `object`, `instance?`, `face?` (номер з `list_faces`) \| `normal?[3]` | оновлений об’єкт + `laid_on`; поворот навколо центру рамки й опускання на стіл (`Project::lay_on_normal`, як «покласти на грань» у застосунку); заблоковану пластину відхиляє |
 | `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {ключ: значення\|null}`; `clear?` | чинні значення області й `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
@@ -86,6 +86,9 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 
 ✎ — лише з `--allow-edit`. JSON-схеми аргументів віддає `tools/list` (генеруються з Rust-структур у `session.rs`).
 `orient_plate` використовує той самий `Project::orient_instance`, що й кнопка Q в апці; на Phone Stand дає 95.23 × 80.75 × 98 мм — як `orca-slicer --orient 1`.
+Повернуті деталі, що перетнулися з іншими або вийшли за стіл, стають на вільне місце (`moved`) із проміжком, як в
+`arrange_plate`; без зіткнень позиції не змінюються. Якщо місця бракує, виклик успішний: деталі повернуті, `unplaced`
+називає ті, що досі перетинаються або виходять за стіл, а `warning` це пояснює ([AUTO-ORIENT.md](AUTO-ORIENT.md)).
 
 ### Додати модель (`add_model`)
 

@@ -239,6 +239,18 @@ pub struct ArrangeArgs {
     pub preset: Option<ArrangePresetArg>,
 }
 
+impl ArrangeArgs {
+    fn options(&self) -> project::ArrangeOptions {
+        let mut options = project::ArrangeOptions::new(self.preset.map(Into::into).unwrap_or_default());
+        if self.preset.is_none() {
+            options.spacing = 5.0;
+            options.margin = 0.0;
+        }
+        options.spacing = self.spacing_mm.unwrap_or(options.spacing);
+        options
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum RenderView {
@@ -1265,12 +1277,8 @@ impl Session {
 
     pub fn arrange_plate(&mut self, args: ArrangeArgs) -> Result<Value> {
         let bed = self.bed_for_project();
+        let options = args.options();
         self.edit("Розкладання пластини (MCP)", |p| {
-            let mut options = project::ArrangeOptions::new(args.preset.map(Into::into).unwrap_or_default());
-            options.spacing = args.spacing_mm.unwrap_or(if args.preset.is_none() { 5.0 } else { options.spacing });
-            if args.preset.is_none() {
-                options.margin = 0.0;
-            }
             let (lo, hi) = bed.unwrap_or(([0.0; 2], [project::BED_SIZE; 2]));
             p.arrange_contours(args.plate, None, lo, hi, options, false)?;
             Ok(())
@@ -1286,18 +1294,19 @@ impl Session {
     }
 
     /// Автоорієнтація всіх об’єктів пластини (алгоритм Orca), потім опускання на стіл.
+    /// Повернуті деталі, що зіткнулися з сусідами чи вийшли за стіл, стають на вільне місце.
     pub fn orient_plate(&mut self, args: ArrangeArgs) -> Result<Value> {
-        self.edit("Автоорієнтація пластини (MCP)", |p| {
+        let (lo, hi) = self.bed_for_project().unwrap_or(([0.0; 2], [project::BED_SIZE; 2]));
+        let options = args.options();
+        let report = self.edit("Автоорієнтація пластини (MCP)", |p| {
             let plate = p
                 .plates
                 .iter()
                 .find(|pl| pl.index == args.plate)
                 .context("немає пластини")?;
             ensure!(!plate.locked, "пластина заблокована");
-            for key in plate.objects.clone() {
-                p.orient_instance(key)?;
-            }
-            Ok(())
+            let keys = plate.objects.clone();
+            p.orient_instances(&keys, lo, hi, options)
         })?;
         let p = &self.loaded()?.project;
         let objects = p
@@ -1306,7 +1315,19 @@ impl Session {
             .find(|pl| pl.index == args.plate)
             .map(|pl| pl.objects.iter().map(|k| instance_info(p, *k)).collect())
             .unwrap_or_else(|| Ok(Vec::new()))?;
-        Ok(json!({"plate": args.plate, "objects": objects}))
+        let refs = |keys: &[InstanceRef]| -> Vec<Value> {
+            keys.iter().map(|k| json!({"object": k.object, "instance": k.instance})).collect()
+        };
+        let mut out = json!({
+            "plate": args.plate, "objects": objects,
+            "moved": refs(&report.moved), "unplaced": refs(&report.unplaced),
+        });
+        if !report.unplaced.is_empty() {
+            out["warning"] = json!(
+                "Деталі повернуто, але на пластині немає місця для всіх: об’єкти з unplaced перетинаються з іншими або виходять за стіл"
+            );
+        }
+        Ok(out)
     }
 
     /// Кладе інстанс гранню на стіл: номер з `list_faces` або зовнішня нормаль грані.

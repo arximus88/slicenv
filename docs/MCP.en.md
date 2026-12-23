@@ -72,7 +72,7 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `add_model` ✎ | exactly one of `path` (`.stl`/`.3mf`/`.obj`) \| `url` (public https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [objects], new_plates, new_project}` ([below](#add-a-model-add_model)) |
 | `transform_object` ✎ | `object`, `instance?`, `scale?[3]`, `rotate_deg?[3]`, `translate?[3]`, `center_on_plate?`, `drop_to_bed?` | the updated object; operations are relative and applied in this order |
 | `arrange_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | the plate’s objects after contour nesting (bed size from the printer profile) |
-| `orient_plate` ✎ | `plate` | the plate's objects after auto-orient (`project::orient`, the Orca algorithm); rejects a locked plate |
+| `orient_plate` ✎ | `plate`, `spacing_mm?`, `preset?` | `{plate, objects, moved, unplaced, warning?}` after auto-orient (`project::orient`, the Orca algorithm); `moved` / `unplaced` are `[{object, instance}]`; rejects a locked plate |
 | `lay_on_face` ✎ | `object`, `instance?`, `face?` (number from `list_faces`) \| `normal?[3]` | the updated object + `laid_on`; rotates around the bounding box centre and drops onto the bed (`Project::lay_on_normal`, like "lay on face" in the app); rejects a locked plate |
 | `set_overrides` ✎ | `scope`: `process`\|`filament`\|`machine`\|`object`\|`plate`; `object?` / `plate?`; `values: {key: value\|null}`; `clear?` | the scope's effective values and `undoable` |
 | `undo` / `redo` ✎ | — | `{applied, label}` |
@@ -86,6 +86,9 @@ that could be placed and the project stays unchanged. See [ARRANGE.md](ARRANGE.m
 
 ✎ — only with `--allow-edit`. `tools/list` returns the JSON schemas of the arguments (generated from the Rust structs in `session.rs`).
 `orient_plate` uses the same `Project::orient_instance` as the Q key in the app; on Phone Stand it gives 95.23 × 80.75 × 98 mm, the same as `orca-slicer --orient 1`.
+Turned parts that overlap others or leave the bed move to a free place (`moved`) with the same spacing as `arrange_plate`;
+without collisions positions stay. Lack of room is not an error: parts are turned, `unplaced` lists those that still
+overlap or stick out, and `warning` explains it ([AUTO-ORIENT.md](AUTO-ORIENT.md), Ukrainian).
 
 ### Add a model (`add_model`)
 

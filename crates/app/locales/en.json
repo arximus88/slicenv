@@ -2682,5 +2682,7 @@
   "Рушій не має профілю цього філаменту для {machine}": "The engine has no profile of this filament for {machine}",
   "Вибрати філамент": "Use this filament",
   "Філамент: {profile}": "Filament: {profile}",
-  "колір: назва й щонайменше один hex": "color: a name and at least one hex"
+  "колір: назва й щонайменше один hex": "color: a name and at least one hex",
+  "Деталі повернуто, але на пластині бракує місця. Перетинаються з іншими або виходять за стіл: {count}.": "Parts were turned, but the plate is out of room. Overlapping others or off the bed: {count}.",
+  "Деталі повернуто, але на пластині немає місця для всіх: об’єкти з unplaced перетинаються з іншими або виходять за стіл": "Parts were turned, but the plate has no room for all of them: the objects in unplaced overlap others or stick out of the bed"
 }
