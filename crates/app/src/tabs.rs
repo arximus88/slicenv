@@ -280,6 +280,7 @@ impl Workspace {
         self.sync_model_color();
         // Нарізки — після профілів: зміна вибору вище не повинна їх зістарити.
         self.plate_slicing = doc.plate_slicing;
+        self.plate_slicing.drop_recolours();
         self.preview = None;
         self.early_preview = None;
         self.photo_memory = doc.photo_memory;

@@ -196,6 +196,8 @@ pub struct ViewOptions {
     pub scheme: ColorScheme,
     /// Приховані типи ліній і позначок (клік по легенді).
     pub hidden: Vec<Role>,
+    /// Чинні кольори філаментів за слотами (sRGB) для схеми «Філамент»; порожньо — з G-code.
+    pub filaments: Vec<[f32; 3]>,
 }
 
 impl ViewOptions {
@@ -208,6 +210,7 @@ impl Default for ViewOptions {
         Self {
             scheme: ColorScheme::default(),
             hidden: Self::HIDDEN_BY_DEFAULT.to_vec(),
+            filaments: Vec::new(),
         }
     }
 }
@@ -313,6 +316,7 @@ mod tests {
         let mut options = ViewOptions {
             scheme: ColorScheme::Speed,
             hidden: vec![],
+            ..Default::default()
         };
         assert_eq!(toolpath.value_range(&options), Some((10.0, 20.0)));
         options.hidden.push(Role::ExternalPerimeter);
@@ -339,6 +343,7 @@ mod tests {
         let mut options = ViewOptions {
             scheme: ColorScheme::Acceleration,
             hidden: vec![],
+            ..Default::default()
         };
         assert_eq!(ColorScheme::Acceleration.name_uk(), "Прискорення");
         assert_eq!(ColorScheme::Acceleration.unit(), "мм/с²");

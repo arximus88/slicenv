@@ -1,9 +1,10 @@
 //! `cargo run -p slicer --example slice -- model.3mf [пластина] [принтер] [bambu|orca]
 //!     [--allow-newer-file] [--process НАЗВА] [--filament НАЗВА] [--set розділ.ключ=значення]…
-//!     [--out файл.gcode.3mf]` — нарізка без GUI.
+//!     [--out файл.gcode.3mf] [--recolour СЛОТ=#RRGGBB]` — нарізка без GUI.
 //! Профілі: з проєкту (якщо 3MF і вони сумісні), інакше вибрані в Bambu Studio; з принтером —
 //! його типові. `--set process.layer_height=0.08` (розділ `machine`, `process` чи `filament`)
-//! змінює ключ поверх профілю, як правка в панелі. `--out` — копія результату.
+//! змінює ключ поверх профілю, як правка в панелі. `--out` — копія результату;
+//! `--recolour` (слот з 0) — новий колір у готовому пакеті без нової нарізки.
 
 use std::path::PathBuf;
 
@@ -13,6 +14,7 @@ use slicer::{Overrides, PresetStore, SliceRequest, project_selection};
 fn main() -> anyhow::Result<()> {
     let mut positional = Vec::new();
     let (mut allow_newer_file, mut process, mut filament, mut out_path) = (false, None, None, None);
+    let mut recolour: Option<(usize, String)> = None;
     let mut overrides = Overrides::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -20,6 +22,11 @@ fn main() -> anyhow::Result<()> {
             "--allow-newer-file" => allow_newer_file = true,
             "--process" => process = args.next(),
             "--filament" => filament = args.next(),
+            "--recolour" => {
+                let s = args.next().unwrap_or_default();
+                let (slot, hex) = s.split_once('=').ok_or_else(|| anyhow::anyhow!("--recolour слот=#RRGGBB"))?;
+                recolour = Some((slot.parse()?, hex.to_owned()));
+            }
             "--out" => out_path = args.next().map(PathBuf::from),
             "--set" => {
                 let s = args.next().ok_or_else(|| anyhow::anyhow!("--set розділ.ключ=значення"))?;
@@ -94,7 +101,7 @@ fn main() -> anyhow::Result<()> {
     }
     println!("{selection:#?}");
 
-    let out = slicer::slice_with_engine(
+    let mut out = slicer::slice_with_engine(
         &engine,
         &store,
         &SliceRequest {
@@ -115,6 +122,11 @@ fn main() -> anyhow::Result<()> {
         out.layer_height,
         out.elapsed.as_secs_f64()
     );
+    if let Some(colour) = recolour {
+        let started = std::time::Instant::now();
+        out = slicer::recolour(&out, plate, &[colour])?;
+        println!("перефарбовано за {:.2} с: {}", started.elapsed().as_secs_f64(), out.gcode_3mf.display());
+    }
     if let Some(path) = out_path {
         std::fs::copy(&out.gcode_3mf, &path)?;
         println!("→ {}", path.display());

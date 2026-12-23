@@ -473,11 +473,18 @@ impl Workspace {
         // Людина змінила ключ сама: далі це її правка, а не значення проєкту.
         editor.project.forget(key);
         self.edited = true;
-        self.cancel_slice();
+        self.value_changed(kind, key);
+        cx.notify();
+    }
+
+    /// Після правки ключа. Колір філаменту на шлях друку не впливає: нарізка лишається, а
+    /// колір у готовому файлі оновлює `ensure_slice_colours`. Решта ключів — нова нарізка.
+    fn value_changed(&mut self, kind: PresetType, key: &str) {
         if crate::filament_color::is_colour_key(kind, key) {
             self.sync_model_color();
+        } else {
+            self.cancel_slice();
         }
-        cx.notify();
     }
 
     /// Поля вводу й випадні списки ключа — до чинного значення пресета.
@@ -525,10 +532,7 @@ impl Workspace {
         editor.project.forget(key);
         self.sync_controls(kind, key, window, cx);
         self.edited = true;
-        self.cancel_slice();
-        if crate::filament_color::is_colour_key(kind, key) {
-            self.sync_model_color();
-        }
+        self.value_changed(kind, key);
         cx.notify();
     }
 

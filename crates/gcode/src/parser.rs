@@ -1075,6 +1075,7 @@ mod tests {
         let options = crate::ViewOptions {
             scheme: crate::ColorScheme::Acceleration,
             hidden: vec![],
+            ..Default::default()
         };
         assert_eq!(
             t.segments

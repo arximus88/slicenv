@@ -7,13 +7,11 @@
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, Hsla, SharedString, Subscription, Window, div, prelude::*, px};
-use gpui_component::{
-    color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect},
-    slider::{Slider, SliderEvent, SliderState},
-};
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use viewer::{MaterialTable, PhotoMaterial, PhotoSettings, Stage, SupportView, ToolpathGpuExt as _};
 
 use crate::{
+    filament_color::Picker,
     jobs::{JobKind, JobTarget},
     theme::zed,
     ui::{self, IconName},
@@ -23,6 +21,9 @@ use crate::{
 
 /// Найдовша сторона збереженого зображення, px.
 const EXPORT_LONG_SIDE: f32 = 3840.0;
+
+/// Колір філаменту, про який не знає ні G-code, ні проєкт, sRGB.
+pub(crate) const UNKNOWN_COLOUR: [f32; 3] = [0.85, 0.85, 0.85];
 
 /// Другий колір двоколірної нитки: звідки його брати. Явний стан замість вгадування за
 /// RGB, чи був колір запропонований перемикачем чи вибраний вручну: запропонований має
@@ -36,7 +37,7 @@ pub enum Color2 {
     /// Пара від чинного основного кольору (`suggested_color2`): перераховується сама,
     /// коли основний колір змінюється.
     Auto,
-    /// Вибраний у піпетці «Другий колір».
+    /// Вибраний вручну («Другий колір»).
     Picked([f32; 3]),
 }
 
@@ -46,15 +47,15 @@ pub struct SlotMaterial {
     /// `filament_type` і назва профілю з G-code (для підпису й автовибору).
     pub kind: String,
     pub name: String,
-    /// Колір профілю (`filament_colour`), sRGB.
-    pub profile_color: [f32; 3],
+    /// Колір філаменту слота, sRGB. «Фото» його лише показує: живе він у слоті
+    /// (`filament_color`), сюди його ставить `PhotoState::set_colours`.
+    pub color: [f32; 3],
     /// Другий колір двоколірної нитки з профілю (`filament_multi_colour`), sRGB.
     pub profile_color2: Option<[f32; 3]>,
     /// Пресет, визначений за профілем.
     pub auto: usize,
     pub preset: usize,
     /// Правки користувача; `None` — як у пресету й профілю.
-    pub color: Option<[f32; 3]>,
     pub roughness: Option<f32>,
     pub gloss: Option<f32>,
     /// «Прозорість» прозорого пресету (`PhotoMaterial::clarity`).
@@ -69,11 +70,10 @@ impl SlotMaterial {
         Self {
             kind: slot.kind.clone(),
             name: slot.name.clone(),
-            profile_color: slot.colour.unwrap_or([0.85, 0.85, 0.85]),
+            color: slot.colour.unwrap_or(UNKNOWN_COLOUR),
             profile_color2: slot.colour2,
             auto,
             preset: auto,
-            color: None,
             roughness: None,
             gloss: None,
             clarity: None,
@@ -83,7 +83,7 @@ impl SlotMaterial {
 
     /// Параметри для шейдера: пресет + колір + правки. «Блиск» — сила відблиску (specular).
     pub fn resolve(&self, table: &MaterialTable) -> PhotoMaterial {
-        let mut m = table.resolve(self.preset, self.color.unwrap_or(self.profile_color));
+        let mut m = table.resolve(self.preset, self.color);
         if let Some(r) = self.roughness {
             m.roughness = r;
         }
@@ -105,9 +105,14 @@ impl SlotMaterial {
         m
     }
 
+    /// Увімкнені «Два кольори» без ручного вибору: пара з профілю, якщо він її знає, інакше
+    /// дібрана до основного кольору.
+    fn default_color2(&self) -> Color2 {
+        if self.profile_color2.is_some() { Color2::Profile } else { Color2::Auto }
+    }
+
     fn reset(&mut self) {
         self.preset = self.auto;
-        self.color = None;
         self.roughness = None;
         self.gloss = None;
         self.clarity = None;
@@ -154,18 +159,17 @@ pub struct PhotoMemory {
 
 impl PhotoMemory {
     /// Переносить правки на слоти нової траєкторії: лише той самий філамент (тип і профіль)
-    /// у тому самому слоті. Колір профілю визначає, чи переноситься ручний основний колір:
-    /// лише за того самого — щойно змінений колір нитки перемагає стару правку. Другий
-    /// колір — явний стан (`Color2`): «авто»-пара завжди йде за чинним кольором у
-    /// `resolve`, вибраний вручну — лишається, тож у `apply` його перераховувати нічого.
+    /// у тому самому слоті. Основного кольору серед них немає — він один на філамент. Другий
+    /// колір — явний стан (`Color2`): «авто»-пара завжди йде за чинним кольором у `resolve`,
+    /// вибраний вручну — лишається, тож у `apply` його перераховувати нічого.
     /// Профіль без назви (`filament_type`/`filament_settings_id` немає) у будь-яких двох
-    /// файлах однаковий — такий розпізнаємо ще й за кольором профілю.
+    /// файлах однаковий — такий розпізнаємо ще й за кольором.
     pub fn apply(&self, slots: &mut [SlotMaterial]) {
         for (slot, old) in slots.iter_mut().zip(&self.slots) {
             if (&slot.kind, &slot.name) != (&old.kind, &old.name) {
                 continue;
             }
-            if slot.name.is_empty() && slot.profile_color != old.profile_color {
+            if slot.name.is_empty() && slot.color != old.color {
                 continue;
             }
             slot.preset = old.preset;
@@ -173,9 +177,6 @@ impl PhotoMemory {
             slot.gloss = old.gloss;
             slot.clarity = old.clarity;
             slot.color2 = old.color2;
-            if slot.profile_color == old.profile_color {
-                slot.color = old.color;
-            }
         }
     }
 }
@@ -199,8 +200,6 @@ pub struct PhotoState {
     preset_picker: Entity<Dropdown>,
     scene_picker: Entity<Dropdown>,
     support_picker: Entity<Dropdown>,
-    color: Entity<ColorPickerState>,
-    color2: Entity<ColorPickerState>,
     roughness: Entity<SliderState>,
     gloss: Entity<SliderState>,
     clarity: Entity<SliderState>,
@@ -216,6 +215,25 @@ impl PhotoState {
             travel: self.travel,
             ..Default::default()
         }
+    }
+
+    /// Чинні кольори слотів (`Workspace::preview_filaments`).
+    pub(crate) fn set_colours(&mut self, colours: &[[f32; 3]]) {
+        for (slot, colour) in self.slots.iter_mut().zip(colours) {
+            slot.color = *colour;
+        }
+    }
+
+    /// Другий колір слота, який малюється зараз.
+    pub(crate) fn second_colour(&self, slot: usize) -> Option<[f32; 3]> {
+        self.slots.get(slot)?.resolve(&self.table).color2
+    }
+
+    /// Другий колір, який був би без ручного вибору, і чи вибрано його вручну.
+    pub(crate) fn second_default(&self, slot: usize) -> Option<([f32; 3], bool)> {
+        let slot = self.slots.get(slot)?;
+        let auto = SlotMaterial { color2: slot.default_color2(), ..slot.clone() };
+        Some((auto.resolve(&self.table).color2?, matches!(slot.color2, Color2::Picked(_))))
     }
 
     fn current(&self) -> Option<&SlotMaterial> {
@@ -297,6 +315,7 @@ impl Workspace {
             return;
         }
         self.stop_playback();
+        self.close_colour_popover(cx);
         let Some(preview) = &mut self.preview else {
             return;
         };
@@ -315,7 +334,8 @@ impl Workspace {
         if preview.photo.is_none() {
             let memory = self.photo_memory.take();
             let toolpath = preview.toolpath.clone();
-            let state = new_state(&toolpath, memory.as_ref(), window, cx);
+            let colours = preview.options.filaments.clone();
+            let state = new_state(&toolpath, &colours, memory.as_ref(), window, cx);
             if let Some(preview) = &mut self.preview {
                 preview.photo = Some(state);
             }
@@ -380,29 +400,42 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Оновлює поля панелі (колір, повзунки, пресет) під вибраний слот.
+    /// Оновлює поля панелі (повзунки, пресет) під вибраний слот.
     fn refresh_photo_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(photo) = self.preview.as_ref().and_then(|p| p.photo.as_ref()) else {
             return;
         };
         let Some(slot) = photo.current() else { return };
         let m = slot.resolve(&photo.table);
-        let (preset, color, roughness, gloss, clarity) = (slot.preset, m.color, m.roughness, m.specular, m.clarity);
-        let color2 = m.color2.unwrap_or_else(|| suggested_color2(m.color));
-        let (preset_picker, color_state, color2_state, rough_state, gloss_state, clarity_state) = (
+        let (preset, roughness, gloss, clarity) = (slot.preset, m.roughness, m.specular, m.clarity);
+        let (preset_picker, rough_state, gloss_state, clarity_state) = (
             photo.preset_picker.clone(),
-            photo.color.clone(),
-            photo.color2.clone(),
             photo.roughness.clone(),
             photo.gloss.clone(),
             photo.clarity.clone(),
         );
         preset_picker.update(cx, |d, cx| d.set_selected_index(Some(preset), cx));
-        color_state.update(cx, |s, cx| s.set_value(to_hsla(color), window, cx));
-        color2_state.update(cx, |s, cx| s.set_value(to_hsla(color2), window, cx));
         rough_state.update(cx, |s, cx| s.set_value(roughness, window, cx));
         gloss_state.update(cx, |s, cx| s.set_value(gloss, window, cx));
         clarity_state.update(cx, |s, cx| s.set_value(clarity, window, cx));
+    }
+
+    pub(crate) fn set_photo_second(&mut self, slot: usize, color2: Color2, cx: &mut Context<Self>) {
+        if let Some(slot) = self.photo_slot_mut(slot) {
+            slot.color2 = color2;
+        }
+        self.sync_photo(cx);
+    }
+
+    pub(crate) fn reset_photo_second(&mut self, slot: usize, cx: &mut Context<Self>) {
+        if let Some(slot) = self.photo_slot_mut(slot) {
+            slot.color2 = slot.default_color2();
+        }
+        self.sync_photo(cx);
+    }
+
+    fn photo_slot_mut(&mut self, slot: usize) -> Option<&mut SlotMaterial> {
+        self.preview.as_mut()?.photo.as_mut()?.slots.get_mut(slot)
     }
 
     fn edit_photo_slot(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut SlotMaterial)) {
@@ -480,12 +513,16 @@ impl Workspace {
 /// Стан режиму з віджетами панелі; матеріали — з конфігу G-code.
 fn new_state(
     toolpath: &gcode::Toolpath,
+    colours: &[[f32; 3]],
     memory: Option<&PhotoMemory>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> PhotoState {
     let table = MaterialTable::builtin();
     let mut slots = slots_of(&table, toolpath);
+    for (slot, colour) in slots.iter_mut().zip(colours) {
+        slot.color = *colour;
+    }
     if let Some(memory) = memory {
         memory.apply(&mut slots);
     }
@@ -520,9 +557,6 @@ fn new_state(
     };
     let scene_picker = cx.new(|cx| Dropdown::new(SCENES.map(SharedString::from).to_vec(), Some(scene), cx));
     let support_picker = cx.new(|cx| Dropdown::new(SUPPORTS.map(SharedString::from).to_vec(), Some(support), cx));
-    let color = cx.new(|cx| ColorPickerState::new(window, cx).default_value(to_hsla(first.color)));
-    let first_color2 = first.color2.unwrap_or_else(|| suggested_color2(first.color));
-    let color2 = cx.new(|cx| ColorPickerState::new(window, cx).default_value(to_hsla(first_color2)));
     let slider = |value: f32| SliderState::new().min(0.0).max(1.0).step(0.01).default_value(value);
     let roughness = cx.new(|_| slider(first.roughness));
     let gloss = cx.new(|_| slider(first.specular));
@@ -534,6 +568,8 @@ fn new_state(
             if let Some(photo) = this.preview.as_mut().and_then(|p| p.photo.as_mut()) {
                 photo.slot = index.min(photo.slots.len().saturating_sub(1));
             }
+            // Вибирач був для попереднього філаменту.
+            this.close_colour_popover(cx);
             this.refresh_photo_controls(window, cx);
             cx.notify();
         }),
@@ -566,16 +602,6 @@ fn new_state(
             }
             this.sync_photo(cx);
         }),
-        cx.subscribe_in(&color, window, |this, _, event: &ColorPickerEvent, _, cx| {
-            let ColorPickerEvent::Change(Some(color)) = event else { return };
-            let rgb = from_hsla(*color);
-            this.edit_photo_slot(cx, |s| s.color = Some(rgb));
-        }),
-        cx.subscribe_in(&color2, window, |this, _, event: &ColorPickerEvent, _, cx| {
-            let ColorPickerEvent::Change(Some(color)) = event else { return };
-            let rgb = from_hsla(*color);
-            this.edit_photo_slot(cx, |s| s.color2 = Color2::Picked(rgb));
-        }),
         cx.subscribe_in(&roughness, window, |this, _, event: &SliderEvent, _, cx| {
             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = event;
             let v = v.end();
@@ -605,8 +631,6 @@ fn new_state(
         preset_picker,
         scene_picker,
         support_picker,
-        color,
-        color2,
         roughness,
         gloss,
         clarity,
@@ -710,7 +734,8 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
         }
     }
     rows.push(ui::prop_row("Пресет", photo.preset_picker.clone()).into_any_element());
-    rows.push(ui::prop_row("Колір", ColorSelect::new(&photo.color)).into_any_element());
+    let colour = crate::filament_color::colour_field(ws, Picker::Photo(photo.slot), cx);
+    rows.push(ui::prop_row("Колір", colour).into_any_element());
     // Двоколірна нитка (Dual / Multi-Color Silk): колір стінки — від того, куди вона дивиться.
     // Перемикач — для пресетів, що знають другий колір, і для будь-якого слота, де він уже є.
     if let Some(slot) = photo.current() {
@@ -726,28 +751,18 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
                     .px(px(10.))
                     .child(div().text_sm().child(crate::i18n::tr("Два кольори")))
                     .child(crate::widgets::switch("photo-dual", dual).on_click(cx.listener(
-                        move |this, _, window, cx| {
+                        move |this, _, _, cx| {
+                            this.close_colour_popover(cx);
                             this.edit_photo_slot(cx, |s| {
-                                s.color2 = if dual {
-                                    Color2::Off
-                                } else if s.profile_color2.is_some() {
-                                    // Профіль знає другий колір — увімкнути саме його.
-                                    Color2::Profile
-                                } else {
-                                    // Без нього в піпетці ще не було ручного вибору — авто-пара
-                                    // від чинного основного кольору, перераховується сама.
-                                    Color2::Auto
-                                };
+                                s.color2 = if dual { Color2::Off } else { s.default_color2() };
                             });
-                            // Піпетка «Другий колір» показує стан слота, а не своє минуле
-                            // значення; set_value не емітить Change, стан не зашкодить.
-                            this.refresh_photo_controls(window, cx);
                         },
                     )))
                     .into_any_element(),
             );
             if dual {
-                rows.push(ui::prop_row("Другий колір", ColorSelect::new(&photo.color2)).into_any_element());
+                let colour = crate::filament_color::colour_field(ws, Picker::PhotoSecond(photo.slot), cx);
+                rows.push(ui::prop_row("Другий колір", colour).into_any_element());
             }
         }
     }
@@ -759,7 +774,6 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
     }
     let edited = photo.current().is_some_and(|s| {
         s.preset != s.auto
-            || s.color.is_some()
             || s.roughness.is_some()
             || s.gloss.is_some()
             || s.clarity.is_some()
@@ -850,7 +864,7 @@ mod tests {
 
         let slot = &mut slots[0];
         slot.preset = table.index_of("matte").unwrap();
-        slot.color = Some([0.0, 0.0, 1.0]);
+        slot.color = [0.0, 0.0, 1.0];
         slot.roughness = Some(0.1);
         slot.gloss = Some(0.9);
         let m = slot.resolve(&table);
@@ -860,10 +874,11 @@ mod tests {
         assert_eq!(slot.resolve(&table).clarity, viewer::photo::material::CLARITY);
         slot.clarity = Some(0.8);
         assert_eq!(slot.resolve(&table).clarity, 0.8);
+        // «Скинути до профілю» — про матеріал: колір філаменту один і тут не змінюється.
         slot.reset();
         assert_eq!(slot.clarity, None);
         assert_eq!(slot.preset, slot.auto);
-        assert_eq!(slot.resolve(&table), table.resolve(slot.auto, [1.0, 0.0, 0.0]));
+        assert_eq!(slot.resolve(&table), table.resolve(slot.auto, [0.0, 0.0, 1.0]));
 
         // Двоколірна нитка: другий колір з профілю, перемикач вимикає, скидання повертає.
         let dual = gcode::parse(
@@ -911,7 +926,7 @@ mod tests {
 
         // Те, що піде в GPU-буфер для інструмента сегментів, — тепер червоне.
         let red = [0xdb as f32 / 255.0, 0x26 as f32 / 255.0, 0x26 as f32 / 255.0];
-        slots[slot].color = Some(red);
+        slots[slot].color = red;
         let materials: Vec<_> = slots.iter().map(|s| s.resolve(&table)).collect();
         for seg in t.segments.iter().filter(|s| s.is_extrusion) {
             assert_eq!(materials[usize::from(seg.tool)].color, red);
@@ -934,7 +949,6 @@ mod tests {
             .unwrap()
         };
         let mut old = slots_of(&table, &config("#FFFFFF;#000000"));
-        old[0].color = Some([0.8, 0.1, 0.1]);
         old[0].roughness = Some(0.3);
         old[1].preset = table.index_of("silk").unwrap();
         old[1].color2 = Color2::Off;
@@ -948,13 +962,11 @@ mod tests {
         let mut same = slots_of(&table, &config("#FFFFFF;#000000"));
         memory.apply(&mut same);
         assert_eq!(same, old);
-        // Інший колір профілю (змінили колір нитки): пресет, повзунки й другий колір
-        // (стан «Два кольори») переносяться, ручний колір — ні, перемагає новий колір
-        // профілю.
+        // Інший колір нитки: пресет, повзунки й другий колір (стан «Два кольори»)
+        // переносяться, основний — завжди чинний колір філаменту, старого не повертаємо.
         let mut recolored = slots_of(&table, &config("#00FF00;#00FF00"));
         memory.apply(&mut recolored);
         assert_eq!(recolored[0].roughness, Some(0.3));
-        assert_eq!(recolored[0].color, None);
         assert_eq!(recolored[0].resolve(&table).color, [0.0, 1.0, 0.0]);
         assert_eq!(recolored[1].preset, table.index_of("silk").unwrap());
         assert_eq!(recolored[1].color2, Color2::Off);
@@ -1112,8 +1124,8 @@ mod tests {
         let m = slot.resolve(&table);
         assert_eq!(m.color, [0.0, 0.0, 1.0]);
         assert_eq!(m.color2, Some(suggested_color2([0.0, 0.0, 1.0])));
-        // Змінили основний колір у «Фото» — пара йде вже від нового кольору.
-        slot.color = Some([1.0, 0.0, 0.0]);
+        // Змінили колір філаменту — пара йде вже від нового.
+        slot.color = [1.0, 0.0, 0.0];
         assert_eq!(slot.resolve(&table).color2, Some(suggested_color2([1.0, 0.0, 0.0])));
     }
 

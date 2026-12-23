@@ -104,12 +104,14 @@ impl Workspace {
         let Some(project) = self.project.as_mut() else {
             return;
         };
+        let before = project.clone();
         let restored = if redo {
             self.history.redo(project, selection)
         } else {
             self.history.undo(project, selection)
         };
         let Some(selection) = restored else { return };
+        let colour_only = crate::filament_color::differs_only_in_colour(&before, project);
         self.selected = selection.primary;
         self.selected_instances = selection.instances;
         self.selected_volume = selection.volume;
@@ -117,7 +119,12 @@ impl Workspace {
         self.face_hover = None;
         self.hover_on_selected = false;
         self.sync_model_color();
-        self.project_changed(window, cx);
+        if colour_only {
+            // Кольори слотів геометрії не міняють: нарізка й «Перегляд» лишаються.
+            self.edited = true;
+        } else {
+            self.project_changed(window, cx);
+        }
         // Switch the displayed mesh without reframing the camera.
         if let Some(index) = selection
             .plate

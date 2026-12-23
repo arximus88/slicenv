@@ -160,9 +160,15 @@ impl PresetEditor {
         intended: &HashSet<String>,
     ) {
         self.project = ProjectValues::default();
-        let keys: Vec<_> = self.preset.base().keys().cloned().collect();
+        let mut keys: Vec<_> = self.preset.base().keys().cloned().collect();
+        // Кольору в профілях Bambu Lab немає взагалі: він належить моделі, а не профілю.
+        if self.colour_only_in_project() {
+            keys.push(crate::filament_color::KEY.into());
+        }
         for key in keys {
             let Some(value) = config.get(&key) else { continue };
+            let slot = crate::filament_color::editor_value(&key, value);
+            let value = slot.as_ref().unwrap_or(value);
             if skip.get(&key) == Some(value) || self.preset.set(&key, value.clone()).is_err() {
                 continue;
             }
@@ -186,6 +192,8 @@ impl PresetEditor {
     ) {
         let key = crate::filament_color::KEY;
         let Some(value) = config.get(key) else { return };
+        let slot = crate::filament_color::editor_value(key, value);
+        let value = slot.as_ref().unwrap_or(value);
         if skip.get(key) == Some(value) || self.preset.set(key, value.clone()).is_err() {
             return;
         }
@@ -206,9 +214,20 @@ impl PresetEditor {
             .filter(|pv| self.preset.is_dirty(key) && self.preset.value(key) == Some(&pv.value))
     }
 
+    /// Профіль філаменту без власного кольору: колір проєкту в ньому — не «відмінність від
+    /// профілю», показувати чи прибирати її нічого.
+    fn colour_only_in_project(&self) -> bool {
+        self.preset.kind() == PresetType::Filament && !self.preset.base().contains_key(crate::filament_color::KEY)
+    }
+
+    fn is_own_colour(&self, key: &str) -> bool {
+        key == crate::filament_color::KEY && self.colour_only_in_project()
+    }
+
     pub(crate) fn project_diffs(&self, kind: PresetType) -> Vec<Diff> {
         self.preset
             .dirty_keys()
+            .filter(|key| !self.is_own_colour(key))
             .filter_map(|key| {
                 let pv = self.project_value(key)?;
                 Some(Diff {
@@ -232,6 +251,7 @@ impl PresetEditor {
         let taken: Vec<Restore> = self
             .preset
             .dirty_keys()
+            .filter(|key| !self.is_own_colour(key))
             .filter_map(|key| {
                 let pv = self.project_value(key)?;
                 (with_intended || !pv.intended).then(|| Restore {
@@ -307,10 +327,14 @@ impl Workspace {
         if taken.is_empty() {
             return;
         }
+        // Лише колір філаменту — шлях друку той самий (`Workspace::value_changed`).
+        let colour_only = taken.iter().all(|r| crate::filament_color::is_colour_key(r.kind, &r.key));
         // «Скинути й їх» після «Узяти з профілю»: «Повернути» вертає обидва кроки.
         self.project_banner.undo.extend(taken);
         self.edited = true;
-        self.cancel_slice();
+        if !colour_only {
+            self.cancel_slice();
+        }
         // Серед узятих може бути колір філаменту.
         self.sync_model_color();
         cx.notify();
@@ -318,15 +342,18 @@ impl Workspace {
 
     pub(crate) fn restore_project_values(&mut self, cx: &mut Context<Self>) {
         let undo = std::mem::take(&mut self.project_banner.undo);
-        let mut restored = 0;
+        let (mut restored, mut colour_only) = (0, true);
         for restore in &undo {
             if self.editor_mut(restore.kind).is_some_and(|e| e.restore(restore)) {
                 restored += 1;
+                colour_only &= crate::filament_color::is_colour_key(restore.kind, &restore.key);
             }
         }
         if restored > 0 {
             self.edited = true;
-            self.cancel_slice();
+            if !colour_only {
+                self.cancel_slice();
+            }
             self.sync_model_color();
         }
         cx.notify();
@@ -1006,6 +1033,28 @@ mod tests {
         let editor = opened(&write_3mf(dir.path(), &config), &store, "Bambu Lab A1 0.4 nozzle");
         assert_eq!(slot_hex(&editor).as_deref(), Some("#123456"));
         assert_eq!(editor.preset.value("nozzle_temperature"), Some(&json!(["230"])));
+    }
+
+    /// Регресія: профілі Bambu Lab не мають `filament_colour`, і колір збереженого проєкту до
+    /// «свого» профілю не доходив — зразок ставав типовим зеленим, а нарізка брала колір файла.
+    #[test]
+    fn project_colour_reaches_profile_without_colour() {
+        let config: Map<String, Value> =
+            serde_json::from_value(json!({"filament_colour": ["#F55A74"], "filament_type": ["PLA"]})).unwrap();
+        let base = serde_json::from_value(json!({"filament_type": ["PLA"]})).unwrap();
+        let mut editor = PresetEditor::from_preset(settings::EditablePreset::new(
+            crate::preset_editor::schema(),
+            PresetType::Filament,
+            "Bambu PLA Basic @BBL A1",
+            base,
+        ));
+        editor.apply_project(&config, &Default::default(), &Default::default());
+        assert_eq!(slot_hex(&editor).as_deref(), Some("#F55A74"));
+        // Це не ручна правка й не відмінність від профілю.
+        assert!(crate::filament_color::chosen(&editor).is_none());
+        assert!(editor.project_diffs(PresetType::Filament).is_empty());
+        assert!(editor.take_profile(PresetType::Filament, true).is_empty());
+        assert_eq!(slot_hex(&editor).as_deref(), Some("#F55A74"));
     }
 
     /// Ручний колір людини має пріоритет над кольором проєкту з іншим профілем.

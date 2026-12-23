@@ -125,8 +125,13 @@ fn engine_crashing_on_project_settings_slices_without_them() {
     let last = &runs[3];
     assert!(!last.contains("--export-3mf"), "{last}");
     assert!(last.contains("input-bare"), "{last}");
-    // Слоти філаменту — з повного проєкту, хоч у копії конфігу вже немає.
-    assert!(last.contains("filament.json;filament.json"), "{last}");
+    // Слоти філаменту — з повного проєкту, хоч у копії конфігу вже немає; другий — зі своїм
+    // кольором.
+    assert!(last.contains("filament.json;filament_2.json"), "{last}");
+    let work = Path::new(last.rsplit(' ').next().unwrap()).ancestors().nth(2).unwrap();
+    let second: serde_json::Value =
+        serde_json::from_slice(&fs::read(work.join("filament_2.json")).unwrap()).unwrap();
+    assert_eq!(second["filament_colour"], serde_json::json!(["#00FF00"]));
     assert_eq!(out.compatibility_note, Some(NO_PROJECT_SETTINGS_NOTE));
     assert_eq!(fs::read(&model).unwrap(), original, "файл користувача не змінюється");
 
