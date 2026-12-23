@@ -148,7 +148,9 @@ impl Workspace {
 
     /// Чи можна зараз піти з активного документа; якщо ні — пояснює чому.
     pub(crate) fn can_leave_document(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.path.is_some() && self.slicing() {
+        // Нарізка, яку почав агент, людини не тримає: вона дійде до кінця для нього (`stop_slice`).
+        let own = self.plate_slicing.run.as_ref().is_none_or(|r| r.by == crate::plate_slice::SliceBy::Person);
+        if self.path.is_some() && self.slicing() && own {
             self.toast(
                 ToastKind::Warning,
                 "Іде нарізка цього проєкту — дочекайся її або зупини, щоб перейти до іншого",

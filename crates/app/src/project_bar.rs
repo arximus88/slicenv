@@ -487,7 +487,7 @@ impl Workspace {
         .when(running || can_slice, |d| {
             d.on_click(cx.listener(|this, _, window, cx| {
                 if this.slicing() {
-                    this.stop_slice();
+                    this.abort_slice();
                     cx.notify();
                 } else {
                     this.start_slice(window, cx);

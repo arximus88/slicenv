@@ -63,7 +63,7 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | the fully resolved profile (`inherits` expanded); filter by keys |
 | `explain_setting` | `key` | label, description (en/uk), type, limits, default, enum, `documentation_url`; similar keys for a typo |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | layers, time, filament (g/m/cm³), bounds, extrusion length by role |
-| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | time, grams of filament, layers, layer height, `warnings`, path to the `.gcode.3mf`; slices with the `set_overrides` edits; with a `progressToken` — `notifications/progress`, and `notifications/cancelled` stops the engine ([below](#slice_plate-progress-and-cancellation)) |
+| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | time, grams of filament, layers, layer height, `warnings`, path to the `.gcode.3mf`; in the app also `window` and `reused` ([whose slice it is](#an-agents-slice-is-the-windows-slice)); slices with the `set_overrides` edits; with a `progressToken` — `notifications/progress`, and `notifications/cancelled` stops the engine ([below](#slice_plate-progress-and-cancellation)) |
 | `compare_engines` | `path` (`.3mf`/`.stl`), `plate`, `engines: ["orca:2.4.2", …]` (2–N, the first is the baseline), `machine?`/`process?`/`filament?`/`bed_type?`, `align?: asis\|aligned`, `allow_newer_file?` | a metrics row per engine (total/model time, filament mm/g overall and per slot, layers, filament changes), relative deltas vs the first engine, a `CONFIG_BLOCK` diff (changed/added/removed, `noise_filtered`) and, in `aligned` mode, what was carried over and why the rest was not; one engine's failure is a row with an error ([below](#comparing-engines-compare_engines)) |
 | `list_faces` | `object`, `instance?`, `limit?` (8, ≤ 50) | `{total, faces: [{face, normal, area_mm2, center, on_bed}]}` — flat faces of the convex hull (`Project::convex_hull_planes`, the "Convex hull" mode), largest first; numbers refer to the current orientation |
 | `get_overrides` | `scope?`, `object?`, `plate?` | without `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (non-empty only); with `scope` — one scope |
@@ -253,6 +253,25 @@ and white, from the 3MF's own `filament_colour`); `pick` at the centre of the to
   `sparse_infill_density: 60` → 71.08 g; `object` `wall_loops: 6` → 88.99 g; `plate` `print_sequence: by object`,
   `curr_bed_type: High Temp Plate` → the G-code config has `print_sequence = by object`, `curr_bed_type = High Temp Plate`.
 
+### An agent's slice is the window's slice
+
+In the app `slice_plate` takes the same path as the Slice button (`crates/app/src/plate_slice.rs`): afterwards the plate is
+sliced, Print, Preview and export are available, `project_summary` shows `slicing`, and Ctrl+R without changes does not run the
+engine. The person's page does not switch: a notification with a View button appears. Only the person prints.
+
+| What happened | The agent gets | The window |
+|---|---|---|
+| Same profiles, nothing changed | the result, `window: {sliced: true}` | sliced |
+| A current slice already exists | that slice at once, `reused: true`, no engine | unchanged |
+| The same slice is already running (started by the person or another agent) | its result | sliced |
+| `machine` / `process` / `filament` differ from the window | its own result, `window: {sliced: false, reason}` | not sliced |
+| The project, profiles or edits changed while slicing | the result for the old state, `window: {sliced: false, reason}` | not sliced |
+| The person is slicing something else | an error: wait and repeat | the person's slice goes on |
+| The person pressed Cancel or Esc, or started a slice | an error: slicing was stopped in Slicenv | as the person decided |
+
+"The same" is decided by a stamp of the inputs (`SliceStamp`: document, engine, settings change counter, plate contents) taken
+at the start and at the end. When in doubt the window does not take the result: an extra slice beats printing the wrong G-code.
+
 ### `slice_plate` progress and cancellation
 
 * If the client passes `_meta.progressToken`, the server reads the engine log every 250 ms (`--debug 4`, `crates/slicer/src/cli.rs`)
@@ -263,8 +282,8 @@ and white, from the 3MF's own `filament_colour`); `pick` at the centre of the to
 * `notifications/cancelled` stops the engine process (`Child::kill` by PID through `slicer::SliceCancellation`, no `pkill`),
   and the slicing work directory is deleted. Per the MCP specification there is no response to a cancelled request — rmcp drops it; the client
   can make the next calls right away. The engine is also stopped when the handler is dropped without `cancelled` (a broken
-  HTTP session, server shutdown). In the app the same cancellation token is in the background job queue: slicing by the person or
-  a project edit still stops MCP slicing.
+  HTTP session, server shutdown). In the app the person stops an agent's slice too: Cancel, Esc or their own
+  slice; a project edit does not (see above).
 * Live (OrcaSlicer 2.4.2, Phone Stand): `0 "starting the engine"` → `80 "Generating G-code: layer 74"` → `80.01 "… layer 305"`
   → `80.02 "… layer 382"` → result in 2 s; cancelling at 1.2 s (layer 74) — no response, no engine process,
   the slicing directory deleted, the server keeps answering.

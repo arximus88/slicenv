@@ -2190,24 +2190,34 @@ impl SliceJob {
             },
             cancellation,
         )?;
-        let mut warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
-        let layers = match gcode_stats_value(&out.gcode_3mf) {
-            Ok(stats) => stats["layers"].clone(),
-            Err(err) => {
-                warnings.push(format!("не вдалося розібрати G-code: {err:#}"));
-                Value::Null
-            }
-        };
-        let s = &self.selection;
-        Ok(json!({
-            "plate": self.plate, "engine": self.engine.kind.name(),
-            "profiles": {"machine": s.machine, "process": s.process, "filament": s.filament, "bed_type": s.bed_type},
-            "print_time_s": out.print_time.as_secs(), "filament_g": (out.filament_grams * 100.0).round() / 100.0,
-            "layer_height_mm": r2(out.layer_height), "layers": layers, "warnings": warnings,
-            "elapsed_s": out.elapsed.as_secs(), "gcode_3mf": out.gcode_3mf,
-            "compatibility_mode": out.compatibility_note,
-        }))
+        Ok(slice_value(self.plate, self.engine.kind, &self.selection, &out))
     }
+}
+
+/// Відповідь `slice_plate`. Читає G-code, щоб порахувати шари: не для UI-потоку.
+pub fn slice_value(
+    plate: u32,
+    engine: slicer::EngineKind,
+    selection: &slicer::Selection,
+    out: &slicer::SliceOutput,
+) -> Value {
+    let mut warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
+    let layers = match gcode_stats_value(&out.gcode_3mf) {
+        Ok(stats) => stats["layers"].clone(),
+        Err(err) => {
+            warnings.push(format!("не вдалося розібрати G-code: {err:#}"));
+            Value::Null
+        }
+    };
+    let s = selection;
+    json!({
+        "plate": plate, "engine": engine.name(),
+        "profiles": {"machine": s.machine, "process": s.process, "filament": s.filament, "bed_type": s.bed_type},
+        "print_time_s": out.print_time.as_secs(), "filament_g": (out.filament_grams * 100.0).round() / 100.0,
+        "layer_height_mm": r2(out.layer_height), "layers": layers, "warnings": warnings,
+        "elapsed_s": out.elapsed.as_secs(), "gcode_3mf": out.gcode_3mf,
+        "compatibility_mode": out.compatibility_note,
+    })
 }
 
 /// Порівняння рушіїв нарізки (R1, крок 2): один `.3mf`/`.stl` нарізають 2–N рушіїв

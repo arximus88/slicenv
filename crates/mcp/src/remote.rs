@@ -943,6 +943,7 @@ impl RemoteServer {
             keep(&v, &[
                 "status", "progress_percent", "next", "plate", "engine", "profiles", "print_time_s",
                 "filament_g", "layer_height_mm", "layers", "warnings", "elapsed_s", "compatibility_mode",
+                "reused", "window",
             ])
         }))
     }

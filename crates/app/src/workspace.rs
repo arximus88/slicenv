@@ -8,7 +8,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::{TitleBar, tooltip::Tooltip};
-use slicer::{BED_TYPES, Kind, PresetStore, Selection, SliceOutput, SliceRequest};
+use slicer::{BED_TYPES, Kind, PresetStore, Selection, SliceOutput};
 use viewer::{Camera, Mesh, Plate, Renderer, load_model};
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
     preview::Preview,
     theme::zed,
     ui::{self, IconName, Toggle as _},
-    widgets::{Dropdown, DropdownEvent, ToastKind},
+    widgets::{Dropdown, DropdownEvent},
 };
 
 pub type PresetSelect = Entity<Dropdown>;
@@ -1162,11 +1162,10 @@ impl Workspace {
         let Some(plate) = self.plate_to_slice() else {
             return;
         };
-        self.stop_slice();
+        self.abort_slice();
         self.start_plate_slice(plate, window, cx);
     }
 
-    /// Нарізати пластину `plate` (не обов’язково показану); `false` — не запустилась.
     /// Незбережені правки поверх вибраних профілів — те, що йде в нарізку.
     pub(crate) fn preset_overrides(&self) -> slicer::Overrides {
         let of = |editor: &Option<crate::preset_editor::PresetEditor>| {
@@ -1179,228 +1178,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn start_plate_slice(&mut self, plate: u32, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let _span = paths::profile::Span::new("slice::ui_snapshot");
-        let Some(store) = self.presets.clone() else {
-            return false;
-        };
-        let Some(engine) = self.engine.clone().filter(|_| !self.engine_loading) else {
-            return false;
-        };
-        // Рушій спільний з MCP-сесіями: їхня нарізка поступається.
-        self.jobs.cancel(JobKind::McpSlice);
-        slicer::cancel_active_slice();
-        let active = self.plate_to_slice() == Some(plate);
-        if active {
-            self.slice_exhausted = false;
-            self.slice_fallback = None;
-            self.slice_state = SliceState::Idle;
-        }
-        // Від чого залежить результат: зміна будь-чого з цього зупиняє нарізку (`stop_slice`),
-        // а збережений результат порівнюється з поточним штампом.
-        let stamp = self.slice_stamp(plate);
-        // Колір у штамп не входить: змінений під час нарізки потрапить у готовий файл після неї.
-        let colours = self.slot_colours();
-        let target = if self.project.is_some() {
-            self.job_target().plate_exists(plate)
-        } else {
-            self.job_target()
-        };
-        let mut snapshot = crate::objects::SliceInput {
-            // Стіл — поточного принтера: від нього Bambu рахує крок пластин у файлі.
-            project: self.project.clone().map(|p| self.project_for_write(p)),
-            path: self.path.clone(),
-            settings_schema: self.settings_schema,
-        };
-        let mut overrides = self.preset_overrides();
-        // Колір слота — завжди явно: без нього рушій узяв би колір з файла або свій типовий,
-        // а не той, що на зразку.
-        if let Some(hex) = colours[0].clone() {
-            overrides.filament.insert(crate::filament_color::KEY.into(), serde_json::json!([hex]));
-        }
-        let cross_product =
-            engine.kind == slicer::EngineKind::Orca && self.project_from_bambu_studio();
-        let mut request = SliceRequest {
-            allow_newer_file: self.allow_newer_file || cross_product,
-            input: PathBuf::new(),
-            plate,
-            selection: self.selection.clone(),
-            overrides,
-        };
-        let cancellation = slicer::SliceCancellation::default();
-        let token = cancellation.clone();
-        // Кеш нарізок за хешем входів (docs/IDEAS.md п. III.7): доступ із фонової
-        // задачі нарізки; версія рушія — з розвідки при його завантаженні.
-        let cache = self.plate_slicing.cache.clone();
-        let engine_identity = self.engine_identity.clone();
-        let job = self.spawn_job(
-            JobKind::Slice,
-            target,
-            move || {
-                let _span = paths::profile::Span::new("slice::background");
-                cancellation.check()?;
-                // Ключ — хеш справжніх входів (геометрія, значення налаштувань, рушій)
-                // з того самого знімка, що піде рушію; `None` — сумнів у входах,
-                // промах: краще зайва нарізка, ніж чужий G-code.
-                let project_path = snapshot.path.clone();
-                let key = {
-                    let _s = paths::profile::Span::new("slice::cache_key");
-                    crate::slice_cache::key(
-                        &cache,
-                        snapshot.project.as_ref(),
-                        project_path.as_deref(),
-                        &store,
-                        &request,
-                        &engine,
-                        engine_identity.as_deref(),
-                    )
-                };
-                if let Some((path, key)) = project_path.as_deref().zip(key)
-                    && let Some(cached) = cache.lock().unwrap().lookup(path, key)
-                {
-                    eprintln!("[slice] кеш нарізки: хіт (пластина {plate})");
-                    return Ok(cached);
-                }
-                let input_dir = tempfile::tempdir()?;
-                let (path, substitutions) = {
-                    let _s = paths::profile::Span::new("slice::prepare_input");
-                    snapshot.keep_only_plate(plate);
-                    snapshot.prepare(input_dir.path())?
-                };
-                cancellation.check()?;
-                request.input = path;
-                let mut output = {
-                    let _s = paths::profile::Span::new("slice::engine");
-                    slicer::slice_with_engine_cancellable(&engine, &store, &request, &cancellation)?
-                };
-                crate::slice_cache::discard_input_copies(&output.gcode_3mf, &request.input);
-                output.warnings.extend(substitutions);
-                cancellation.check()?;
-                // Сумісний режим: архів зібрав Slicenv без мініатюр рушія. Принтер і Bambu
-                // Connect показують plate_N.png, тож малюємо їх своїм рендерером.
-                let _thumbs = paths::profile::Span::new("slice::thumbnails");
-                if slicer::is_slicenv_package(&output.gcode_3mf)
-                    && let Err(e) = attach_thumbnails(&request.input, &output.gcode_3mf, plate, &request.selection.bed_type)
-                {
-                    eprintln!("[slice] мініатюри для пакета: {e:#}");
-                }
-                // У кеш — лише вдалий і не скасований результат: невдала нарізка
-                // і скасування не кешуються. Мініатюри вже в архіві, тож запис
-                // посилається на готовий пакет. Файли в теці нарізки наступні
-                // запуски не перезаписують (своя підтека з одом на запуск).
-                if cancellation.check().is_ok()
-                    && let Some((path, key)) = project_path.as_deref().zip(key)
-                {
-                    cache.lock().unwrap().store(path, key, output.clone());
-                    eprintln!("[slice] кеш нарізки: запис (пластина {plate})");
-                }
-                Ok::<_, anyhow::Error>(output)
-            },
-            move |this, result, window, cx| {
-                this.set_slicing_plate(None);
-                let active = this.plate_to_slice() == Some(plate);
-                let batch = this.slice_batch_running();
-                match result {
-                Ok(out) => {
-                    if let Some(note) = out.compatibility_note {
-                        this.toast(ToastKind::Info, crate::i18n::tr(note), cx);
-                    }
-                    let minutes = out.print_time.as_secs() / 60;
-                    // Одне сповіщення: підсумок і число попереджень рушія; самі попередження
-                    // (і підстановки значень) — у зауваженнях, «Показати» їх відкриває.
-                    // Черга «Нарізати всі» підсумовує себе сама наприкінці.
-                    let messages = crate::engine_warnings::messages(&out.warnings).count();
-                    if !batch {
-                        let done = crate::tr_format!(
-                            "Пластина {plate} нарізана: {} год {:02} хв, {:.1} г",
-                            minutes / 60,
-                            minutes % 60,
-                            out.filament_grams
-                        );
-                        if messages == 0 {
-                            this.toast(ToastKind::Success, done, cx);
-                        } else {
-                            let text = crate::tr_format!("{done} · попереджень: {n}", done = done, n = messages);
-                            if active {
-                                this.toast_with_action(ToastKind::Warning, text, crate::widgets::ToastAction::SliceWarnings, cx);
-                            } else {
-                                this.toast(ToastKind::Warning, text, cx);
-                            }
-                        }
-                    }
-                    let gcode = out.gcode_3mf.with_file_name(format!("plate_{plate}.gcode"));
-                    this.record_plate_slice(plate, SliceState::Done(out.clone()), false, stamp, colours);
-                    // Фонова статистика для зведення по всіх пластинах (філамент по слотах).
-                    this.ensure_plate_stats(cx);
-                    if active {
-                        this.slice_state = SliceState::Done(out);
-                        // Окрема нарізка відкриває «Перегляд»; черга — лише якщо він уже відкритий.
-                        let open = !batch || this.page == Page::Preview;
-                        this.finish_early_preview(plate, gcode, open, cx);
-                    }
-                }
-                Err(err) if err.is::<slicer::Cancelled>() => {
-                    this.drop_early_preview(plate, cx);
-                    this.restore_slice_state();
-                    return;
-                }
-                Err(err) => {
-                    // До `record_plate_slice`: відмова затирає попередню нарізку пластини.
-                    this.drop_early_preview(plate, cx);
-                    let failure = err.downcast_ref::<slicer::SliceFailure>().cloned().map(std::sync::Arc::new);
-                    // Аварія на всіх стадіях (зараз або вже запам’ятована для цього рушія):
-                    // головна дія — інший рушій, а не повтор тим самим.
-                    let exhausted = failure.as_ref().is_some_and(|f| {
-                        f.safe_mode_exhausted
-                            || (f.crashed
-                                && this
-                                    .engine_identity
-                                    .as_deref()
-                                    .is_some_and(|id| slicer::engine_compat(id).crashes_in_safe_mode))
-                    });
-                    let state = SliceState::Failed(format!("{err:#}").into(), failure);
-                    this.record_plate_slice(plate, state.clone(), exhausted, stamp, colours);
-                    if active {
-                        this.slice_exhausted = exhausted;
-                        this.slice_fallback = if exhausted { this.crash_fallback() } else { None };
-                        this.slice_state = state;
-                    }
-                }
-                }
-                this.continue_slice_queue(window, cx);
-            },
-            cx,
-        );
-        let started = job.is_some();
-        if started {
-            self.set_slicing_plate(Some(plate));
-        }
-        if let Some(job) = job {
-            self.jobs
-                .set_label(job, crate::tr_format!("Нарізаю пластину {}…", plate));
-            let progress = token.clone();
-            self.jobs
-                .set_progress(job, Arc::new(move || progress.progress()));
-            self.jobs.set_stage(job, crate::preview::slice_stage(token.clone(), self.engine_identity.clone()));
-            // Скасування вбиває процес рушія й чекає на нього (kill + wait).
-            let early = token.clone();
-            self.jobs.on_cancel(job, move || token.cancel());
-            let fast = self.fast_preview_input(plate).map(|input| {
-                let token = early.clone();
-                // Справжній G-code вже є або нарізку зупинено — швидкий перегляд ні до чого.
-                crate::fast_preview::spawn(input, move || token.check().is_err() || token.gcode_ready().is_some())
-            });
-            self.watch_early_gcode(plate, job, early, fast, cx);
-        }
-        started
-    }
-
     /// Чекає на G-code пластини `plate`, поки рушій ще працює (далі він пише `.gcode.3mf`:
     /// 0,1–0,25 с на малій пластині, 0,6–0,9 с на 250 тис. △), і відкриває з нього Preview,
     /// коли пластину вибрано в «Перегляді» (зокрема вибрано вже під час нарізки). Живе, поки
     /// триває задача `job`; зупинену нарізку замінює попередньою (`release_stopped_early_preview`).
     /// `fast` — контури швидкого перегляду: показуються першими, G-code рушія їх замінює.
-    fn watch_early_gcode(
+    pub(crate) fn watch_early_gcode(
         &mut self,
         plate: u32,
         job: crate::jobs::JobId,
@@ -1472,17 +1255,24 @@ impl Workspace {
         self.stop_slice();
     }
 
-    /// Зупиняє нарізку (GUI і MCP), чергу «Нарізати всі» й завантаження прев’ю та підвищує
-    /// ревізію входу нарізки, тож запізнілі результати відкидаються. Готові нарізки інших
-    /// пластин лишаються чинними.
+    /// Вхід нарізки змінився: зупиняє нарізку, чергу «Нарізати всі» й завантаження прев’ю та
+    /// підвищує ревізію, тож запізнілі результати відкидаються. Готові нарізки інших пластин
+    /// лишаються чинними. Нарізка, на яку чекає AI-агент, доходить до кінця вже лише для нього
+    /// (`plate_slice`); спинити й її — [`Self::abort_slice`].
     pub(crate) fn stop_slice(&mut self) {
+        let awaited = self.release_slice_run();
         self.clear_slice_queue();
         self.slice_revision = self.slice_revision.wrapping_add(1);
-        for kind in [JobKind::Slice, JobKind::McpSlice, JobKind::GcodePreview] {
+        if awaited {
+            self.jobs.rekind(JobKind::Slice, JobKind::McpSlice);
+        }
+        for kind in [JobKind::Slice, JobKind::GcodePreview] {
             self.jobs.cancel(kind);
         }
         // Рушій спільний для GUI і MCP-сесій поза цим вікном.
-        slicer::cancel_active_slice();
+        if !self.jobs.is_running(JobKind::McpSlice) {
+            slicer::cancel_active_slice();
+        }
         // Ранній Preview спостерігач нарізки замінить попередньою нарізкою (див.
         // `release_stopped_early_preview`): тут немає `cx`.
         if let Some(early) = &mut self.early_preview {
@@ -1884,7 +1674,7 @@ impl Render for Workspace {
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         if this.slicing() {
-                            this.stop_slice();
+                            this.abort_slice();
                             cx.notify();
                             cx.stop_propagation();
                         } else if this.scrub.is_some() {
@@ -2006,8 +1796,10 @@ impl Render for Workspace {
                     }
                 }))
                 .on_action(cx.listener(|this, _: &crate::SliceNow, window, cx| {
-                    if this.can_slice() {
+                    if this.can_slice() || this.agent_slicing_other_plate() {
                         this.start_slice(window, cx)
+                    } else {
+                        this.reveal_agent_slice(cx)
                     }
                 }))
                 .on_action(cx.listener(|this, _: &crate::CloseModal, window, cx| {
