@@ -421,6 +421,29 @@ fn pack(
 }
 
 impl Project {
+    /// Чи перекриваються проєкції двох інстансів на стіл (растр ~0,25 мм, із запасом на клітинку).
+    pub(crate) fn footprints_overlap(
+        &self,
+        (a, a_bounds): (InstanceRef, Bounds),
+        (b, b_bounds): (InstanceRef, Bounds),
+    ) -> Result<bool> {
+        let low = a_bounds.min.max(b_bounds.min).truncate();
+        let size = a_bounds.max.min(b_bounds.max).truncate() - low;
+        if !size.is_finite() || size.min_element() < 0.01 {
+            return Ok(false);
+        }
+        let step = 0.25_f64.max(size.max_element() / 1024.0);
+        let mask = |key| -> Result<Mask> {
+            let triangles: Vec<_> = self
+                .world_triangles(key)?
+                .into_iter()
+                .map(|(_, _, v)| v.map(|v| v.truncate() - low))
+                .collect();
+            Ok(project_mask(&triangles, step, raster_size(size / step)))
+        };
+        Ok(next_x(&mask(a)?.rows, &mask(b)?, 0, 0) != 0)
+    }
+
     /// Arrange a plate or a selection atomically. With overflow enabled, append
     /// plates only when every requested instance has a valid placement.
     pub fn arrange_contours(

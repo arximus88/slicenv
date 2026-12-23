@@ -259,6 +259,27 @@ impl Server {
         )
     }
 
+    /// Replace objects of the open project with a new version of the model (STL, 3MF or OBJ), in
+    /// place: position, rotation, scale, setting overrides, layer ranges and filament stay. Use this
+    /// instead of add_model after changing a design. Pass exactly one of `path`, `url` (public https)
+    /// or `data_base64`. Details match project objects by exact name (one detail and one object
+    /// always match); for empty, repeated or changed names pass `mapping`. Details new to the project
+    /// are added in free space; objects absent from the file are kept and listed in `missing`.
+    /// Settings in the file that differ are not applied but listed. Read `warnings`: lost painting,
+    /// layer ranges below the new height, overlaps with neighbours. All or nothing; one undo step.
+    #[tool(annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
+    async fn replace_model(&self, Parameters(a): Parameters<ReplaceModelArgs>) -> CallToolResult {
+        let host = self.host.clone();
+        reply(
+            tokio::task::spawn_blocking(move || {
+                let model = a.read()?;
+                host.call("replace_model", Box::new(move |s| s.replace_model(model, a)))
+            })
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
+        )
+    }
+
     /// Scale / rotate / translate / center / drop an object instance (applied in that order). Undoable.
     #[tool(annotations(destructive_hint = false, idempotent_hint = false))]
     async fn transform_object(&self, Parameters(a): Parameters<TransformArgs>) -> CallToolResult {

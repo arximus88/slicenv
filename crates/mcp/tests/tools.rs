@@ -650,3 +650,72 @@ fn add_model_rejects_bad_arguments_without_changes() {
     let (mut s, _dir) = open(false);
     assert!(add(&mut s, json!({"data_base64": cube})).unwrap_err().to_string().contains("allow-edit"));
 }
+
+fn replace(s: &mut Session, v: Value) -> anyhow::Result<Value> {
+    let a: ReplaceModelArgs = args(v);
+    s.replace_model(a.read()?, a)
+}
+
+#[test]
+fn replace_model_updates_in_place_as_one_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (v1, v2) = (dir.path().join("v1.3mf"), dir.path().join("v2.3mf"));
+    common::write_design(&v1, [10.0, 30.0, 4.0]);
+    common::write_design(&v2, [25.0, 30.0, 4.0]);
+    let mut s = Session::new(true);
+    let added = add(&mut s, json!({"path": v1})).unwrap();
+    let id = added["added"][0]["object"].clone();
+    s.set_overrides(args(json!({"scope": "object", "object": id, "values": {"wall_loops": 6}}))).unwrap();
+    s.transform_object(args(json!({"object": id, "translate": [0, 70, 0], "rotate_deg": [0, 0, 30]}))).unwrap();
+    let before = s.project_summary().unwrap();
+
+    let out = replace(&mut s, json!({"path": v2})).unwrap();
+    let r = &out["replaced"][0];
+    assert_eq!((&r["object"], &r["name"], &r["changed"]), (&id, &json!("скоба"), &json!(true)));
+    let old = object(&before, id.as_u64().unwrap());
+    let now = &r["instances"][0];
+    assert_eq!((&now["position"], &now["rotation_deg"]), (&old["position"], &old["rotation_deg"]));
+    assert_eq!((&now["bounds_min"][2], &now["size_mm"][2]), (&json!(0.0), &json!(25.0)));
+    assert_eq!(now["source_files"], json!([v2.canonicalize().unwrap()]));
+    assert_eq!(r["file_layer_ranges"], json!([{"min_z": 0.0, "max_z": 25.0, "values": {"wall_loops": "4"}}]));
+    assert_eq!((&out["added"], &out["missing"]), (&json!([]), &json!([])));
+    assert_eq!(out["replaced"][1]["changed"], false);
+    assert!(out["warnings"].to_string().contains("діапазони висот"), "{out}");
+    let kept = s.get_overrides(args(json!({"scope": "object", "object": id}))).unwrap();
+    assert_eq!(kept["values"]["wall_loops"], "6");
+
+    s.undo().unwrap();
+    assert_eq!(s.project_summary().unwrap()["plates"], before["plates"]);
+    assert!(s.redo().is_ok());
+}
+
+#[test]
+fn replace_model_accepts_mapping_and_refuses_bad_calls_without_changes() {
+    let (mut s, _dir) = open(true);
+    let before = s.project_summary().unwrap();
+    let cube = cube_base64(12.0);
+    for bad in [
+        json!({}),
+        json!({"data_base64": cube, "path": "/x.stl"}),
+        json!({"data_base64": cube}),
+        json!({"data_base64": cube, "objects": []}),
+        json!({"data_base64": cube, "objects": [99]}),
+        json!({"data_base64": cube, "mapping": {"інша": 1}}),
+        json!({"data_base64": cube, "mapping": {"model": 99}}),
+        json!({"data_base64": cube, "mapping": {"model": 1}, "objects": [2]}),
+    ] {
+        assert!(replace(&mut s, bad.clone()).is_err(), "{bad}");
+    }
+    assert_eq!(before, s.project_summary().unwrap());
+    let out = replace(&mut s, json!({"data_base64": cube, "name": "cube2"})).unwrap();
+    assert_eq!(out["replaced"][0]["object"], 2);
+    assert_eq!(out["missing"], json!([{"object": 1, "name": "cube1"}]));
+    let out = replace(&mut s, json!({"data_base64": cube_base64(13.0), "mapping": {"model": [1, 2]}})).unwrap();
+    assert_eq!(out["replaced"].as_array().unwrap().len(), 2);
+
+    let (mut s, _dir) = open(false);
+    let err = replace(&mut s, json!({"data_base64": cube, "objects": [1]})).unwrap_err();
+    assert!(err.to_string().contains("allow-edit"));
+    let err = replace(&mut Session::new(true), json!({"data_base64": cube})).unwrap_err();
+    assert!(err.to_string().contains("open_project"));
+}
