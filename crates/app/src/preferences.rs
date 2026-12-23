@@ -24,6 +24,10 @@ pub struct Preferences {
     pub mcp_relay_allow_edit: bool,
     /// Чат уже звертався з теперішніми адресою й токеном: останній крок налаштування пройдено.
     pub mcp_relay_used: bool,
+    /// «Працювати у фоні, коли вікно закрито» (`crate::background`).
+    pub background: bool,
+    /// «Запускати разом із системою» — одразу у фоні.
+    pub autostart: bool,
     /// Режим теми; старі файли з `light` мігрує `load_from`.
     pub theme: theme::ThemeChoice,
     /// Моноширинний шрифт Omarchy (fontconfig `monospace`) для інтерфейсу.
@@ -81,6 +85,8 @@ impl Default for Preferences {
             mcp_relay_url: String::new(),
             mcp_relay_allow_edit: false,
             mcp_relay_used: false,
+            background: false,
+            autostart: false,
             theme: theme::ThemeChoice::System,
             omarchy_font: false,
             language: crate::i18n::system_language().into(),
@@ -223,7 +229,7 @@ impl Section {
     }
     fn summary(self) -> &'static str {
         match self {
-            Section::General => "Мова й вигляд інтерфейсу.",
+            Section::General => "Мова, вигляд і робота у фоні.",
             Section::Viewport => "Керування камерою й об’єктами в 3D-вікні.",
             Section::Engines => "Програма, що нарізає модель, і як відкривати чужі 3MF.",
             Section::Plugins => "Додаткові інструменти й хмарні сервіси.",
@@ -296,7 +302,7 @@ impl Workspace {
             (false, false) => crate::device::source::Phase::Connecting,
         };
         self.cloud.send(crate::device::CloudCmd::Reconnect);
-        self.relay_network_changed(cx);
+        self.restart_relay(cx);
         // Майстер: крок хмари перевіряється заново вже з новим режимом.
         if let Some(w) = &mut self.wizard {
             w.reset_cloud_check();
@@ -343,6 +349,8 @@ impl Workspace {
                 cx,
             );
         }
+        // Мова й перемикачі видно і в треї.
+        crate::background::agent(cx).update(cx, |agent, cx| agent.refresh_tray(cx));
     }
     /// Перерахувати тему з налаштувань і стану ОС; рендерер бере той самий фон.
     pub fn refresh_theme(&mut self, cx: &mut Context<Self>) -> bool {
@@ -375,6 +383,12 @@ impl Workspace {
         })
         .detach();
         let events = crate::system_theme::spawn_watchers();
+        // Вікно закрито: спостерігачі завершуються одразу, а не на наступній зміні теми.
+        let watched = events.clone();
+        cx.on_release(move |_, _| {
+            watched.close();
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = events.recv().await {
                 match event {
@@ -533,6 +547,9 @@ impl Workspace {
                         .child(pref_title("Файли"))
                         .child(row("Відкривати файли в Slicenv", Some(&description), control));
                 }
+                body = body.child(section_gap())
+                    .child(pref_title("Робота у фоні"))
+                    .child(crate::background::settings::rows(self, "general-background", cx));
             }
             Section::Viewport => {
                 body = body.child(pref_title("Камера"));

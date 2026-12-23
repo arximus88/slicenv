@@ -86,6 +86,14 @@ pub struct Workspace {
     pub scrub: Option<crate::scrub::Gesture>,
     pub scrub_bindings: std::collections::HashMap<gpui::EntityId, crate::scrub::Binding>,
     pub mcp: crate::mcp::State,
+    /// Проєкти закритого вікна вже забрано (`background::join_background`).
+    pub(crate) joined: bool,
+    /// Походження активного проєкту й чернетка.
+    pub(crate) origin: crate::tabs::Origin,
+    /// Стан, у якому чернетку писали востаннє.
+    pub(crate) draft_stamp: Option<(u64, u64, u64)>,
+    /// Вибір і правки профілів, які чекають на завантаження рушія.
+    pub(crate) waiting_settings: Option<(Selection, slicer::Overrides)>,
     pub preferences: crate::preferences::Preferences,
     pub arrange_select: Entity<Dropdown>,
     pub page: Page,
@@ -475,6 +483,10 @@ impl Workspace {
         ));
         let mut this = Self {
             mcp: Default::default(),
+            joined: false,
+            origin: Default::default(),
+            draft_stamp: None,
+            waiting_settings: None,
             preferences,
             arrange_select,
             jobs: Default::default(),
@@ -569,7 +581,8 @@ impl Workspace {
             boolean_preview: true,
             geometry_revision: 0,
             project_epoch: 0,
-            epoch_counter: 0,
+            // Номери вкладок закритого вікна ще чинні.
+            epoch_counter: crate::background::agent(cx).read(cx).kept.epoch,
             tabs: Vec::new(),
             tab_cursor: 0,
             volume_bounds_cache: Default::default(),
@@ -647,7 +660,7 @@ impl Workspace {
         this.load_presets(window, cx);
         this.start_cloud(cloud, window, cx);
         this.restart_mcp(window, cx);
-        this.restart_relay(window, cx);
+        this.watch_background(window, cx);
         window.focus(&this.focus, cx);
         if !this.preferences.wizard_done && paths::env("SLICENV_NO_WIZARD").is_none() {
             this.open_wizard(window, cx);
@@ -914,6 +927,10 @@ impl Workspace {
         if self.untitled || self.path.as_deref() != Some(path.as_path()) {
             self.park_active();
         }
+        // Той самий файл перечитано: незбережене людина щойно відкинула.
+        self.drop_draft();
+        self.origin = Default::default();
+        self.waiting_settings = None;
         self.history.clear();
         self.history_pending = None;
         self.cancel_slice();
@@ -1014,6 +1031,10 @@ impl Workspace {
             // Перший запуск без рушія: це пояснить майстер, тост англійською тут зайвий.
             Err(_) if !self.preferences.wizard_done => {}
             engine => self.activate_engine(engine, window, cx),
+        }
+        // Інакше — коли рушій завантажиться (`switch_engine`).
+        if !self.engine_loading {
+            self.join_background(window, cx);
         }
     }
 
@@ -1896,7 +1917,7 @@ impl Render for Workspace {
                 .key_context("Workspace")
                 .on_key_down(cx.listener(Self::scene_key))
                 .relative()
-                .on_action(cx.listener(|_, _: &crate::QuitApplication, _, cx| cx.quit()))
+                .on_action(cx.listener(|_, _: &crate::QuitApplication, _, cx| crate::background::quit(cx)))
                 .on_action(cx.listener(|this, _: &crate::OpenPreferences, window, cx| {
                     this.open_preferences(window, cx)
                 }))

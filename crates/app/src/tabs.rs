@@ -18,6 +18,7 @@ use gpui::{Context, SharedString, Window, div, prelude::*, px};
 use gpui_component::tooltip::Tooltip;
 
 use crate::{
+    background::host::ChatDoc,
     jobs::JobKind,
     preset_editor::PresetEditor,
     theme::zed,
@@ -39,14 +40,28 @@ pub(crate) fn window_title(name: Option<&str>, edited: bool) -> String {
     }
 }
 
+/// Звідки проєкт і чи є в нього чернетка на диску (`crate::background`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Origin {
+    /// Створив чат claude.ai: коли вікно закриється, чат працюватиме з ним далі.
+    pub chat: bool,
+    /// Ім’я теки чернетки.
+    pub draft: Option<String>,
+}
+
 /// Стан припаркованого документа: усе, що `Workspace` тримає про відкритий проєкт.
 pub(crate) struct Doc {
+    pub origin: Origin,
+    /// Правки профілів, які ще треба внести в редактори: проєкт повернувся від чату чи з чернетки.
+    waiting: Option<slicer::Overrides>,
+    /// Проєкт ще не показували: камеру навести на пластини.
+    fit: bool,
     path: PathBuf,
     name: SharedString,
     project: Option<project::Project>,
     plates: Vec<viewer::Plate>,
     history: project::history::History,
-    edited: bool,
+    pub edited: bool,
     untitled: bool,
     save_target: Option<PathBuf>,
     active_plate: usize,
@@ -64,6 +79,79 @@ pub(crate) struct Doc {
     photo_memory: Option<crate::photo_mode::PhotoMemory>,
     /// Банер «Проєкт має власні налаштування»: сховано, розгорнуто, що повернути.
     project_banner: crate::project_values::ProjectBanner,
+}
+
+impl Doc {
+    /// Правки профілів — як `Workspace::preset_overrides`.
+    fn overrides(&self) -> slicer::Overrides {
+        if let Some(waiting) = &self.waiting {
+            return waiting.clone();
+        }
+        let [machine, process, filament] = &self.editors;
+        let of = |e: &Option<PresetEditor>| e.as_ref().map(PresetEditor::overrides).unwrap_or_default();
+        slicer::Overrides { machine: of(machine), process: of(process), filament: of(filament) }
+    }
+
+    /// Вікно зникає: віджети й фонові задачі належали йому.
+    pub fn leave_window(&mut self) {
+        self.editors.iter_mut().flatten().for_each(PresetEditor::clear_controls);
+        self.plate_slicing.leave_window();
+    }
+
+    /// Чернетка для запису; документ без редагованого проєкту її не має.
+    pub fn draft(&mut self) -> Option<(String, crate::background::drafts::Snapshot)> {
+        let project = self.project.clone()?;
+        let id = self.origin.draft.get_or_insert_with(crate::background::drafts::new_id).clone();
+        let snapshot = crate::background::drafts::Snapshot {
+            project,
+            name: Some(self.name.to_string()),
+            path: self.path.clone(),
+            untitled: self.untitled,
+            save_target: self.save_target.clone(),
+            chat: self.origin.chat,
+            selection: Some(self.selection.clone()),
+            overrides: self.overrides(),
+        };
+        Some((id, snapshot))
+    }
+
+    /// Передає проєкт фоновому хостові, якщо його створив чат. Решта лишається тут.
+    pub fn lend_to_chat(&mut self, tab: usize) -> Option<ChatDoc> {
+        if !self.origin.chat {
+            return None;
+        }
+        let mut doc = ChatDoc::new(self.project.take()?);
+        doc.draft = self.origin.draft.get_or_insert_with(|| doc.draft.clone()).clone();
+        doc.tab = Some(tab);
+        doc.history = std::mem::take(&mut self.history);
+        doc.path = self.path.clone();
+        doc.untitled = self.untitled;
+        doc.save_target = self.save_target.clone();
+        doc.selection = Some(self.selection.clone());
+        doc.overrides = self.overrides();
+        doc.edited = self.edited;
+        doc.changed = false;
+        doc.saved = true;
+        Some(doc)
+    }
+
+    /// Проєкт повернувся від чату. Незмінений лишається з усіма нарізками й редакторами.
+    pub fn take_from_chat(&mut self, doc: ChatDoc) {
+        if doc.changed {
+            if let Ok(plates) = crate::objects::plates_of(&doc.project) {
+                self.plates = plates;
+            }
+            self.selection = doc.selection.unwrap_or_else(|| self.selection.clone());
+            self.waiting = Some(doc.overrides);
+            self.editors = [None, None, None];
+            self.plate_slicing = Default::default();
+            self.selected = None;
+            self.selected_instances.clear();
+            self.edited = doc.edited;
+        }
+        self.project = Some(doc.project);
+        self.history = doc.history;
+    }
 }
 
 /// Вкладка: активний документ живе в полях `Workspace`, решта — припарковані.
@@ -190,7 +278,12 @@ impl Workspace {
             self.jobs.cancel(kind);
         }
         self.remember_photo(true);
+        let waiting = self.waiting_settings.take();
+        let selection = waiting.as_ref().map_or_else(|| self.selection.clone(), |(s, _)| s.clone());
         let doc = Doc {
+            origin: std::mem::take(&mut self.origin),
+            waiting: waiting.map(|(_, overrides)| overrides),
+            fit: false,
             path,
             name: self.model_name.clone(),
             project: self.project.take(),
@@ -202,7 +295,7 @@ impl Workspace {
             active_plate: self.active_plate,
             camera: self.camera.clone(),
             page: if Page::PROJECT_TABS.contains(&self.page) { self.page } else { Page::Prepare },
-            selection: self.selection.clone(),
+            selection,
             editors: [
                 self.machine_editor.take(),
                 self.process_editor.take(),
@@ -245,6 +338,11 @@ impl Workspace {
             return;
         };
         let doc = *doc;
+        if self.presets.is_none() {
+            // Рушій ще не завантажився: вибір і правки застосує `apply_waiting_settings`.
+            self.waiting_settings = Some((doc.selection.clone(), doc.overrides()));
+        }
+        self.origin = doc.origin;
         self.project_epoch = doc.epoch;
         // Кеші, прив’язані до ревізії геометрії, належали іншому документу.
         self.geometry_revision = self.geometry_revision.wrapping_add(1);
@@ -277,6 +375,11 @@ impl Workspace {
         keep(machine, &mut self.machine_editor, &selection.machine);
         keep(process, &mut self.process_editor, &selection.process);
         keep(filament, &mut self.filament_editor, &selection.filament);
+        if let Some(overrides) = doc.waiting.filter(|_| self.presets.is_some())
+            && let Err(err) = self.apply_mcp_overrides(overrides, cx)
+        {
+            self.toast(ToastKind::Warning, crate::i18n::tr_error(&err), cx);
+        }
         self.sync_model_color();
         // Нарізки — після профілів: зміна вибору вище не повинна їх зістарити.
         self.plate_slicing = doc.plate_slicing;
@@ -298,6 +401,9 @@ impl Workspace {
         self.page = doc.page;
         self.enter_page(doc.page, cx);
         self.camera = doc.camera;
+        if doc.fit {
+            self.fit_all_plates();
+        }
         self.update_highlight();
         self.dirty = true;
         cx.notify();
@@ -346,7 +452,10 @@ impl Workspace {
                     self.close_file(window, cx);
                 }
             }
-            Some(Tab::Parked(_)) => {
+            Some(Tab::Parked(doc)) => {
+                if let Some(draft) = &doc.origin.draft {
+                    crate::background::drafts::discard(draft);
+                }
                 self.tabs.remove(index);
                 if let Some(active) = self.active_tab() {
                     self.tab_cursor = active + 1;
@@ -366,6 +475,126 @@ impl Workspace {
         }
         let next = self.tab_cursor.min(self.tabs.len() - 1);
         self.unpark(next, cx);
+    }
+
+    /// Документ вкладки з проєкту, якого це вікно ще не бачило: чат створив його без вікна або
+    /// він лишився чернеткою.
+    pub(crate) fn untitled_doc(&mut self, doc: ChatDoc, name: Option<String>, origin: Origin) -> Option<Doc> {
+        let plates = crate::objects::plates_of(&doc.project)
+            .inspect_err(|err| eprintln!("[background] draft {}: {err:#}", doc.draft))
+            .ok()?;
+        let (path, name) = if doc.path.as_os_str().is_empty() {
+            crate::file_menu::untitled(&self.library_dir)
+        } else {
+            let name = name.unwrap_or_else(|| {
+                if doc.untitled {
+                    crate::i18n::tr("Без назви")
+                } else {
+                    doc.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+                }
+            });
+            (doc.path, name)
+        };
+        self.epoch_counter += 1;
+        // Чат міг скласти все на іншу пластину — показати ту, де є що бачити.
+        let active_plate = plates.iter().position(|p| !p.mesh.positions.is_empty()).unwrap_or(0);
+        Some(Doc {
+            origin,
+            waiting: Some(doc.overrides),
+            fit: true,
+            path,
+            name: name.into(),
+            project: Some(doc.project),
+            plates,
+            history: doc.history,
+            edited: doc.edited,
+            untitled: doc.untitled,
+            save_target: doc.save_target,
+            active_plate,
+            camera: Default::default(),
+            page: Page::Prepare,
+            selection: doc.selection.unwrap_or_else(|| self.selection.clone()),
+            editors: [None, None, None],
+            plate_slicing: Default::default(),
+            epoch: self.epoch_counter,
+            selected: None,
+            selected_instances: Vec::new(),
+            collapsed_objects: Default::default(),
+            photo_memory: None,
+            project_banner: Default::default(),
+        })
+    }
+
+    /// Вкладки з минулого вікна стають перед теперішніми. `front` показується, якщо людина ще
+    /// нічого не відкрила.
+    pub(crate) fn adopt_tabs(&mut self, tabs: Vec<Tab>, front: Option<usize>, cx: &mut Context<Self>) {
+        self.tab_cursor += tabs.len();
+        self.tabs.splice(0..0, tabs);
+        if self.active_tab().is_none() && let Some(front) = front.filter(|i| *i < self.tabs.len()) {
+            self.unpark(front, cx);
+        }
+        cx.notify();
+    }
+
+    /// Вікно закривається: усі вкладки припарковано й вийнято.
+    pub(crate) fn release(&mut self) -> crate::background::Released {
+        self.jobs.cancel_all();
+        let active = self.active_tab().is_some();
+        self.park_active();
+        let active = (active && self.path.is_none()).then(|| self.tab_cursor.saturating_sub(1));
+        let mut tabs = std::mem::take(&mut self.tabs);
+        for tab in &mut tabs {
+            if let Tab::Parked(doc) = tab {
+                doc.leave_window();
+            }
+        }
+        let known = self.presets.is_some();
+        crate::background::Released {
+            kept: crate::background::Kept { tabs, active, epoch: self.epoch_counter },
+            selection: known.then(|| self.selection.clone()),
+            background: self.preferences.background,
+        }
+    }
+
+    /// Чернетка активного проєкту чату, якщо він змінився з минулого разу.
+    pub(crate) fn draft_to_save(&mut self) -> Option<(String, crate::background::drafts::Snapshot)> {
+        let wanted = self.origin.draft.is_some() || (self.origin.chat && self.preferences.background);
+        let stamp = (self.project_epoch, self.geometry_revision, self.slice_revision);
+        if !wanted || !self.edited || self.draft_stamp == Some(stamp) {
+            return None;
+        }
+        let project = self.project.clone()?;
+        self.draft_stamp = Some(stamp);
+        let id = self.origin.draft.get_or_insert_with(crate::background::drafts::new_id).clone();
+        let snapshot = crate::background::drafts::Snapshot {
+            project,
+            name: Some(self.model_name.to_string()),
+            path: self.path.clone().unwrap_or_default(),
+            untitled: self.untitled,
+            save_target: self.save_target.clone(),
+            chat: self.origin.chat,
+            selection: self.presets.is_some().then(|| self.selection.clone()),
+            overrides: self.preset_overrides(),
+        };
+        Some((id, snapshot))
+    }
+
+    /// Проєкт збережено або закрито без збереження: чернетка більше не потрібна.
+    pub(crate) fn drop_draft(&mut self) {
+        if let Some(draft) = self.origin.draft.take() {
+            crate::background::drafts::discard(&draft);
+        }
+    }
+
+    /// Профілі завантажилися після того, як проєкт із вибором і правками вже відкрито.
+    pub(crate) fn apply_waiting_settings(&mut self, cx: &mut Context<Self>) {
+        let Some((selection, overrides)) = self.waiting_settings.take() else { return };
+        let edited = self.edited;
+        self.set_selection(selection, cx);
+        if let Err(err) = self.apply_mcp_overrides(overrides, cx) {
+            self.toast(ToastKind::Warning, crate::i18n::tr_error(&err), cx);
+        }
+        self.edited = edited;
     }
 
     /// Вкладки відкритих проєктів у заголовку вікна.

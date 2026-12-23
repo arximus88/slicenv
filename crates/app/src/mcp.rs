@@ -27,9 +27,30 @@ pub(crate) enum Job {
     UiState(mpsc::Sender<Value>),
 }
 pub(crate) struct RenderInput {
-    session: Session,
-    bed: ([f32; 2], [f32; 2]),
-    color: [f32; 3],
+    pub session: Session,
+    pub bed: ([f32; 2], [f32; 2]),
+    pub color: [f32; 3],
+}
+/// Сітка й рендер пластини; блокує, тож лише в потоці HTTP.
+pub(crate) fn render_image(input: RenderInput, args: RenderArgs) -> Result<(Vec<u8>, Value)> {
+    let size = args.size_px()?;
+    let view = args.view.unwrap_or_default();
+    let objects = input.session.plate_objects(args.plate)?;
+    let project = input.session.project().ok_or_else(|| anyhow::anyhow!("проєкт не відкрито"))?;
+    let soup = project.plate_mesh(Some(args.plate))?;
+    let mesh = viewer::Mesh {
+        positions: soup.positions,
+        normals: soup.normals,
+    };
+    let png = viewer::plate_snapshot(&mesh, input.bed, size, view == RenderView::Top, Some(input.color))
+        .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину: немає wgpu-адаптера"))?;
+    let (lo, hi) = input.bed;
+    let meta = serde_json::json!({
+        "plate": args.plate, "size_px": size,
+        "view": if view == RenderView::Top { "top" } else { "iso" },
+        "bed_mm": {"min": lo, "max": hi}, "objects": objects,
+    });
+    Ok((png, meta))
 }
 /// Редагувальні інструменти, що рахують усю пластину: не блокують UI.
 const BACKGROUND_TOOLS: &[&str] = &[
@@ -58,8 +79,16 @@ pub(crate) struct Access {
     pub remote: bool,
 }
 impl Access {
-    fn allows(self, name: &str) -> bool {
+    pub fn allows(self, name: &str) -> bool {
         !self.remote || mcp::remote::allows(name, self.edit)
+    }
+
+    /// Чи дозволено інструмент; `true` — він редагує. Однаково у вікні й без нього.
+    pub fn check(self, name: &str) -> Result<bool> {
+        let edit = mcp::session::EDIT_TOOLS.contains(&name) || name == "open_project";
+        ensure!(!edit || self.edit, "редагування AI-агентами вимкнено");
+        ensure!(self.allows(name), "інструмент недоступний");
+        Ok(edit)
     }
 }
 pub(crate) type Request = (Access, Job);
@@ -114,27 +143,11 @@ impl Host for Bridge {
     }
     /// На UI-потоці лише знімок (меші спільні через `Arc`); сітка й рендер — у потоці HTTP.
     fn render_plate(&self, args: RenderArgs) -> Result<(Vec<u8>, Value)> {
-        let size = args.size_px()?;
-        let view = args.view.unwrap_or_default();
+        args.size_px()?;
         let (tx, rx) = mpsc::channel();
         self.send(Job::Render(tx))?;
         let input = rx.recv().map_err(|_| anyhow::anyhow!("MCP зупинено"))??;
-        let objects = input.session.plate_objects(args.plate)?;
-        let project = input.session.project().ok_or_else(|| anyhow::anyhow!("проєкт не відкрито"))?;
-        let soup = project.plate_mesh(Some(args.plate))?;
-        let mesh = viewer::Mesh {
-            positions: soup.positions,
-            normals: soup.normals,
-        };
-        let png = viewer::plate_snapshot(&mesh, input.bed, size, view == RenderView::Top, Some(input.color))
-            .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину: немає wgpu-адаптера"))?;
-        let (lo, hi) = input.bed;
-        let meta = serde_json::json!({
-            "plate": args.plate, "size_px": size,
-            "view": if view == RenderView::Top { "top" } else { "iso" },
-            "bed_mm": {"min": lo, "max": hi}, "objects": objects,
-        });
-        Ok((png, meta))
+        render_image(input, args)
     }
     fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
         let (tx, rx) = mpsc::channel();
@@ -159,8 +172,8 @@ pub struct State {
     known_port: Option<u16>,
     /// Порт змінився, а команду підключення відтоді не копіювали.
     pub reconnect: bool,
-    /// Зв’язок із чатом claude.ai (`crate::mcp_relay`).
-    pub relay: crate::mcp_relay::State,
+    /// Виклики чату claude.ai, які передає фоновий хост (`crate::background`).
+    pub chat: Option<gpui::Task<()>>,
 }
 impl Workspace {
     pub(crate) fn restart_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -292,7 +305,7 @@ impl Workspace {
     }
 
     /// Правки агента поверх профілів — у редактори «Налаштувань», як ручні.
-    fn apply_mcp_overrides(&mut self, overrides: slicer::Overrides, cx: &mut Context<Self>) -> Result<()> {
+    pub(crate) fn apply_mcp_overrides(&mut self, overrides: slicer::Overrides, cx: &mut Context<Self>) -> Result<()> {
         if overrides == self.preset_overrides() {
             return Ok(());
         }
@@ -344,12 +357,7 @@ impl Workspace {
 
     /// Чи можна зараз виконати інструмент `name` (для редагувальних — без жестів у сцені).
     fn mcp_check(&self, name: &str, access: Access) -> Result<bool> {
-        let edit = mcp::session::EDIT_TOOLS.contains(&name) || name == "open_project";
-        ensure!(
-            !edit || access.edit,
-            "редагування AI-агентами вимкнено"
-        );
-        ensure!(access.allows(name), "інструмент недоступний");
+        let edit = access.check(name)?;
         ensure!(
             !edit
                 || (!self.jobs.is_running(JobKind::Open)
@@ -401,6 +409,7 @@ impl Workspace {
                 let out = result.and_then(|(value, changed, dirty)| {
                     if let Some(project) = changed.as_ref().filter(|_| created) {
                         this.install_untitled(project.clone(), cx)?;
+                        this.origin.chat = access.remote;
                     } else if let Some(project) = changed {
                         this.checkpoint("Редагування AI-агентом");
                         this.drop_shifted_selection(&project);
@@ -534,6 +543,7 @@ impl Workspace {
                 self.path = Some(path);
                 // Файл тепер на диску, навіть якщо проєкт був «Без назви».
                 self.untitled = false;
+                self.drop_draft();
             }
             self.edited = dirty;
             cx.notify();
@@ -567,6 +577,7 @@ impl Workspace {
             let mut project = project::Project::default();
             project.add_plate("")?;
             self.install_untitled(project, cx)?;
+            self.origin.chat = access.remote;
         }
         self.mcp_snapshot(access)?.project_summary()
     }

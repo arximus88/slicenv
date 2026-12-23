@@ -98,6 +98,15 @@ pub struct PlateSlicing {
     scroll: gpui::ScrollHandle,
 }
 
+impl PlateSlicing {
+    /// Задачі закритого вікна вже не завершаться; нове запустить свої.
+    pub(crate) fn leave_window(&mut self) {
+        self.thumbs_task = None;
+        self.stats_tasks.clear();
+        self.recolour_tasks.clear();
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PlateStatus {
     Unsliced,

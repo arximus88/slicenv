@@ -809,6 +809,17 @@ impl Session {
         self.loaded.map(|l| (l.project, l.path, l.dirty))
     }
 
+    /// Історія проєкту хоста: сесія, що переживає виклики, скасовує й давніші правки.
+    pub fn with_history(mut self, history: History) -> Self {
+        self.history = history;
+        self
+    }
+
+    /// Забирає історію назад у хост (перед [`Self::into_project`]).
+    pub fn take_history(&mut self) -> History {
+        std::mem::take(&mut self.history)
+    }
+
     /// Підставляє готовий каталог профілів (тести, нестандартні встановлення).
     pub fn with_store(mut self, store: PresetStore) -> Self {
         self.presets = Some(Presets {

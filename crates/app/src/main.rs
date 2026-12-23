@@ -5,6 +5,7 @@ mod support_fins;
 mod assembly;
 mod boolean_cache;
 mod assets;
+mod background;
 mod bed_look;
 mod create_printer;
 mod cut_tool;
@@ -76,14 +77,7 @@ mod wizard;
 
 use std::path::{Path, PathBuf};
 
-use gpui::{
-    App, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowOptions, prelude::*, px, size,
-};
-use gpui_component::Root;
-use gpui_platform::application;
-use viewer::Renderer;
-use workspace::Workspace;
+use gpui::App;
 
 gpui::actions!(
     slicenv,
@@ -147,44 +141,52 @@ fn main() {
     if let Some(code) = open_plugin::child_main(arg.as_deref()) {
         std::process::exit(code);
     }
-    // Тека в аргументах — додатковий корінь бібліотеки на цей сеанс; файл просто відкривається.
-    let (library_dir, open_file) = match arg {
-        Some(p) if p.is_dir() => (Some(p), None),
-        Some(p) => (None, Some(p)),
-        None => (None, None),
+    let hidden = arg.as_deref() == Some(Path::new(background::autostart::ARGUMENT));
+    let preferences = preferences::Preferences::load().unwrap_or_default();
+    // Автозапуск без згоди на роботу у фоні (налаштування змінили деінде): робити нічого.
+    if hidden && !(preferences.background && background::tray::SUPPORTED) {
+        return;
+    }
+    // `slicenv [тека-з-моделями | файл-моделі]`; дозвіл на фокус — до gpui, він забирає його собі.
+    let launch = background::instance::Launch::new(arg.filter(|_| !hidden), hidden);
+    let diagnostics = paths::env("SLICENV_CLOUD_ONLY").is_some();
+    let requests = if diagnostics {
+        None
+    } else {
+        match background::instance::claim(&launch) {
+            background::instance::Claim::First(requests) => requests,
+            background::instance::Claim::Forwarded => return,
+        }
     };
 
     // До будь-яких потоків: інакше REST-запити плагіна Bambu не бачать сертифікатів.
     unsafe { cloud::configure_tls_env() };
     // Мова — до потоків хмари й LAN: їхні перші повідомлення вже мають бути перекладені.
-    let startup_prefs = preferences::Preferences::load().unwrap_or_default();
     // Режим офлайн — до потоку хмари: інакше він устиг би завантажити плагін.
-    paths::offline::set(startup_prefs.offline);
-    let language = startup_prefs.language;
-    if let Err(e) = i18n::set_language(&language) {
+    paths::offline::set(preferences.offline);
+    if let Err(e) = i18n::set_language(&preferences.language) {
         eprintln!("Language pack: {e:#}");
     }
-    let (cloud, cloud_shutdown) = device::spawn_cloud();
-    if paths::env("SLICENV_CLOUD_ONLY").is_some() {
+    if diagnostics {
+        let (cloud, _shutdown) = device::spawn_cloud(None);
         device::debug_drain(cloud);
         return;
     }
-    let renderer = match Renderer::new() {
-        Ok(r) => r,
-        Err(err) => {
-            eprintln!("3D-рендерер не стартував: {err:#}");
-            drop(cloud_shutdown);
-            std::process::exit(1);
-        }
-    };
+    let cloud = std::rc::Rc::new(std::cell::RefCell::new(background::Cloud::default()));
+    if !hidden {
+        cloud.borrow_mut().start();
+    }
 
-    application()
+    let shutdown = cloud.clone();
+    application(hidden)
         .with_assets(assets::Assets)
+        // Коли завершуватися, вирішує `background`.
+        .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut App| {
             // Windows: AppUserModelID процесу — той самий, що в ярлику Inno Setup
             // (packaging/windows/slicenv.iss), інакше закріплений ярлик і вікно на панелі
             // завдань не зливаються в одну кнопку. Іконку вікна gpui бере з ресурсу ID 1 (build.rs).
-            #[cfg(target_os = "windows")]
+            // Те саме ім’я — у сповіщеннях системи.
             cx.set_app_identity(APP_ID, "Slicenv");
             gpui_component::init(cx);
             theme::apply(cx);
@@ -230,50 +232,24 @@ fn main() {
                 gpui::KeyBinding::new("alt-right", WizardNext, Some("Wizard")),
             ]);
 
-            let bounds = Bounds::centered(None, size(px(1560.), px(940.)), cx);
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Slicenv".into()),
-                        // Windows: без системного заголовка, як у Zed. Перетягування, подвійний
-                        // клік і кнопки вікна дає TitleBar з gpui-component через
-                        // WindowControlArea (HTCAPTION/HTMINBUTTON/… у WM_NCHITTEST). На Linux
-                        // рамка клієнтська (WindowDecorations::Client), на macOS лишаємо системну.
-                        appears_transparent: cfg!(target_os = "windows"),
-                        ..Default::default()
-                    }),
-                    app_id: Some(APP_ID.into()),
-                    window_decorations: Some(WindowDecorations::Client),
-                    // Linux: поле під тінь і кути вікна поза заокругленням прозорі — крізь них
-                    // видно стільницю. Деінде рамку малює система.
-                    window_background: if cfg!(target_os = "linux") {
-                        WindowBackgroundAppearance::Transparent
-                    } else {
-                        WindowBackgroundAppearance::Opaque
-                    },
-                    window_min_size: Some(size(px(960.), px(600.))),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    let workspace = cx.new(|cx| {
-                        let mut workspace =
-                            Workspace::new(renderer, library_dir, cloud, window, cx);
-                        if let Some(path) = open_file {
-                            workspace.open(path, window, cx);
-                        }
-                        workspace
-                    });
-                    // Фон поверхні малює Workspace (із заокругленими кутами в шкірі GNOME):
-                    // квадратний фон Root стирчав би з-під круглої рамки.
-                    cx.new(|cx| Root::new(workspace, window, cx).bg(gpui::transparent_black()))
-                },
-            )
-            .expect("не відкрилось вікно");
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            cx.activate(true);
+            background::start(launch, requests, cloud, cx);
         });
-    drop(cloud_shutdown);
+    // Плагін хмари зупиняється поза GPUI, до загального прибирання бібліотек і TLS.
+    drop(shutdown.take());
+}
+
+/// Без вікна (`hidden`) на Linux дисплей не потрібен: до нього під’єднуються разом із вікном.
+fn application(hidden: bool) -> gpui::Application {
+    #[cfg(target_os = "linux")]
+    {
+        let application = gpui_platform::linux(gpui::WindowingModes::all());
+        if hidden { application.with_windowing(gpui::WindowingRequest::Headless) } else { application }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = hidden;
+        gpui_platform::application()
+    }
 }
 
 pub fn shorten_home(path: &Path) -> String {

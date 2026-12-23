@@ -596,6 +596,7 @@ impl Workspace {
                 self.save_target = Some(target.clone());
                 self.edited = false;
                 self.untitled = false;
+                self.drop_draft();
                 self.toast(
                     ToastKind::Success,
                     crate::tr_format!("Збережено {}", crate::shorten_home(&target)),

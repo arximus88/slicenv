@@ -1386,7 +1386,8 @@ fn fake_cover() -> image::RgbaImage {
     })
 }
 
-pub fn spawn_cloud() -> (CloudLink, CloudShutdown) {
+/// `after` — потік, що закриває попередню сесію: дві в одному процесі плагін не підтримує.
+pub fn spawn_cloud(after: Option<std::thread::JoinHandle<()>>) -> (CloudLink, CloudShutdown) {
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (ui_tx, ui_rx) = async_mpsc::unbounded();
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1505,7 +1506,12 @@ pub fn spawn_cloud() -> (CloudLink, CloudShutdown) {
     let worker = std::thread::Builder::new()
         .name("bambu-cloud".into())
         .stack_size(16 << 20)
-        .spawn(move || worker(cmd_rx, ui_tx, stop))
+        .spawn(move || {
+            if let Some(after) = after {
+                let _ = after.join();
+            }
+            worker(cmd_rx, ui_tx, stop)
+        })
         .expect("не стартував потік хмари");
     let guard = CloudShutdown {
         commands: cmd_tx.clone(),
@@ -1530,7 +1536,12 @@ impl Workspace {
         // LAN живе поруч і не залежить від хмари (зокрема при SLICENV_CLOUD_OFF).
         let lan_rx = self.start_lan(window, cx);
         let klipper_rx = self.start_klipper(window, cx);
-        let mut ui_rx = futures::stream::select(futures::stream::select(ui_rx, lan_rx), klipper_rx);
+        // Робітники завершуються, коли приймач зникає. Він має зникнути разом із вікном, а не з
+        // наступним повідомленням: у фоні пошуку в мережі бути не повинно.
+        let (open, closed) = futures::channel::oneshot::channel::<()>();
+        cx.on_release(move |_, _| drop(open)).detach();
+        let mut ui_rx =
+            futures::stream::select(futures::stream::select(ui_rx, lan_rx), klipper_rx).take_until(closed);
         self.cloud.commands = Some(cmd_tx);
         self.cloud.source = source::Phase::Starting;
         self.cloud.jog_step = 1;

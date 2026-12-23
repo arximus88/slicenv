@@ -68,6 +68,22 @@ impl Workspace {
         self.rescan_library(cx);
     }
 
+    /// Тека з другого запуску програми — ще один корінь бібліотеки на цей сеанс.
+    pub(crate) fn show_library(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        if !self.library_roots.contains(&dir) {
+            // Тека на сеанс одна: попередня поступається.
+            if let Some(old) = self.library_session_root.take() {
+                self.library_roots.retain(|r| *r != old);
+            }
+            self.library_roots.insert(0, dir.clone());
+            self.library_session_root = Some(dir);
+            self.sync_library_dir();
+            self.rescan_library(cx);
+        }
+        self.enter_page(crate::workspace::Page::Home, cx);
+        cx.notify();
+    }
+
     fn sync_library_dir(&mut self) {
         self.library_dir = self
             .library_roots

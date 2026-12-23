@@ -240,8 +240,9 @@ fn remove_in(root: win::Hkey, classes: &str, exe: &Path) {
     }
 }
 
+/// Рядки реєстру; їх пише й автозапуск (`background::autostart`).
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use std::ffi::c_void;
 
     pub type Hkey = *mut c_void;
