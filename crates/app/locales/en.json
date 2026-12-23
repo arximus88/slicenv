@@ -2836,11 +2836,12 @@
   "3MF має {} записів — більше за межу {}": "the 3MF has {} entries — more than the limit of {}",
   "3MF розгортається в надто багато частин або трикутників — файл пошкоджений або зловмисний": "the 3MF expands into too many parts or triangles — the file is damaged or malicious",
   "діапазони граней перекриваються": "the triangle ranges overlap",
-  "за раз можна додати не більше {MAX_PLATES} пластин": "no more than {MAX_PLATES} plates can be added at once",
   "у діапазонах цього об’єкта людина задала «{key}», який віддалено недоступний: зміни їх у Slicenv": "the user set “{key}” in this object’s height ranges, which is not available remotely: change them in Slicenv",
   "з файлу не взято параметри з недозволеним ключем або значенням: {}": "settings with a disallowed key or value were not taken from the file: {}",
   "filament_colour: віддалено приймається лише #RRGGBB": "filament_colour: only #RRGGBB is accepted remotely",
   "разом вийде понад {MAX_COPIES} об’єктів: зменш count": "this makes more than {MAX_COPIES} objects in total: reduce count",
   "Щоб відкинути їх, передай discard_edits: true": "To discard them, pass discard_edits: true",
-  "Віддалено їх не відкинути: попроси людину зберегти чи скинути їх у Slicenv": "They cannot be discarded remotely: ask the user to save or reset them in Slicenv"
+  "Віддалено їх не відкинути: попроси людину зберегти чи скинути їх у Slicenv": "They cannot be discarded remotely: ask the user to save or reset them in Slicenv",
+  "разом вийде понад {MAX_PLATES} пластин": "that would be more than {MAX_PLATES} plates in total",
+  "разом вийде понад {MAX_PARTS} деталей: зменш count": "that would be more than {MAX_PARTS} parts in total: lower count"
 }

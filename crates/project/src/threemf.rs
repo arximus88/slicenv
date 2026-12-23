@@ -140,7 +140,7 @@ pub const MAX_ARCHIVE_ENTRIES: usize = 65_536;
 ///
 /// Файл на 2 КБ описує 2²⁹ частин: 30 об’єктів, кожен двічі посилається на попередній. Тому
 /// рахується не розмір файлу, а обхід: кожне посилання на об’єкт (і без сітки), кожен елемент
-/// `build`, частина й діапазон висот — одиниця `parts`, а трикутники сітки — стільки разів,
+/// `build`, пластина, частина й діапазон висот — одиниця `parts`, а трикутники сітки — стільки разів,
 /// скільки на неї посилаються.
 #[derive(Clone, Copy, Debug)]
 pub struct LoadLimits {
@@ -314,14 +314,16 @@ impl Project {
             project.settings = Some(XmlNode::parse(std::str::from_utf8(bytes)?.into())?);
         }
         if let Some(settings) = &project.settings {
+            let mut seen = std::collections::HashSet::new();
             for n in settings.elements().filter(|n| n.local_name() == "plate") {
+                limits.part()?;
                 let m = n.metadata();
                 let index = m
                     .get("plater_id")
                     .context("пластина без plater_id")?
                     .parse()?;
                 ensure!(
-                    index > 0 && !project.plates.iter().any(|p| p.index == index),
+                    index > 0 && seen.insert(index),
                     "некоректний індекс пластини"
                 );
                 project.plates.push(Plate {

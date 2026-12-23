@@ -115,9 +115,9 @@ const TOOLS: &[Entry] = &[
     shared("arrange_plate", Edit, plate_objects),
     shared("delete_objects", Destructive, plates),
     shared("delete_plate", Destructive, plates),
-    shared("duplicate_object", Edit, plates),
+    shared("duplicate_object", Edit, plates).check(few_copies),
     shared("lay_on_face", Edit, |v| keep(v, INSTANCE)),
-    shared("move_to_plate", Edit, plates),
+    shared("move_to_plate", Edit, plates).check(few_plates),
     shared("orient_plate", Edit, plate_objects),
     shared("redo", Edit, |v| keep(v, &["applied", "label"])),
     shared("rename_object", Edit, |v| keep(v, &["object", "name"])),
@@ -394,9 +394,29 @@ const MAX_COPIES: usize = 500;
 /// Стільки пластин має проєкт Bambu Studio й OrcaSlicer.
 const MAX_PLATES: usize = 36;
 
-fn few_plates(_: &Session, arguments: &Value) -> Result<()> {
+/// Скільки деталей разом (частини × копії) чат може накопичити в проєкті через `duplicate_object`.
+const MAX_PARTS: usize = 5000;
+
+/// Межа — на весь проєкт, а не на виклик: `update_plates` додає, `move_to_plate` з `create_plates`
+/// створює пластини до найбільшого номера. Проєкт, де їх уже більше, лишається придатним до правок.
+fn few_plates(session: &Session, arguments: &Value) -> Result<()> {
+    let now = session.project().map_or(0, |p| p.plates.len());
     let added = arguments["add"].as_array().map_or(0, Vec::len);
-    ensure!(added <= MAX_PLATES, "за раз можна додати не більше {MAX_PLATES} пластин");
+    let moves = arguments["moves"].as_array().into_iter().flatten();
+    let target = moves.filter_map(|m| m["plate"].as_u64()).max().unwrap_or(0) as usize;
+    let after = (now + added).max(target);
+    ensure!(after <= now.max(MAX_PLATES), "разом вийде понад {MAX_PLATES} пластин");
+    Ok(())
+}
+
+fn few_copies(session: &Session, arguments: &Value) -> Result<()> {
+    let Some(project) = session.project() else { return Ok(()) };
+    let parts = |o: &project::Object| o.volumes.len().max(1);
+    let now: usize = project.objects.iter().map(|o| parts(o) * o.instances.len()).sum();
+    let source = arguments["object"].as_u64().and_then(|id| project.objects.iter().find(|o| u64::from(o.id) == id));
+    let count = usize::try_from(arguments["count"].as_u64().unwrap_or(1))?;
+    let added = source.map_or(0, parts).saturating_mul(count);
+    ensure!(now.saturating_add(added) <= MAX_PARTS, "разом вийде понад {MAX_PARTS} деталей: зменш count");
     Ok(())
 }
 
@@ -1282,6 +1302,29 @@ mod tests {
             "plate": 1, "objects": [{"name": "a"}], "ranges": [{"values": {"layer_height": "0.1"}}],
             "differences": [{"key": "wall_loops", "project": "2"}], "note": "див. …",
         }));
+    }
+
+    #[test]
+    fn plates_and_copies_are_limited_for_the_whole_project() {
+        let mesh = project::IndexedMesh {
+            positions: vec![[0., 0., 0.], [9., 0., 0.], [0., 9., 5.]],
+            triangles: vec![[0, 1, 2]],
+            ..Default::default()
+        };
+        let mut project = project::Project::default();
+        for _ in 0..MAX_PLATES - 1 {
+            project.add_plate("").unwrap();
+        }
+        project.add_mesh_object("a", mesh, 1, [128.; 2], [0.; 2], [256.; 2]).unwrap();
+        let id = project.objects[0].id;
+        let session = Session::from_project(project, Default::default(), false, true);
+        assert!(few_plates(&session, &json!({"add": [{}]})).is_ok());
+        assert!(few_plates(&session, &json!({"add": [{}, {}]})).is_err());
+        assert!(few_plates(&session, &json!({"moves": [{"object": id, "plate": MAX_PLATES}]})).is_ok());
+        assert!(few_plates(&session, &json!({"moves": [{"object": id, "plate": MAX_PLATES + 1}]})).is_err());
+        assert!(few_copies(&session, &json!({"object": id, "count": 500})).is_ok());
+        assert!(few_copies(&session, &json!({"object": id, "count": MAX_PARTS})).is_err());
+        assert!(few_copies(&session, &json!({"object": id, "count": u64::MAX})).is_err());
     }
 
     #[test]

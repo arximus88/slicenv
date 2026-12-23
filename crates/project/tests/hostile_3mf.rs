@@ -66,6 +66,16 @@ fn overlapping_triangle_ranges_are_refused() {
     assert_eq!(p.objects[0].volumes.iter().map(|v| v.mesh.triangles.len()).collect::<Vec<_>>(), [2, 2]);
 }
 
+#[test]
+fn plates_are_counted() {
+    let object = format!(r#"<object id="1">{MESH}</object>"#);
+    let plates: String = (1..=300_000)
+        .map(|n| format!(r#"<plate><metadata key="plater_id" value="{n}"/></plate>"#))
+        .collect();
+    let err = refused(archive(&object, r#"<item objectid="1"/>"#, &format!("<config>{plates}</config>")));
+    assert!(err.contains("надто багато частин"), "{err}");
+}
+
 /// Велике складання з повторів однієї деталі відкривається, а сітка в пам’яті одна.
 #[test]
 fn repeated_parts_share_one_mesh() {
