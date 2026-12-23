@@ -945,7 +945,8 @@ impl SliceAttempt<'_> {
             .iter()
             .filter_map(|name| fs::read_to_string(work.join(name)).ok())
             .collect();
-        let warnings = engine_warnings(messages, logs.iter().flat_map(|log| log.lines()));
+        let mut warnings = engine_warnings(messages, logs.iter().flat_map(|log| log.lines()));
+        crate::enclosure::drop_irrelevant(&mut warnings, self.engine, self.project_settings);
 
         Ok(SliceOutput {
             gcode_3mf,

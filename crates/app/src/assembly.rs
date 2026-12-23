@@ -241,6 +241,26 @@ impl Workspace {
         Some(mesh)
     }
 
+    pub(crate) fn has_objects(&self) -> bool {
+        self.project.as_ref().is_some_and(|p| !p.objects.is_empty())
+    }
+
+    /// Вигляд у розрізі: лише показ, модель не змінюється.
+    pub(crate) fn set_section(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.cut_enabled = on;
+        if on {
+            // На самому краю розрізу не видно, і здається, що кнопка нічого не робить.
+            self.cut_position.update(cx, |slider, cx| {
+                let (at, max) = (slider.values().1, slider.max());
+                if at == 0 || at == max {
+                    slider.set(0, max / 2, cx);
+                }
+            });
+        }
+        self.dirty = true;
+        cx.notify();
+    }
+
     pub fn apply_prepare_clip(&mut self, cx: &gpui::App) {
         // Інструмент «Різання»: напівпрозора площина й блакитно-пурпурне прев’ю частин замість перерізу.
         if let Some((plane, bounds)) = self.cut_preview() {
@@ -485,7 +505,7 @@ pub fn cut_card(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::Any
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(div().flex_1().text_sm().child(crate::i18n::tr("Переріз")));
+        .child(div().flex_1().text_xs().text_color(zed().text_muted).child(crate::i18n::tr("Напрямок")));
     for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
         axes = axes.child(
             ui::ghost_button(("section-axis", axis), None, label)
@@ -498,18 +518,45 @@ pub fn cut_card(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::Any
         );
     }
     row = row
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(crate::i18n::tr("Вигляд у розрізі")),
+                )
+                .child(
+                    ui::icon_button("section-close", IconName::X, "Вийти з розрізу (Esc)")
+                        .on_click(cx.listener(|this, _, _, cx| this.set_section(false, cx))),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(zed().text_muted)
+                .whitespace_normal()
+                .child(crate::i18n::tr("Показує, що всередині. Сама модель не змінюється.")),
+        )
         .child(axes)
         .child(ws.cut_position.clone())
         .child(
-            ui::ghost_button("section-ghost", None, "Показувати площину")
-                .toggled(ws.cut_ghost)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.cut_ghost = !this.cut_ghost;
-                this.preferences.section_plane = this.cut_ghost;
-                this.save_preferences(cx);
-                this.dirty = true;
-                cx.notify();
-            })),
+            div()
+                .flex()
+                .items_center()
+                .child(div().flex_1().min_w_0().text_sm().child(crate::i18n::tr("Показувати площину")))
+                .child(crate::widgets::switch("section-ghost", ws.cut_ghost).on_click(cx.listener(|this, _, _, cx| {
+                    this.cut_ghost = !this.cut_ghost;
+                    this.preferences.section_plane = this.cut_ghost;
+                    this.save_preferences(cx);
+                    this.dirty = true;
+                    cx.notify();
+                }))),
         )
         .child(div().text_xs().text_color(zed().text_muted).child({
             let t = ws.cut_position.read(cx).values().1 as f32 / 1000.0;
@@ -517,7 +564,7 @@ pub fn cut_card(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::Any
                 lo[ws.cut_axis] + (hi[ws.cut_axis] - lo[ws.cut_axis]) * t
             });
             crate::tr_format!(
-                "{} = {height:.2} мм · геометрія зберігається",
+                "{} = {height:.2} мм",
                 ["X", "Y", "Z"][ws.cut_axis]
             )
         }));

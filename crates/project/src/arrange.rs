@@ -29,6 +29,8 @@ pub struct ArrangeOptions {
     pub preset: ArrangePreset,
     pub spacing: f64,
     pub margin: f64,
+    /// Чи можна повертати об’єкти кроком 90°, щоб вмістити більше.
+    pub rotate: bool,
 }
 
 impl ArrangeOptions {
@@ -37,6 +39,7 @@ impl ArrangeOptions {
             preset,
             spacing: preset.spacing(),
             margin: 0.5,
+            rotate: true,
         }
     }
 }
@@ -219,7 +222,7 @@ fn raster_size(size: DVec2) -> IVec2 {
 }
 
 impl Grid {
-    fn item(&self, project: &Project, key: InstanceRef, bounds: Bounds) -> Result<Item> {
+    fn item(&self, project: &Project, key: InstanceRef, bounds: Bounds, rotate: bool) -> Result<Item> {
         let size = bounds.size().truncate();
         let local: Vec<_> = project
             .world_triangles(key)?
@@ -228,7 +231,7 @@ impl Grid {
             .collect();
         let mut shapes: Vec<Shape> = Vec::new();
         let mut area = 0;
-        for angle in 0..4 {
+        for angle in 0..if rotate { 4 } else { 1 } {
             let pixels = raster_size(rotate_xy(size, angle).abs() / self.step);
             if pixels.cmpgt(self.size).any() || local.is_empty() {
                 continue;
@@ -543,7 +546,7 @@ impl Project {
                 "некоректні габарити"
             );
             if chosen.as_ref().is_none_or(|keys| keys.contains(&key)) {
-                items.push(grid.item(self, key, bounds)?);
+                items.push(grid.item(self, key, bounds, options.rotate)?);
             } else {
                 grid.stamp_original(self, &mut bed, key, bounds)?;
             }

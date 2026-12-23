@@ -19,8 +19,10 @@ pub const MAX_BYTES: u64 = 30 * 1024 * 1024;
 /// Скільки діє адреса завантаження.
 pub const KEY_TTL: Duration = Duration::from_secs(600);
 const FILE_TTL: Duration = Duration::from_secs(3600);
-const MAX_KEYS: usize = 8;
-const MAX_FILES: usize = 4;
+const MAX_KEYS: usize = 32;
+const MAX_FILES: usize = 64;
+/// Разом на диску: понад це найстаріші файли витісняються.
+const MAX_TOTAL: u64 = 10 * MAX_BYTES;
 /// Теки, які лишив аварійно закритий застосунок.
 const STALE: Duration = Duration::from_secs(24 * 3600);
 
@@ -40,6 +42,7 @@ struct Inner {
 
 struct Stored {
     path: tempfile::TempPath,
+    size: u64,
     at: Instant,
 }
 
@@ -128,13 +131,15 @@ impl Uploads {
         let format = crate::import::sniff(&std::fs::read(incoming.file.path())?)?;
         let id = random_hex::<16>()?;
         let mut inner = self.inner();
-        if inner.files.len() >= MAX_FILES
+        while (inner.files.len() >= MAX_FILES
+            || inner.files.values().map(|f| f.size).sum::<u64>() + incoming.written > MAX_TOTAL)
             && let Some(oldest) = inner.files.iter().min_by_key(|(_, f)| f.at).map(|(id, _)| id.clone())
         {
             inner.files.remove(&oldest);
         }
+        let size = incoming.written;
         let path = incoming.file.into_temp_path();
-        inner.files.insert(id.clone(), Stored { path, at: Instant::now() });
+        inner.files.insert(id.clone(), Stored { path, size, at: Instant::now() });
         Ok((id, format))
     }
 
@@ -144,7 +149,7 @@ impl Uploads {
     pub fn model(&self, upload_id: &str, name: Option<&str>) -> Result<(ImportedModel, Vec<String>)> {
         let path: PathBuf = match self.inner().files.get(upload_id) {
             Some(stored) => stored.path.to_path_buf(),
-            None => bail!("немає завантаженого файлу з таким upload_id: виклич create_upload і надішли файл ще раз"),
+            None => bail!("немає завантаженого файлу з таким upload_id (файли зберігаються до години й до 300 МБ разом, найстаріші видаляються першими): виклич create_upload і надішли файл ще раз"),
         };
         let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("model");
         let mut model = crate::import::read_bytes(&std::fs::read(path)?, name, LoadLimits::UPLOAD)?;

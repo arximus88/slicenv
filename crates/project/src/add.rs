@@ -21,6 +21,9 @@ pub const IMPORT_EXTENSIONS: &[&str] = &["stl", "3mf", "obj"];
 /// Розширення з однією сіткою — для «Перезавантажити» й «Замінити».
 pub const MESH_EXTENSIONS: &[&str] = &["stl", "obj"];
 
+/// Відступ від краю столу для доданої моделі, мм: стільки займає типовий brim із запасом.
+const BRIM: f64 = 6.0;
+
 impl Volume {
     /// Шлях до вихідного файлу сітки, якщо відомий.
     pub fn source_file(&self) -> Option<PathBuf> {
@@ -473,7 +476,26 @@ impl Project {
                 size = max - min;
             }
             if !empty || count > 1 || size.x > hi[0] - lo[0] || size.y > hi[1] - lo[1] {
-                next.arrange_contours(target, Some(&keys), lo, hi, options, overflow)?;
+                // Кілька копій — щільно. Одну модель ставимо як є, з місцем під brim біля краю
+                // столу, а повертаємо чи притискаємо до краю, лише коли інакше не вміщується.
+                let tight = [(options.margin, options.rotate)];
+                let gentle = [(BRIM, false), (BRIM, options.rotate), (options.margin, false), tight[0]];
+                let attempts = if count == 1 { &gentle[..] } else { &tight[..] };
+                for (i, &(margin, rotate)) in attempts.iter().enumerate() {
+                    let room = (hi[0] - lo[0]).min(hi[1] - lo[1]) / 4.0;
+                    let margin = margin.min(room).max(options.margin);
+                    let mut trial = next.clone();
+                    let options = crate::ArrangeOptions { margin, rotate, ..options };
+                    // На нові пластини — лише останньою спробою: спершу шукаємо місце на цій.
+                    match trial.arrange_contours(target, Some(&keys), lo, hi, options, overflow) {
+                        Ok(_) => {
+                            next = trial;
+                            break;
+                        }
+                        Err(err) if i + 1 < attempts.len() && err.is::<crate::ArrangeCapacity>() => {}
+                        Err(err) => return Err(err),
+                    }
+                }
             }
             Ok((next, keys))
         };
@@ -794,7 +816,7 @@ impl Project {
     ) -> Result<()> {
         self.arrange_contours(
             plate, Some(keys), lo, hi,
-            crate::ArrangeOptions { preset: crate::ArrangePreset::Dense, spacing, margin: 0.0 },
+            crate::ArrangeOptions { preset: crate::ArrangePreset::Dense, spacing, margin: 0.0, rotate: true },
             false,
         ).map(|_| ())
     }
