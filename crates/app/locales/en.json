@@ -2713,7 +2713,7 @@
   "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт» і повтори виклик": "editing is off: ask the user to turn on Settings → MCP → Claude on the web → “Allow editing from the chat” in Slicenv, then call the tool again",
   "адреса завантаження недійсна або вже використана: виклич create_upload ще раз": "the upload address is invalid or already used: call create_upload again",
   "файл більший за {} МБ": "the file is larger than {} MB",
-  "немає завантаженого файлу з таким upload_id: виклич create_upload і надішли файл ще раз": "no uploaded file with this upload_id: call create_upload and send the file again",
+  "немає завантаженого файлу з таким upload_id (файли зберігаються до години й до 300 МБ разом, найстаріші видаляються першими): виклич create_upload і надішли файл ще раз": "no uploaded file with this upload_id (files are kept for up to an hour and up to 300 MB in total, the oldest are deleted first): call create_upload and send the file again",
   "не вдалося записати файл у кеш": "could not write the file to the cache",
   "Деталі повернуто, але на пластині бракує місця. Перетинаються з іншими або виходять за стіл: {count}.": "Parts were turned, but the plate is out of room. Overlapping others or off the bed: {count}.",
   "Деталі повернуто, але на пластині немає місця для всіх: об’єкти з unplaced перетинаються з іншими або виходять за стіл": "Parts were turned, but the plate has no room for all of them: the objects in unplaced overlap others or stick out of the bed",

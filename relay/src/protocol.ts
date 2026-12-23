@@ -43,8 +43,8 @@ export const LIMITS = {
   notifications: 8,
   uploads: 2,
   /** На хвилину. */
-  requestRate: 120,
-  uploadRate: 20,
+  requestRate: 240,
+  uploadRate: 40,
   failedAuthRate: 30,
   /** Вигадані ключі завантаження: своєї межі, щоб не займати `uploadRate` справжніх. */
   badKeyRate: 30,
