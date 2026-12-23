@@ -18,6 +18,10 @@ pub struct Preferences {
     pub mcp_enabled: bool,
     pub mcp_allow_edit: bool,
     pub mcp_port: u16,
+    /// Зв’язок із чатом claude.ai через воркер (`crate::mcp_relay`): права окремі від локальних.
+    pub mcp_relay_enabled: bool,
+    pub mcp_relay_url: String,
+    pub mcp_relay_allow_edit: bool,
     /// Режим теми; старі файли з `light` мігрує `load_from`.
     pub theme: theme::ThemeChoice,
     /// Моноширинний шрифт Omarchy (fontconfig `monospace`) для інтерфейсу.
@@ -71,6 +75,9 @@ impl Default for Preferences {
             mcp_enabled: false,
             mcp_allow_edit: false,
             mcp_port: 7357,
+            mcp_relay_enabled: false,
+            mcp_relay_url: String::new(),
+            mcp_relay_allow_edit: false,
             theme: theme::ThemeChoice::System,
             omarchy_font: false,
             language: crate::i18n::system_language().into(),
@@ -159,7 +166,7 @@ enum Flag {
     Scheme,
 }
 /// Заголовок групи на одній лінії з рядками налаштувань.
-fn pref_title(title: &str) -> gpui::Div {
+pub(crate) fn pref_title(title: &str) -> gpui::Div {
     ui::group_title(title.to_owned()).px_0()
 }
 
@@ -236,7 +243,7 @@ impl Section {
 }
 
 /// Рядок налаштування: назва й опис під нею ліворуч, контрол праворуч.
-fn row(label: &str, description: Option<&str>, control: impl IntoElement) -> gpui::Div {
+pub(crate) fn row(label: &str, description: Option<&str>, control: impl IntoElement) -> gpui::Div {
     row_owned(crate::i18n::tr(label), description, control)
 }
 fn row_owned(label: String, description: Option<&str>, control: impl IntoElement) -> gpui::Div {
@@ -247,7 +254,7 @@ fn row_owned(label: String, description: Option<&str>, control: impl IntoElement
             .children(description.map(|d| div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(d)))))
         .child(div().flex_none().child(control))
 }
-fn hint(text: &str) -> gpui::Div {
+pub(crate) fn hint(text: &str) -> gpui::Div {
     div().text_xs().text_color(theme::zed().text_muted).child(crate::i18n::tr(text))
 }
 /// Перемикач «Швидкий перегляд шарів» — однаковий у налаштуваннях і в майстрі.
@@ -286,6 +293,7 @@ impl Workspace {
             (false, false) => crate::device::source::Phase::Connecting,
         };
         self.cloud.send(crate::device::CloudCmd::Reconnect);
+        self.relay_network_changed(cx);
         // Майстер: крок хмари перевіряється заново вже з новим режимом.
         if let Some(w) = &mut self.wizard {
             w.reset_cloud_check();
@@ -434,6 +442,11 @@ impl Workspace {
             gpui_component::input::InputState::new(window, cx)
                 .default_value(self.preferences.mcp_port.to_string())
         });
+        let relay = cx.new(|cx| {
+            gpui_component::input::InputState::new(window, cx)
+                .placeholder("wss://slicenv-relay.example.workers.dev")
+                .default_value(self.preferences.mcp_relay_url.clone())
+        });
         self.open_modal(Rc::new(move |ws,window,cx|{
             let z = theme::zed();
             let section = current.get();
@@ -458,7 +471,7 @@ impl Workspace {
                     .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_wizard(window,cx); })));
 
             let content = match section {
-                Section::Mcp => ws.mcp_preferences(&port, window, cx),
+                Section::Mcp => ws.mcp_preferences(&port, &relay, window, cx),
                 _ => ws.preferences_section(section, cx),
             };
             let content = div().flex().flex_col().flex_1().min_w_0()
@@ -753,6 +766,7 @@ impl Workspace {
     fn mcp_preferences(
         &mut self,
         port_input: &gpui::Entity<gpui_component::input::InputState>,
+        relay_input: &gpui::Entity<gpui_component::input::InputState>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -933,6 +947,9 @@ impl Workspace {
                 .child(div().text_xs().child(display));
         }
         body=body.child(div().text_xs().child(crate::i18n::tr("HTTP працює з відкритим у вікні проєктом і спільним undo. Stdio відкриває власну копію. Для Claude Desktop без підтримки HTTP використай stdio.")))
+            .child(ui::divider())
+            .child(self.relay_preferences(relay_input, window, cx))
+            .child(ui::divider())
             .child(pref_title("Інструменти"));
         for label in [
             "project_summary — пластини, об’єкти, розміри та перетворення",

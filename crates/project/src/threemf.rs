@@ -102,7 +102,8 @@ pub struct MeshSource {
 
 struct ModelFile {
     tree: XmlNode,
-    meshes: HashMap<u32, IndexedMesh>,
+    /// Сітка спільна для всіх частин, що на неї посилаються; відбиток рахується при першому запиті.
+    meshes: HashMap<u32, (Arc<IndexedMesh>, OnceLock<u64>)>,
     /// Обʼєкти `resources` за id. Індекс будується при першому запиті: лінійний пошук
     /// на кожен build-item чи компонент — квадратичний час, і ворожий 3MF із
     /// тисячами обʼєктів розбирався б хвилини (docs/IDEAS.md, п. III.2).
@@ -134,6 +135,64 @@ impl ModelFile {
 /// а весь архів тримається в пам’яті. Справжні проєкти на мільйони трикутників — сотні МБ.
 pub const MAX_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_ARCHIVE_ENTRIES: usize = 65_536;
+
+/// Скільки дозволено розгорнути з одного 3MF.
+///
+/// Файл на 2 КБ описує 2²⁹ частин: 30 об’єктів, кожен двічі посилається на попередній. Тому
+/// рахується не розмір файлу, а обхід: кожне посилання на об’єкт (і без сітки), кожен елемент
+/// `build`, пластина, частина й діапазон висот — одиниця `parts`, а трикутники сітки — стільки разів,
+/// скільки на неї посилаються.
+#[derive(Clone, Copy, Debug)]
+pub struct LoadLimits {
+    pub archive_bytes: u64,
+    pub entries: usize,
+    pub parts: usize,
+    pub triangles: usize,
+}
+
+impl LoadLimits {
+    /// Файл, який відкриває людина. Трикутник з його часткою вершин — від 60 байтів XML, тож
+    /// [`MAX_ARCHIVE_BYTES`] вміщує до ~36 млн різних трикутників: 100 млн — це найбільший
+    /// можливий файл, де вся геометрія ще й використана тричі. Частин у найбільших складаннях —
+    /// тисячі; 65 536 — та сама межа, що й для записів архіву.
+    pub const LOCAL: Self = Self {
+        archive_bytes: MAX_ARCHIVE_BYTES,
+        entries: MAX_ARCHIVE_ENTRIES,
+        parts: 65_536,
+        triangles: 100_000_000,
+    };
+    /// Файл до 30 МБ від віддаленого клієнта. Стиснений трикутник займає ~10 байтів, тож найбільша
+    /// чесна сітка — близько 3 млн трикутників і 200 МБ XML; решта — запас.
+    pub const UPLOAD: Self = Self {
+        archive_bytes: 512 * 1024 * 1024,
+        entries: 4096,
+        parts: 2048,
+        triangles: 10_000_000,
+    };
+
+    fn part(&mut self) -> Result<()> {
+        self.take(1, 0)
+    }
+
+    fn take(&mut self, parts: usize, triangles: usize) -> Result<()> {
+        let left = |have: usize, need| have.checked_sub(need);
+        let (Some(parts), Some(triangles)) = (left(self.parts, parts), left(self.triangles, triangles)) else {
+            bail!("3MF розгортається в надто багато частин або трикутників — файл пошкоджений або зловмисний");
+        };
+        (self.parts, self.triangles) = (parts, triangles);
+        Ok(())
+    }
+}
+
+/// Назва без керуючих символів і розривів рядка (зокрема U+2028/2029): рушій пише назву об’єкта в
+/// коментар G-code, і з переведенням рядка решта назви стала б командою принтеру.
+pub fn clean_name(name: &str) -> String {
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if !name.contains(breaks) {
+        return name.to_owned();
+    }
+    name.split(breaks).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
 
 /// Читає запис ZIP, але не більше `limit` байт розпакованих даних. Розмір із заголовка не
 /// враховується: він під контролем автора файлу, тож межу перевіряє `take` на самих даних.
@@ -201,24 +260,29 @@ impl Project {
 
     pub fn load_3mf(path: impl AsRef<Path>) -> Result<Self> {
         let zip = ZipArchive::new(BufReader::new(File::open(path.as_ref())?))?;
-        Self::load_3mf_zip(zip)
+        Self::load_3mf_zip(zip, LoadLimits::LOCAL)
     }
 
     /// 3MF із байтів у памʼяті — той самий шлях парсера, що й [`Self::load_3mf`]:
     /// для тестів і фазингу, без тимчасових файлів.
     pub fn load_3mf_bytes(bytes: &[u8]) -> Result<Self> {
-        let zip = ZipArchive::new(std::io::Cursor::new(bytes))?;
-        Self::load_3mf_zip(zip)
+        Self::load_3mf_limited(bytes, LoadLimits::LOCAL)
     }
 
-    fn load_3mf_zip(mut zip: ZipArchive<impl Read + Seek>) -> Result<Self> {
+    pub fn load_3mf_limited(bytes: &[u8], limits: LoadLimits) -> Result<Self> {
+        let zip = ZipArchive::new(std::io::Cursor::new(bytes))?;
+        Self::load_3mf_zip(zip, limits)
+    }
+
+    fn load_3mf_zip(mut zip: ZipArchive<impl Read + Seek>, mut limits: LoadLimits) -> Result<Self> {
         ensure!(
-            zip.len() <= MAX_ARCHIVE_ENTRIES,
-            "3MF має {} записів — більше за межу {MAX_ARCHIVE_ENTRIES}",
-            zip.len()
+            zip.len() <= limits.entries,
+            "3MF має {} записів — більше за межу {}",
+            zip.len(),
+            limits.entries
         );
         let mut project = Self::default();
-        let mut budget = MAX_ARCHIVE_BYTES;
+        let mut budget = limits.archive_bytes;
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i)?;
             let name = entry.name()?.into_owned();
@@ -237,24 +301,34 @@ impl Project {
         }
         if let Some(bytes) = project.archive.get(LAYER_RANGES) {
             project.layer_ranges = parse_layer_ranges(bytes)?;
+            limits.take(project.layer_ranges.len(), 0)?;
         }
+        // Назву, яку почищено, архів ще містить у старому вигляді: такий файл пишеться наново.
+        let mut renamed = false;
+        let mut clean = |name: String| {
+            let new = clean_name(&name);
+            renamed |= new != name;
+            new
+        };
         if let Some(bytes) = project.archive.get(SETTINGS) {
             project.settings = Some(XmlNode::parse(std::str::from_utf8(bytes)?.into())?);
         }
         if let Some(settings) = &project.settings {
+            let mut seen = std::collections::HashSet::new();
             for n in settings.elements().filter(|n| n.local_name() == "plate") {
+                limits.part()?;
                 let m = n.metadata();
                 let index = m
                     .get("plater_id")
                     .context("пластина без plater_id")?
                     .parse()?;
                 ensure!(
-                    index > 0 && !project.plates.iter().any(|p| p.index == index),
+                    index > 0 && seen.insert(index),
                     "некоректний індекс пластини"
                 );
                 project.plates.push(Plate {
                     index,
-                    name: m.get("plater_name").cloned().unwrap_or_default(),
+                    name: clean(m.get("plater_name").cloned().unwrap_or_default()),
                     locked: m.get("locked").is_some_and(|v| v == "true" || v == "1"),
                     bed_type: m.get("bed_type").cloned(),
                     metadata: Some(n.clone()),
@@ -338,24 +412,31 @@ impl Project {
                 }
             }
         }
-        let mut loaded_ids = std::collections::HashSet::new();
+        let mut loaded_ids: HashMap<u32, usize> = HashMap::new();
         for item in build.elements().filter(|n| n.local_name() == "item") {
             let id = parse_id(item, "objectid")?;
-            if loaded_ids.insert(id) {
-                let model = files[ROOT]
+            limits.part()?;
+            if let std::collections::hash_map::Entry::Vacant(entry) = loaded_ids.entry(id) {
+                entry.insert(project.objects.len());
+                let mut model = files[ROOT]
                     .object(id)
                     .context("build посилається на відсутній обʼєкт")?
                     .clone();
                 let metadata = settings_objects.get(&id).cloned();
                 let mut config = metadata.as_ref().map(XmlNode::metadata).unwrap_or_default();
+                if let Some(name) = model.attr("name").map(str::to_owned) {
+                    model.set("name", clean(name));
+                }
                 let name = config
                     .remove("name")
+                    .map(&mut clean)
                     .or_else(|| model.attr("name").map(str::to_owned))
                     .unwrap_or_default();
                 let mut volumes = Vec::new();
                 collect_volumes(
                     &project.archive,
                     &mut files,
+                    &mut limits,
                     ROOT,
                     id,
                     DAffine3::IDENTITY,
@@ -377,6 +458,8 @@ impl Project {
                         "діапазони граней потребують однієї сітки"
                     );
                     let base = volumes.remove(0);
+                    // Діапазони ділять сітку між частинами, тож разом не довші за неї.
+                    let mut left = base.mesh.triangles.len();
                     for part in &parts {
                         let first: usize = part.attr("firstid").unwrap_or("0").parse()?;
                         let last: usize =
@@ -385,6 +468,10 @@ impl Project {
                             first <= last && last < base.mesh.triangles.len(),
                             "некоректний діапазон граней"
                         );
+                        limits.part()?;
+                        left = left
+                            .checked_sub(last - first + 1)
+                            .context("діапазони граней перекриваються")?;
                         let mut mesh = IndexedMesh::default();
                         let mut remap = BTreeMap::new();
                         for index in first..=last {
@@ -408,19 +495,21 @@ impl Project {
                         });
                     }
                 }
+                let mut parts_by_id: HashMap<u32, &XmlNode> = HashMap::new();
+                for part in &parts {
+                    if let Some(id) = part.attr("id").and_then(|v| v.parse().ok()) {
+                        parts_by_id.entry(id).or_insert(part);
+                    }
+                }
                 for (i, v) in volumes.iter_mut().enumerate() {
-                    let part = parts
-                        .iter()
-                        .find(|p| {
-                            v.source.as_ref().is_some_and(|source| {
-                                p.attr("id").and_then(|v| v.parse::<u32>().ok()) == Some(source.id)
-                            })
-                        })
-                        .copied()
+                    let part = v
+                        .source
+                        .as_ref()
+                        .and_then(|source| parts_by_id.get(&source.id).copied())
                         .or_else(|| parts.get(i).copied());
                     if let Some(part) = part {
                         let mut config = part.metadata();
-                        v.name = config.remove("name").unwrap_or_default();
+                        v.name = clean(config.remove("name").unwrap_or_default());
                         v.kind = VolumeKind::parse(
                             config
                                 .get("volume_type")
@@ -443,11 +532,7 @@ impl Project {
                     instances: Vec::new(),
                 });
             }
-            let object_index = project
-                .objects
-                .iter()
-                .position(|o| o.id == id)
-                .context("немає обʼєкта")?;
+            let object_index = loaded_ids[&id];
             let instance_index = project.objects[object_index].instances.len();
             let membership = memberships.get(&(id, instance_index)).cloned();
             let plate = if explicit_plates {
@@ -506,7 +591,7 @@ impl Project {
         }
         project.layer_ranges = resolved;
         project.source_order = project.objects.iter().map(|o| o.id).collect();
-        project.source_fingerprint = Some(project.fingerprint());
+        project.source_fingerprint = (!renamed).then(|| project.fingerprint());
         Ok(project)
     }
 
@@ -682,7 +767,7 @@ fn read_model(bytes: &[u8]) -> Result<ModelFile> {
                         "індекс вершини поза сіткою"
                     );
                     ensure!(!meshes.contains_key(&id), "повторений ID обʼєкта");
-                    meshes.insert(id, std::mem::take(&mut mesh));
+                    meshes.insert(id, (Arc::new(std::mem::take(&mut mesh)), OnceLock::new()));
                 }
             }
             Event::Eof => break,
@@ -715,9 +800,11 @@ fn resolve_path(parent: &str, path: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_volumes(
     archive: &BTreeMap<String, Arc<[u8]>>,
     files: &mut HashMap<String, ModelFile>,
+    limits: &mut LoadLimits,
     path: &str,
     id: u32,
     transform: DAffine3,
@@ -725,6 +812,7 @@ fn collect_volumes(
     depth: usize,
 ) -> Result<()> {
     ensure!(depth < 32, "цикл або надто глибокі компоненти");
+    limits.part()?;
     if !files.contains_key(path) {
         files.insert(
             path.into(),
@@ -738,22 +826,22 @@ fn collect_volumes(
     );
     let node = file
         .object(id)
-        .with_context(|| format!("немає object {id} у {path}"))?
-        .clone();
-    let mesh = file.meshes.get(&id).context("немає сітки")?;
+        .with_context(|| format!("немає object {id} у {path}"))?;
+    let (mesh, fingerprint) = file.meshes.get(&id).context("немає сітки")?;
     if !mesh.triangles.is_empty() {
+        limits.take(0, mesh.triangles.len())?;
         out.push(Volume {
-            mesh: mesh.clone().into(),
+            mesh: mesh.clone(),
             transform,
             source: Some(MeshSource {
                 path: path.into(),
                 id,
-                fingerprint: mesh_fingerprint(mesh),
+                fingerprint: *fingerprint.get_or_init(|| mesh_fingerprint(mesh)),
             }),
             ..Volume::default()
         });
     }
-    if let Some(components) = node.element("components") {
+    if let Some(components) = node.element("components").cloned() {
         for c in components
             .elements()
             .filter(|n| n.local_name() == "component")
@@ -768,6 +856,7 @@ fn collect_volumes(
             collect_volumes(
                 archive,
                 files,
+                limits,
                 &target,
                 parse_id(c, "objectid")?,
                 transform * parse_transform(c.attr("transform"))?,
@@ -1061,7 +1150,7 @@ impl Project {
                 .unwrap_or_else(|| XmlNode::new("object"));
             meta.set("id", object.id);
             meta.replace_metadata(&object.config, &["name"]);
-            meta.set_metadata("name", &object.name);
+            meta.set_metadata("name", clean_name(&object.name));
             meta.remove_elements("part");
             meta.remove_elements("volume");
             for (v_index, volume) in object.volumes.iter().enumerate() {
@@ -1130,7 +1219,7 @@ impl Project {
                 part.attributes.remove("firstid");
                 part.attributes.remove("lastid");
                 part.replace_metadata(&volume.config, &["name"]);
-                part.set_metadata("name", &volume.name);
+                part.set_metadata("name", clean_name(&volume.name));
                 for key in ["part_type", "volume_type"] {
                     if volume.config.contains_key(key) {
                         part.set_metadata(key, volume.kind.as_str());
@@ -1195,7 +1284,7 @@ impl Project {
                 .clone()
                 .unwrap_or_else(|| XmlNode::new("plate"));
             meta.set_metadata("plater_id", plate.index);
-            meta.set_metadata("plater_name", &plate.name);
+            meta.set_metadata("plater_name", clean_name(&plate.name));
             meta.set_metadata("locked", plate.locked);
             if let Some(bed) = &plate.bed_type {
                 meta.set_metadata("bed_type", bed);

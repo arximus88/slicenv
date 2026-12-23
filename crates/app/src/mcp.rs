@@ -16,7 +16,7 @@ use mcp::{
 use serde_json::Value;
 use std::sync::{Arc, mpsc};
 
-enum Job {
+pub(crate) enum Job {
     Call(&'static str, Operation, mpsc::Sender<Result<Value>>),
     /// Редагування над знімком у фоні.
     Background(&'static str, Operation, mpsc::Sender<Result<Value>>),
@@ -26,7 +26,7 @@ enum Job {
     Render(mpsc::Sender<Result<RenderInput>>),
     UiState(mpsc::Sender<Value>),
 }
-struct RenderInput {
+pub(crate) struct RenderInput {
     session: Session,
     bed: ([f32; 2], [f32; 2]),
     color: [f32; 3],
@@ -50,11 +50,24 @@ fn wait(rx: mpsc::Receiver<Result<Value>>) -> Result<Value> {
         bail!("операцію не застосовано: проєкт змінено під час роботи або її скасовано")
     })
 }
-struct Bridge(async_channel::Sender<Job>);
+/// Права клієнта цього мосту: локальний агент і чат claude.ai мають окремі дозволи.
+#[derive(Clone, Copy)]
+pub(crate) struct Access {
+    pub edit: bool,
+    /// Віддалений клієнт: лише інструменти з [`mcp::remote`], хоч би що просив сервер.
+    pub remote: bool,
+}
+impl Access {
+    fn allows(self, name: &str) -> bool {
+        !self.remote || mcp::remote::allows(name, self.edit)
+    }
+}
+pub(crate) type Request = (Access, Job);
+pub(crate) struct Bridge(pub async_channel::Sender<Request>, pub Access);
 impl Bridge {
     fn send(&self, job: Job) -> Result<()> {
         self.0
-            .send_blocking(job)
+            .send_blocking((self.1, job))
             .map_err(|_| anyhow::anyhow!("MCP зупинено"))
     }
 }
@@ -67,12 +80,12 @@ impl Host for Bridge {
     }
     fn ui_state(&self) -> Result<Value> {
         let (tx, rx) = mpsc::channel();
-        self.0
-            .send_blocking(Job::UiState(tx))
-            .map_err(|_| anyhow::anyhow!("MCP зупинено"))?;
+        ensure!(!self.1.remote, "інструмент недоступний");
+        self.send(Job::UiState(tx))?;
         Ok(rx.recv()?)
     }
     fn call(&self, name: &'static str, op: Operation) -> Result<Value> {
+        ensure!(self.1.allows(name), "інструмент недоступний");
         if [
             "list_profiles",
             "get_profile",
@@ -87,9 +100,7 @@ impl Host for Bridge {
         .contains(&name)
         {
             let (tx, rx) = mpsc::channel();
-            self.0
-                .send_blocking(Job::Snapshot(tx))
-                .map_err(|_| anyhow::anyhow!("MCP зупинено"))?;
+            self.send(Job::Snapshot(tx))?;
             let mut snapshot = rx.recv()??;
             return op(&mut snapshot);
         }
@@ -132,9 +143,7 @@ impl Host for Bridge {
     }
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob> {
         let (tx, rx) = mpsc::channel();
-        self.0
-            .send_blocking(Job::Snapshot(tx))
-            .map_err(|_| anyhow::anyhow!("MCP зупинено"))?;
+        self.send(Job::Snapshot(tx))?;
         rx.recv()??.prepare_slice(args)
     }
 }
@@ -144,6 +153,8 @@ pub struct State {
     pub task: Option<gpui::Task<()>>,
     pub token: String,
     pub error: Option<String>,
+    /// Зв’язок із чатом claude.ai (`crate::mcp_relay`).
+    pub relay: crate::mcp_relay::State,
 }
 impl Workspace {
     pub(crate) fn restart_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -165,11 +176,12 @@ impl Workspace {
             return;
         }
         let (tx, rx) = async_channel::bounded(32);
+        let access = Access { edit: self.preferences.mcp_allow_edit, remote: false };
         match mcp::http::start(
             self.preferences.mcp_port,
             self.mcp.token.clone(),
             self.preferences.mcp_allow_edit,
-            Arc::new(Bridge(tx)),
+            Arc::new(Bridge(tx, access)),
         ) {
             Ok(server) => self.mcp.server = Some(server),
             Err(err) => {
@@ -178,22 +190,32 @@ impl Workspace {
                 return;
             }
         }
-        self.mcp.task = Some(cx.spawn_in(window, async move |this, cx| {
-            while let Ok(job) = rx.recv().await {
+        self.mcp.task = Some(Self::serve_mcp(rx, window, cx));
+        cx.notify();
+    }
+
+    /// Виконує запити мосту на UI-потоці, доки живий відправник.
+    pub(crate) fn serve_mcp(
+        rx: async_channel::Receiver<Request>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok((access, job)) = rx.recv().await {
                 if this
                     .update_in(cx, |ws, window, cx| match job {
                         Job::Call(name, op, reply) => {
-                            let _ = reply.send(ws.mcp_call(name, op, window, cx));
+                            let _ = reply.send(ws.mcp_call(name, op, access, window, cx));
                         }
-                        Job::Background(name, op, reply) => ws.mcp_background(name, op, reply, cx),
+                        Job::Background(name, op, reply) => ws.mcp_background(name, op, access, reply, cx),
                         Job::Slice(args, cancellation, reply) => {
-                            ws.mcp_slice(args, cancellation, reply, cx)
+                            ws.mcp_slice(args, cancellation, access, reply, cx)
                         }
                         Job::Snapshot(reply) => {
-                            let _ = reply.send(ws.mcp_snapshot());
+                            let _ = reply.send(ws.mcp_snapshot(access));
                         }
                         Job::Render(reply) => {
-                            let input = ws.mcp_snapshot().map(|session| {
+                            let input = ws.mcp_snapshot(access).map(|session| {
                                 let (lo, hi) = ws.bed_bounds();
                                 RenderInput {
                                     session,
@@ -212,18 +234,17 @@ impl Workspace {
                     break;
                 }
             }
-        }));
-        cx.notify();
+        })
     }
-    fn mcp_snapshot(&self) -> Result<Session> {
+    fn mcp_snapshot(&self, access: Access) -> Result<Session> {
         let session = match self.project.clone() {
             Some(project) => Session::from_project(
                 project,
                 self.path.clone().unwrap_or_default(),
                 self.edited,
-                self.preferences.mcp_allow_edit,
+                access.edit,
             ),
-            None => Session::new(self.preferences.mcp_allow_edit),
+            None => Session::new(access.edit),
         };
         Ok(self.mcp_settings(session))
     }
@@ -296,12 +317,13 @@ impl Workspace {
     }
 
     /// Чи можна зараз виконати інструмент `name` (для редагувальних — без жестів у сцені).
-    fn mcp_check(&self, name: &str) -> Result<bool> {
+    fn mcp_check(&self, name: &str, access: Access) -> Result<bool> {
         let edit = mcp::session::EDIT_TOOLS.contains(&name) || name == "open_project";
         ensure!(
-            !edit || self.preferences.mcp_allow_edit,
+            !edit || access.edit,
             "редагування AI-агентами вимкнено"
         );
+        ensure!(access.allows(name), "інструмент недоступний");
         ensure!(
             !edit
                 || (!self.jobs.is_running(JobKind::Open)
@@ -319,14 +341,15 @@ impl Workspace {
         &mut self,
         name: &'static str,
         op: Operation,
+        access: Access,
         reply: mpsc::Sender<Result<Value>>,
         cx: &mut Context<Self>,
     ) {
-        if let Err(err) = self.mcp_check(name) {
+        if let Err(err) = self.mcp_check(name, access) {
             let _ = reply.send(Err(err));
             return;
         }
-        let mut session = match self.mcp_snapshot() {
+        let mut session = match self.mcp_snapshot(access) {
             Ok(session) => session,
             Err(err) => {
                 let _ = reply.send(Err(err));
@@ -374,10 +397,11 @@ impl Workspace {
         &mut self,
         args: SliceArgs,
         cancellation: slicer::SliceCancellation,
+        access: Access,
         reply: mpsc::Sender<Result<Value>>,
         cx: &mut Context<Self>,
     ) {
-        let mut session = match self.mcp_snapshot() {
+        let mut session = match self.mcp_snapshot(access) {
             Ok(session) => session,
             Err(err) => {
                 let _ = reply.send(Err(err));
@@ -407,10 +431,11 @@ impl Workspace {
         &mut self,
         name: &str,
         op: Operation,
+        access: Access,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value> {
-        let edit = self.mcp_check(name)?;
+        let edit = self.mcp_check(name, access)?;
         if name == "undo" || name == "redo" {
             ensure!(
                 self.modal.is_none() && self.page == crate::workspace::Page::Prepare,
@@ -432,7 +457,7 @@ impl Workspace {
         let mut session = if name == "open_project" {
             Session::new(true)
         } else {
-            self.mcp_snapshot()?
+            self.mcp_snapshot(access)?
         };
         if name == "save_project"
             && let Some(mut project) = self.project.clone()
@@ -442,7 +467,7 @@ impl Workspace {
                 project,
                 self.path.clone().unwrap_or_default(),
                 self.edited,
-                self.preferences.mcp_allow_edit,
+                access.edit,
             );
         }
         if name == "set_overrides" || name == "select_profiles" {
@@ -522,5 +547,30 @@ impl Workspace {
             "filament_pending": summary.filament_pending,
             "unsliced": summary.unsliced,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Міст віддаленого клієнта сам відкидає все, чого немає в його переліку.
+    #[test]
+    fn the_remote_bridge_checks_every_tool() {
+        let (tx, rx) = async_channel::bounded(1);
+        let remote = |edit| Bridge(tx.clone(), Access { edit, remote: true });
+        for name in ["open_project", "save_project", "gcode_stats", "compare_engines", "printer_status", "майбутній"] {
+            assert!(remote(true).call(name, Box::new(|_| Ok(Value::Null))).is_err(), "{name}");
+        }
+        for name in mcp::remote::tools(true).filter(|t| !mcp::remote::allows(t, false)) {
+            assert!(remote(false).call(name, Box::new(|_| Ok(Value::Null))).is_err(), "{name}");
+        }
+        assert!(remote(true).ui_state().is_err());
+        assert!(rx.is_empty(), "жоден запит не дійшов до вікна");
+        // Дозволений — доходить (і чекає вікна, якого тут немає).
+        rx.close();
+        let err = remote(false).call("pick", Box::new(|_| Ok(Value::Null))).unwrap_err();
+        assert_eq!(err.to_string(), "MCP зупинено");
+        assert!(Access { edit: false, remote: false }.allows("printer_status"));
     }
 }

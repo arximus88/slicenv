@@ -425,7 +425,7 @@ impl Project {
             .ok_or_else(|| anyhow::anyhow!("вичерпано індекси пластин"))?;
         self.plates.push(Plate {
             index,
-            name: name.into(),
+            name: crate::clean_name(&name.into()),
             ..Plate::default()
         });
         Ok(index)
@@ -513,7 +513,7 @@ impl Project {
             .iter_mut()
             .find(|p| p.index == index)
             .ok_or_else(|| anyhow::anyhow!("немає пластини"))?;
-        plate.name = name.into();
+        plate.name = crate::clean_name(&name.into());
         Ok(())
     }
 

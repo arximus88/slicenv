@@ -264,6 +264,7 @@ impl Project {
     }
 
     pub fn rename_object(&mut self, id: ObjectId, name: &str) -> Result<()> {
+        let name = crate::clean_name(name);
         ensure!(!name.trim().is_empty(), "порожня назва об’єкта");
         self.ensure_object_unlocked(id)?;
         self.object_mut(id)?.name = name.trim().to_owned();

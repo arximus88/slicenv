@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod relay;
 use std::path::{Path, PathBuf};
 
 use project::{DAffine3, DVec3, IndexedMesh, Instance, Object, Project, Volume};

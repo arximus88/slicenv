@@ -21,14 +21,14 @@ pub use add::{
     read_stl,
     IMPORT_EXTENSIONS, ImportedModel, MESH_EXTENSIONS, ReplaceReport, SOURCE_FILE, SOURCE_OBJECT_ID,
     SOURCE_VOLUME_ID, parse_obj,
-    read_mesh_file, read_model,
+    is_network_path, read_3mf_bytes, read_mesh_file, read_model,
 };
 pub use hull::{HullPlane, convex_hull, hull_planes, pick_plane};
 pub use object_ops::{INCH, connected_components};
 pub use plates::{NewPlate, Placing, PlateChange, PlateContents};
 pub use primitives::{Handy, Primitive};
 pub use replace::{ModelReplacement, ReplaceOptions, ReplacedObject, SettingDifference};
-pub use threemf::{MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MeshSource, read_limited};
+pub use threemf::{LoadLimits, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MeshSource, clean_name, read_limited};
 pub use xml::{XmlContent, XmlNode};
 
 use std::collections::BTreeMap;

@@ -88,6 +88,10 @@ impl SliceCancellation {
             let _ = child.wait();
         }
     }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.lock().unwrap().cancelled
+    }
+
     pub fn progress(&self) -> Option<u8> {
         self.0.lock().unwrap().progress
     }

@@ -7,6 +7,7 @@
 |---|---|---|---|
 | Unit- та інтеграційні тести | `cargo test --workspace` | — (GPU-тести без адаптера пропускаються) | ~2 хв збірки, секунди прогону |
 | Те саме, GPU обов’язковий | `SLICENV_REQUIRE_GPU=1 cargo test --workspace` | wgpu-адаптер | |
+| Воркер claude.ai | `cd relay && bun install && bun run check && bun test` ([RELAY.md](RELAY.md)) | bun, node | ~25 с |
 | Переклади | `python3 -I crates/app/tools/check_translations.py` | python3 | <1 с |
 | Clippy, як у CI | див. [CI](#ci) | | |
 | Бюджети без вікна | `cargo run --release -p perf` | для GPU-частини — адаптер | ~10 с |
@@ -71,6 +72,10 @@ SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ig
 
 `crates/slicer/tests/layer_ranges_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — діапазон висот без
 `layer_height`, на якому самі рушії падають із сигналом 11: нарізається, стінки й заповнення діють до верху деталі.
+
+`crates/mcp/tests/gcode_injection_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи стає назва або рядковий
+параметр із переведенням рядка командою в G-code. Через Slicenv — ні. Для порівняння друкує й поведінку самих
+рушіїв: назва об’єкта з чужого 3MF (Orca) і `filament_type` (обидва) потрапляють у виконувані рядки.
 
 ## Бюджети без вікна: `perf`
 

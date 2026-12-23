@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
-use project::ImportedModel;
+use project::{ImportedModel, LoadLimits};
 
 use crate::session::{AddModelArgs, ReplaceModelArgs};
 
@@ -56,16 +56,16 @@ impl Source<'_> {
             (None, Some(url), None) => {
                 let url = url::Url::parse(url).context("некоректний URL")?;
                 let name = url_name(&url);
-                read_bytes(&download(url)?, &name)?
+                read_bytes(&download(url)?, &name, LoadLimits::LOCAL)?
             }
-            (None, None, Some(data)) => read_bytes(&decode(data)?, "model")?,
+            (None, None, Some(data)) => read_bytes(&decode(data)?, "model", LoadLimits::LOCAL)?,
             _ => bail!("передай рівно одне джерело: path, url або data_base64"),
         };
         if let Some(name) = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-            model.name = name.to_owned();
+            model.name = project::clean_name(name);
             // У 3MF з кількома об’єктами в кожного своя назва.
             if let [object] = model.objects.as_mut_slice() {
-                object.name = name.to_owned();
+                object.name = model.name.clone();
             }
         }
         Ok(model)
@@ -86,7 +86,7 @@ fn decode(data: &str) -> Result<Vec<u8>> {
 }
 
 /// Формат за вмістом: ні URL, ні base64 не гарантують правильного розширення.
-fn sniff(bytes: &[u8]) -> Result<&'static str> {
+pub(crate) fn sniff(bytes: &[u8]) -> Result<&'static str> {
     if bytes.starts_with(b"PK\x03\x04") {
         return Ok("3mf");
     }
@@ -109,8 +109,11 @@ fn sniff(bytes: &[u8]) -> Result<&'static str> {
     bail!("вміст не схожий на STL, 3MF чи OBJ")
 }
 
-fn read_bytes(bytes: &[u8], name: &str) -> Result<ImportedModel> {
+pub(crate) fn read_bytes(bytes: &[u8], name: &str, limits: LoadLimits) -> Result<ImportedModel> {
     let ext = sniff(bytes)?;
+    if ext == "3mf" {
+        return project::read_3mf_bytes(bytes, name, limits);
+    }
     let mut file = tempfile::Builder::new()
         .prefix("slicenv-model-")
         .suffix(&format!(".{ext}"))
@@ -118,27 +121,8 @@ fn read_bytes(bytes: &[u8], name: &str) -> Result<ImportedModel> {
     file.write_all(bytes)?;
     file.flush()?;
     let path = file.into_temp_path();
-    if ext != "3mf" {
-        // Без джерела: тимчасового файлу за мить не буде, перечитувати нічого.
-        return Ok(ImportedModel::from_mesh(
-            name.to_owned(),
-            project::read_mesh_file(&path)?,
-            None,
-        ));
-    }
-    let mut model = project::read_model(&path)?;
-    model.name = name.to_owned();
-    // Чужий файл не вказує, що перечитувати з диска цієї машини.
-    for volume in model.objects.iter_mut().flat_map(|o| &mut o.volumes) {
-        for key in [
-            project::SOURCE_FILE,
-            project::SOURCE_OBJECT_ID,
-            project::SOURCE_VOLUME_ID,
-        ] {
-            volume.config.remove(key);
-        }
-    }
-    Ok(model)
+    // Без джерела: тимчасового файлу за мить не буде, перечитувати нічого.
+    Ok(ImportedModel::from_mesh(name.to_owned(), project::read_mesh_file(&path)?, None))
 }
 
 /// Назва моделі з останнього сегмента шляху URL, без розширення.

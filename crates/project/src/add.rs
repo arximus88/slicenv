@@ -3,7 +3,7 @@
 //! його можна було виконувати у фоні.
 
 use crate::{
-    DAffine3, DMat3, DVec3, IndexedMesh, Instance, InstanceRef, Object, Project, Volume, VolumeKind,
+    DAffine3, DMat3, DVec3, IndexedMesh, Instance, InstanceRef, Object, Project, Volume, VolumeKind, clean_name,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -117,10 +117,7 @@ fn extension(path: &Path) -> String {
 }
 
 fn stem(path: &Path) -> String {
-    path.file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
+    clean_name(&path.file_stem().unwrap_or_default().to_string_lossy())
 }
 
 pub fn read_stl(path: &Path) -> Result<IndexedMesh> {
@@ -203,6 +200,7 @@ pub fn read_mesh_file(path: &Path) -> Result<IndexedMesh> {
 impl ImportedModel {
     /// Сітка з файлу: центр основи в (0, 0), низ на z = 0, шлях запам’ятовується в частині.
     pub fn from_mesh(name: String, mut mesh: IndexedMesh, source: Option<&Path>) -> Self {
+        let name = clean_name(&name);
         if let Some(b) = mesh.bounds() {
             let shift = DVec3::new(-b.center().x, -b.center().y, -b.min.z);
             for p in &mut mesh.positions {
@@ -239,45 +237,79 @@ pub fn read_model(path: &Path) -> Result<ImportedModel> {
             std::fs::canonicalize(path).ok().as_deref().or(Some(path)),
         )),
         "3mf" => {
-            let source = Project::load_3mf(path)?;
             let origin = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-            let offsets = source
-                .plates
-                .iter()
-                .map(|p| Ok((p.index, source.plate_offset(p.index)?)))
-                .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
-            let mut objects = source.objects;
-            for (index, object) in objects.iter_mut().enumerate() {
-                for instance in &mut object.instances {
-                    if let Some(offset) = instance.plate.and_then(|p| offsets.get(&p)) {
-                        instance.transform =
-                            DAffine3::from_translation(*offset) * instance.transform;
-                    }
-                }
-                object.model = None;
-                object.metadata = None;
-                for (part, volume) in object.volumes.iter_mut().enumerate() {
-                    volume.source = None;
-                    // Уже відомий існуючий STL/OBJ (проєкт Bambu Studio) — первинніший за сам 3MF.
-                    let known = volume
-                        .reloadable_source()
-                        .filter(|p| extension(p) != "3mf" && p.is_file());
-                    if known.is_none() {
-                        volume.set_source_3mf(&origin, index, part);
-                    }
-                }
-                object.instances.iter_mut().for_each(|i| i.metadata = None);
-            }
-            objects.retain(|o| !o.instances.is_empty());
-            ensure!(!objects.is_empty(), "у файлі немає розміщених об’єктів");
-            Ok(ImportedModel {
-                name: stem(path),
-                objects,
-                layer_ranges: source.layer_ranges,
-            })
+            from_project(Project::load_3mf(path)?, stem(path), Some(&origin))
         }
         other => bail!("формат .{other} не підтримується (потрібен STL, 3MF або OBJ)"),
     }
+}
+
+/// 3MF із чужого вмісту (URL, base64, віддалений чат). Шляхи з файлу не перевіряються: джерела
+/// прибираються до будь-якого звернення до диска, а з ними й непрозорі метадані частин.
+pub fn read_3mf_bytes(bytes: &[u8], name: &str, limits: crate::LoadLimits) -> Result<ImportedModel> {
+    from_project(Project::load_3mf_limited(bytes, limits)?, clean_name(name), None)
+}
+
+/// Об’єкти проєкту для додавання в інший. `origin` — файл, з якого його прочитано; `None` — чужий
+/// вміст без файлу на цій машині.
+fn from_project(source: Project, name: String, origin: Option<&Path>) -> Result<ImportedModel> {
+    let offsets = source
+        .plates
+        .iter()
+        .map(|p| Ok((p.index, source.plate_offset(p.index)?)))
+        .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
+    let mut objects = source.objects;
+    let mut layer_ranges = source.layer_ranges;
+    for (index, object) in objects.iter_mut().enumerate() {
+        for instance in &mut object.instances {
+            if let Some(offset) = instance.plate.and_then(|p| offsets.get(&p)) {
+                instance.transform = DAffine3::from_translation(*offset) * instance.transform;
+            }
+        }
+        object.model = None;
+        object.metadata = None;
+        for (part, volume) in object.volumes.iter_mut().enumerate() {
+            volume.source = None;
+            let Some(origin) = origin else {
+                for key in [SOURCE_FILE, SOURCE_OBJECT_ID, SOURCE_VOLUME_ID] {
+                    volume.config.remove(key);
+                }
+                volume.metadata = None;
+                continue;
+            };
+            // Уже відомий існуючий STL/OBJ (проєкт Bambu Studio) — первинніший за сам 3MF.
+            let known = volume
+                .reloadable_source()
+                .filter(|p| extension(p) != "3mf" && !is_network_path(p) && p.is_file());
+            if known.is_none() {
+                volume.set_source_3mf(origin, index, part);
+            }
+        }
+        object.instances.iter_mut().for_each(|i| i.metadata = None);
+    }
+    if origin.is_none() {
+        layer_ranges.iter_mut().for_each(|r| r.metadata = None);
+    }
+    objects.retain(|o| !o.instances.is_empty());
+    ensure!(!objects.is_empty(), "у файлі немає розміщених об’єктів");
+    Ok(ImportedModel { name, objects, layer_ranges })
+}
+
+/// Шлях на інший комп’ютер (`\\host\share`, `\\?\UNC\…`, пристрій `\\.\…`). Сама перевірка, чи є там
+/// файл, змушує Windows з’єднатися з `host` і надіслати йому хеш пароля, а шлях задає автор 3MF.
+/// Тому такі джерела читаються лише за явною дією людини.
+pub fn is_network_path(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let device = text.starts_with("\\??\\");
+    if !text.starts_with("\\\\") && !device {
+        return false;
+    }
+    // `\\?\C:\…` — звичайний локальний шлях після `canonicalize`.
+    let local = text.strip_prefix("\\\\?\\").or_else(|| text.strip_prefix("\\??\\"));
+    !local.is_some_and(|rest| {
+        let mut chars = rest.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':')
+    })
 }
 
 /// Результат масового перезавантаження чи заміни.
@@ -541,7 +573,8 @@ impl Project {
             .ok_or_else(|| anyhow::anyhow!("немає обʼєкта {id}"))
     }
 
-    /// Частини об’єкта з відомим існуючим файлом STL/OBJ: (індекс частини, шлях).
+    /// Частини об’єкта з відомим існуючим файлом STL/OBJ: (індекс частини, шлях). Мережевий шлях
+    /// береться без перевірки: її робить лише читання, якого попросила людина.
     pub fn reloadable_sources(&self, object: u32) -> Vec<(usize, PathBuf)> {
         let Ok(object) = self.object(object) else {
             return Vec::new();
@@ -552,17 +585,19 @@ impl Project {
             .enumerate()
             .filter_map(|(i, v)| {
                 let path = v.reloadable_source()?;
-                path.is_file().then_some((i, path))
+                (is_network_path(&path) || path.is_file()).then_some((i, path))
             })
             .collect()
     }
 
-    /// Усі відомі файли-джерела частин, які вміємо перечитати (існують вони чи ні).
+    /// Усі відомі файли-джерела частин, які вміємо перечитати (існують вони чи ні). Для стеження,
+    /// тож без мережевих шляхів ([`is_network_path`]).
     pub fn source_files(&self) -> std::collections::BTreeSet<PathBuf> {
         self.objects
             .iter()
             .flat_map(|o| &o.volumes)
             .filter_map(Volume::reloadable_source)
+            .filter(|p| !is_network_path(p))
             .collect()
     }
 
@@ -828,5 +863,66 @@ mod audit_tests {
         target.save_3mf(&saved).unwrap();
         let loaded = Project::load_3mf(&saved).unwrap();
         assert_eq!(loaded.object_layer_ranges(keys[0].object).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn network_paths_are_recognised() {
+        for path in [
+            r"\\host\share\a.stl",
+            "//host/share/a.stl",
+            r"\/host\share\a.stl",
+            r"\\?\UNC\host\share\a.stl",
+            r"\??\UNC\host\share\a.stl",
+            r"\\.\UNC\host\share\a.stl",
+            r"\\host@SSL@443\DavWWWRoot\a.stl",
+        ] {
+            assert!(is_network_path(Path::new(path)), "{path}");
+        }
+        for path in ["/home/a/b.stl", r"C:\a\b.stl", r"\\?\C:\a\b.stl", "a.stl", r"\a\b.stl"] {
+            assert!(!is_network_path(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn foreign_bytes_keep_no_sources_or_metadata() {
+        let node = || Some(crate::XmlNode { name: "metadata".into(), attributes: Default::default(), children: vec![] });
+        let mesh = crate::IndexedMesh {
+            positions: vec![[0., 0., 0.], [20., 0., 0.], [0., 10., 5.]],
+            triangles: vec![[0, 1, 2]],
+            ..Default::default()
+        };
+        // Файл справді існує: без очищення джерело лишилося б.
+        let dir = tempfile::tempdir().unwrap();
+        let stl = dir.path().join("part.stl");
+        std::fs::write(&stl, b"solid\nendsolid\n").unwrap();
+        let mut source = Project::default();
+        source.add_plate("one").unwrap();
+        source.add_mesh_object("a", mesh, 1, [128.; 2], [0.; 2], [256.; 2]).unwrap();
+        let volume = &mut source.objects[0].volumes[0];
+        volume.config.insert(SOURCE_FILE.into(), stl.to_string_lossy().into_owned());
+        volume.config.insert(SOURCE_OBJECT_ID.into(), "0".into());
+        volume.config.insert(SOURCE_VOLUME_ID.into(), "0".into());
+        volume.metadata = node();
+        let range = crate::LayerRange {
+            metadata: node(),
+            max_z: 1.,
+            config: [("wall_loops".to_owned(), "3".to_owned())].into(),
+            ..Default::default()
+        };
+        source.replace_layer_ranges(source.objects[0].id, vec![range]).unwrap();
+        let path = dir.path().join("a.3mf");
+        source.save_3mf(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+
+        let model = read_3mf_bytes(&bytes, "a\nM104 S300", crate::LoadLimits::UPLOAD).unwrap();
+        assert!(!model.name.contains('\n'));
+        let volume = &model.objects[0].volumes[0];
+        assert!([SOURCE_FILE, SOURCE_OBJECT_ID, SOURCE_VOLUME_ID].iter().all(|k| !volume.config.contains_key(*k)));
+        assert!(volume.metadata.is_none() && volume.source.is_none());
+        assert_eq!(model.layer_ranges.len(), 1);
+        assert!(model.layer_ranges.iter().all(|r| r.metadata.is_none()));
+        // Той самий файл, відкритий із диска, джерело зберігає.
+        let local = read_model(&path).unwrap();
+        assert!(local.objects[0].volumes[0].config.contains_key(SOURCE_FILE));
     }
 }

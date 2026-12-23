@@ -30,6 +30,7 @@
 | `engine_manager::run` | список випусків, встановлення рушіїв з GitHub | `ensure_online()` для всього, крім `Remove`; «Пакети» неактивні, встановлені версії видно |
 | `profile_fetch::{fetch, download, reachable}` | профілі з git-тегу GitHub | `ensure_online()`; панель «Друк» показує плашку замість «Спробувати знову» |
 | `support_fins::install` | архів Support Fins з GitHub | `ensure_online()`; «Встановити / Оновити» неактивна |
+| `mcp::relay` (зв’язок із claude.ai) | WebSocket до воркера ([RELAY.md](RELAY.md)) | не підключається, крім `127.0.0.1`; перемикання режиму перезапускає зв’язок |
 | `open_plugin` (OBN) | реліз persano з GitHub | кнопки «Перевірити реліз» немає, плашка; уже встановлений в Orca / Studio плагін можна вибрати |
 | майстер, крок хмари | перевірка плагіна, сесій, `fetch_remote` | `CloudStage::Offline`, плашка; LAN і Klipper — у тих самих вкладках |
 
