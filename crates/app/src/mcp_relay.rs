@@ -281,21 +281,18 @@ impl Workspace {
         // 3. Конектор.
         let (step, content) = Self::step(3, current, titles[2]);
         let content = match &credentials {
-            None => content.child(hint("Адреса й заголовок з’являться тут, щойно ввімкнеш зв’язок.").whitespace_normal()),
+            None => content.child(hint("Адреса й токен з’являться тут, щойно ввімкнеш зв’язок.").whitespace_normal()),
             Some(credentials) => {
                 let url = credentials.mcp_url();
-                let header = format!("Bearer {}", credentials.client_token);
+                // Без «Bearer»: claude.ai додає його сам, коли вибрано «Authorization: Bearer».
+                let token = credentials.client_token.clone();
                 content
                     .child(hint("У claude.ai: Customize → Connectors → Add custom connector. Встав адресу:").whitespace_normal())
                     .child(line("Адреса конектора", url.clone()).child(copy_button("relay-copy-url", "Копіювати", url)))
-                    .child(hint("Вибери No sign-in і в Request headers додай заголовок. Його значення не надсилай у чат:").whitespace_normal())
+                    .child(hint("У Sign-in method вибери API key, у Send as — Authorization: Bearer. Встав токен і не надсилай його в чат:").whitespace_normal())
                     .child(
-                        line("Назва заголовка", "authorization".into())
-                            .child(copy_button("relay-copy-name", "Копіювати", "authorization".into())),
-                    )
-                    .child(
-                        line("Значення", "Bearer ••••••••••••••••".into())
-                            .child(copy_button("relay-copy-header", "Копіювати", header)),
+                        line("Токен", "••••••••••••••••".into())
+                            .child(copy_button("relay-copy-token", "Копіювати", token)),
                     )
                     .when(current <= total, |d| {
                         d.child(hint("Перевір: запитай у чаті «Що відкрито в Slicenv?». Крок позначиться сам, коли чат звернеться.").whitespace_normal())
@@ -318,7 +315,7 @@ impl Workspace {
             if page.is_open(Details::Relay) {
                 body = body.child(row(
                     "Новий токен",
-                    Some("Якщо токен побачив хтось чужий. Старий перестане діяти, щойно Slicenv підключиться: онови значення заголовка в конекторі claude.ai."),
+                    Some("Якщо токен побачив хтось чужий. Старий перестане діяти, щойно Slicenv підключиться: видали конектор у claude.ai і додай знову з новим."),
                     ui::ghost_button("relay-token-new", Some(IconName::RefreshCw), "Створити")
                         .border_1()
                         .border_color(z.border_variant)

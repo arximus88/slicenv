@@ -156,8 +156,9 @@ bun run dev                                               # http://127.0.0.1:878
 4. У Slicenv: Ctrl+, → MCP → «Claude у вебі» — вставити адресу й увімкнути зв’язок. Скопіювати
    «Ідентифікатор пристрою» (32 символи, що стоять в адресі після `/mcp/`), вписати в `ALLOWED_DEVICES` і
    розгорнути ще раз.
-5. claude.ai: Customize → Connectors → Add custom connector → адреса, **No sign-in**, у **Request headers** —
-   `authorization` зі скопійованим значенням. Останній крок у Slicenv позначиться, коли чат уперше
+5. claude.ai: Customize → Connectors → Add custom connector → адреса, **Sign-in method** — **API key**,
+   **Send as** — **Authorization: Bearer**, ключ — скопійований токен (слово `Bearer` claude.ai додає сам).
+   Змінити ключ у доданому конекторі не можна: видалити й додати знову. Останній крок у Slicenv позначиться, коли чат уперше
    викличе інструмент.
 6. Плагін: zip теки `integrations/claude-plugin` → Customize → Plugins → Add → Upload plugin.
 
