@@ -272,7 +272,7 @@ impl Server {
         self.run("arrange_plate", move |s| s.arrange_plate(a)).await
     }
 
-    /// Auto-orient every object on a plate for printing (minimal overhang, OrcaSlicer algorithm), then drop to bed. `spacing_mm` is ignored. Undoable.
+    /// Auto-orient every object on a plate for printing (minimal overhang, OrcaSlicer algorithm), then drop to bed. Turned objects that would overlap others or leave the bed move to a free place (`moved`; gap from `spacing_mm`/`preset` as in arrange_plate); otherwise positions stay. `unplaced` + `warning`: no room, those still overlap or stick out. Undoable.
     #[tool(annotations(destructive_hint = false))]
     async fn orient_plate(&self, Parameters(a): Parameters<ArrangeArgs>) -> CallToolResult {
         self.run("orient_plate", move |s| s.orient_plate(a)).await

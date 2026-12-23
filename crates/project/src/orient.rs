@@ -1,7 +1,13 @@
 //! Fast, deterministic print orientation, evaluated in the mesh's current coordinates.
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+
 use glam::DVec2;
 
-use crate::{DQuat, DVec3, IndexedMesh, InstanceRef, Project, VolumeKind};
+use crate::{
+    ArrangeCapacity, ArrangeOptions, ArrangePreset, Bounds, DQuat, DVec3, IndexedMesh,
+    InstanceRef, Project, VolumeKind,
+    arrange::{Rest, projections_overlap},
+};
 
 #[derive(Clone, Debug)]
 pub struct OrientParams {
@@ -177,7 +183,122 @@ fn is_supported(mut points: Vec<DVec2>, center: DVec2) -> bool {
     hull.len() > 2 && edges.all(|(a, b)| (*b - *a).perp_dot(center - *a) > 0.)
 }
 
+/// What [`Project::orient_instances`] did besides turning.
+#[derive(Debug, Default)]
+pub struct OrientReport {
+    /// Turned instances moved to a free place.
+    pub moved: Vec<InstanceRef>,
+    /// Turned instances with no free place: they overlap others or stick out of the bed.
+    pub unplaced: Vec<InstanceRef>,
+}
+
 impl Project {
+    /// Turns the instances for printing. Those that then overlap a neighbour (in XY projection,
+    /// as arranging sees it) or leave the bed move to a free place with the spacing and margin
+    /// of `options`; when nothing collides, positions stay. Instances that did not turn and
+    /// instances outside `keys` never move, nor does anything on a locked plate.
+    /// Lack of room is not an error: see [`OrientReport::unplaced`].
+    pub fn orient_instances(
+        &mut self,
+        keys: &[InstanceRef],
+        lo: [f64; 2],
+        hi: [f64; 2],
+        options: ArrangeOptions,
+    ) -> anyhow::Result<OrientReport> {
+        let mut staged = self.clone();
+        let mut turned: BTreeMap<u32, BTreeSet<InstanceRef>> = BTreeMap::new();
+        for &key in keys {
+            staged.orient_instance(key)?;
+            let (old, new) = (self.instance(key)?, staged.instance(key)?);
+            if let Some(plate) = new.plate
+                && !new.transform.abs_diff_eq(old.transform, 1e-6)
+            {
+                turned.entry(plate).or_default().insert(key);
+            }
+        }
+        let mut report = OrientReport::default();
+        for (plate, turned) in turned {
+            if staged.plates.iter().any(|p| p.index == plate && !p.locked) {
+                staged.separate_turned(plate, &turned, lo, hi, options, &mut report)?;
+            }
+        }
+        *self = staged;
+        Ok(report)
+    }
+
+    fn separate_turned(
+        &mut self,
+        plate: u32,
+        turned: &BTreeSet<InstanceRef>,
+        lo: [f64; 2],
+        hi: [f64; 2],
+        options: ArrangeOptions,
+        report: &mut OrientReport,
+    ) -> anyhow::Result<()> {
+        let bounds = self.plate_bounds(Some(plate))?;
+        let whole_plate = bounds.len() == turned.len();
+        let (mut candidates, mut settled): (Vec<_>, Vec<_>) =
+            bounds.into_iter().partition(|(key, _)| turned.contains(key));
+        // The largest part keeps its place, smaller ones give way.
+        let area = |b: &Bounds| b.size().x * b.size().y;
+        candidates.sort_by(|(_, a), (_, b)| area(b).total_cmp(&area(a)));
+        let mut projections = BTreeMap::new();
+        let mut colliding = Vec::new();
+        for (key, bounds) in candidates {
+            let (min, max) = (bounds.min.truncate(), bounds.max.truncate());
+            let mut collides = min.cmplt(DVec2::from(lo) - 1e-6).any()
+                || max.cmpgt(DVec2::from(hi) + 1e-6).any();
+            for (other, b) in &settled {
+                if collides {
+                    break;
+                }
+                let region = (min.max(b.min.truncate()), max.min(b.max.truncate()));
+                if (region.1 - region.0).min_element() <= 0. {
+                    continue;
+                }
+                for key in [key, *other] {
+                    if let Entry::Vacant(entry) = projections.entry(key) {
+                        let triangles = self.world_triangles(key)?.into_iter();
+                        entry.insert(triangles.map(|t| t.2.map(|v| v.truncate())).collect::<Vec<_>>());
+                    }
+                }
+                collides = projections_overlap(&projections[&key], &projections[other], region);
+            }
+            if collides {
+                colliding.push(key);
+            } else {
+                settled.push((key, bounds));
+            }
+        }
+        drop(projections);
+        if colliding.is_empty() {
+            return Ok(());
+        }
+
+        let before = self.clone();
+        let near = ArrangeOptions { preset: ArrangePreset::LessMovement, ..options };
+        let dense = ArrangeOptions { preset: ArrangePreset::Dense, ..options };
+        let all: Vec<_> = turned.iter().copied().collect();
+        // Nearest free places; else repack everything that turned; else place what fits.
+        let mut result = self.place_contours(plate, Some(&colliding), lo, hi, near, Rest::Fail);
+        if matches!(&result, Err(err) if err.is::<ArrangeCapacity>()) {
+            let keys = (!whole_plate).then_some(&all[..]);
+            result = self.place_contours(plate, keys, lo, hi, dense, Rest::Fail);
+        }
+        if matches!(&result, Err(err) if err.is::<ArrangeCapacity>()) {
+            result = self.place_contours(plate, Some(&colliding), lo, hi, near, Rest::Leave);
+        }
+        let mut unplaced = result?.1;
+        unplaced.sort();
+        for key in all {
+            if self.instance(key)?.transform != before.instance(key)?.transform {
+                report.moved.push(key);
+            }
+        }
+        report.unplaced.extend(unplaced);
+        Ok(())
+    }
+
     /// Includes only printable parts, with instance/volume transforms (including scale).
     pub fn orient_instance(&mut self, key: InstanceRef) -> anyhow::Result<()> {
         let object = self.object(key.object)?;

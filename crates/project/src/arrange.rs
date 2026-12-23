@@ -62,6 +62,15 @@ pub struct ArrangeReport {
     pub new_plates: usize,
 }
 
+/// Instances that do not fit on the plate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rest {
+    Fail,
+    NewPlates,
+    /// Stay where they are and are returned.
+    Leave,
+}
+
 type Span = Range<i32>;
 
 #[derive(Default, PartialEq, Eq)]
@@ -420,6 +429,31 @@ fn pack(
     result
 }
 
+/// Whether two XY projections share an area. `region` is the intersection of their bounds;
+/// parts closer than a cell (0.05 mm) count as touching.
+pub(crate) fn projections_overlap(
+    a: &[[DVec2; 3]],
+    b: &[[DVec2; 3]],
+    (lo, hi): (DVec2, DVec2),
+) -> bool {
+    let size = hi - lo;
+    if size.min_element() <= 1e-6 {
+        return false;
+    }
+    let step = 0.05_f64.max(size.max_element() / 8192.0);
+    let mask = |triangles: &[[DVec2; 3]]| {
+        let local: Vec<_> = triangles
+            .iter()
+            .filter(|[a, b, c]| {
+                a.min(*b).min(*c).cmple(hi).all() && a.max(*b).max(*c).cmpge(lo).all()
+            })
+            .map(|t| t.map(|v| v - lo))
+            .collect();
+        project_mask(&local, step, raster_size(size / step))
+    };
+    next_x(&mask(a).rows, &mask(b), 0, 0) != 0
+}
+
 impl Project {
     /// Arrange a plate or a selection atomically. With overflow enabled, append
     /// plates only when every requested instance has a valid placement.
@@ -432,6 +466,19 @@ impl Project {
         options: ArrangeOptions,
         overflow: bool,
     ) -> Result<ArrangeReport> {
+        let rest = if overflow { Rest::NewPlates } else { Rest::Fail };
+        Ok(self.place_contours(plate, keys, lo, hi, options, rest)?.0)
+    }
+
+    pub(crate) fn place_contours(
+        &mut self,
+        plate: u32,
+        keys: Option<&[InstanceRef]>,
+        lo: [f64; 2],
+        hi: [f64; 2],
+        options: ArrangeOptions,
+        rest: Rest,
+    ) -> Result<(ArrangeReport, Vec<InstanceRef>)> {
         let plate_info = self
             .plates
             .iter()
@@ -556,8 +603,9 @@ impl Project {
                 }
             }
             let fitted = best.len() + kept.len();
-            if fitted < remaining.len() + kept.len()
-                && (!overflow || best.is_empty() && !plans.is_empty())
+            if rest != Rest::Leave
+                && fitted < remaining.len() + kept.len()
+                && (rest == Rest::Fail || best.is_empty() && !plans.is_empty())
             {
                 let first = plans.first().map_or(fitted, Vec::len);
                 return Err(ArrangeCapacity {
@@ -570,7 +618,7 @@ impl Project {
             remaining.retain(|i| !placed.contains(i));
             best.append(&mut kept);
             plans.push(best);
-            if remaining.is_empty() {
+            if remaining.is_empty() || rest == Rest::Leave {
                 break;
             }
             bed.iter_mut().for_each(Vec::clear);
@@ -619,10 +667,11 @@ impl Project {
         }
         staged.sync_plates();
         *self = staged;
-        Ok(ArrangeReport {
+        let report = ArrangeReport {
             on_first: plans[0].len(),
             total,
             new_plates: plans.len() - 1,
-        })
+        };
+        Ok((report, remaining.into_iter().map(|i| items[i].key).collect()))
     }
 }

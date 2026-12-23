@@ -140,6 +140,73 @@ fn failed_edit_leaves_project_and_history_untouched() {
     assert!(s.undo().is_err());
 }
 
+/// Скоба 80 × 20 × 80 стоїть, диск стоїть за 5 мм від неї: лягаючи, вона накриває диск.
+fn open_clamp(bed_filler: bool) -> (Session, tempfile::TempDir) {
+    use project::{Instance, InstanceRef, Object, Project, Volume};
+    let mut p = Project::default();
+    p.add_plate("").unwrap();
+    let mut parts = vec![([80., 20., 80.], [100., 118.]), ([24., 3., 24.], [110., 145.])];
+    if bed_filler {
+        parts.push(([250., 6., 250.], [3., 170.]));
+    }
+    for (i, (size, at)) in parts.into_iter().enumerate() {
+        let id = i as u32 + 1;
+        p.objects.push(Object {
+            id,
+            volumes: vec![Volume { mesh: project::Primitive::Cube.mesh().into(), ..Volume::default() }],
+            instances: vec![Instance::default()],
+            ..Object::default()
+        });
+        let key = InstanceRef { object: id, instance: 0 };
+        let cube = p.instance_bounds(key).unwrap().unwrap().size();
+        p.scale(key, project::DVec3::from(size) / cube).unwrap();
+        let min = p.instance_bounds(key).unwrap().unwrap().min;
+        p.translate(key, project::DVec3::new(at[0], at[1], 0.) - min).unwrap();
+    }
+    p.sync_plates();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clamp.3mf");
+    p.save_3mf(&path).unwrap();
+    let mut s = Session::new(true);
+    s.open_project(OpenArgs { path: path.to_str().unwrap().into() }).unwrap();
+    (s, dir)
+}
+
+fn overlap_xy(a: &Value, b: &Value) -> bool {
+    let v = |o: &Value, k: &str, i: usize| o[k][i].as_f64().unwrap();
+    (0..2).all(|i| {
+        v(a, "bounds_min", i) < v(b, "bounds_max", i) && v(b, "bounds_min", i) < v(a, "bounds_max", i)
+    })
+}
+
+#[test]
+fn orient_plate_separates_turned_parts_in_one_undo_step() {
+    let (mut s, _dir) = open_clamp(false);
+    let before = s.project_summary().unwrap();
+    let (a, b) = (object(&before, 1), object(&before, 2));
+    assert!(!overlap_xy(&a, &b));
+    let out = s.orient_plate(args(json!({"plate": 1}))).unwrap();
+    let objects = &out["objects"];
+    assert_eq!(objects[0]["size_mm"][2], 20.0);
+    assert!(!overlap_xy(&objects[0], &objects[1]), "{out}");
+    assert_eq!(out["moved"], json!([{"object": 2, "instance": 0}]));
+    assert_eq!(out["unplaced"], json!([]));
+    assert!(out.get("warning").is_none());
+    s.undo().unwrap();
+    let after = s.project_summary().unwrap();
+    assert_eq!((object(&after, 1), object(&after, 2)), (a, b));
+    assert!(s.undo().is_err());
+}
+
+#[test]
+fn orient_plate_reports_parts_without_room() {
+    let (mut s, _dir) = open_clamp(true);
+    let out = s.orient_plate(args(json!({"plate": 1}))).unwrap();
+    assert_eq!(out["objects"][0]["size_mm"][2], 20.0);
+    assert!(!out["unplaced"].as_array().unwrap().is_empty(), "{out}");
+    assert!(out["warning"].is_string());
+}
+
 #[test]
 fn arrange_separates_objects_inside_bed() {
     let (mut s, _dir) = open(true);
