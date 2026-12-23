@@ -190,14 +190,23 @@ pub fn clear(material: &mut PhotoMaterial) {
     // 0 — кольоровий, 1 — безбарвний.
     let t = ((lo / hi.max(1e-3) - 0.55) / 0.3).clamp(0.0, 1.0) * hi;
     // Насичений колір пропускає свій головний канал майже повністю (червоний на фото — 246).
-    let vivid = (1.0 - lo / hi.max(1e-3)).powi(2) * 0.75;
+    let chroma = 1.0 - lo / hi.max(1e-3);
+    // 1 — темний кольоровий (пляшковий, сапфірний): він густо забарвлений, а не блідий.
+    let deep = ((CLEAR_DEEP.1 - hi) / (CLEAR_DEEP.1 - CLEAR_DEEP.0)).clamp(0.0, 1.0) * chroma;
+    let vivid = chroma.powi(2) * 0.75 * (1.0 - deep);
     let gain = hi.max(0.05).powf(-vivid);
     material.color = lin.map(|c| (c * gain).min(1.0).powf(1.0 / 2.2) * (1.0 - CLEAR_GRAY * t));
-    material.absorption_distance = CLEAR_DISTANCE;
+    material.absorption_distance = CLEAR_DISTANCE + (CLEAR_DEEP_DISTANCE - CLEAR_DISTANCE) * deep;
     material.roughness = 0.3;
 }
 const CLEAR_GRAY: f32 = 0.27;
 const CLEAR_DISTANCE: f32 = 5.0;
+/// Головний канал кольору (лінійний): нижче першого — темний повністю, вище другого — звичайний.
+/// Найтемніший каталожний колір Bambu, блідий на фото, — PETG Olive `#748C45` (0.26).
+const CLEAR_DEEP: (f32, f32) = (0.20, 0.26);
+/// Те саме, що [`CLEAR_DISTANCE`], для темних: надрукований зразок пляшкового PETG LBL на фото —
+/// (93, 94, 22), тобто не світліший за сам колір.
+const CLEAR_DEEP_DISTANCE: f32 = 2.6;
 
 /// Вази в пам’яті GPU: зі звичайною нерівністю шарів і зі слабкою ([`WOBBLE_CALM`]).
 pub struct Specimen {
@@ -271,6 +280,11 @@ mod tests {
         let red = shot([0.85, 0.13, 0.13]);
         let c = red.get_pixel(96, 96).0.map(u32::from);
         assert!(c[0] > 200 && c[0] > c[1] + 80, "{c:?}");
+        // Майже той самий відтінок: PETG Olive Bambu блідий, пляшковий LBL — темно-оливковий.
+        let olive = shot([0.455, 0.549, 0.271]).get_pixel(96, 96).0;
+        let bottle = shot([0.42, 0.478, 0.165]).get_pixel(96, 96).0;
+        assert!(olive[1] > 185, "{olive:?}");
+        assert!((90..160).contains(&bottle[1]) && bottle[2] < 100, "{bottle:?}");
         // Найтемніший зелений канал паперу під вазою: рожева тінь, не сірий папір.
         let shade = (140..165).map(|y| red.get_pixel(60, y).0).min_by_key(|p| p[1]).unwrap();
         assert!(shade[1] < 234 && shade[0] > shade[1] + 5, "{shade:?}");
