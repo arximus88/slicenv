@@ -4,7 +4,7 @@
 //! і лінія 0.42 мм, тож «Фото» малює справжні валики.
 //!
 //! Геометрія — за фото каталогу Bambu Lab (одне тіло в усіх матеріалах): переріз — квадрат
-//! із трохи увігнутими гранями й зрізаними кутами, радіус — «бочка», поворот — близько 140° на висоту.
+//! з увігнутими гранями й зрізаними кутами, радіус — «бочка», поворот — 126° на висоту.
 
 use std::f32::consts::{PI, TAU};
 
@@ -16,21 +16,28 @@ use crate::{Camera, PhotoMaterial, PhotoSettings, Renderer, Stage, ToolpathGpuDa
 
 /// Висота й найбільший радіус, мм.
 const HEIGHT: f32 = 58.0;
-const RADIUS: f32 = 30.0;
+const RADIUS: f32 = 33.2;
 /// Радіус торців відносно найбільшого.
-const RIM: f32 = 0.45;
+const RIM: f32 = 0.389;
+/// Показник «бочки»: радіус росте від торця до середини як sin^BARREL.
+const BARREL: f32 = 0.865;
 const LAYER: f32 = 0.2;
 const WIDTH: f32 = 0.42;
 const CORNERS: f32 = 4.0;
-/// Половина ширини стрічки на зрізаному куті, мм (стала на всій висоті).
-const BAND: f32 = 4.0;
-/// Опуклість граней: 0 — пласкі, 1 — коло, менше нуля — увігнуті. Смуга відблиску йде за
-/// азимутом стінки: на опуклій грані вона падає праворуч (−15°), на увігнутій — піднімається, як
-/// на фото каталогу (+21°).
-const BULGE: f32 = -0.45;
-const TWIST: f32 = 2.45;
+/// Половина стрічки на зрізаному куті, рад: переріз на всій висоті той самий, лише більший чи
+/// менший, тож стрічка ширшає разом із вазою.
+const BAND: f32 = 0.162;
+/// Опуклість граней: 0 — пласкі, 1 — коло, менше нуля — увігнуті; `BULGE_EDGE` — додаток до країв
+/// грані (× v², v = ±1 на ребрах). Смуга відблиску йде за азимутом стінки, тож її нахил і вигин —
+/// це профіль грані. Усі числа форми підігнані за контуром і трьома смугами на фото каталогу
+/// (`tools/material-stand/vase_fit.py`: краї — 1 піксель із 325).
+const BULGE: f32 = -0.58;
+const BULGE_EDGE: f32 = -0.22;
+/// Те саме для стрічок.
+const BAND_BULGE: f32 = -0.47;
+const TWIST: f32 = 2.2;
 /// Поворот верху: де стоїть стрічка на верхньому краї (камера дивиться з −Y).
-const PHASE: f32 = -PI * 0.5 + 0.2;
+const PHASE: f32 = -1.336;
 /// Найменша сторона рендера знімка, пікселів (шар — близько двох пікселів).
 const RENDER_MIN: u32 = 960;
 const STEPS: usize = 240;
@@ -73,19 +80,21 @@ fn wobble(layer: usize, step: usize) -> f32 {
 }
 
 /// Радіус перерізу (частка найбільшого) в напрямку `a` від осі стрічки.
-fn section(a: f32, band: f32) -> f32 {
+fn section(a: f32) -> f32 {
     let sector = TAU / CORNERS;
     let a = (a + sector * 0.5).rem_euclid(sector) - sector * 0.5;
-    if a.abs() <= band {
-        return band.cos() / a.cos();
+    if a.abs() <= BAND {
+        let flat = BAND.cos() / a.cos();
+        return flat + (1.0 - flat) * BAND_BULGE;
     }
-    let half = sector * 0.5 - band;
-    let flat = half.cos() / (sector * 0.5 - a.abs()).cos();
-    flat + (1.0 - flat) * BULGE
+    let half = sector * 0.5 - BAND;
+    let off = sector * 0.5 - a.abs();
+    let flat = half.cos() / off.cos();
+    flat + (1.0 - flat) * (BULGE + BULGE_EDGE * (off / half).powi(2))
 }
 
 fn radius(t: f32) -> f32 {
-    RADIUS * (RIM + (1.0 - RIM) * (PI * t).sin().powf(0.8))
+    RADIUS * (RIM + (1.0 - RIM) * (PI * t).sin().powf(BARREL))
 }
 
 /// Траєкторія вази навколо (0, 0), низ на z = 0; `rough` — нерівність шарів, мм ([`WOBBLE`]).
@@ -101,7 +110,7 @@ pub fn vase(rough: f32) -> Toolpath {
         let t = (z - LAYER * 0.5) / HEIGHT;
         let turn = PHASE - TWIST * (1.0 - t);
         let r = radius(t);
-        let band = (BAND / r).asin();
+        let band = BAND;
         let offsets: Vec<f32> = (0..CORNERS as usize)
             .flat_map(|c| {
                 let start = c as f32 * sector - band;
@@ -119,7 +128,7 @@ pub fn vase(rough: f32) -> Toolpath {
                 .enumerate()
                 .map(|(i, &o)| {
                     let (s, c) = (o + turn).sin_cos();
-                    let out = r * section(o, band) * inset + rough * wobble(l, i);
+                    let out = r * section(o) * inset + rough * wobble(l, i);
                     Vec3::new(c, s, 0.0) * out + Vec3::Z * z
                 })
                 .collect();
@@ -153,11 +162,13 @@ pub fn vase(rough: f32) -> Toolpath {
     }
 }
 
-/// Камера каталогу: око на висоті верхнього краю — торець видно рискою, як на фото.
+/// Камера каталогу: око на висоті верхнього краю — торець видно рискою, як на фото, — і далеко,
+/// з вузьким кутом: на фото низ вази майже плаский.
 pub fn camera() -> Camera {
     let mut c = Camera::default();
     c.target = Vec3::new(0.0, 0.0, HEIGHT * 0.47);
-    c.distance = 172.0;
+    c.distance = 660.0;
+    c.fov_deg = 9.4;
     c.set_angles(-90.0, ((HEIGHT - c.target.z) / c.distance).asin().to_degrees());
     c
 }

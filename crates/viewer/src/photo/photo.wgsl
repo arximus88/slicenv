@@ -369,8 +369,9 @@ fn shape_ao(world: vec3<f32>, n: vec3<f32>) -> f32 {
         return 1.0;
     }
     let h = globals.params.w - textureLoad(occupancy_map, vec2<i32>(p.xy * size), 0) * globals.params2.x;
-    // У білій студії каталогу під нависання світить папір — затінення слабше.
-    return 1.0 - select(0.7, 0.25, globals.view.w == STAGE_CATALOG) * smoothstep(0.2, 2.0, h - q.z);
+    // У білій студії каталогу під нависання світить папір: затінення немає, а його край по
+    // вертикалі стінки (вище — небо, нижче — навіс) читався на вазі прямою рискою.
+    return 1.0 - select(0.7, 0.0, globals.view.w == STAGE_CATALOG) * smoothstep(0.2, 2.0, h - q.z);
 }
 
 // Нормаль огинальної поверхні стінки з карти висот згори. Здалеку шари дрібніші за піксель,
@@ -473,20 +474,23 @@ const PEARL_HALO_ALONG: f32 = 0.13;
 // поглиблення: світлий папір підсвічує з усіх боків (тінь на фото лише трохи помаранчевіша —
 // `FILL`). `METAL` — частка metallic: дзеркальне F0 0.9 забирало в дифузу червоний, і золото
 // ставало оливковим. `FLOOR` — найтемніший перламутр (чорний Silk — темно-сірий).
-const CATALOG_PEARL_ALONG: f32 = 0.25;
+const CATALOG_PEARL_ALONG: f32 = 0.18;
 const CATALOG_PEARL_BASE: f32 = 0.9;
 const CATALOG_PEARL_FLOOR: f32 = 0.08;
-const CATALOG_PEARL_GAIN: f32 = 1.7;
-const CATALOG_PEARL_TINT: f32 = 0.5;
+const CATALOG_PEARL_GAIN: f32 = 3.0;
+const CATALOG_PEARL_TINT: f32 = 0.40;
 const CATALOG_PEARL_FILL: f32 = 0.4;
-// Ореол у каталозі ширший і сильніший: на фото золото переливається від жовтого біля смуги до
+// Ореол у каталозі ширший: на фото золото переливається від жовтого біля смуги до
 // помаранчевого далі від неї, а не рівне.
-const CATALOG_PEARL_HALO: f32 = 0.34;
+const CATALOG_PEARL_HALO: f32 = 0.20;
 const CATALOG_PEARL_HALO_ALONG: f32 = 0.30;
 const CATALOG_PEARL_METAL: f32 = 0.25;
+// Частка власної тіні, яку бачить смуга в каталозі: лампа велика, і край грані за стрічкою
+// затінений від неї лише частково — на фото смуга йде через усю грань.
+const CATALOG_PEARL_SHADE: f32 = 0.3;
 // М’яка смуга решти пластиків у каталозі (ABS, PETG, матові): та сама геометрія. Приріст на фото —
 // ≈ √основи: чорний PETG Matte +0.02, білий Matte +0.11, ABS +0.19 (лінійно).
-const CATALOG_BAND: f32 = 0.7;
+const CATALOG_BAND: f32 = 0.42;
 const CATALOG_BAND_ALONG: f32 = 0.06;
 // Найяскравіше в студії, крім ключового софтбокса (контровий 1.5): стеля відбиття перламутру.
 const PEARL_ENV_MAX: f32 = 1.5;
@@ -1241,7 +1245,9 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         } else if catalog {
             spec = sqrt(s.base);
         }
-        sparkle = spec * (cover * area_nl(dot(n, l)) * shadow) * globals.light_color.rgb * globals.light.w;
+        let lit = area_nl(dot(n, l)) * shadow;
+        let seen = select(lit, mix(smoothstep(-0.2, 0.3, dot(n, l)), lit, CATALOG_PEARL_SHADE), catalog);
+        sparkle = spec * (cover * seen) * globals.light_color.rgb * globals.light.w;
         if catalog && metal > 0.0 {
             let own = s.base / max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
             sparkle = sparkle * CATALOG_PEARL_GAIN + s.base * sqrt(own) * (CATALOG_PEARL_FILL * (1.0 - area_nl(dot(n, l)) * shadow) * s.ao);

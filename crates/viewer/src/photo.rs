@@ -781,7 +781,7 @@ fn depth_texture(device: &wgpu::Device, label: &str, (width, height): (u32, u32)
 const WHITE_ROOM_OFF: &str = "const WHITE_ROOM: bool = false;";
 /// Напрямок ключового світла білої студії (`ROOM_KEY_DIR` в env.wgsl): нижче й ближче до
 /// камери, ніж у звичайному «Фото», — грань до камери освітлена без різкої власної тіні.
-const ROOM_KEY_LIGHT: Vec3 = Vec3::new(-0.713592, -0.620316, 0.325568);
+const ROOM_KEY_LIGHT: Vec3 = Vec3::new(-0.638274, -0.749969, 0.173648);
 /// Ключове й заповнювальне світло білої студії відносно звичайного «Фото».
 const ROOM_KEY: f32 = 0.62;
 const ROOM_FILL: f32 = 3.8;
@@ -1796,7 +1796,7 @@ impl Photo {
             screen: [
                 1.0 / frame.width.max(1) as f32,
                 1.0 / frame.height.max(1) as f32,
-                frame.height as f32 * 0.5 / (crate::camera::FOV_Y_DEG.to_radians() * 0.5).tan(),
+                frame.height as f32 * 0.5 / (frame.camera.fov_deg.to_radians() * 0.5).tan(),
                 self.clear_blur_slope(),
             ],
         };

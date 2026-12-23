@@ -15,6 +15,8 @@ pub struct Camera {
     /// Кут над площиною столу, радіани.
     pub pitch: f32,
     pub distance: f32,
+    /// Вертикальний кут огляду, градуси.
+    pub fov_deg: f32,
 }
 
 impl Default for Camera {
@@ -24,6 +26,7 @@ impl Default for Camera {
             yaw: -100f32.to_radians(),
             pitch: 35f32.to_radians(),
             distance: 420.0,
+            fov_deg: FOV_Y_DEG,
         }
     }
 }
@@ -123,7 +126,7 @@ impl Camera {
 
     /// Розмір пікселя (мм) на відстані `distance` від ока для кадру висотою `height_px`.
     pub fn pixel_size(&self, distance: f32, height_px: u32) -> f32 {
-        2.0 * distance * (FOV_Y_DEG.to_radians() * 0.5).tan() / height_px.max(1) as f32
+        2.0 * distance * (self.fov_deg.to_radians() * 0.5).tan() / height_px.max(1) as f32
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -136,7 +139,7 @@ impl Camera {
         let view = Mat4::look_at_rh(self.eye(), self.target, Vec3::Z);
         // Ближня площина росте з відстанню: зблизька видно окремі лінії, здалеку глибина точна.
         let near = (self.distance * 0.01).clamp(0.05, 2.0);
-        let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 5000.0, near);
+        let proj = Mat4::perspective_rh(self.fov_deg.to_radians(), aspect, 5000.0, near);
         proj * view
     }
 
