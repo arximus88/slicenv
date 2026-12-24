@@ -280,7 +280,8 @@ impl Workspace {
 }
 
 pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
-    if !ws.preferences.navigation_cube {
+    // У зовсім вузькій сцені кубові нема місця: він закрив би модель.
+    if !ws.preferences.navigation_cube || ws.project_bar.room() < crate::ready::TINY {
         // Без куба політ камери рухає лише цей елемент.
         let entity = cx.entity();
         let tick = canvas(
@@ -298,7 +299,7 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .occlude()
         .absolute()
         // Під панеллю режимів і дій проєкту, а в нарізаному «Перегляді» — ще й під рядком шару.
-        .top(px(ws.project_bar.below() + if prepare || !ws.preview_framed() { 0. } else { 36. }))
+        .top(px(crate::project_bar::BELOW + if prepare || !ws.preview_framed() { 0. } else { 36. }))
         .right(px(right))
         .w(px(SIZE))
         .h(px(SIZE + 22.))

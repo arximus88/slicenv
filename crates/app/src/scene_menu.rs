@@ -518,23 +518,20 @@ impl Workspace {
         self.arrange_objects(selection, window, cx);
     }
 
-    pub fn confirm_delete_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn delete_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.project.as_ref().is_none_or(|p| p.objects.is_empty()) {
             return;
         }
-        self.confirm(
-            "Видалити все",
-            "Усі об’єкти проєкту буде видалено. Дію можна скасувати (Ctrl+Z).",
-            "Видалити",
-            |ws, window, cx| {
-                ws.mutate("Видалення всього", window, cx, |p| {
-                    p.delete_all_objects();
-                    Ok(Some(Vec::new()))
-                });
-            },
-            window,
-            cx,
-        );
+        if self.mutate("Видалення всього", window, cx, |p| {
+            p.delete_all_objects();
+            Ok(Some(Vec::new()))
+        }) {
+            let action = crate::widgets::ToastAction::UndoDeleteAll {
+                epoch: self.project_epoch,
+                revision: self.geometry_revision,
+            };
+            self.toast_with_action(ToastKind::Info, crate::i18n::tr("Усі об’єкти видалено"), action, cx);
+        }
     }
 
     // ---- додавання ----
@@ -1242,7 +1239,7 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
             .icon(IconName::Trash)
             .shortcut("Ctrl+Shift+D")
             .enabled(s.has_objects)
-            .on(|ws, window, cx| ws.confirm_delete_all(window, cx))
+            .on(|ws, window, cx| ws.delete_all(window, cx))
             .entry(),
         on_plate(
             Item::new("Розкласти")

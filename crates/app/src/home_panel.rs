@@ -756,7 +756,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
         .min_h_0()
         .overflow_y_scroll()
         .child(content);
-    Some(ui::dock().child(header).child(body).into_any_element())
+    Some(crate::theme::bottom_corners(ui::dock(), false, true).child(header).child(body).into_any_element())
 }
 
 #[cfg(test)]

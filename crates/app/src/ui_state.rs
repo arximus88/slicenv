@@ -82,7 +82,6 @@ impl Workspace {
                 Page::Prepare => "prepare",
                 Page::Preview => "preview",
                 Page::Device => "device",
-                Page::Project => "project",
             },
             "project_bar": self.project_bar.shown().map(|d| d.name()),
             // Рамка панелі й ширина центру, в якому вона стоїть.
@@ -91,7 +90,13 @@ impl Workspace {
             "project": self.model_name,
             // Вкладки по порядку: назва, чи активна, чи є незбережені зміни.
             "tabs": self.tab_infos().iter().map(|t| json!([t.name, t.active, t.edited])).collect::<Vec<_>>(),
-            "docks": [self.left_dock, self.right_dock],
+            "docks": [self.left_dock_shown(), self.right_dock_shown()],
+            // Смуга під сценою: крок, текст, підпис кнопки, чи вона активна.
+            "ready": self.shows_ready_strip().then(|| {
+                let (text, button, on) = self.ready_words();
+                json!([self.ready_step().name(), text, button, on])
+            }),
+            "toasts": self.toasts.iter().map(|t| t.text.to_string()).collect::<Vec<_>>(),
             "slicing": self.slicing(),
             "can_slice": self.can_slice(),
             "can_print": self.can_send_print(),

@@ -711,7 +711,7 @@ fn tree(ws: &Workspace, query: &str, cx: &mut Context<Workspace>) -> AnyElement 
         .py(px(4.))
         .overflow_y_scroll()
         .children(rows);
-    ui::dock().child(header).child(body).into_any_element()
+    crate::theme::bottom_corners(ui::dock(), true, false).child(header).child(body).into_any_element()
 }
 
 /// Контекстне меню бібліотеки: тека в заголовку, корінь чи підтека.

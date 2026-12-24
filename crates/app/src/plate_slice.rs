@@ -572,12 +572,17 @@ impl Workspace {
 
     /// Одне сповіщення: підсумок і число попереджень рушія; самі попередження (і підстановки
     /// значень) — у зауваженнях, «Показати» їх відкриває. Черга «Нарізати всі» підсумовує себе
-    /// сама наприкінці. Про нарізку агента людина дізнається звідси, тож там — «Переглянути».
+    /// сама наприкінці. Про пластину, на яку людина дивиться, сповіщення немає: усе каже смуга
+    /// (`ready`). Про нарізку агента людина дізнається звідси, тож там — «Переглянути».
     fn announce_slice(&mut self, plate: u32, by: SliceBy, opens: bool, out: &slicer::SliceOutput, cx: &mut Context<Self>) {
         if let Some(note) = out.compatibility_note {
             self.toast(ToastKind::Info, crate::i18n::tr(note), cx);
         }
         if self.slice_batch_running() {
+            return;
+        }
+        // Нарізана пластина на екрані: час, вагу й попередження вже каже смуга під сценою.
+        if by == SliceBy::Person && opens && self.plate_to_slice() == Some(plate) {
             return;
         }
         let (time, g) = (crate::preview::short_time(out.print_time.as_secs_f32()), out.filament_grams);

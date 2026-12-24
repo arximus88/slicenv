@@ -1247,7 +1247,7 @@ pub fn panel(
         } else {
             "Відкрий STL або 3MF — тут з’являться пластини й об’єкти."
         };
-        return ui::dock()
+        return crate::theme::bottom_corners(ui::dock(), true, false)
             .child(header)
             .child(
                 div()
@@ -1596,7 +1596,7 @@ pub fn panel(
         }
     }
 
-    let mut dock = ui::dock().child(header).child(
+    let mut dock = crate::theme::bottom_corners(ui::dock(), true, false).child(header).child(
         div()
             .id("objects-tree")
             .flex_1()
@@ -1684,19 +1684,6 @@ pub fn panel(
                                         )
                                     }))
                                 }),
-                        )
-                        .child(
-                            ui::icon_button("dup", IconName::Copy, "Дублювати (Ctrl+D)").on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.duplicate_selected(window, cx)
-                                }),
-                            ),
-                        )
-                        .child(
-                            ui::danger_icon_button("delete", IconName::Trash, "Видалити (Delete)")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.delete_selected(window, cx)
-                                })),
                         ),
                 )
                 .child(

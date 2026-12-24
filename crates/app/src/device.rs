@@ -448,6 +448,19 @@ impl CloudState {
     }
 }
 
+impl CloudState {
+    /// Коротка назва принтера, як у заголовку вікна: модель, а в Klipper — власна назва.
+    pub(crate) fn short_name(&self, p: &cloud::Printer) -> String {
+        if (p.model.is_empty() || self.klipper.has(&p.dev_id)) && !p.name.is_empty() {
+            p.name.clone()
+        } else if p.model.is_empty() {
+            String::new()
+        } else {
+            model_name(&p.model).to_owned()
+        }
+    }
+}
+
 /// Модель для підписів; ручно доданий LAN-принтер може ще не мати коду моделі.
 fn model_label(p: &cloud::Printer) -> String {
     if p.model.is_empty() {
@@ -2111,7 +2124,7 @@ fn printers_panel(
     let mut context = lan::context_lines(cloud, cx);
     context.extend(klipper::context_lines(cloud));
 
-    ui::dock()
+    crate::theme::bottom_corners(ui::dock(), true, false)
         .child(ui::panel_header(
             "Принтери",
             vec![

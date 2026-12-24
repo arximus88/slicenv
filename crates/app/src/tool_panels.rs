@@ -901,7 +901,7 @@ pub fn panel(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) -> Op
         ui::scene_control("tool-panel")
             .absolute()
             // Під панеллю режимів і дій проєкту.
-            .top(px(ws.project_bar.below()))
+            .top(px(crate::project_bar::BELOW))
             .left(px(10.))
             .w(px(if tool == Tool::Cut { 344. } else { 318. }))
             .flex()

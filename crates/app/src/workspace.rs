@@ -32,12 +32,11 @@ pub enum Page {
     Prepare,
     Preview,
     Device,
-    Project,
 }
 
 impl Page {
-    /// Режими поточного проєкту в порядку панелі (`project_bar`): «Проєкт» — першим.
-    pub const PROJECT_TABS: [Page; 3] = [Page::Project, Page::Prepare, Page::Preview];
+    /// Режими поточного проєкту в порядку панелі (`project_bar`).
+    pub const PROJECT_TABS: [Page; 2] = [Page::Prepare, Page::Preview];
 
     pub(crate) fn icon(self) -> IconName {
         match self {
@@ -45,7 +44,6 @@ impl Page {
             Page::Prepare => IconName::Box,
             Page::Preview => IconName::Layers,
             Page::Device => IconName::Printer,
-            Page::Project => IconName::FileBox,
         }
     }
 
@@ -55,7 +53,6 @@ impl Page {
             Page::Prepare => "Підготовка",
             Page::Preview => "Перегляд",
             Page::Device => "Пристрій",
-            Page::Project => "Проєкт",
         }
     }
 
@@ -65,8 +62,7 @@ impl Page {
             Page::Home => "Головна (Ctrl+1)",
             Page::Prepare => "Підготовка (Ctrl+2)",
             Page::Preview => "Перегляд (Ctrl+3)",
-            Page::Project => "Проєкт (Ctrl+4)",
-            Page::Device => "Пристрій (Ctrl+5)",
+            Page::Device => "Пристрій (Ctrl+4)",
         }
     }
 }
@@ -330,7 +326,10 @@ pub struct Workspace {
 
     /// Видимість лівого й правого доків (Ctrl+B / Ctrl+Alt+B, як у Zed).
     pub left_dock: bool,
+    /// Правий док усіх сторінок, крім «Перегляду»: там своє правило (`right_dock_shown`).
     pub right_dock: bool,
+    /// Вибір людини для правого дока «Перегляду»; `None` — за шириною вікна.
+    pub(crate) preview_right_dock: Option<bool>,
     /// Панель режимів і дій проєкту над центром сторінки: виміряна ширина, стиснення.
     pub(crate) project_bar: crate::project_bar::BarState,
 
@@ -446,6 +445,9 @@ impl Workspace {
                 this.cancel_slice();
                 async {}
             }),
+            // Поле в бічній панелі зникло разом із нею (сторінка, згортання): без цього фокус
+            // лишився б у нікуди, і клавіші сцени не діяли б до першого клацання.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             // Модель і сопло — два способи вибрати той самий профіль принтера.
             cx.subscribe_in(&machine_select, window, |this, select, _: &DropdownEvent, window, cx| {
                 let machine = select.read(cx).selected_index().and_then(|i| this.machine_for_entry(i));
@@ -500,6 +502,7 @@ impl Workspace {
                 cx.notify();
             },
         ));
+        let preview_right_dock = preferences.preview_right_dock;
         let mut this = Self {
             mcp: Default::default(),
             joined: false,
@@ -647,6 +650,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             left_dock: true,
             right_dock: true,
+            preview_right_dock,
             project_bar: Default::default(),
             frame: None,
             frame_size: (0, 0),
@@ -735,9 +739,12 @@ impl Workspace {
                 .as_ref()
                 .filter(|p| p.on && p.built.is_some())
                 .map(|p| p.settings());
-            self.renderer.set_photo(photo);
+            match photo {
+                Some(photo) => self.renderer.set_photo(Some(photo)),
+                None => self.rest_photo(),
+            }
         } else {
-            self.renderer.set_photo(None);
+            self.rest_photo();
             self.renderer.set_show_bed(true);
             self.renderer.clear_toolpath();
             self.renderer.set_overlay(&[]);
@@ -1297,12 +1304,6 @@ impl Workspace {
         .detach();
     }
 
-    /// Текст рядка стану для запущених задач (нарізка, орієнтація, плавці…).
-    fn jobs_activity(&self) -> Option<String> {
-        let shown: Vec<String> = self.jobs.status().filter_map(|s| s.text()).collect();
-        (!shown.is_empty()).then(|| shown.join(" · "))
-    }
-
     /// Іде нарізка з UI.
     pub fn slicing(&self) -> bool {
         self.jobs.is_running(JobKind::Slice)
@@ -1351,7 +1352,7 @@ impl Workspace {
     }
 
     /// Рушія нарізки немає й він не завантажується: нарізати нічим, наступний крок —
-    /// встановити його. Кнопка нарізки, картка Preview і панель профілів кажуть це однаково.
+    /// встановити його. Смуга під сценою й панель профілів кажуть це однаково.
     pub fn engine_missing(&self) -> bool {
         self.engine.is_none() && self.pending_engine.is_none() && !self.engine_loading
     }
@@ -1485,6 +1486,7 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
+                .children(self.dock_toggles(cx))
                 .child(
                     roomy(ui::icon_button(
                         "open-preferences",
@@ -1504,187 +1506,108 @@ impl Workspace {
         }
     }
 
-    /// Рядок стану Zed: перемикачі доків зліва, поточна дія, справа — сцена й хмара.
-    fn status_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let z = zed();
-        let has_left = matches!(self.page, Page::Home | Page::Prepare | Page::Device)
-            || (self.page == Page::Preview && self.preview_framed());
-        let has_right = matches!(self.page, Page::Home | Page::Prepare | Page::Preview);
-        let (activity, color): (Option<gpui::AnyElement>, gpui::Hsla) =
-            // Встановлення рушія триває й без майстра та вікна пакетів: тут його видно на
-            // кожній сторінці, клік повертає до вікна з прогресом і скасуванням.
-            if self.packages.installing() {
-                (
-                    Some(
-                        div()
-                            .id("engine-install-status")
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(z.text))
-                            .child(ui::spinner("engine-install-spin"))
-                            .child(div().truncate().child(crate::tr_format!(
-                                "Встановлення рушія · {}",
-                                self.packages.progress_label()
-                            )))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_packages(window, cx)))
-                            .into_any_element(),
-                    ),
-                    z.text_muted,
-                )
-            } else
-            // Усі фонові задачі показуються однаково: спінер і текст із реєстру.
-            if let Some(text) = self.jobs_activity() {
-                (
-                    Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(ui::spinner("job-spin"))
-                            .child(div().truncate().child(text))
-                            .into_any_element(),
-                    ),
-                    z.text_muted,
-                )
-            } else if let Some(err) = &self.error {
-                (
-                    Some(div().truncate().child(err.clone()).into_any_element()),
-                    z.error,
-                )
-            } else {
-                match &self.slice_state {
-                    // Лише причина: решта (хто виправляє, лог) — у Preview.
-                    SliceState::Failed(err, failure) => (
-                        Some(
-                            div()
-                                .truncate()
-                                .child(match failure {
-                                    Some(f) => crate::tr_format!(
-                                        "Не нарізано: {}",
-                                        crate::i18n::tr(f.title)
-                                    ),
-                                    None => err.lines().next().unwrap_or_default().to_owned(),
-                                })
-                                .into_any_element(),
-                        ),
-                        z.error,
-                    ),
-                    SliceState::Done(done) => {
-                        (
-                            Some(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(ui::icon(IconName::CircleCheck).text_color(z.success))
-                                    .child(crate::tr_format!(
-                                        "Нарізано: {time} · {grams:.1} г",
-                                        time = crate::preview::short_time(done.print_time.as_secs_f32()),
-                                        grams = done.filament_grams
-                                    ))
-                                    .into_any_element(),
-                            ),
-                            z.text_muted,
-                        )
-                    }
-                    SliceState::Idle => (None, z.text_muted),
-                }
-            };
-        let triangles = self.plate_triangle_count(self.active_plate);
-        let scene = matches!(self.page, Page::Prepare | Page::Preview);
-        let geometry = if self.page == Page::Preview {
-            crate::tr_format!(
-                "{} сегментів",
-                crate::group_digits(
-                    self.preview
-                        .as_ref()
-                        .map_or(0, |p| p.toolpath.segments.len())
-                )
-            )
-        } else {
-            crate::tr_format!("{} трикутників", crate::group_digits(triangles))
-        };
-        let (cloud_text, cloud_color, _) = self.cloud.summary();
+    /// Чи є на сторінці лівий і правий доки, які можна сховати.
+    fn docks_here(&self) -> (bool, bool) {
+        match self.page {
+            // Без бібліотеки й без вибраної моделі бічних панелей на «Головній» немає (`home::render`).
+            Page::Home => (!self.library_roots.is_empty(), self.library_panel),
+            Page::Prepare => (true, true),
+            Page::Preview => (self.preview_framed(), true),
+            Page::Device => (true, false),
+        }
+    }
 
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .h(px(28.))
-            .px(px(6.))
-            .bg(z.background)
-            .border_t_1()
-            .border_color(z.border_variant)
-            .text_xs()
-            .text_color(z.text_muted)
-            .when(has_left, |d| {
-                d.child(
-                    ui::icon_button("toggle-left", IconName::PanelLeft, "Лівий док (Ctrl+B)")
-                        .toggled(self.left_dock)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.left_dock = !this.left_dock;
-                            cx.notify();
-                        })),
-                )
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .px(px(6.))
-                    .text_color(color)
-                    .children(activity),
-            )
-            .children(crate::guard_rails::status_mark(self, cx))
-            .child(div().flex_1())
-            .when(scene, |d| {
-                d.child(div().px(px(6.)).child(geometry))
-                    .child(div().px(px(6.)).child(crate::tr_format!(
-                        "{:.1} мс",
-                        self.renderer.last_frame_time.as_secs_f64() * 1000.0
-                    )))
-                    .child(
-                        div()
-                            .px(px(6.))
-                            .text_color(z.text_placeholder)
-                            .child(self.renderer.adapter_summary()),
-                    )
-            })
-            .child(
-                div()
-                    .id("status-cloud")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(22.))
-                    .px(px(6.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(z.element_hover).text_color(z.text))
-                    // Стан вибраного принтера; стан хмари — лише в доку «Пристрою».
-                    .child(ui::icon(IconName::Printer).text_color(cloud_color))
-                    .child(cloud_text)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.enter_page(Page::Device, cx);
-                        cx.notify();
-                    })),
-            )
-            .when(has_right, |d| {
-                d.child(
-                    ui::icon_button(
-                        "toggle-right",
-                        IconName::PanelRight,
-                        "Правий док (Ctrl+Alt+B)",
-                    )
-                    .toggled(self.right_dock)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.right_dock = !this.right_dock;
-                        cx.notify();
-                    })),
-                )
-            })
+    pub(crate) fn left_dock_shown(&self) -> bool {
+        self.left_dock && self.docks_here().0
+    }
+
+    /// Правий док показано. На «Перегляді» дивляться на шари, а статистика ліворуч уже широка:
+    /// у вікні вужчому за [`WIDE_WINDOW`] панель «Друк» згорнута, доки людина її не відкриє.
+    pub(crate) fn right_dock_shown(&self) -> bool {
+        if self.page == Page::Preview {
+            preview_dock(self.preview_right_dock, self.project_bar.window.get())
+        } else {
+            self.right_dock && self.docks_here().1
+        }
+    }
+
+    fn toggle_left_dock(&mut self, cx: &mut Context<Self>) {
+        self.left_dock = !self.left_dock;
+        cx.notify();
+    }
+
+    fn toggle_right_dock(&mut self, cx: &mut Context<Self>) {
+        let open = !self.right_dock_shown();
+        if self.page == Page::Preview {
+            // Вибір, що збігається з типовим, — це «як типово»: він не прив’язує інші ширини вікна.
+            let auto = preview_dock(None, self.project_bar.window.get());
+            self.preview_right_dock = (open != auto).then_some(open);
+            self.preferences.preview_right_dock = self.preview_right_dock;
+            self.save_preferences(cx);
+        } else {
+            self.right_dock = open;
+        }
+        cx.notify();
+    }
+
+    /// Показує панель «Друк», щоб довести людину до параметра; збережений вибір не міняється.
+    pub(crate) fn reveal_right_dock(&mut self) {
+        if self.page == Page::Preview {
+            if !self.right_dock_shown() {
+                self.preview_right_dock = Some(true);
+            }
+        } else {
+            self.right_dock = true;
+        }
+    }
+
+    /// Перемикачі доків у заголовку: на всіх сторінках на тому самому місці.
+    fn dock_toggles(&self, cx: &mut Context<Self>) -> [gpui::Stateful<gpui::Div>; 2] {
+        let gnome = crate::theme::gnome();
+        let (left, right) = self.docks_here();
+        let shape = move |d: gpui::Stateful<gpui::Div>| {
+            d.no_window_drag().when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
+        };
+        [
+            shape(ui::icon_button("toggle-left", IconName::PanelLeft, "Ліва панель (Ctrl+B)"))
+                .toggled(self.left_dock_shown())
+                .inert(!left)
+                .when(left, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_left_dock(cx)))),
+            shape(ui::icon_button("toggle-right", IconName::PanelRight, "Права панель (Ctrl+Alt+B)"))
+                .toggled(self.right_dock_shown())
+                .inert(!right)
+                .when(right, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_right_dock(cx)))),
+        ]
+    }
+
+    /// Помилка фонової роботи (файл не відкрився, 3D не малюється) — сповіщення, що чекає на людину.
+    fn show_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.error.take()
+            && !self.toasts.iter().any(|t| t.text == text)
+        {
+            self.toast_until_closed(crate::widgets::ToastKind::Error, text, cx);
+        }
+    }
+}
+
+/// Ширина вікна, від якої на «Перегляді» вистачає місця на обидва доки й сцену.
+const WIDE_WINDOW: f32 = 1500.;
+
+fn preview_dock(chosen: Option<bool>, window: f32) -> bool {
+    chosen.unwrap_or(window >= WIDE_WINDOW)
+}
+
+#[cfg(test)]
+mod dock_tests {
+    use super::preview_dock;
+
+    #[test]
+    fn a_narrow_preview_hides_the_print_panel_until_asked() {
+        assert!(!preview_dock(None, 1280.));
+        assert!(preview_dock(None, 1920.));
+        // Вибір людини важливіший за ширину вікна.
+        assert!(preview_dock(Some(true), 1280.));
+        assert!(!preview_dock(Some(false), 1920.));
     }
 }
 
@@ -1698,25 +1621,23 @@ impl Render for Workspace {
         self.sync_window_title(window);
         self.sync_slot_colours(cx);
         self.ensure_plate_checks(cx);
+        self.show_error(cx);
         let content = match self.page {
             Page::Home => crate::home::render(self, window, cx).into_any_element(),
             Page::Prepare => crate::prepare::render(self, window, cx).into_any_element(),
             Page::Preview => crate::preview::render(self, cx).into_any_element(),
             Page::Device => crate::device::render(self, window, cx).into_any_element(),
-            Page::Project => {
-                let details = self.project_details(cx);
-                self.with_project_bar(details, false, cx)
-            }
         };
         if !self.shows_project_bar() {
             self.project_bar.hide();
         }
-        // Сторінка «Проєкт» не має в’юпорта, який друкує знімок стану щокадру.
+        // «Головна» й «Пристрій» не мають в’юпорта, який друкує знімок стану щокадру.
         if crate::ui_state::trace_enabled() {
             self.trace_ui_state(cx);
         }
 
         crate::theme::sync_window_radius();
+        crate::theme::sync_bottom_corners(window);
         let overlays = self.overlays(window, cx);
         // Рамку вікна (тінь, смуга зміни розміру) малює `Root` gpui-component 0.8 — один раз.
         // Друга рамка тут із іншою тінню (0 замість 20 px) щокадру перемикала
@@ -1774,12 +1695,6 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &crate::GoPreview, _, cx| {
                     if this.path.is_some() {
                         this.enter_page(Page::Preview, cx);
-                        cx.notify();
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &crate::GoProject, _, cx| {
-                    if this.path.is_some() {
-                        this.enter_page(Page::Project, cx);
                         cx.notify();
                     }
                 }))
@@ -1849,7 +1764,7 @@ impl Render for Workspace {
                 }))
                 .on_action(cx.listener(|this, _: &crate::DeleteAll, window, cx| {
                     if this.page == Page::Prepare {
-                        this.confirm_delete_all(window, cx)
+                        this.delete_all(window, cx)
                     }
                 }))
                 .on_action(cx.listener(|this, _: &crate::MergeAssembly, window, cx| {
@@ -1879,12 +1794,13 @@ impl Render for Workspace {
                         this.reveal_agent_slice(cx)
                     }
                 }))
+                .on_action(cx.listener(|this, _: &crate::PrintPlate, window, cx| this.print_shortcut(window, cx)))
                 .on_action(cx.listener(|this, _: &crate::CloseModal, window, cx| {
                     if this.scrub.is_some() {
                         this.scrub_end(true, window, cx);
                     } else if this.modal.is_some() {
                         this.close_modal(cx)
-                    } else if this.guard.popover.is_some() {
+                    } else if this.guard.popover {
                         this.close_guard_popover(cx);
                     } else if this.colour_ui.open.is_some() {
                         this.close_colour_popover(cx);
@@ -1908,14 +1824,8 @@ impl Render for Workspace {
                         this.wizard_back(window, cx)
                     }
                 }))
-                .on_action(cx.listener(|this, _: &crate::ToggleLeftDock, _, cx| {
-                    this.left_dock = !this.left_dock;
-                    cx.notify();
-                }))
-                .on_action(cx.listener(|this, _: &crate::ToggleRightDock, _, cx| {
-                    this.right_dock = !this.right_dock;
-                    cx.notify();
-                }))
+                .on_action(cx.listener(|this, _: &crate::ToggleLeftDock, _, cx| this.toggle_left_dock(cx)))
+                .on_action(cx.listener(|this, _: &crate::ToggleRightDock, _, cx| this.toggle_right_dock(cx)))
                 .size_full()
                 .flex()
                 .flex_col()
@@ -1925,113 +1835,20 @@ impl Render for Workspace {
                 .text_sm()
                 .font_family(crate::theme::UI_FONT)
                 .child(self.title_bar(window, cx))
-                .child(div().flex().flex_1().min_h_0().child(content))
-                .child(crate::theme::window_corners(self.status_bar(cx), window, false, true))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(content)
+                        .children(self.activity_pill(cx)),
+                )
                 .children(overlays)
                 .when(self.scrub.is_some(), |d| {
                     d.child(div().absolute().inset_0().cursor_ew_resize())
                 }),
         )
-    }
-}
-
-impl Workspace {
-    fn project_details(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let z = zed();
-        let value = |text: String| div().min_w_0().whitespace_normal().text_sm().child(text);
-        let mut rows = vec![
-            ui::prop_row(
-                "Файл",
-                value(
-                    match &self.path {
-                        Some(_) if self.untitled => crate::i18n::tr("ще не збережено").to_string(),
-                        Some(p) => crate::shorten_home(p),
-                        None => "—".into(),
-                    },
-                ),
-            )
-            .into_any_element(),
-            ui::prop_row("Принтер", value(self.selection.machine.clone())).into_any_element(),
-            ui::prop_row("Процес", value(self.selection.process.clone())).into_any_element(),
-            ui::prop_row("Філамент", value(self.selection.filament.clone())).into_any_element(),
-            ui::prop_row("Пластин", value(self.plates.len().to_string())).into_any_element(),
-        ];
-        if let Some(project) = &self.project {
-            rows.push(
-                ui::prop_row("Об’єктів", value(project.objects.len().to_string()))
-                    .into_any_element(),
-            );
-            for (key, label) in [
-                ("Title", "Назва"),
-                ("Designer", "Автор"),
-                ("License", "Ліцензія"),
-                ("CreationDate", "Створено"),
-                ("ModificationDate", "Змінено"),
-                ("Description", "Опис"),
-                ("ProfileTitle", "Профіль моделі"),
-                ("ProfileDescription", "Опис профілю"),
-            ] {
-                if let Some(text) = project.metadata.get(key) {
-                    // Imported descriptions may contain escaped HTML. Display plain text.
-                    let decoded = text
-                        .replace("&lt;", "<")
-                        .replace("&gt;", ">")
-                        .replace("&amp;", "&")
-                        .replace("&quot;", "\"")
-                        .replace("&apos;", "'")
-                        .replace("&#39;", "'")
-                        .replace("&nbsp;", " ");
-                    let mut plain = String::new();
-                    let mut in_tag = false;
-                    for ch in decoded.chars() {
-                        match ch {
-                            '<' => {
-                                in_tag = true;
-                                plain.push(' ');
-                            }
-                            '>' => in_tag = false,
-                            _ if !in_tag => plain.push(ch),
-                            _ => {}
-                        }
-                    }
-                    rows.push(
-                        ui::prop_row(label, value(plain))
-                            .flex_none()
-                            .py(px(4.))
-                            .items_start()
-                            .into_any_element(),
-                    );
-                }
-            }
-        }
-        div()
-            .id("project-details")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .overflow_y_scroll()
-            .bg(z.editor)
-            .p(px(20.))
-            .child(ui::panel_header("Проєкт", Vec::new()))
-            .children(rows)
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .mt(px(16.))
-                    .child(
-                        ui::ghost_button("project-save", Some(IconName::Save), "Зберегти як…")
-                            .inert(self.project.is_none())
-                            .when(self.project.is_some(), |d| {
-                                d.on_click(
-                                    cx.listener(|this, _, window, cx| this.prompt_save_as(window, cx)),
-                                )
-                            }),
-                    ),
-            )
-            .into_any_element()
     }
 }
 

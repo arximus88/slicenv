@@ -166,6 +166,15 @@ impl Preview {
             .unwrap_or(&self.built)
     }
 
+    /// Час і вага самого G-code: для файлу, нарізаного не тут.
+    pub(crate) fn short_facts(&self) -> String {
+        let time = short_time(self.report.total_time);
+        match self.report.total_filament {
+            Some((_, g)) if g > 0. => crate::tr_format!("{time} · {grams:.1} г", time = time, grams = g),
+            _ => time,
+        }
+    }
+
     pub fn photo_on(&self) -> bool {
         self.photo.as_ref().is_some_and(|p| p.on)
     }
@@ -623,8 +632,9 @@ impl Workspace {
         if kept.is_some() {
             self.reset_moves(cx);
         }
-        // Нова нарізка — знову «Шари»: ресурси «Фото» попередньої звільняються.
-        self.renderer.set_photo(None);
+        // Нова нарізка — знову «Шари»: ресурси «Фото» попередньої звільняються. Інша пластина в
+        // «Фото» — студія чекає на її траєкторію.
+        self.rest_photo();
         self.renderer.set_show_travel(false);
         self.renderer.set_show_bed(true);
         self.renderer.set_flat_toolpath(false);
@@ -932,16 +942,17 @@ pub fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoEleme
     if ws.preview.is_none() {
         // Невдала нарізка — картка: що сталось, хто виправляє, що зробити, деталі.
         if let crate::workspace::SliceState::Failed(err, failure) = &ws.slice_state {
-            let card = failure_card(err.clone(), failure.clone(), ws.can_slice(), ws.slice_exhausted, ws.slice_fallback.clone(), ws.plate_problem(), cx);
+            let card = failure_card(err.clone(), failure.clone(), ws.slice_fallback.clone(), cx);
             let page = div()
                 .relative()
                 .flex()
                 .flex_1()
+                .min_h_0()
                 .bg(z.editor)
                 .child(card)
                 .children(crate::plate_strip::strip(ws, cx))
                 .into_any_element();
-            return ws.with_project_bar(page, true, cx);
+            return ws.with_project_bar(page, cx);
         }
         // Прев’ю скинули, поки сторінка відкрита (зміна пластини, геометрії): сцена знову
         // показує моделі замість траєкторії.
@@ -957,7 +968,7 @@ pub fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoEleme
                 .into_any_element();
         }
         // Ще не нарізано (або йде нарізка): та сама сцена, що й на «Підготовці», моделі —
-        // силуетом, підказка компактна поверх сцени.
+        // силуетом. Що робити далі й поступ каже смуга під сценою.
         let center = ws.viewport_view("preview-unsliced", |ws, _, cx| unsliced_center(ws, cx), cx);
         let settings = ws.cached_panel(crate::prepare::SETTINGS_PANEL, crate::prepare::settings_panel, cx);
         return crate::prepare::docked("preview-unsliced-docks", ws, None, center, Some(settings), cx)
@@ -972,183 +983,71 @@ pub fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoEleme
     crate::prepare::docked("preview-docks", ws, Some(left), center, Some(settings), cx).into_any_element()
 }
 
-/// Картка поверх сцени внизу по центру: не закриває об’єкти й не ловить орбіту камери.
-fn scene_card(id: &'static str, content: impl IntoElement) -> gpui::Div {
-    let z = zed();
-    div()
-        .absolute()
-        .left(px(12.))
-        .right(px(12.))
-        .bottom(px(16.))
-        .flex()
-        .justify_center()
-        .child(
-            ui::scene_control(id)
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .max_w(px(560.))
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(6.))
-                .bg(z.panel.opacity(0.94))
-                .border_1()
-                .border_color(z.border_variant)
-                .shadow_sm()
-                .child(content),
-        )
-}
-
-/// Хід нарізки: етап і номер шару з логу рушія; до першого звіту смуга біжить.
-fn slice_progress(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::Div> {
-    let z = zed();
-    let job = ws.jobs.get(JobKind::Slice)?;
-    let percent = job.progress.as_ref().and_then(|p| p());
-    let stage = job.stage.as_ref().and_then(|s| s());
-    let elapsed = job.started.elapsed().as_secs();
-    let detail = match percent {
-        Some(p) => crate::tr_format!("{} % · {} с", p, elapsed),
-        None => crate::tr_format!("{} с", elapsed),
-    };
-    let title: SharedString = job.label.clone().unwrap_or_else(|| "Нарізка…".into());
-    Some(
-        div()
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(px(12.))
-            .child(ui::icon(IconName::Scissors).text_color(z.text_muted))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_1()
-                    .min_w_0()
-                    .gap(px(4.))
-                    .w(px(280.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .text_sm()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(crate::i18n::tr(&title)),
-                            )
-                            .child(div().flex_none().text_xs().text_color(z.text_muted).child(detail)),
-                    )
-                    .child(match percent {
-                        // Відсоток невідомий (рушій ще не звітував, сумісний режим) — смуга біжить,
-                        // щоб було видно, що робота йде.
-                        Some(p) if p > 0 => crate::widgets::progress(f32::from(p)).into_any_element(),
-                        _ => crate::widgets::progress_indeterminate("slice-progress"),
-                    })
-                    .children(stage.map(|text| {
-                        div().min_w_0().truncate().text_xs().text_color(z.text_muted).child(text)
-                    })),
-            )
-            .child(
-                ui::ghost_button("empty-slice-cancel", Some(IconName::X), "Скасувати")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.abort_slice();
-                        cx.notify();
-                    })),
-            ),
-    )
-}
-
-/// Preview до нарізки: сцена «Підготовки» з моделями-силуетами й компактна підказка.
+/// Preview до нарізки: сцена «Підготовки» з моделями-силуетами.
 fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
-    let z = zed();
-    let can_slice = ws.can_slice();
-    let stale = ws.active_slice_stale();
-    let no_engine = ws.engine_missing();
-    let nothing = ws.slice_blocker().filter(|_| !no_engine);
-    let hint = match slice_progress(ws, cx) {
-        Some(progress) => progress,
-        None if ws.preview_loading() => div()
-            .flex()
-            .flex_col()
-            .w(px(280.))
-            .gap(px(6.))
-            .child(div().text_sm().child(match ws.plate_to_slice() {
-                Some(plate) => crate::tr_format!("Відкриваю шари пластини {plate}…", plate = plate),
-                None => crate::i18n::tr("Завантажую G-code…"),
-            }))
-            .child(crate::widgets::progress_indeterminate("preview-loading")),
-        None => div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(ui::icon(IconName::Layers).text_color(z.text_muted))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .max_w(px(340.))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(crate::i18n::tr(if no_engine {
-                                "Немає рушія нарізки"
-                            } else if nothing.is_some() {
-                                "Нарізати нічого"
-                            } else if stale {
-                                "Нарізка застаріла"
-                            } else {
-                                "Ще нічого не нарізано"
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(z.text_muted)
-                            .whitespace_normal()
-                            .child(nothing.unwrap_or_else(|| crate::i18n::tr(if no_engine {
-                                "Slicenv нарізає через OrcaSlicer або Bambu Studio. Встанови один із них кнопкою «Встановити рушій» угорі."
-                            } else if stale {
-                                "Пластину або параметри змінено після нарізки — наріж її знову."
-                            } else {
-                                "Нарізай пластину — тут з’являться траєкторії по шарах, час і витрата філаменту."
-                            }))),
-                    ),
-            )
-            // Без рушія дія одна — на панелі вгорі; другої кнопки тут немає.
-            .when(!no_engine, |d| {
-                d.child(
-                    ui::accent_button("empty-slice", IconName::Scissors, "Нарізати", can_slice)
-                        .flex_none()
-                        .when(can_slice, |d| {
-                            d.on_click(cx.listener(|this, _, window, cx| this.start_slice(window, cx)))
-                        }),
-                )
-            }),
-    };
+    let strip = crate::plate_strip::strip(ws, cx);
     div()
         .flex()
         .flex_col()
         .size_full()
         .min_w_0()
-        .bg(z.editor)
-        .child({
-            let strip = crate::plate_strip::strip(ws, cx);
-            ws.viewport(cx)
-                .child(crate::navigation::cube(ws, cx))
-                .child(scene_card("preview-unsliced-card", hint))
-                .children(strip)
-        })
+        .bg(zed().editor)
+        .child(ws.viewport(cx).child(crate::navigation::cube(ws, cx)).children(strip))
         .into_any_element()
+}
+
+/// Наскільки стиснуто рядок шару; більше значення — менше тексту.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum LayerRow {
+    /// Режим, шари, висота Z і товщина шару.
+    Full,
+    /// Без товщини шару.
+    NoThickness,
+    /// Без Z.
+    NoHeight,
+    /// Режим — іконками.
+    Icons,
+    /// Лише режим іконками: шари однаково показує повзунок.
+    ModeOnly,
+}
+
+impl LayerRow {
+    const ALL: [LayerRow; 5] =
+        [LayerRow::Full, LayerRow::NoThickness, LayerRow::NoHeight, LayerRow::Icons, LayerRow::ModeOnly];
+
+    /// Оцінка ширини рядка з такими підписами.
+    fn width(self, modes: &[&str; 2], layers: &str, z: &str, h: &str) -> f32 {
+        use crate::project_bar::CHAR;
+        let text = |s: &str| s.chars().count() as f32 * CHAR;
+        // Дві кнопки режиму: поля, іконка, проміжок, підпис; рамка й поля перемикача.
+        let mode = |s: &str| if self >= LayerRow::Icons { 30. } else { 34. + text(s) };
+        let mut width = mode(modes[0]) + mode(modes[1]) + 8.;
+        if self < LayerRow::ModeOnly {
+            width += 8. + text(layers);
+        }
+        if self < LayerRow::NoHeight {
+            width += 8. + text(z);
+        }
+        if self < LayerRow::NoThickness {
+            width += 10. + text(h);
+        }
+        // Місце під спінер, поля й рамка рядка.
+        width + 8. + 16. + 11.
+    }
+
+    /// Найповніший вигляд, що вміщається в `available`, і його ширина.
+    fn fit(available: f32, modes: &[&str; 2], layers: &str, z: &str, h: &str) -> (Self, f32) {
+        Self::ALL
+            .into_iter()
+            .map(|row| (row, row.width(modes, layers, z, h)))
+            .find(|(_, width)| *width <= available)
+            .unwrap_or_else(|| (LayerRow::ModeOnly, LayerRow::ModeOnly.width(modes, layers, z, h)))
+    }
 }
 
 /// Центр Preview: панель шару, в’юпорт, повзунки шарів і рухів.
 fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let z = zed();
-    let stale = stale_card(ws, cx);
     let strip = crate::plate_strip::strip(ws, cx);
     let Some(preview) = &ws.preview else {
         return div().into_any_element();
@@ -1158,14 +1057,28 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let layer = toolpath.layers.get(to.saturating_sub(1));
     let mono = |d: gpui::Div| d.font_family(crate::theme::MONO_FONT).text_xs();
 
-    // Рядок шару плаває під панеллю проєкту, на тій самій осі: назву файлу показує вкладка
-    // в заголовку, пластину — колонка пластин, тож тут лише режим і поточний шар.
+    // Рядок шару плаває під панеллю проєкту, між колонкою пластин і повзунком шарів: назву файлу
+    // показує вкладка в заголовку, пластину — колонка пластин, тож тут лише режим і поточний шар.
     let layers: SharedString = if from + 1 == to {
         crate::tr_format!("шар {to} з {}", toolpath.layer_count())
     } else {
         crate::tr_format!("шари {}–{to} з {}", from + 1, toolpath.layer_count())
     }
     .into();
+    let (z_text, h_text) = layer.map_or_else(Default::default, |l| {
+        (crate::tr_format!("Z {:.2} мм", l.z), crate::tr_format!("h {:.2} мм", l.height))
+    });
+    let modes = [crate::i18n::tr("Шари"), crate::i18n::tr("Фото")];
+    // Ліворуч — колонка пластин, праворуч — повзунок шарів.
+    let left_clear = crate::plate_strip::strip_width(ws).map_or(12., |w| 12. + w + 8.);
+    let right_clear = 76.;
+    let (row, row_width) = LayerRow::fit(
+        ws.project_bar.room() - left_clear - right_clear,
+        &[&modes[0], &modes[1]],
+        &layers,
+        &z_text,
+        &h_text,
+    );
     let layer_row = ui::scene_control("preview-layer-row")
         .flex()
         .flex_none()
@@ -1180,17 +1093,19 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .border_color(z.border_variant)
         .shadow_sm()
         .text_sm()
-        .child(crate::photo_mode::mode_switch(ws, cx))
-        .child(div().flex_none().child(layers))
-        .children(layer.map(|l| {
-            mono(div())
-                .flex()
-                .flex_none()
-                .gap(px(10.))
-                .text_color(z.text_muted)
-                .child(crate::tr_format!("Z {:.2} мм", l.z))
-                .child(crate::tr_format!("h {:.2} мм", l.height))
-        }))
+        .child(crate::photo_mode::mode_switch(ws, row < LayerRow::Icons, cx))
+        .when(row < LayerRow::ModeOnly, |d| d.child(div().flex_none().child(layers)))
+        .when(row < LayerRow::NoHeight, |d| {
+            d.child(
+                mono(div())
+                    .flex()
+                    .flex_none()
+                    .gap(px(10.))
+                    .text_color(z.text_muted)
+                    .child(z_text)
+                    .when(row < LayerRow::NoThickness, |d| d.child(h_text)),
+            )
+        })
         // Місце під спінер перебудови зарезервоване завжди: поява й зникнення не зсувають рядок.
         .child(
             div()
@@ -1207,7 +1122,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     // Вертикальний повзунок шарів праворуч.
     let layers_card = ui::scene_control("preview-layer-card")
         .absolute()
-        .top(px(ws.project_bar.below()))
+        .top(px(crate::project_bar::BELOW))
         .bottom(px(64.))
         .right(px(12.))
         .w(px(52.))
@@ -1249,7 +1164,9 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         };
         mono(div())
             .flex()
-            .gap(px(10.))
+            // Вузький центр: параметри руху переходять на другий рядок, а не обрізаються.
+            .flex_wrap()
+            .gap_x(px(10.))
             .text_color(z.text_muted)
             .child(
                 div()
@@ -1302,12 +1219,15 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_playback(window, cx))),
                 )
                 .child(div().flex_1().child(preview.moves.clone()))
-                .child(
-                    mono(div())
-                        .w(px(96.))
-                        .text_color(z.text_muted)
-                        .child(format!("{k} / {n}")),
-                ),
+                .when(ws.project_bar.room() >= crate::ready::TINY, |d| {
+                    d.child(
+                        mono(div())
+                            .w(px(96.))
+                            .flex_none()
+                            .text_color(z.text_muted)
+                            .child(format!("{k} / {n}")),
+                    )
+                }),
         );
 
     div()
@@ -1318,77 +1238,13 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .bg(z.editor)
         .child(
             ws.viewport(cx)
-                .children(ws.project_bar.on_axis(ws.project_bar.below(), layer_row))
+                .children(ws.project_bar.between(crate::project_bar::BELOW, row_width, left_clear, right_clear, layer_row))
                 .child(crate::navigation::cube(ws, cx))
                 .child(layers_card)
                 .child(moves_bar)
-                .children(stale)
                 .children(strip),
         )
         .into_any_element()
-}
-
-/// Нарізка застаріла (змінено параметри після неї) або вже йде нова: картка вгорі ліворуч,
-/// між лівим краєм і навігаційним кубом, щоб не налазити на повзунки.
-fn stale_card(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::Div> {
-    let z = zed();
-    ws.preview.as_ref()?;
-    // Нарізка іншої пластини (черга «Нарізати всі») видна в колонці пластин.
-    let own = ws.slicing_plate().is_none_or(|n| Some(n) == ws.plate_to_slice());
-    let content = match slice_progress(ws, cx).filter(|_| own) {
-        Some(progress) => progress,
-        None if ws.active_slice_stale() => {
-            let can_slice = ws.can_slice();
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(z.warning))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .whitespace_normal()
-                        .child(crate::i18n::tr("Параметри змінено — нарізка застаріла")),
-                )
-                .child(
-                    ui::accent_button("stale-reslice", IconName::Scissors, "Перерізати", can_slice)
-                        .flex_none()
-                        .when(can_slice, |d| {
-                            d.on_click(cx.listener(|this, _, window, cx| this.start_slice(window, cx)))
-                        }),
-                )
-        }
-        None => return None,
-    };
-    let cube = if ws.preferences.navigation_cube { 76. + 132. + 12. } else { 76. };
-    // Поруч із колонкою пластин, а не під нею.
-    let left = crate::plate_strip::strip_width(ws).map_or(12., |w| 12. + w + 8.);
-    Some(
-        div()
-            .absolute()
-            // Під панеллю проєкту й рядком шару.
-            .top(px(ws.project_bar.below() + 36.))
-            .left(px(left))
-            .right(px(cube))
-            .flex()
-            .child(
-                ui::scene_control("preview-stale-card")
-                    .flex()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .max_w(px(520.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(px(6.))
-                    .bg(z.panel.opacity(0.94))
-                    .border_1()
-                    .border_color(z.border_variant)
-                    .shadow_sm()
-                    .child(content),
-            ),
-    )
 }
 
 /// Ширина колонки за найдовшим значенням, як `calculate_offsets` у Bambu: моноширинний
@@ -1806,7 +1662,26 @@ fn stat_row(label: &str, value: String) -> gpui::Div {
 fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
     let z = zed();
     let r = &preview.report;
-    let mut rows = vec![ui::group_title("Загальна оцінка").into_any_element()];
+    let note = match (r.rows_source, r.total_source) {
+        (gcode::Source::Engine, _) => {
+            "Час за типами й загальний — з рушія нарізки; таймлапс і філамент за типами — з G-code."
+        }
+        (gcode::Source::Estimate, gcode::Source::Engine) => {
+            "Загальний час — з рушія; час за типами — оцінка Slicenv з G-code. Частки — від суми рядків і переміщень."
+        }
+        _ => "Час — оцінка Slicenv з G-code (даних рушія немає).",
+    };
+    let tip: SharedString = crate::i18n::tr(note).into();
+    let mut rows = vec![
+        ui::group_title("Загальна оцінка")
+            .child(
+                div()
+                    .id("estimate-source")
+                    .child(ui::icon(IconName::Info).size(px(12.)).text_color(z.text_muted))
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)),
+            )
+            .into_any_element(),
+    ];
     let filament = |(m, g): (f64, f64)| crate::tr_format!("{m:.2} м  {g:.2} г");
     let total = r.total_filament.map(filament);
     // Без підтримок і башти модель і є весь філамент: однакове двічі не показуємо.
@@ -1832,24 +1707,6 @@ fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
             .into_any_element(),
     );
     rows.push(stat_row("Шарів", preview.toolpath.layer_count().to_string()).into_any_element());
-    let note = match (r.rows_source, r.total_source) {
-        (gcode::Source::Engine, _) => {
-            "Час за типами й загальний — з рушія нарізки; таймлапс і філамент за типами — з G-code."
-        }
-        (gcode::Source::Estimate, gcode::Source::Engine) => {
-            "Загальний час — з рушія; час за типами — оцінка Slicenv з G-code. Частки — від суми рядків і переміщень."
-        }
-        _ => "Час — оцінка Slicenv з G-code (даних рушія немає).",
-    };
-    rows.push(
-        div()
-            .px(px(10.))
-            .pt(px(2.))
-            .text_xs()
-            .text_color(z.text_placeholder)
-            .child(crate::i18n::tr(note))
-            .into_any_element(),
-    );
     rows
 }
 
@@ -1976,7 +1833,8 @@ fn project_summary_text(summary: &gcode::ProjectSummary) -> String {
     lines.join("\n")
 }
 
-/// Лівий док: схема кольорів, легенда-таблиця, оцінка, відображення, експорт і друк.
+/// Лівий док: схема кольорів, легенда-таблиця, оцінка, відображення й експорт. Друк — у смузі під
+/// сценою (`ready`).
 fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let z = zed();
     // Зведення по всіх пластинах — до позички `preview`: воно запускає фоновий розбір.
@@ -1984,7 +1842,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     let Some(preview) = &ws.preview else {
         // Шари нової пластини ще читаються: зведення проєкту те саме, решта з’явиться з ними.
         let photo = ws.photo_memory.as_ref().is_some_and(|m| m.resume);
-        return ui::dock()
+        return crate::theme::bottom_corners(ui::dock(), true, false)
             .child(ui::panel_header(if photo { "Фото" } else { "Нарізка" }, Vec::new()))
             .child(
                 div()
@@ -2031,12 +1889,11 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
         legend.extend(legend_section(ws, ColorScheme::LineType, cx));
     }
 
-    let can_print = ws.can_send_print();
     let photo = preview.photo_on();
     if photo {
         legend = crate::photo_mode::panel(ws, cx);
     }
-    ui::dock()
+    crate::theme::bottom_corners(ui::dock(), true, false)
         .child(ui::panel_header(if photo { "Фото" } else { "Нарізка" }, Vec::new()))
         .child(
             div()
@@ -2087,15 +1944,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                                 .on_click(cx.listener(|this, _, window, cx| this.prompt_export(window, cx))),
                         )
                     }
-                })
-                .child(div().flex_1())
-                .child(
-                    ui::accent_button("preview-print", IconName::Send, "Надіслати на друк", can_print)
-                        .when(can_print, |d| d.on_click(cx.listener(|this, _, window, cx| this.open_print_dialog(window, cx))))
-                        .when_some(ws.print_blocker(), |d, why| {
-                            d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(why.clone()).build(window, cx))
-                        }),
-                ),
+                }),
         )
         .into_any_element()
 }
@@ -2155,15 +2004,28 @@ fn display_controls(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::An
     rows
 }
 
+/// Рушій прочитав проєкт, але відкинув його налаштування: допомагає перевірка сумісності або
+/// імпорт лише геометрії з налаштуваннями поточних профілів.
+fn settings_refused(f: &slicer::SliceFailure) -> bool {
+    matches!(f.code, Some(-15 | -16 | -17 | -18 | -25 | -51))
+}
+
+/// Файл зберегла новіша версія слайсера, ніж рушій.
+fn too_new(f: &slicer::SliceFailure) -> bool {
+    f.code == Some(-24)
+}
+
+/// Картка відмови сама пропонує дію, кращу за повтор нарізки.
+pub(crate) fn has_own_fix(f: &slicer::SliceFailure) -> bool {
+    settings_refused(f) || too_new(f)
+}
+
 /// Картка невдалої нарізки: вердикт (хто виправляє), заголовок, порада, текст і код
-/// рушія, деталі з логу й дії.
+/// рушія, деталі з логу й дії, яких немає у смузі під сценою (повтор — там).
 fn failure_card(
     text: SharedString,
     failure: Option<std::sync::Arc<slicer::SliceFailure>>,
-    can_slice: bool,
-    exhausted: bool,
     fallback: Option<crate::engines::SliceFallback>,
-    problem: Option<crate::plate_checks::Problem>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     use slicer::FailureKind;
@@ -2216,15 +2078,9 @@ fn failure_card(
         String::new()
     };
     let report = text.to_string();
-    // Коди, коли рушій прочитав проєкт, але відкинув його налаштування: допомагає перевірка
-    // сумісності або імпорт лише геометрії з налаштуваннями поточних профілів.
-    let code_of = failure.as_ref().and_then(|f| f.code);
-    let settings_problem =
-        code_of.is_some_and(|c| matches!(c, -15 | -16 | -17 | -18 | -25 | -51));
+    let settings_problem = failure.as_ref().is_some_and(|f| settings_refused(f));
     // Новіша версія 3MF: допомагає лише дозвіл рушію відкривати такі файли.
-    let newer_file = code_of == Some(-24);
-    // «Немає чого різати»: виправляє дія з моделлю, а не повтор нарізки.
-    let problem = problem.filter(|_| code_of.is_some_and(|c| slicer::NOTHING_TO_SLICE.contains(&c)));
+    let newer_file = failure.as_ref().is_some_and(|f| too_new(f));
     div()
         .flex()
         .size_full()
@@ -2349,9 +2205,6 @@ fn failure_card(
                                 .on_click(cx.listener(|this, _, window, cx| this.open_packages(window, cx))),
                             ),
                         })
-                        .when_some(problem, |d, problem| {
-                            d.child(crate::plate_checks::fix_button("failed-slice-fix", problem, cx))
-                        })
                         .when(newer_file, |d| {
                             d.child(
                                 ui::accent_button("failed-slice-newer", IconName::Scissors, "Дозволити новіші 3MF і нарізати", true)
@@ -2377,16 +2230,6 @@ fn failure_card(
                                     .on_click(cx.listener(|this, _, window, cx| this.keep_geometry_only(window, cx))),
                             )
                         })
-                        .child(
-                            (if settings_problem || newer_file || exhausted || problem.is_some() {
-                                ui::ghost_button("failed-slice-retry", Some(IconName::Scissors), "Нарізати знову").when(!can_slice, |d| ui::Toggle::inert(d, true))
-                            } else {
-                                ui::accent_button("failed-slice-retry", IconName::Scissors, "Нарізати знову", can_slice)
-                            })
-                                .when(can_slice, |d| {
-                                    d.on_click(cx.listener(|this, _, window, cx| this.start_slice(window, cx)))
-                                }),
-                        )
                         .when_some(log, |d, log| {
                             d.child(
                                 ui::ghost_button("failed-slice-log", Some(IconName::FolderOpen), "Відкрити лог")
@@ -2407,6 +2250,26 @@ fn failure_card(
 
 #[cfg(test)]
 mod tests {
+    use super::LayerRow;
+
+    /// Вужчий центр ніколи не дає повнішого рядка шару, а вибраний вигляд справді вміщається —
+    /// аж до найвужчого типового «Перегляду» (вікно 960, лівий док 460, колонка пластин).
+    #[test]
+    fn layer_row_only_tightens_as_the_centre_narrows() {
+        let modes = ["Шари", "Фото"];
+        let texts = ("шари 1–1200 з 1200", "Z 240.00 мм", "h 0.20 мм");
+        let mut previous = LayerRow::Full;
+        for width in (110..=900).rev() {
+            let (row, needs) = LayerRow::fit(width as f32, &modes, texts.0, texts.1, texts.2);
+            assert!(row >= previous && needs <= width as f32, "{width}: {row:?} {needs}");
+            previous = row;
+        }
+        assert_eq!(LayerRow::fit(900., &modes, texts.0, texts.1, texts.2).0, LayerRow::Full);
+        assert_eq!(previous, LayerRow::ModeOnly);
+        let narrowest = 960. - 460. - 98. - 76.;
+        assert!(LayerRow::fit(narrowest, &modes, texts.0, texts.1, texts.2).0 <= LayerRow::Icons);
+    }
+
     use super::{PreviewShelf, file_stamp, same_view, shelf_kept};
     use gcode::{ColorScheme, ViewOptions};
     use super::{project_summary_text, slice_stage_text};

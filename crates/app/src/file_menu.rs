@@ -306,14 +306,17 @@ pub fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement>
             )
             .when(on_disk, |menu| menu.child(div().h(px(1.)).my(px(3.)).bg(z.border_variant)))
         })
-        .when(on_disk, |menu| {
+        // Відкритий файл відкривати нема чого.
+        .when(!current, |menu| {
             menu.child(item("file-menu-open", IconName::FolderOpen, "Відкрити").on_click(
                 cx.listener(move |this, _, window, cx| {
                     this.close_file_menu(cx);
                     this.open(open.clone(), window, cx);
                 }),
             ))
-            .child(
+        })
+        .when(on_disk, |menu| {
+            menu.child(
                 item("file-menu-reveal", IconName::Folder, "Відкрити розташування файлу").on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.close_file_menu(cx);
@@ -327,6 +330,14 @@ pub fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement>
                 move |this, _, _, cx| {
                     this.close_file_menu(cx);
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.display().to_string()));
+                },
+            )))
+        })
+        .when(current && ws.has_model_info(), |menu| {
+            menu.child(item("file-menu-info", IconName::Info, "Про модель…").on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.close_file_menu(cx);
+                    this.open_model_info(window, cx);
                 },
             )))
         })
