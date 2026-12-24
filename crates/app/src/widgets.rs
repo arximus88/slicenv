@@ -1409,8 +1409,7 @@ impl crate::workspace::Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.modal_document = Some(self.project_epoch);
-        self.show_modal(builder, window, cx);
+        self.show_modal(builder, Some(self.project_epoch), window, cx);
     }
 
     /// Діалог про сам застосунок (налаштування, рушії, принтери): від документа не залежить і
@@ -1421,12 +1420,16 @@ impl crate::workspace::Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.modal_document = None;
-        self.show_modal(builder, window, cx);
+        self.show_modal(builder, None, window, cx);
     }
 
-    fn show_modal(&mut self, builder: ModalBuilder, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_modal(&mut self, builder: ModalBuilder, document: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.access.put_under(Some((builder.clone(), document))) {
+            self.leaving = None;
+            return;
+        }
         self.modal = Some(builder);
+        self.modal_document = document;
         self.modal_serial += 1;
         self.modal_primary = None;
         self.leaving = None;
@@ -1538,8 +1541,18 @@ impl crate::workspace::Workspace {
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
         self.leaving = None;
+        if self.access.put_under(None) {
+            return;
+        }
         if self.modal.take().is_some() {
             cx.notify();
+        }
+    }
+
+    /// Людина закрила діалог: Esc, хрестик або клік повз. Для запиту на доступ це відмова.
+    pub fn dismiss_modal(&mut self, cx: &mut Context<Self>) {
+        if !self.dismiss_access(cx) {
+            self.close_modal(cx);
         }
     }
 
@@ -1576,7 +1589,7 @@ impl crate::workspace::Workspace {
                                 .inset_0()
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| this.close_modal(cx)),
+                                    cx.listener(|this, _, _, cx| this.dismiss_modal(cx)),
                                 ),
                         )
                         .child(

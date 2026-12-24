@@ -47,6 +47,7 @@ mod pattern_icons;
 mod preferences;
 mod mcp;
 mod mcp_preferences;
+mod claude_access;
 mod mcp_relay;
 mod mcp_slice;
 mod prepare;

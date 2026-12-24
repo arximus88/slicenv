@@ -1,0 +1,514 @@
+//! Claude через спільний сервер (docs/RELAY.md): кроки підключення, код, підтвердження людини й
+//! перелік підключень. Стан живе в [`mcp::oauth::Account`], тут — лише те, що видно.
+//!
+//! Підтвердження — діалог поверх усього: він відкладає той, що був відкритий, і повертає його після
+//! відповіді. Закрити діалог будь-як, крім «Дозволити», — це відмова.
+use crate::{
+    background,
+    mcp_preferences::{Details, Page, copy_button, status_line},
+    preferences::{hint, pref_title, row},
+    theme,
+    ui::{self, IconName},
+    widgets::{self, ModalBuilder, ToastKind},
+    workspace::Workspace,
+};
+use gpui::{Context, FontWeight, Task, Window, div, prelude::*, px};
+use mcp::oauth::{AccessRequest, Account, Code, Grant};
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant, UNIX_EPOCH},
+};
+
+#[derive(Default)]
+pub struct State {
+    dialog: Option<Dialog>,
+    /// Щосекунди, доки на екрані відлік.
+    tick: Option<Task<()>>,
+}
+
+struct Dialog {
+    request: String,
+    /// Діалог, поверх якого стоїть запит, і його документ.
+    previous: Option<Under>,
+}
+
+type Under = (ModalBuilder, Option<u64>);
+
+impl State {
+    /// Програма сама відкриває чи закриває діалог (відкрився проєкт фону, скінчилася робота), а на
+    /// екрані запит на доступ: зміна стається під ним. Відмовити може лише людина. `false` —
+    /// запиту немає.
+    pub(crate) fn put_under(&mut self, modal: Option<Under>) -> bool {
+        let Some(dialog) = &mut self.dialog else { return false };
+        dialog.previous = modal;
+        true
+    }
+}
+
+/// Крок, на якому людина: 1 — зв’язок, 2 — адреса в Claude, 3 — код, 4 — підключено.
+fn current_step(connected: bool, copied: bool, granted: bool) -> usize {
+    match (connected, copied, granted) {
+        (false, ..) => 1,
+        (.., true) => 4,
+        (_, false, _) => 2,
+        (_, true, _) => 3,
+    }
+}
+
+fn countdown(until: Instant) -> String {
+    let left = until.saturating_duration_since(Instant::now()).as_secs();
+    format!("{}:{:02}", left / 60, left % 60)
+}
+
+/// Коли Claude звертався востаннє.
+fn last_used(used: Option<u64>) -> String {
+    let Some(used) = used else { return crate::i18n::tr("ще не звертався") };
+    let at = UNIX_EPOCH + Duration::from_secs(used);
+    let minutes = at.elapsed().unwrap_or_default().as_secs() / 60;
+    match minutes {
+        // Час пишеться раз на 10 хвилин.
+        0..15 => crate::i18n::tr("звертався щойно"),
+        15..60 => crate::tr_format!("звертався {minutes} хв тому"),
+        60..1440 => {
+            let hours = minutes / 60;
+            crate::tr_format!("звертався {hours} год тому")
+        }
+        _ => {
+            let date = crate::library::format_date(at);
+            crate::tr_format!("звертався {date}")
+        }
+    }
+}
+
+/// Кому дістанеться дозвіл, словами.
+fn receiver(request: &AccessRequest) -> String {
+    if ["localhost", "127.0.0.1", "[::1]"].contains(&request.redirect.as_str()) {
+        crate::i18n::tr("програма на комп’ютері, де відкрито сторінку входу")
+    } else {
+        request.redirect.clone()
+    }
+}
+
+/// Назва застосунку — його власні слова, тож поруч завжди домен.
+fn app_name(client: &str, host: &str) -> String {
+    if client.is_empty() || client == host { host.to_owned() } else { format!("{client} ({host})") }
+}
+
+impl Workspace {
+    fn claude_account(&self, cx: &Context<Self>) -> Option<Arc<Account>> {
+        background::agent(cx).read(cx).relay.account.clone()
+    }
+
+    /// Показує запит на доступ, коли він є, і прибирає діалог, коли запит застарів.
+    pub(crate) fn watch_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let account = self.claude_account(cx);
+        let request = account.as_ref().and_then(|a| a.request());
+        let code = account.as_ref().and_then(|a| a.code());
+        if let Some(dialog) = &self.access.dialog
+            && request.as_ref().is_none_or(|r| r.id != dialog.request)
+        {
+            // Людина не відповідала: відмовляти вже нікому.
+            self.restore_after_access(cx);
+            if request.is_none() {
+                self.toast(ToastKind::Info, crate::i18n::tr("Запит на доступ застарів. Почніть підключення ще раз"), cx);
+            }
+        }
+        // Діалог незбережених проєктів важливіший: запит почекає.
+        if let Some(request) = &request
+            && self.access.dialog.is_none()
+            && self.leaving.is_none()
+        {
+            let previous = self.modal.take().map(|modal| (modal, self.modal_document));
+            let shown = request.clone();
+            self.open_app_modal(Rc::new(move |ws, _, cx| access_dialog(ws, &shown, cx)), window, cx);
+            self.access.dialog = Some(Dialog { request: request.id.clone(), previous });
+        }
+        if (request.is_some() || code.is_some()) && self.access.tick.is_none() {
+            self.access.tick = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let _ = this.update_in(cx, |ws, window, cx| {
+                    ws.access.tick = None;
+                    ws.watch_access(window, cx);
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    /// Діалог запиту зник: повернути той, що був під ним.
+    fn restore_after_access(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.access.dialog.take() else { return };
+        self.modal = None;
+        if let Some((modal, document)) = dialog.previous
+            && document.is_none_or(|document| document == self.project_epoch)
+        {
+            self.modal = Some(modal);
+            self.modal_document = document;
+            self.modal_serial += 1;
+        }
+        cx.notify();
+    }
+
+    /// Людина закрила діалог запиту без відповіді: це відмова. `true` — був.
+    pub(crate) fn dismiss_access(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.access.dialog.as_ref().map(|d| d.request.clone()) else { return false };
+        if let Some(account) = self.claude_account(cx) {
+            let _ = account.answer(&id, false);
+        }
+        self.restore_after_access(cx);
+        true
+    }
+
+    fn allow_access(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(account) = self.claude_account(cx) else { return };
+        let result = account.answer(id, true);
+        self.restore_after_access(cx);
+        match result {
+            Ok(()) => self.toast(ToastKind::Success, crate::i18n::tr("Доступ дозволено. Поверніться до Claude"), cx),
+            Err(err) => self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx),
+        }
+    }
+
+    fn request_access_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let error = match self.claude_account(cx).map(|a| a.request_code()) {
+            Some(Ok(true)) => {
+                self.watch_access(window, cx);
+                cx.notify();
+                return;
+            }
+            Some(Err(err)) => crate::i18n::tr_error(&err),
+            Some(Ok(false)) | None => crate::i18n::tr("Немає зв’язку із сервером. Код з’явиться, коли Slicenv підключиться"),
+        };
+        self.toast(ToastKind::Error, error, cx);
+    }
+
+    fn disconnect_claude(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(account) = self.claude_account(cx) else { return };
+        match account.disconnect(id) {
+            Ok(()) => self.toast(ToastKind::Success, crate::i18n::tr("Claude відключено: доступу більше немає"), cx),
+            Err(err) => {
+                let err = crate::i18n::tr_error(&err);
+                self.toast(ToastKind::Error, crate::tr_format!("Claude відключено лише до перезапуску: {err}"), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Картка «Claude у вебі» для спільного сервера.
+    pub(crate) fn shared_relay_preferences(&mut self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
+        let account = self.claude_account(cx);
+        let agent = background::agent(cx);
+        let grants = account.as_ref().map(|a| a.grants()).unwrap_or_default();
+        let code = account.as_ref().and_then(|a| a.code());
+        let connected = agent.read(cx).relay.connected();
+        let current = current_step(connected, page.copied() || code.is_some(), !grants.is_empty());
+        let titles = ["Увімкніть зв’язок", "Додайте Slicenv у Claude", "Введіть код на сторінці входу"];
+        let total = titles.len();
+        let heading = match titles.get(current - 1) {
+            Some(title) => crate::tr_format!("Крок {current} з {total}: {title}", title = crate::i18n::tr(title)),
+            None => crate::i18n::tr("Claude підключено"),
+        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(hint("Чат на claude.ai бачитиме відкритий проєкт і нарізатиме його. Друкуєте лише ви.").whitespace_normal())
+            .child(pref_title(&heading));
+        if !grants.is_empty() {
+            body = body.children(grants.iter().enumerate().map(|(i, grant)| grant_row(i, grant, cx)));
+        }
+
+        // 1. Зв’язок.
+        let (step, content) = Self::step(1, current, titles[0]);
+        let enabled = self.preferences.mcp_relay_enabled;
+        let mut content = content.child(row(
+            "Зв’язок із claude.ai",
+            None,
+            widgets::switch("relay-enabled", enabled).on_click(cx.listener(|ws, _, _, cx| {
+                ws.preferences.mcp_relay_enabled = !ws.preferences.mcp_relay_enabled;
+                ws.save_preferences(cx);
+                ws.restart_relay(cx);
+            })),
+        ));
+        if enabled && paths::offline::active() && !mcp::oauth::shared_server().is_local() {
+            content = content.child(self.offline_note("relay-offline", "У режимі офлайн зв’язок із claude.ai вимкнено.", cx));
+        } else if enabled {
+            let retry = ui::ghost_button("relay-retry", Some(IconName::RefreshCw), "Повторити")
+                .on_click(cx.listener(|ws, _, _, cx| ws.restart_relay(cx)));
+            content = content.child(status_line(agent.read(cx).relay.status(&self.preferences), retry));
+        }
+        content = content.child(
+            hint("Моделі й відповіді проходять через сервер Slicenv. Він їх не зберігає, але той, хто ним керує, технічно міг би їх побачити.")
+                .whitespace_normal(),
+        );
+        body = body.child(step.child(content));
+
+        // 2. Адреса.
+        let (step, content) = Self::step(2, current, titles[1]);
+        let url = mcp::oauth::shared_server().connector_url();
+        let copied = page.clone();
+        body = body.child(step.child(
+            content
+                .child(hint("У claude.ai: Customize → Connectors → Add custom connector. Вставте адресу й натисніть Connect. Адреса для всіх однакова:").whitespace_normal())
+                .child(
+                    value_line(url.clone()).child(copy_button("relay-copy-shared", "Копіювати", url).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |_, _, _, cx| {
+                            copied.set_copied();
+                            cx.notify();
+                        }),
+                    )),
+                ),
+        ));
+
+        // 3. Код.
+        let (step, content) = Self::step(3, current, titles[2]);
+        body = body.child(step.child(self.code_step(content, connected, code, cx)));
+
+        body.child(ui::divider())
+            .child(row(
+                "Дозволити чату редагувати проєкт",
+                Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
+                self.relay_edit_switch(cx),
+            ))
+            .child(background::settings::rows(self, "relay-background", cx))
+            .child(page.disclosure("relay-own", "Свій сервер", Details::OwnServer, cx))
+            .when(page.is_open(Details::OwnServer), |d| {
+                d.child(row(
+                    "Підключатися через власний сервер",
+                    Some("Моделі не проходять через сервер Slicenv. Знадобляться акаунт Cloudflare, термінал і bun, а в Claude — адреса й API key."),
+                    ui::ghost_button("relay-use-own", None, "Перейти")
+                        .border_1()
+                        .border_color(theme::zed().border_variant)
+                        .on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(true, cx))),
+                ))
+            })
+    }
+
+    fn code_step(&self, content: gpui::Div, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
+        let z = theme::zed();
+        let request = |label| {
+            ui::ghost_button("relay-code", Some(IconName::RefreshCw), label)
+                .border_1()
+                .border_color(z.border_variant)
+                .on_click(cx.listener(|ws, _, window, cx| ws.request_access_code(window, cx)))
+        };
+        let content = content.child(
+            hint("Claude відкриє сторінку входу. Код діє 5 хвилин і лише раз. Вводьте його тільки там і нікому не надсилайте.")
+                .whitespace_normal(),
+        );
+        match code {
+            _ if !connected => content.child(hint("Код можна отримати, щойно ввімкнете зв’язок.").whitespace_normal()),
+            None => content.child(div().flex().child(
+                ui::accent_button("relay-code", IconName::KeyRound, "Отримати код", true)
+                    .on_click(cx.listener(|ws, _, window, cx| ws.request_access_code(window, cx))),
+            )),
+            Some(Code::Requested) => content.child(hint("Отримуємо код…")),
+            Some(Code::Refused) => content
+                .child(
+                    div()
+                        .text_color(z.warning)
+                        .whitespace_normal()
+                        .child(crate::i18n::tr("Сервер зараз не видає кодів. Спробуйте за хвилину.")),
+                )
+                .child(div().flex().child(request("Отримати код"))),
+            Some(Code::Ready { text, until }) => {
+                let left = countdown(until);
+                content
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .px(px(12.))
+                                    .py(px(4.))
+                                    .rounded(px(6.))
+                                    .bg(z.element)
+                                    .text_xl()
+                                    .font_family(theme::MONO_FONT)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(text.clone()),
+                            )
+                            .child(copy_button("relay-copy-code", "Копіювати", text))
+                            .child(div().text_xs().text_color(z.text_muted).child(crate::tr_format!("Діє ще {left}"))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(request("Інший код"))
+                            .child(ui::ghost_button("relay-code-cancel", None, "Скасувати код").on_click(cx.listener(
+                                |ws, _, _, cx| {
+                                    if let Some(account) = ws.claude_account(cx) {
+                                        account.cancel_code();
+                                    }
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+            }
+        }
+    }
+}
+
+/// Значення, яке копіюють, моноширинним рядком з «…».
+fn value_line(value: String) -> gpui::Div {
+    div().flex().items_center().gap(px(8.)).child(
+        div().flex_1().min_w_0().child(
+            div().truncate().text_xs().font_family(theme::MONO_FONT).text_color(theme::zed().text_muted).child(value),
+        ),
+    )
+}
+
+fn grant_row(index: usize, grant: &Grant, cx: &mut Context<Workspace>) -> gpui::Div {
+    let z = theme::zed();
+    let id = grant.id.clone();
+    let date = crate::library::format_date(UNIX_EPOCH + Duration::from_secs(grant.created));
+    let used = last_used(grant.used);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .p(px(10.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(z.border_variant)
+        .child(ui::icon(IconName::CircleCheck).flex_none().text_color(z.success))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(app_name(&grant.client, &grant.host)))
+                .child(div().text_xs().text_color(z.text_muted).truncate().child(crate::tr_format!("Підключено {date}, {used}"))),
+        )
+        .child(
+            ui::danger_button(("claude-disconnect", index), IconName::Unplug, "Відключити")
+                .on_click(cx.listener(move |ws, _, _, cx| ws.disconnect_claude(&id, cx))),
+        )
+}
+
+fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<Workspace>) -> gpui::AnyElement {
+    let z = theme::zed();
+    let app = app_name(&request.client, &request.host);
+    let fact = |label: &str, value: String| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(div().flex_none().w(px(150.)).text_color(z.text_muted).child(crate::i18n::tr(label)))
+            .child(div().flex_1().min_w_0().whitespace_normal().child(value))
+    };
+    let edit = if ws.preferences.mcp_relay_allow_edit {
+        "бачити відкритий проєкт, змінювати й нарізати його"
+    } else {
+        "бачити відкритий проєкт і нарізати його; редагування вимкнено"
+    };
+    let left = countdown(request.until);
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(20.))
+        .text_sm()
+        .child(div().whitespace_normal().child(crate::tr_format!("{app} хоче працювати зі Slicenv на цьому комп’ютері.")))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .p(px(12.))
+                .rounded(px(6.))
+                .bg(z.element)
+                .child(
+                    div()
+                        .flex_none()
+                        .text_3xl()
+                        .font_family(theme::MONO_FONT)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(request.number.to_string()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(crate::i18n::tr("Таке саме число має бути на сторінці, де ви ввели код.")),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(fact("Зможе", crate::i18n::tr(edit)))
+                .child(fact("Дозвіл отримає", receiver(request)))
+                .when(!request.country.is_empty(), |d| d.child(fact("Сторінку відкрито", request.country.clone())))
+                .child(fact("Запит діє ще", left)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .child(div().flex_none().pt(px(3.)).child(ui::icon(IconName::TriangleAlert).text_color(z.warning)))
+                .child(div().flex_1().min_w_0().whitespace_normal().child(crate::i18n::tr(
+                    "Число інше, код у вас хтось попросив або ви його не вводили? Натисніть «Відхилити».",
+                ))),
+        );
+    let id = request.id.clone();
+    // Без головної дії для Enter: доступ дають лише свідомим кліком.
+    let footer = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(ui::ghost_button("access-deny", None, "Відхилити").on_click(cx.listener(|ws, _, _, cx| {
+            ws.dismiss_access(cx);
+        })))
+        .child(
+            ui::accent_button("access-allow", IconName::Check, "Дозволити", true)
+                .on_click(cx.listener(move |ws, _, _, cx| ws.allow_access(&id, cx))),
+        );
+    widgets::modal("Claude просить доступ", 480., body, Some(footer.into_any_element()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_current_step_is_the_first_unfinished_one() {
+        assert_eq!(current_step(false, false, false), 1);
+        assert_eq!(current_step(true, false, false), 2);
+        assert_eq!(current_step(true, true, false), 3);
+        assert_eq!(current_step(true, false, true), 4);
+        // Підключення є, а зв’язок вимкнено — людина знову на кроці 1.
+        assert_eq!(current_step(false, true, true), 1);
+    }
+
+    #[test]
+    fn the_domain_is_always_shown() {
+        assert_eq!(app_name("Claude", "claude.ai"), "Claude (claude.ai)");
+        assert_eq!(app_name("claude.ai", "claude.ai"), "claude.ai");
+        assert_eq!(app_name("", "claude.ai"), "claude.ai");
+        assert_eq!(countdown(Instant::now()), "0:00");
+    }
+
+    #[test]
+    fn other_dialogs_come_and_go_under_a_request() {
+        let mut state = State::default();
+        assert!(!state.put_under(None));
+        state.dialog = Some(Dialog { request: "a".into(), previous: None });
+        let builder: ModalBuilder = Rc::new(|_, _, _| gpui::Empty.into_any_element());
+        // Рушій закінчив перемикатися й закрив «свій» діалог: запит лишається без відповіді.
+        assert!(state.put_under(Some((builder, Some(7)))));
+        assert_eq!(state.dialog.as_ref().and_then(|d| d.previous.as_ref()).and_then(|p| p.1), Some(7));
+        assert!(state.put_under(None));
+        assert!(state.dialog.is_some_and(|d| d.request == "a" && d.previous.is_none()));
+    }
+}

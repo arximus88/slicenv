@@ -1,6 +1,7 @@
 //! Сторінка налаштувань MCP: спершу вибір, хто підключається — Claude у вебі чи програми на
 //! цьому комп’ютері, — далі подробиці лише вибраного. Картки вибору не гортаються, тож обидва
-//! варіанти зі станом видно завжди. Сторінка claude.ai — у `crate::mcp_relay`.
+//! варіанти зі станом видно завжди. Сторінка claude.ai — у `crate::claude_access`,
+//! а власний сервер — у `crate::mcp_relay`.
 use crate::{
     preferences::{Preferences, hint, pref_title, row},
     theme,
@@ -19,6 +20,7 @@ pub(crate) enum Details {
     Port,
     Config,
     Tools,
+    OwnServer,
 }
 
 /// Що вибрано й розгорнуто, доки відкрите вікно налаштувань.
@@ -26,17 +28,25 @@ pub(crate) enum Details {
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
     web: Cell<bool>,
-    open: Cell<[bool; 4]>,
+    open: Cell<[bool; 5]>,
+    /// Адресу спільного сервера вже скопійовано.
+    copied: Cell<bool>,
     scroll: gpui::ScrollHandle,
 }
 impl Page {
     pub(crate) fn new(preferences: &Preferences, scroll: gpui::ScrollHandle) -> Self {
         // Одразу те, чим людина вже користується; ще нічим — простіший, локальний шлях.
         let web = preferences.mcp_relay_enabled;
-        Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), scroll }))
+        Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), copied: Cell::default(), scroll }))
     }
     pub(crate) fn is_open(&self, details: Details) -> bool {
         self.0.open.get()[details as usize]
+    }
+    pub(crate) fn copied(&self) -> bool {
+        self.0.copied.get()
+    }
+    pub(crate) fn set_copied(&self) {
+        self.0.copied.set(true);
     }
     /// Рядок, що розгортає подробиці під собою.
     pub(crate) fn disclosure(
@@ -246,7 +256,11 @@ impl Workspace {
     ) -> gpui::AnyElement {
         let body = div().flex().flex_col().px(px(20.)).pt(px(4.)).pb(px(20.)).gap(px(8.)).text_sm();
         if page.0.web.get() {
-            body.child(self.relay_preferences(page, relay_input, window, cx))
+            if self.preferences.mcp_relay_own {
+                body.child(self.relay_preferences(page, relay_input, window, cx))
+            } else {
+                body.child(self.shared_relay_preferences(page, cx))
+            }
         } else {
             body.child(self.local_mcp_preferences(page, port_input, window, cx))
         }

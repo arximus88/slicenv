@@ -1,4 +1,5 @@
-//! Зв’язок із чатом claude.ai через воркер (docs/RELAY.md): життєвий цикл і розділ налаштувань.
+//! Зв’язок із чатом claude.ai через воркер (docs/RELAY.md): життєвий цикл і налаштування власного
+//! сервера. Спільний сервер — у `claude_access`.
 //!
 //! З’єднання живе у власному потоці (`mcp::relay`) і належить `background::Agent`, а не вікну: воно
 //! не помічає, як вікно відкривають і закривають. Права [`mcp::remote`] окремі від локального
@@ -14,14 +15,17 @@ use crate::{
 };
 use gpui::{Context, Entity, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
-use mcp::relay::{Address, Credentials, Relay};
+use mcp::{oauth::{Account, shared_server}, relay::{Address, Credentials, Relay}};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Default)]
 pub struct State {
     link: Option<Relay>,
     changes: Option<gpui::Task<()>>,
+    /// Власний сервер: адреса й токен.
     credentials: Option<Credentials>,
+    /// Спільний сервер: код, запит на доступ, підключення. Є й тоді, коли зв’язок вимкнено.
+    pub account: Option<Arc<Account>>,
     error: Option<String>,
     /// Токен замінено, а воркер ще про це не знає: до підключення там діє старий.
     pub token_pending: bool,
@@ -31,6 +35,16 @@ pub struct State {
 
 fn credentials_path() -> PathBuf {
     Preferences::path().with_file_name("mcp-relay.json")
+}
+
+/// Окремий від `mcp-relay.json`: перехід між спільним і власним сервером нічого не стирає.
+fn account_path() -> PathBuf {
+    Preferences::path().with_file_name("mcp-claude.json")
+}
+
+/// Чи є що вмикати з трею; ні — спершу кроки у вікні.
+pub(crate) fn is_set_up(preferences: &Preferences) -> bool {
+    if preferences.mcp_relay_own { !preferences.mcp_relay_url.is_empty() } else { Account::exists(&account_path()) }
 }
 
 /// Як розгорнути воркер.
@@ -50,29 +64,36 @@ impl State {
     /// Перезапускає зв’язок за поточними налаштуваннями; вимкнено — лише зупиняє.
     pub fn restart(&mut self, preferences: &Preferences, host: Arc<Switch>, cx: &mut Context<Agent>) {
         *self = State { token_pending: self.token_pending, ..Default::default() };
-        if preferences.mcp_relay_enabled && !preferences.mcp_relay_url.is_empty()
-            && let Err(err) = self.start(preferences, host, cx)
-        {
+        let result = if preferences.mcp_relay_own {
+            let ready = preferences.mcp_relay_enabled && !preferences.mcp_relay_url.is_empty();
+            if ready { self.start(preferences, host, cx) } else { Ok(()) }
+        } else {
+            self.start_shared(preferences, host, cx)
+        };
+        if let Err(err) = result {
             self.error = Some(crate::i18n::tr_error(&err));
         }
     }
 
-    fn start(&mut self, preferences: &Preferences, host: Arc<Switch>, cx: &mut Context<Agent>) -> anyhow::Result<()> {
-        let address = Address::parse(&preferences.mcp_relay_url)?;
-        let credentials = Credentials::load_or_create(&credentials_path(), &address)?;
-        self.credentials = Some(credentials.clone());
+    fn start_shared(&mut self, preferences: &Preferences, host: Arc<Switch>, cx: &mut Context<Agent>) -> anyhow::Result<()> {
+        // Без зв’язку файл не створюється, але наявні підключення видно й можна відключити.
+        if !preferences.mcp_relay_enabled && !Account::exists(&account_path()) {
+            return Ok(());
+        }
+        let address = shared_server();
+        let account = Arc::new(Account::open(&account_path(), &address)?);
+        self.account = Some(account.clone());
+        if preferences.mcp_relay_enabled {
+            let changed = self.watch(cx);
+            let cache = paths::cache_dir().join("relay");
+            self.link = Some(mcp::relay::start_shared(address, account, preferences.mcp_relay_allow_edit, host, &cache, changed)?);
+        }
+        Ok(())
+    }
+
+    /// Сповіщення потоку зв’язку → `Agent::relay_changed`.
+    fn watch(&mut self, cx: &mut Context<Agent>) -> impl Fn() + Send + Sync + 'static {
         let (changed, changes) = async_channel::bounded(1);
-        self.link = Some(mcp::relay::start(
-            address,
-            credentials,
-            preferences.mcp_relay_allow_edit,
-            host,
-            &paths::cache_dir().join("relay"),
-            // Повна черга означає, що перемальовування вже заплановано.
-            move || {
-                let _ = changed.try_send(());
-            },
-        )?);
         self.changes = Some(cx.spawn(async move |agent, cx| {
             while changes.recv().await.is_ok() {
                 if agent.update(cx, |agent, cx| agent.relay_changed(cx)).is_err() {
@@ -80,6 +101,25 @@ impl State {
                 }
             }
         }));
+        // Повна черга означає, що перемальовування вже заплановано.
+        move || {
+            let _ = changed.try_send(());
+        }
+    }
+
+    fn start(&mut self, preferences: &Preferences, host: Arc<Switch>, cx: &mut Context<Agent>) -> anyhow::Result<()> {
+        let address = Address::parse(&preferences.mcp_relay_url)?;
+        let credentials = Credentials::load_or_create(&credentials_path(), &address)?;
+        self.credentials = Some(credentials.clone());
+        let changed = self.watch(cx);
+        self.link = Some(mcp::relay::start(
+            address,
+            credentials,
+            preferences.mcp_relay_allow_edit,
+            host,
+            &paths::cache_dir().join("relay"),
+            changed,
+        )?);
         Ok(())
     }
 
@@ -91,7 +131,7 @@ impl State {
         self.link.as_ref().map(Relay::state)
     }
 
-    fn connected(&self) -> bool {
+    pub(crate) fn connected(&self) -> bool {
         self.link_state() == Some(mcp::relay::State::Connected)
     }
 
@@ -114,7 +154,7 @@ impl State {
         if !preferences.mcp_relay_enabled {
             return status(IconName::Circle, z.text_muted, "Вимкнено", tr("Вимкнено"), false);
         }
-        if preferences.mcp_relay_url.is_empty() {
+        if preferences.mcp_relay_own && preferences.mcp_relay_url.is_empty() {
             let text = tr("Спершу вкажіть адресу воркера в кроці 1");
             return status(IconName::TriangleAlert, z.warning, "Потрібна адреса воркера", text, false);
         }
@@ -122,6 +162,11 @@ impl State {
             return failed(error.clone());
         }
         match self.link_state() {
+            // Спільний сервер на зв’язку, але доступу ще нікому не дано.
+            Some(Link::Connected) if self.account.as_ref().is_some_and(|a| a.grants().is_empty()) => {
+                let text = tr("Slicenv на зв’язку. Claude ще не підключено");
+                status(IconName::CircleCheck, z.accent, "Claude ще не підключено", text, false)
+            }
             Some(Link::Connected) => {
                 let text = tr("Підключено: чат може звертатися до Slicenv");
                 status(IconName::CircleCheck, z.success, "Підключено", text, false)
@@ -151,7 +196,9 @@ impl Workspace {
         let agent = background::agent(cx);
         let preferences = self.preferences.clone();
         agent.update(cx, |agent, cx| agent.ensure_relay(&preferences, cx));
-        cx.observe(&agent, |ws, agent, cx| {
+        self.watch_access(window, cx);
+        cx.observe_in(&agent, window, |ws, agent, window, cx| {
+            ws.watch_access(window, cx);
             if agent.update(cx, |agent, _| std::mem::take(&mut agent.relay.token_accepted)) {
                 ws.toast(ToastKind::Success, crate::i18n::tr("Воркер прийняв новий токен, старий більше не діє"), cx);
             }
@@ -169,7 +216,7 @@ impl Workspace {
     /// Чат уперше звернувся: останній крок налаштування пройдено.
     pub(crate) fn relay_used(&mut self, cx: &mut Context<Self>) {
         // Доки воркер не прийняв новий токен, запит міг прийти ще зі старим.
-        if !self.preferences.mcp_relay_used && !background::agent(cx).read(cx).relay.token_pending {
+        if self.preferences.mcp_relay_own && !self.preferences.mcp_relay_used && !background::agent(cx).read(cx).relay.token_pending {
             self.preferences.mcp_relay_used = true;
             self.save_preferences(cx);
             cx.notify();
@@ -191,6 +238,21 @@ impl Workspace {
             self.save_preferences(cx);
         }
         true
+    }
+
+    /// Перемикає спільний і власний сервер. Секрети обох лишаються: повернутися можна будь-коли.
+    pub(crate) fn use_own_relay(&mut self, own: bool, cx: &mut Context<Self>) {
+        self.preferences.mcp_relay_own = own;
+        self.save_preferences(cx);
+        self.restart_relay(cx);
+    }
+
+    pub(crate) fn relay_edit_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        widgets::switch("relay-edit", self.preferences.mcp_relay_allow_edit).on_click(cx.listener(|ws, _, _, cx| {
+            ws.preferences.mcp_relay_allow_edit = !ws.preferences.mcp_relay_allow_edit;
+            ws.save_preferences(cx);
+            ws.restart_relay(cx);
+        }))
     }
 
     pub(crate) fn relay_preferences(
@@ -221,12 +283,14 @@ impl Workspace {
                 hint("Чат на claude.ai бачитиме відкритий проєкт і нарізатиме його. Друкуєте лише ви. Знадобляться акаунт Cloudflare, термінал і bun.")
                     .whitespace_normal(),
             )
-            .when(!has_address, |d| {
-                d.child(
-                    hint("Користуєтеся Claude Code або Claude Desktop? Це простіше: виберіть «Програми на цьому комп’ютері».")
-                        .whitespace_normal(),
-                )
-            })
+            .child(row(
+                "Свій сервер",
+                Some("Простіше — спільний сервер Slicenv: без акаунта Cloudflare й ключів. Адреса й токен свого збережуться."),
+                ui::ghost_button("relay-use-shared", None, "Перейти на спільний")
+                    .border_1()
+                    .border_color(z.border_variant)
+                    .on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(false, cx))),
+            ))
             .child(pref_title(&heading));
 
         // 1. Адреса.
@@ -332,13 +396,7 @@ impl Workspace {
         body = body.child(step.child(content)).child(ui::divider()).child(row(
             "Дозволити чату редагувати проєкт",
             Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
-            widgets::switch("relay-edit", self.preferences.mcp_relay_allow_edit).on_click(cx.listener(
-                |ws, _, _, cx| {
-                    ws.preferences.mcp_relay_allow_edit = !ws.preferences.mcp_relay_allow_edit;
-                    ws.save_preferences(cx);
-                    ws.restart_relay(cx);
-                },
-            )),
+            self.relay_edit_switch(cx),
         ))
         .child(background::settings::rows(self, "relay-background", cx));
         if credentials.is_some() {

@@ -82,6 +82,8 @@ pub struct Workspace {
     pub scrub: Option<crate::scrub::Gesture>,
     pub scrub_bindings: std::collections::HashMap<gpui::EntityId, crate::scrub::Binding>,
     pub mcp: crate::mcp::State,
+    /// Запит чату claude.ai на доступ.
+    pub access: crate::claude_access::State,
     /// Проєкти закритого вікна вже забрано (`background::join_background`).
     pub(crate) joined: bool,
     /// Походження активного проєкту й чернетка.
@@ -571,6 +573,7 @@ impl Workspace {
         let preview_right_dock = preferences.preview_right_dock;
         let mut this = Self {
             mcp: Default::default(),
+            access: Default::default(),
             joined: false,
             origin: Default::default(),
             draft_stamp: None,
@@ -1969,7 +1972,7 @@ impl Render for Workspace {
                     if this.scrub.is_some() {
                         this.scrub_end(true, window, cx);
                     } else if this.modal.is_some() {
-                        this.close_modal(cx)
+                        this.dismiss_modal(cx)
                     } else if this.guard.popover {
                         this.close_guard_popover(cx);
                     } else if this.colour_ui.open.is_some() {

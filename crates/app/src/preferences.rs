@@ -20,6 +20,8 @@ pub struct Preferences {
     pub mcp_port: u16,
     /// Зв’язок із чатом claude.ai через воркер (`crate::mcp_relay`): права окремі від локальних.
     pub mcp_relay_enabled: bool,
+    /// Власний сервер (`mcp_relay_url`, API key) замість спільного з входом за кодом.
+    pub mcp_relay_own: bool,
     pub mcp_relay_url: String,
     pub mcp_relay_allow_edit: bool,
     /// Чат уже звертався з теперішніми адресою й токеном: останній крок налаштування пройдено.
@@ -87,6 +89,7 @@ impl Default for Preferences {
             mcp_allow_edit: false,
             mcp_port: mcp::http::DEFAULT_PORT,
             mcp_relay_enabled: false,
+            mcp_relay_own: false,
             mcp_relay_url: String::new(),
             mcp_relay_allow_edit: false,
             mcp_relay_used: false,
@@ -189,6 +192,10 @@ impl Preferences {
         // Файл без поля створила старіша версія: це не перший запуск.
         if raw.get("wizard_done").is_none() {
             prefs.wizard_done = true;
+        }
+        // До спільного сервера кожен мав власний: його адреса діє далі без жодних дій людини.
+        if raw.get("mcp_relay_own").is_none() {
+            prefs.mcp_relay_own = !prefs.mcp_relay_url.is_empty();
         }
         // Давніше було лише `light`: true — явний вибір світлої; false був типовим,
         // тож такий користувач отримує нову типову «Системну».
@@ -898,6 +905,7 @@ mod tests {
         assert_eq!(prefs.mcp_port, Preferences::default().mcp_port);
         assert_eq!(prefs.language, "uk");
         assert_eq!(prefs.mcp_relay_url, "wss://relay.example");
+        assert!(prefs.mcp_relay_own, "наявний власний сервер лишається вибраним");
         assert_eq!(prefs.my_filaments, ["Bambu PLA Basic", "Bambu PETG HF"]);
         assert_eq!(prefs.my_printers.len(), 1);
         assert_eq!(prefs.my_printers[0].model, "Bambu Lab A1");
