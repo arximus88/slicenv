@@ -63,6 +63,8 @@ type Check = fn(&Session, &Value) -> Result<()>;
 
 struct Entry {
     name: &'static str,
+    /// Назва для людини: Claude показує її, коли питає дозволу. Обов’язкова в каталозі Claude.
+    title: &'static str,
     access: Access,
     /// Аргументи локального інструмента, яких віддалений клієнт не має.
     hidden: &'static [&'static str],
@@ -72,12 +74,12 @@ struct Entry {
     shared: Option<Filter>,
 }
 
-const fn own(name: &'static str, access: Access) -> Entry {
-    Entry { name, access, hidden: &[], check: None, shared: None }
+const fn own(name: &'static str, title: &'static str, access: Access) -> Entry {
+    Entry { name, title, access, hidden: &[], check: None, shared: None }
 }
 
-const fn shared(name: &'static str, access: Access, filter: Filter) -> Entry {
-    Entry { name, access, hidden: &[], check: None, shared: Some(filter) }
+const fn shared(name: &'static str, title: &'static str, access: Access, filter: Filter) -> Entry {
+    Entry { name, title, access, hidden: &[], check: None, shared: Some(filter) }
 }
 
 impl Entry {
@@ -94,45 +96,45 @@ impl Entry {
 
 /// Увесь віддалений перелік. Чого тут немає — закрито.
 ///
-/// Відкрити інструмент локального сервера — один рядок `shared(назва, доступ, |v| keep(v, поля))`
+/// Відкрити інструмент локального сервера — один рядок `shared(назва, заголовок, доступ, |v| keep(v, поля))`
 /// і його назва в тесті `the_tool_list_is_explicit`. Решту робить [`RemoteServer::call_shared`]:
 /// зайві аргументи, рядкові параметри рушія й шляхи не проходять у жоден бік. Інструмент, у схемі
 /// якого є шлях, URL чи вміст файлу ([`CLOSED_ARGS`]), так не відкрити — йому потрібна власна
 /// реалізація, як `add_model`.
 const TOOLS: &[Entry] = &[
     // Читання.
-    shared("explain_setting", Read, Value::clone),
-    shared("get_overrides", Read, overrides),
-    shared("get_profile", Read, profile),
-    shared("list_faces", Read, |v| keep(v, &["object", "instance", "total", "faces"])),
-    shared("list_profiles", Read, |v| keep(v, &["kind", "machine", "count", "names"])),
-    shared("project_summary", Read, summary),
-    own("pick", Read),
-    own("render_layers", Read),
-    own("render_plate", Read),
-    own("render_view", Read),
-    own("slice_plate", Read),
+    shared("explain_setting", "Explain a slicer setting", Read, Value::clone),
+    shared("get_overrides", "Show changed settings", Read, overrides),
+    shared("get_profile", "Read a profile", Read, profile),
+    shared("list_faces", "List flat faces of an object", Read, |v| keep(v, &["object", "instance", "total", "faces"])),
+    shared("list_profiles", "List profiles", Read, |v| keep(v, &["kind", "machine", "count", "names"])),
+    shared("project_summary", "Summarize the open project", Read, summary),
+    own("pick", "Identify a point in a render", Read),
+    own("render_layers", "Show sliced layers", Read),
+    own("render_plate", "Show a plate", Read),
+    own("render_view", "Show a plate from any side", Read),
+    own("slice_plate", "Slice a plate", Read),
     // Правки.
-    shared("arrange_plate", Edit, plate_objects),
-    shared("delete_objects", Destructive, plates),
-    shared("delete_plate", Destructive, plates),
-    shared("duplicate_object", Edit, plates).check(few_copies),
-    shared("lay_on_face", Edit, |v| keep(v, INSTANCE)),
-    shared("move_to_plate", Edit, plates).check(few_plates),
-    shared("new_project", Edit, summary),
-    shared("orient_plate", Edit, plate_objects),
-    shared("redo", Edit, |v| keep(v, &["applied", "label"])),
-    shared("rename_object", Edit, |v| keep(v, &["object", "name"])),
+    shared("arrange_plate", "Arrange a plate", Edit, plate_objects),
+    shared("delete_objects", "Delete objects", Destructive, plates),
+    shared("delete_plate", "Delete a plate", Destructive, plates),
+    shared("duplicate_object", "Duplicate an object", Edit, plates).check(few_copies),
+    shared("lay_on_face", "Lay an object on a face", Edit, |v| keep(v, INSTANCE)),
+    shared("move_to_plate", "Move objects to plates", Edit, plates).check(few_plates),
+    shared("new_project", "Start a new project", Edit, summary),
+    shared("orient_plate", "Auto-orient a plate", Edit, plate_objects),
+    shared("redo", "Redo the last undone change", Edit, |v| keep(v, &["applied", "label"])),
+    shared("rename_object", "Rename an object", Edit, |v| keep(v, &["object", "name"])),
     // Правки профілів, яких немає у файлі, відкидає лише людина.
-    shared("select_profiles", Destructive, |v| keep(v, &["selected", "previous", "undoable"])).hide(&["discard_edits"]),
-    shared("set_layer_ranges", Destructive, layer_ranges).check(no_hidden_ranges),
-    shared("transform_object", Edit, |v| keep(v, INSTANCE)),
-    shared("undo", Destructive, |v| keep(v, &["applied", "label"])),
-    shared("update_plates", Edit, plates).check(few_plates),
-    own("add_model", Edit),
-    own("create_upload", Edit),
-    own("replace_model", Edit),
-    own("set_overrides", Destructive),
+    shared("select_profiles", "Select profiles", Destructive, |v| keep(v, &["selected", "previous", "undoable"])).hide(&["discard_edits"]),
+    shared("set_layer_ranges", "Set height range settings", Destructive, layer_ranges).check(no_hidden_ranges),
+    shared("transform_object", "Move, rotate or scale an object", Edit, |v| keep(v, INSTANCE)),
+    shared("undo", "Undo the last change", Destructive, |v| keep(v, &["applied", "label"])),
+    shared("update_plates", "Add or edit plates", Edit, plates).check(few_plates),
+    own("add_model", "Add an uploaded model", Edit),
+    own("create_upload", "Get an upload address", Edit),
+    own("replace_model", "Replace a model with a new version", Edit),
+    own("set_overrides", "Change settings", Destructive),
 ];
 
 fn entry(name: &str) -> Option<&'static Entry> {
@@ -862,7 +864,9 @@ impl RemoteServer {
                 None => own.map.remove(tool.name),
                 Some(filter) => local.tool_router.get(tool.name).and_then(|t| shared_route(t.clone(), tool, filter)),
             };
-            if let Some(route) = route {
+            if let Some(mut route) = route {
+                route.attr.title = Some(tool.title.into());
+                route.attr.annotations.get_or_insert_default().title = Some(tool.title.into());
                 tool_router.add_route(route);
             }
         }
@@ -1065,9 +1069,9 @@ impl RemoteServer {
         .await
     }
 
-    /// Get a one-time address (valid 10 minutes, 30 MB) for sending a 3MF, STL or OBJ file from your
-    /// sandbox to Slicenv. Run the returned curl command with your file; the response has the
-    /// `upload_id` for add_model. The address works once: call this again after a failed upload.
+    /// Create a one-time address (valid 10 minutes, 30 MB) that accepts a 3MF, STL or OBJ file for this
+    /// Slicenv. Returns the address and an equivalent curl command; the answer to the upload has the
+    /// `upload_id` for add_model and replace_model. An address works once: a failed upload needs a new one.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn create_upload(&self) -> CallToolResult {
         let remote = &self.remote;
@@ -1311,10 +1315,10 @@ mod tests {
         assert_eq!(server.tool_router.map.len(), TOOLS.len());
         // Локальні інструменти з файлами рядком `shared` не відкрити.
         const CLOSED: [Entry; 7] = [
-            shared("open_project", Read, Value::clone), shared("save_project", Edit, Value::clone),
-            shared("gcode_stats", Read, Value::clone), shared("compare_engines", Read, Value::clone),
-            shared("add_model", Edit, Value::clone), shared("replace_model", Edit, Value::clone),
-            shared("render_view", Read, Value::clone),
+            shared("open_project", "", Read, Value::clone), shared("save_project", "", Edit, Value::clone),
+            shared("gcode_stats", "", Read, Value::clone), shared("compare_engines", "", Read, Value::clone),
+            shared("add_model", "", Edit, Value::clone), shared("replace_model", "", Edit, Value::clone),
+            shared("render_view", "", Read, Value::clone),
         ];
         static ENTRIES: [Entry; 7] = CLOSED;
         let select = &server.tool_router.get("select_profiles").unwrap().input_schema["properties"];

@@ -91,6 +91,9 @@ async fn the_tool_list_is_explicit() {
             let hints = &tool["annotations"];
             assert!(hints["readOnlyHint"].is_boolean() && hints["destructiveHint"].is_boolean(), "{tool}");
             let name = tool["name"].as_str().unwrap();
+            // Вимоги каталогу Claude (docs/CLAUDE-DIRECTORY.md).
+            assert!(tool["title"].as_str().is_some_and(|t| !t.is_empty()) && hints["title"] == tool["title"], "{tool}");
+            assert!(name.len() <= 64 && !tool["description"].as_str().unwrap().contains(|c| matches!(c, 'а'..='я')), "{tool}");
             assert_eq!(hints["readOnlyHint"] == true, READ.contains(&name), "{tool}");
             assert_eq!(hints["destructiveHint"] == true, DESTRUCTIVE.contains(&name), "{tool}");
             property_names(&tool["inputSchema"], &mut properties);
@@ -586,4 +589,85 @@ async fn a_chat_can_start_a_project() {
         let err = worker.tool(tool, arguments).await.unwrap_err();
         assert!(err.contains("редагування з чату вимкнено") && err.contains("Дозволити чату редагувати"), "{tool}: {err}");
     }
+}
+
+/// Спільний сервер: без підтвердження людини запит не виконується, навіть якщо сервер його пропустив.
+#[tokio::test]
+async fn the_shared_server_reaches_only_confirmed_chats() {
+    use mcp::{
+        oauth::{Account, Code},
+        relay::{Address, start_shared},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+    let account = Arc::new(Account::open(&dir.path().join("mcp-claude.json"), &address).unwrap());
+    let link = start_shared(address, account.clone(), false, host(dir.path(), false), &dir.path().join("u"), || {}).unwrap();
+    let (socket, headers) = accept(&listener).await;
+    assert_eq!(headers["x-slicenv-mode"], "oauth");
+    let credentials = mcp::relay::Credentials::load_or_create(&dir.path().join("own"), &Address::parse("wss://x.example").unwrap()).unwrap();
+    let mut worker = Worker::shared(listener, socket, headers, credentials, link).await;
+
+    assert!(account.request_code().unwrap());
+    let hash = worker.frame().await["hash"].clone();
+    worker.send(json!({"t": "code", "hash": hash, "expires_in": 300})).await;
+    wait(|| matches!(account.code(), Some(Code::Ready { .. }))).await;
+    worker.send(json!({"t": "auth_request", "id": "r1", "client": "Claude", "host": "claude.ai", "redirect": "claude.ai",
+        "country": "UA", "number": 42, "expires_in": 300})).await;
+    wait(|| account.request().is_some_and(|r| r.number == 42)).await;
+    assert_eq!(account.code(), None, "код уже використано");
+
+    let call = |grant: Value| json!({"t": "req", "id": 9, "session": "", "headers": {}, "grant": grant,
+        "body": json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).to_string()});
+    // Доки людина не відповіла — і для вигаданого чи відсутнього дозволу — відмова.
+    for grant in [json!("0123"), Value::Null] {
+        worker.send(call(grant)).await;
+        assert_eq!(worker.frame().await["t"], "ack");
+        assert_eq!(worker.frame().await["status"], 403);
+        assert_eq!(worker.frame().await["t"], "end");
+    }
+    account.answer("r1", true).unwrap();
+    let grant = worker.frame().await["grant"].clone();
+    worker.send(json!({"t": "grants", "ids": [grant]})).await;
+    worker.send(call(grant.clone())).await;
+    assert_eq!(worker.frame().await["t"], "ack");
+    assert_eq!(names(&worker.finish(9).await[0]["result"]).len(), READ.len() + EDIT.len());
+    assert_eq!(account.grants()[0].host, "claude.ai");
+
+    account.disconnect(grant.as_str().unwrap()).unwrap();
+    assert_eq!(worker.frame().await, json!({"t": "revoke", "ids": [grant]}));
+    worker.send(call(grant)).await;
+    worker.frame().await;
+    assert_eq!(worker.frame().await["status"], 403);
+}
+
+/// Вимкнений чи вичерпаний спільний сервер називає причину, а застосунок не стукає щохвилини.
+#[tokio::test]
+async fn the_shared_server_explains_a_refusal() {
+    use mcp::{oauth::Account, relay::{Address, State, start_shared}};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    for (reason, words) in [("paused", "призупинено"), ("busy", "перевантажено"), ("device-limit", "денну межу")] {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        let account = Arc::new(Account::open(&dir.path().join("a"), &address).unwrap());
+        let link = start_shared(address, account, false, host(dir.path(), false), &dir.path().join("u"), || {}).unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut [0; 4096]).await.unwrap();
+        let reply = format!("HTTP/1.1 503 X\r\nx-slicenv-reason: {reason}\r\ncontent-length: 0\r\n\r\n");
+        stream.write_all(reply.as_bytes()).await.unwrap();
+        wait(|| matches!(link.state(), State::Retrying { .. })).await;
+        let State::Retrying { error, after } = link.state() else { unreachable!() };
+        assert!(error.contains(words) && after.as_secs() > 400, "{error} {after:?}");
+    }
+}
+
+async fn wait(done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("не дочекались");
 }

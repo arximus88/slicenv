@@ -39,6 +39,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     host::Host,
+    oauth::{AccessRequest, Account},
     remote::{Remote, RemoteServer},
     uploads::{Incoming, random_hex},
 };
@@ -59,6 +60,8 @@ const TIMING: Timing = Timing {
     silence: SILENCE,
     write: WRITE_TIMEOUT,
 };
+/// Спільний сервер призупинено чи вичерпано денну межу: частіше питати немає сенсу.
+const REFUSED_PAUSE: Duration = Duration::from_secs(10 * 60);
 const MAX_MESSAGE: usize = 2 * 1024 * 1024;
 const MAX_REQUESTS: usize = 16;
 const MAX_UPLOADS: usize = 4;
@@ -115,8 +118,13 @@ impl Address {
         }
     }
 
-    fn origin(&self) -> String {
+    pub(crate) fn origin(&self) -> String {
         self.0.as_str().trim_end_matches('/').to_owned()
+    }
+
+    /// Адреса, яку вставляють у Claude: одна для всіх, пристрій називає токен OAuth.
+    pub fn connector_url(&self) -> String {
+        format!("{}/mcp", self.http())
     }
 
     fn http(&self) -> String {
@@ -158,6 +166,10 @@ impl Credentials {
         };
         new.save(path)?;
         Ok(new)
+    }
+
+    pub(crate) fn shared(relay: String, device_id: String, device_secret: String, client_token: String) -> Self {
+        Self { relay, device_id, device_secret, client_token }
     }
 
     /// Новий токен клієнта; старий недійсний, щойно застосунок підключиться з новим.
@@ -234,6 +246,8 @@ struct Link {
     service: StreamableHttpService<RemoteServer, LocalSessionManager>,
     cancel: CancellationToken,
     timing: Timing,
+    /// Спільний сервер: дозволи OAuth замість токена клієнта.
+    account: Option<Arc<Account>>,
 }
 
 /// Тримає зв’язок у власному потоці. `changed` кличеться після кожної зміни стану.
@@ -246,12 +260,26 @@ pub fn start(
     cache: &Path,
     changed: impl Fn() + Send + Sync + 'static,
 ) -> Result<Relay> {
-    start_with(address, credentials, allow_edit, host, cache, TIMING, changed)
+    start_with(address, credentials, None, allow_edit, host, cache, TIMING, changed)
 }
 
+/// Те саме для спільного сервера: доступ дають дозволи з `account`, а не токен клієнта.
+pub fn start_shared(
+    address: Address,
+    account: Arc<Account>,
+    allow_edit: bool,
+    host: Arc<dyn Host>,
+    cache: &Path,
+    changed: impl Fn() + Send + Sync + 'static,
+) -> Result<Relay> {
+    start_with(address, account.credentials(), Some(account), allow_edit, host, cache, TIMING, changed)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn start_with(
     address: Address,
     credentials: Credentials,
+    account: Option<Arc<Account>>,
     allow_edit: bool,
     host: Arc<dyn Host>,
     cache: &Path,
@@ -277,7 +305,11 @@ fn start_with(
     };
     let state = Arc::new(Mutex::new(State::Connecting));
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-    let link = Link { address, credentials, remote, service, cancel: cancel.clone(), timing };
+    let changed: Arc<dyn Fn() + Send + Sync> = Arc::new(changed);
+    if let Some(account) = &account {
+        account.on_change(changed.clone());
+    }
+    let link = Link { address, credentials, remote, service, cancel: cancel.clone(), timing, account };
     let set = {
         let state = state.clone();
         move |next: State| {
@@ -297,6 +329,8 @@ enum Ended {
     Cancelled,
     /// Повторити.
     Lost(String),
+    /// Сервер просить зачекати: повторити нескоро.
+    Refused(String),
     /// Не повторювати.
     Fatal(String),
 }
@@ -313,9 +347,16 @@ impl Link {
                 _ = self.cancel.cancelled() => Ended::Cancelled,
                 ended = self.session(tls.clone(), || { connected = Some(Instant::now()); set(State::Connected) }) => ended,
             };
+            if let Some(account) = &self.account {
+                account.disconnected();
+            }
             let error = match ended {
                 Ended::Cancelled => return,
                 Ended::Fatal(error) => return set(State::Stopped(error)),
+                Ended::Refused(error) => {
+                    delay = REFUSED_PAUSE;
+                    error
+                }
                 Ended::Lost(error) => error,
             };
             // Короткі підключення паузи не скидають: інакше воркер, що одразу рве зв’язок, — це цикл.
@@ -341,6 +382,9 @@ impl Link {
         headers.insert("authorization", secret);
         headers.insert("x-slicenv-protocol", PROTOCOL.parse()?);
         headers.insert("x-slicenv-client-hash", sha256_hex(&c.client_token).parse()?);
+        if self.account.is_some() {
+            headers.insert("x-slicenv-mode", "oauth".parse()?);
+        }
         Ok(request)
     }
 
@@ -361,8 +405,9 @@ impl Link {
         let connect = tokio_tungstenite::connect_async_tls_with_config(request, Some(config), true, connector);
         let socket = match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
             Ok(Ok((socket, _))) => socket,
+            Ok(Err(err)) if self.account.is_some() => return refused_by_shared(err),
             Ok(Err(err)) => return refused(err),
-            Err(_) => return Ended::Lost("воркер не відповідає".into()),
+            Err(_) => return Ended::Lost(self.account.as_ref().map_or("воркер не відповідає", |_| NO_SERVER).into()),
         };
         let (mut sink, mut stream) = socket.split();
         // Обмежений канал: повільна мережа гальмує відповіді, а не з’їдає пам’ять.
@@ -376,7 +421,11 @@ impl Link {
                 }
             }
         };
+        let (orders, mut asked) = mpsc::unbounded_channel();
         let reader = async {
+            if let Some(account) = &self.account {
+                account.connected(orders);
+            }
             connected();
             session.hello().await;
             let mut ping = tokio::time::interval(self.timing.ping);
@@ -384,6 +433,13 @@ impl Link {
             loop {
                 let message = tokio::select! {
                     message = stream.next() => message,
+                    // Без спільного сервера канал закрито, і ця гілка мовчить.
+                    Some(order) = asked.recv() => {
+                        if !self.in_time(session.send(order)).await {
+                            return Ended::Lost("зв’язок обірвався".into());
+                        }
+                        continue;
+                    }
                     _ = ping.tick() => {
                         if heard.elapsed() > self.timing.silence {
                             return Ended::Lost("зв’язок обірвався".into());
@@ -429,6 +485,23 @@ impl Link {
     }
 }
 
+const NO_SERVER: &str = "спільний сервер не відповідає";
+
+/// Те саме від спільного сервера: людина ним не керує, тож лише що сталося й коли минеться.
+fn refused_by_shared(err: tungstenite::Error) -> Ended {
+    let tungstenite::Error::Http(response) = err else { return Ended::Lost(NO_SERVER.into()) };
+    match (response.headers().get("x-slicenv-reason").and_then(|v| v.to_str().ok()), response.status().as_u16()) {
+        (Some("paused"), _) => Ended::Refused("спільний сервер призупинено, спробуйте пізніше".into()),
+        (Some("busy"), _) => Ended::Refused("спільний сервер перевантажено, на сьогодні його межу вичерпано".into()),
+        (Some("device-limit"), _) => {
+            Ended::Refused("цей Slicenv вичерпав денну межу спільного сервера, вона оновиться о 00:00 UTC".into())
+        }
+        // Воркер, що ще не знає OAuth, не приймає пристрою або версія протоколу інша.
+        (_, 401 | 403 | 404 | 409 | 426) => Ended::Fatal("спільний сервер не приймає цю версію Slicenv: оновіть програму".into()),
+        _ => Ended::Lost(NO_SERVER.into()),
+    }
+}
+
 /// Відмова під час підключення: 4xx сама не мине, решта — тимчасова.
 fn refused(err: tungstenite::Error) -> Ended {
     match err {
@@ -463,7 +536,7 @@ fn sha256(text: &str) -> [u8; 32] {
     sha2::Sha256::digest(text).into()
 }
 
-fn sha256_hex(text: &str) -> String {
+pub(crate) fn sha256_hex(text: &str) -> String {
     sha256(text).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -483,6 +556,8 @@ enum Frame {
         session: String,
         headers: HashMap<String, String>,
         body: String,
+        /// Дозвіл OAuth, від якого йде запит (спільний сервер).
+        grant: Option<String>,
     },
     Cancel {
         id: u32,
@@ -497,6 +572,26 @@ enum Frame {
     },
     UpAbort {
         id: u32,
+    },
+    /// Відповідь на код для входу; без `expires_in` — сервер його не взяв.
+    Code {
+        hash: String,
+        expires_in: Option<u64>,
+    },
+    AuthRequest {
+        id: String,
+        client: String,
+        host: String,
+        redirect: String,
+        country: String,
+        number: u32,
+        expires_in: u64,
+    },
+    AuthGone {
+        id: String,
+    },
+    Grants {
+        ids: Vec<String>,
     },
     /// Новіший воркер: невідомий кадр не привід рвати зв’язок.
     #[serde(other)]
@@ -558,7 +653,13 @@ impl Session<'_> {
         while self.tasks.try_join_next().is_some() {}
         self.calls.retain(|_, c| !c.abort.is_finished());
         match frame {
-            Frame::Req { id, session, headers, body } => self.request(id, session, headers, body).await,
+            Frame::Req { id, grant, .. } if self.link.account.as_ref().is_some_and(|a| !a.allows(grant.as_deref())) => {
+                // Сервер помилився або ще не знає, що цей дозвіл відключено.
+                self.send(json!({"t": "ack", "id": id})).await;
+                self.send(json!({"t": "head", "id": id, "status": 403, "type": "text/plain"})).await;
+                self.send(json!({"t": "end", "id": id})).await;
+            }
+            Frame::Req { id, session, headers, body, .. } => self.request(id, session, headers, body).await,
             Frame::Cancel { id } => self.stop(id),
             Frame::UpBegin { id, key, size } => {
                 let uploads = &self.link.remote.uploads;
@@ -595,7 +696,20 @@ impl Session<'_> {
             Frame::UpAbort { id } => {
                 self.uploads.remove(&id);
             }
+            Frame::Code { hash, expires_in } => self.account(|a| a.code_reply(&hash, expires_in)),
+            Frame::AuthRequest { id, client, host, redirect, country, number, expires_in } => {
+                let until = Instant::now() + Duration::from_secs(expires_in.min(3600));
+                self.account(|a| a.asked(AccessRequest { id, client, host, redirect, country, number, until }));
+            }
+            Frame::AuthGone { id } => self.account(|a| a.gone(&id)),
+            Frame::Grants { ids } => self.account(|a| a.synced(&ids)),
             Frame::Unknown => {}
+        }
+    }
+
+    fn account(&self, act: impl FnOnce(&Account)) {
+        if let Some(account) = &self.link.account {
+            act(account);
         }
     }
 
@@ -756,7 +870,7 @@ mod tests {
             let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
             let credentials = Credentials::load_or_create(&dir.path().join("c"), &address).unwrap();
             let host: Arc<dyn Host> = Arc::new(Mutex::new(crate::Session::new(true)));
-            let link = start_with(address, credentials, true, host, dir.path(), timing, || {}).unwrap();
+            let link = start_with(address, credentials, None, true, host, dir.path(), timing, || {}).unwrap();
             let (stream, _) = listener.accept().await.unwrap();
             let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
             // Відповіді ніхто не читає: буфери ядра й черга заповнюються.
