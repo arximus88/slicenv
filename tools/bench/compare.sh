@@ -17,7 +17,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 BIN=$TARGET/release/slicenv
-OUT=$ROOT/bench/compare-$(date +%F).json
+OUT=${COMPARE_OUT:-$ROOT/bench/compare-$(date +%F).json}
 EXTRA=()
 while [[ $# -gt 0 ]]; do
   case $1 in

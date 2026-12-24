@@ -2,8 +2,8 @@
 """Банер релізу 1600×900 зі справжніх знімків Slicenv: головний кадр + три вставки з підписами.
 
 Запуск (Pillow, ImageMagick для іконки SVG; бажано oxipng):
-  python3 -I tools/screenshots/release-banner.py <тека зі знімками> docs/releases/v0.1.8.png \
-      --version 0.1.8 --tagline "Model library · Fully offline · Custom printers · Preset tools · Dual-color Silk"
+  python3 -I tools/screenshots/release-banner.py <тека зі знімками> docs/releases/v0.2.0.png \
+      --version 0.2.0 --tagline "One bar, one next step · First slice in 5 clicks · Filament catalog · Faster large plates · Claude on the web (Experimental)"
 
 Композиція:
   ліва колонка — іконка, «Slicenv <версія>», список нового з --tagline і під ним вставка PHOTO;
@@ -12,25 +12,14 @@
 Ділянки вставок — (x0, y0, x1, y1) у пікселях знімка. Межі ділянок — по краях панелей і елементів,
 щоб на банері не було слів, обрізаних посередині; текст інтерфейсу — масштаб близько 1:1.
 
-У теці — PNG знятого вікна (tools/screenshots/headless.sh shot, шкіра GNOME, світла тема, англійська,
+У теці — PNG знятого вікна (tools/screenshots/stand.py shot, шкіра GNOME, світла тема, англійська,
 тимчасовий HOME — див. packaging/screenshots/README.md):
-  home.png         головний кадр, вікно 1280×720 (сесія `headless.sh start <тека> 1280x720`):
-                   при меншому вікні інтерфейс на банері крупніший, а сітка бібліотеки — без порожнечі;
-  photo.png        Preview → Photo, 1280×720;
-  menu.png         Prepare, панель процесу, відкрите меню «⋯» пресету, 1280×720;
-  network.png      майстер першого запуску, крок «Network», 1600×900.
+  prepare.png      головний кадр: «Prepare» із демо-проєктом, вікно 1280×720 (`stand.py serve <тека>
+                   1280x720`): при меншому вікні інтерфейс на банері крупніший;
+  03-preview-layers.png, 04-preview-photo.png, 05-filament-catalog.png — кадри для магазинів
+                   (packaging/screenshots/, `store.sh`), 1600×900.
 
-Як знято 0.1.8 (нативна release-збірка, `SLICENV_SKIN=gnome`, хмара й LAN вимкнені, без фіктивного
-принтера — інакше в кадрі «A1 · Printing 45%»; рушій — копія керованого OrcaSlicer 2.5.0 у тимчасовій
-теці даних і `engines.json` у тимчасовому конфігу):
-  home    — «Home», бібліотека з моделей tools/screenshots/models.py, вибрано torus-knot;
-  photo   — octo-planter.stl нарізано, права панель схована, Photo, пресет Silk, «Two colors»:
-            колір #E03699, другий #5CF5E6, камера між «Front» і «Left» (видно грані обох кольорів
-            і внутрішні стінки). Другий колір — на гранях, повернутих до +X+Y (DUAL_AXIS у photo.wgsl),
-            а вони завжди в тіні від основного світла: світлий колір туди, насичений — у перший;
-  menu    — той самий проєкт до нарізки, клік по «⋯» праворуч від «Advanced»;
-  network — крок «Network» майстра, «Fully offline» увімкнено.
-Перемальовка в headless відстає на крок: після дії — ще одна дрібна дія (рух миші, Shift, Esc).
+Кадри й ділянки тут — для 0.2.0. Банери попередніх випусків — цей файл у git за їхнім тегом.
 """
 import argparse
 import os
@@ -53,17 +42,15 @@ ACCENT = (37, 99, 235)
 MARGIN = 40
 
 # Головний кадр: файл, масштаб, лівий верхній кут.
-MAIN = ('home.png', 0.81, (523, 36))
+MAIN = ('prepare.png', 0.81, (523, 36))
 
 # Вставка в лівій колонці під списком: файл, ділянка, ширина, підпис; низ — урівень із нижнім рядом.
-PHOTO = ('photo.png', (650, 230, 1050, 600), 430, 'Dual-color Silk in the Photo view')
+PHOTO = ('04-preview-photo.png', (680, 290, 1400, 690), 430, 'Photo view: the sliced plate in your filament')
 
 # Нижній ряд під головним кадром: однакова висота ROW_H, мінімальний проміжок GAP.
 BOTTOM = [
-    # Лише рамка меню «⋯»: воно відкривається поверх свого рядка кнопок (Save as… / Reset /
-    # Advanced), тож ширша ділянка показала б напівприкриті слова.
-    ('menu.png', (1028, 324, 1276, 511), 'Preset tools: compare, JSON'),
-    ('network.png', (563, 112, 1247, 302), 'Fully offline mode, right in the setup wizard'),
+    ('03-preview-layers.png', (470, 330, 1152, 610), 'Preview: sliced layers'),
+    ('05-filament-catalog.png', (241, 153, 1013, 428), 'Filament catalog: 42 materials in every color'),
 ]
 ROW_H = 190
 GAP = 24
@@ -163,7 +150,8 @@ def main():
     if shutil.which('oxipng'):
         subprocess.run(['oxipng', '-o', '4', '--strip', 'safe', '-q', a.out], check=True)
     else:
-        subprocess.run(['magick', a.out, '-strip', '-define', 'png:compression-level=9', a.out], check=True)
+        subprocess.run(['magick', a.out, '-strip', '-define', 'png:compression-level=9',
+                        '-define', 'png:compression-filter=5', a.out], check=True)
     print(f'{a.out}: {os.path.getsize(a.out) // 1024} КБ')
 
 

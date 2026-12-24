@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """3MF-проєкт для скриншотів: дві пластини з моделями з models.py, пресети A1.
 
-  пластина 1 — торовий вузол, дві шестерні, кашпо;
-  пластина 2 — кручена ваза.
+  пластина 1 — хвиляста чаша, торовий вузол, чотири шахові фігури;
+  пластина 2 — ваза й ребристе кашпо.
 
 Формат і пресети — як у tools/bench/fixture_3mf.py (звідти й беруться функції).
   python3 -I project.py <тека з STL> OUT.3mf --profiles <каталог профілів рушія з BBL/>
+--values <тека нарізки з machine.json, process.json, filament.json> (кеш `slicenv/sliced`) підставляє
+значення профілів самого рушія: без цього інша версія рушія показує плашку «Project settings».
 """
 import argparse
+import json
 import os
 import struct
 import sys
@@ -17,11 +20,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import fixture_3mf as fx  # noqa: E402
 
 LAYOUT = [  # (файл, назва, пластина, x, y відносно центру пластини)
-    ('torus-knot.stl', 'Torus knot', 0, -45, -45),
-    ('gear.stl', 'Gear', 0, 55, 60),
-    ('gear.stl', 'Gear', 0, 55, -10),
-    ('hex-planter.stl', 'Hex planter', 0, -50, 55),
-    ('twist-vase.stl', 'Twisted vase', 1, 0, 0),
+    ('wave-bowl.stl', 'Wave bowl', 0, -50, 45),
+    ('torus-knot.stl', 'Torus knot', 0, 55, 55),
+    ('chess-queen.stl', 'Chess queen', 0, 5, -45),
+    ('chess-bishop.stl', 'Chess bishop', 0, -45, -55),
+    ('chess-pawn.stl', 'Chess pawn', 0, 50, -40),
+    ('chess-pawn.stl', 'Chess pawn', 0, 90, -65),
+    ('bud-vase.stl', 'Bud vase', 1, -45, 25),
+    ('ribbed-pot.stl', 'Ribbed pot', 1, 45, -25),
 ]
 
 
@@ -70,11 +76,24 @@ def settings_xml(objects, plates):
     return ''.join(out)
 
 
+def project_settings(profiles, values):
+    config = json.loads(fx.project_settings(profiles))
+    for name in ('machine', 'process', 'filament') if values else ():
+        with open(os.path.join(values, name + '.json')) as f:
+            flat = json.load(f)
+        config.update({k: v for k, v in flat.items() if k in config and not k.endswith('_settings_id')
+                       and k not in ('name', 'from', 'inherits', 'type', 'version', 'filament_colour')})
+    if values:
+        config.pop('tree_support_wall_count', None)  # у профілі рушія 2.5 цього ключа немає
+    return json.dumps(config, indent=1)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('models')
     p.add_argument('out')
     p.add_argument('--profiles', required=True)
+    p.add_argument('--values', help='тека нарізки Slicenv зі сплощеними профілями рушія')
     a = p.parse_args()
     meshes, objects, items, plates = {}, [], [], [[], []]
     for oid, (file, name, plate, x, y) in enumerate(LAYOUT, start=1):
@@ -89,7 +108,7 @@ def main():
         z.writestr('3D/3dmodel.model', model)
         z.writestr('Metadata/model_settings.config',
                    settings_xml([(oid, LAYOUT[oid - 1][1], len(m[1])) for oid, m in objects], plates))
-        z.writestr('Metadata/project_settings.config', fx.project_settings(a.profiles))
+        z.writestr('Metadata/project_settings.config', project_settings(a.profiles, a.values))
     print(a.out)
 
 

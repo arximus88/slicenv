@@ -5,7 +5,9 @@
   twist-vase.stl  — ваза: восьмипроменева зірка з поворотом 90° і розширенням;
   gear.stl        — шестерня 24 зуби з отвором під вал;
   hex-planter.stl — шестигранне кашпо з порожниною;
-  trefoil-5-3, spiral-vase, gear-16, octo-planter — варіації для бібліотеки моделей.
+  trefoil-5-3, spiral-vase, gear-16, octo-planter — варіації для бібліотеки моделей;
+  chess-pawn, chess-bishop, chess-queen — фігури, тіла обертання;
+  wave-bowl, ribbed-pot, bud-vase — посуд із внутрішньою стінкою.
 
 Лише stdlib. Використання: python3 -I models.py <тека>
 """
@@ -157,6 +159,88 @@ def hex_planter(r=32.0, h=48.0, wall=3.0, floor=3.0, sides=6):
     return tris
 
 
+def spline(points, steps=8):
+    """Плавний профіль (Catmull–Rom) через точки (r, z); None між точками — гостре ребро."""
+    out, run = [], []
+    for p in list(points) + [None]:
+        if p is not None:
+            run.append(p)
+            continue
+        for i in range(len(run) - 1):
+            a, b = run[max(i - 1, 0)], run[i]
+            c, d = run[i + 1], run[min(i + 2, len(run) - 1)]
+            for s in range(steps):
+                t = s / steps
+                out.append(tuple(0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t
+                                        + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3) for k in (0, 1)))
+        out.append(run[-1])
+        run = []
+    return [(max(r, 0.05), z) for r, z in out]
+
+
+def lathe(profile, segments=128, mod=lambda a, r, z: r):
+    """Тіло обертання: профіль від осі знизу до осі зверху; mod змінює радіус за кутом."""
+    rings = []
+    for r, z in profile:
+        rings.append([(mod(a, r, z) * math.cos(a), mod(a, r, z) * math.sin(a), z)
+                      for a in (2 * math.pi * s / segments for s in range(segments))])
+    tris = cap(rings[0], (0, 0, profile[0][1]), True) + cap(rings[-1], (0, 0, profile[-1][1]), False)
+    for lo, hi in zip(rings, rings[1:]):
+        for j in range(segments):
+            k = (j + 1) % segments
+            tris += [(lo[j], lo[k], hi[j]), (lo[k], hi[k], hi[j])]
+    return tris
+
+
+def ball(r, z, start=-1.2, n=14):
+    """Дуга кулі радіуса r із центром на висоті z — від кута start до полюса."""
+    return [(r * math.cos(start + (math.pi / 2 - start) * i / n), z + r * math.sin(start + (math.pi / 2 - start) * i / n))
+            for i in range(n + 1)]
+
+
+CHESS_BASE = [(15, 0), None, (15, 0), (16, 2), (15.5, 5), (13, 7), None, (13, 7), (13.4, 9), (11, 11)]
+
+
+def chess_pawn():
+    return lathe(spline(CHESS_BASE + [(7, 18), (5.2, 28), (5.4, 33), None, (9, 34), (9.4, 35.4), (8.6, 37), None,
+                                      (5, 37.4), None] + ball(8.2, 44.5, -1.0)))
+
+
+def chess_bishop():
+    return lathe(spline(CHESS_BASE + [(7, 20), (5, 36), (5.4, 43), None, (9.4, 44), (9.8, 45.6), (8.8, 47.4), None,
+                                      (5.4, 48), (8.2, 54), (7.6, 60), (4.4, 66), (2, 69), None] + ball(2.8, 71, -0.8)))
+
+
+def chess_queen():
+    def crown(a, r, z):
+        return r * (1 - 0.13 * (0.5 + 0.5 * math.cos(9 * a)) * min(1.0, max(0.0, (z - 62) / 9)))
+    return lathe(spline(CHESS_BASE + [(7.4, 22), (5.2, 42), (5.8, 51), None, (10, 52), (10.4, 53.6), (9.4, 55.4), None,
+                                      (6, 56), (7.4, 63), (11.4, 72), None, (9.4, 72.4), (6, 74), None]
+                        + ball(3.4, 77, -0.9)), mod=crown, segments=180)
+
+
+def wave_bowl():
+    def wave(a, r, z):
+        return r * (1 + 0.07 * math.sin(10 * a + z * 0.06) * min(1.0, z / 30))
+    return lathe(spline([(24, 0), None, (24, 0), (34, 8), (46, 24), (54, 42), None, (51.6, 42), (43.6, 25), (32, 11),
+                         (22, 3.4), None, (0.1, 3)]), mod=wave, segments=240)
+
+
+def ribbed_pot():
+    def ribs(a, r, z):
+        return r + 1.1 * math.cos(28 * a) if 2 < z and r > 25 else r
+    return lathe(spline([(24, 0), None, (24, 0), (31, 6), (36, 22), (35, 40), (31, 54), None, (24.6, 54), None,
+                         (24.4, 53), (24.6, 30), (20, 6), None, (0.1, 4)]), mod=ribs, segments=336)
+
+
+def bud_vase():
+    def twist(a, r, z):
+        return r * (1 + 0.05 * math.cos(6 * a + z * 0.045))
+    return lathe(spline([(20, 0), None, (20, 0), (30, 14), (31, 32), (20, 56), (10, 76), (9, 92), (14, 104), None,
+                         (12.2, 104), (7, 92), (8, 76), (18, 55), (28.6, 32), (27.4, 15), (18, 3.4), None, (0.1, 3)]),
+                 mod=twist, segments=180)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else '.'
     os.makedirs(out, exist_ok=True)
@@ -169,6 +253,12 @@ def main():
         ('spiral-vase', twist_vase(h=140.0, layers=120, points=6, twist=math.pi, base=20.0, bulge=14.0)),
         ('gear-16', gear(teeth=16, module=3.0, width=8.0, bore=6.0)),
         ('octo-planter', hex_planter(r=26.0, h=40.0, sides=8)),
+        ('chess-pawn', chess_pawn()),
+        ('chess-bishop', chess_bishop()),
+        ('chess-queen', chess_queen()),
+        ('wave-bowl', wave_bowl()),
+        ('ribbed-pot', ribbed_pot()),
+        ('bud-vase', bud_vase()),
     ]
     for name, tris in models:
         write_stl(os.path.join(out, name + '.stl'), tris)

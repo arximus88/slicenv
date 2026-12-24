@@ -41,6 +41,7 @@ CLK_TCK = os.sysconf('SC_CLK_TCK')
 PAGE = os.sysconf('SC_PAGE_SIZE')
 ENGINES = os.path.expanduser('~/.local/share/slicenv/engines')
 WIN_W, WIN_H = 1560, 940
+KEY_R, KEY_LEFTCTRL, KEY_LEFTSHIFT = 19, 29, 42  # linux/input-event-codes.h
 FIXTURES = ('small', 'heavy')
 PRESETS = {'machine': 'Bambu Lab A1 0.4 nozzle', 'process': '0.20mm Standard @BBL A1',
            'filament': 'Bambu PLA Basic @BBL A1'}
@@ -322,6 +323,35 @@ class Session:
                                           env={**os.environ, **self.env},
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(2)
+        self.start_keyboard()
+
+    def start_keyboard(self):
+        """Віртуальна клавіатура mutter (org.gnome.Mutter.RemoteDesktop на приватній шині).
+
+        xdotool для комбінацій не годиться: з Xwayland 26.1 клавіші XTEST приходять без
+        модифікаторів (Ctrl+R — як просто «r»), а `key --window` не доходить зовсім."""
+        from gi.repository import Gio  # python-gobject
+        flags = Gio.DBusConnectionFlags
+        self.bus = Gio.DBusConnection.new_for_address_sync(
+            self.dbus, flags.AUTHENTICATION_CLIENT | flags.MESSAGE_BUS_CONNECTION, None, None)
+        self.remote = self.mutter('/org/gnome/Mutter/RemoteDesktop', '', 'CreateSession')[0]
+        self.mutter(self.remote, '.Session', 'Start')
+        time.sleep(0.5)
+        for _ in range(2):  # перші натискання губляться, поки створюється пристрій
+            self.hotkey(KEY_LEFTSHIFT)
+            time.sleep(0.3)
+
+    def mutter(self, path, iface, method, args=None):
+        name = 'org.gnome.Mutter.RemoteDesktop'
+        return self.bus.call_sync(name, path, name + iface, method, args, None, 0, 5000, None).unpack()
+
+    def hotkey(self, *codes):
+        """Комбінація клавіш (коди evdev) в активне вікно."""
+        from gi.repository import GLib
+        for down, seq in ((True, codes), (False, codes[::-1])):
+            for code in seq:
+                self.mutter(self.remote, '.Session', 'NotifyKeyboardKeycode',
+                            GLib.Variant('(ub)', (code, down)))
 
     def compositor_pids(self):
         return [p for p in tree(self.proc.pid) if read_stat(p) and read_stat(p)[0] in ('mutter', 'Xwayland')]
@@ -439,7 +469,7 @@ class App:
                 'XDG_RUNTIME_DIR': os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'),
                 **self.xdg(), **session.env}
         if self.kind == 'slicenv':
-            base.update(SLICENV_CLOUD_OFF='1', SLICENV_PROFILE='1', SLICENV_UI_TRACE='1')
+            base.update(SLICENV_CLOUD_OFF='1', SLICENV_LAN_OFF='1', SLICENV_KLIPPER_OFF='1', SLICENV_PROFILE='1', SLICENV_UI_TRACE='1')
             if os.environ.get('COMPARE_PROFILE_ALL'):
                 base['SLICENV_PROFILE_ALL'] = '1'  # діагностика: усі spans у app.log
         else:
@@ -484,6 +514,10 @@ def discover_apps(args, work):
     if os.path.exists(orca['2.4.2']):
         apps['slicenv+orca-2.4.2'] = App('slicenv+orca-2.4.2', 'slicenv', [sl], work, ('orca', orca['2.4.2']),
                                          install=[('binary', sl)])
+    if args.baseline and os.path.exists(orca['2.4.2']):
+        name = f'slicenv-{args.baseline_name}+orca-2.4.2'
+        base = os.path.abspath(args.baseline)
+        apps[name] = App(name, 'slicenv', [base], work, ('orca', orca['2.4.2']), install=[('binary', base)])
     if bambu27:
         apps['slicenv+bambu-2.7'] = App('slicenv+bambu-2.7', 'slicenv', [sl], work, ('bambu', bambu27),
                                         install=[('binary', sl)])
@@ -706,7 +740,7 @@ def run_launch(app, session, scenario, fixture, run_dir, args, shots):
         # Нарізка пластини 1: Ctrl+R у всіх трьох застосунках.
         session.xdo('windowactivate', '--sync', win[0])
         t_slice = now()
-        session.xdo('key', '--window', win[0], 'ctrl+r')
+        session.hotkey(KEY_LEFTCTRL, KEY_R)
         busy = L.wait_busy(60, 15)
         result['slice_busy_s'] = round(busy - t_slice, 3) if busy else None
         need = 'preview_layers' if app.kind == 'slicenv' else None
@@ -832,6 +866,8 @@ def wait_load(max_load, log):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--bin', default=os.path.join(os.environ.get('CARGO_TARGET_DIR', os.path.join(ROOT, 'target')), 'release', 'slicenv'))
+    p.add_argument('--baseline', help='старіший бінарник slicenv: іде в тих самих колах поруч із новим')
+    p.add_argument('--baseline-name', default='baseline', help='його підпис, напр. 0.1.8')
     p.add_argument('--work', help='робоча тека (типово ~/.cache/slicenv-compare-<pid>, видаляється)')
     p.add_argument('--keep', action='store_true', help='не видаляти робочу теку (логи, знімки)')
     p.add_argument('--out', default=os.path.join(ROOT, 'bench', f'compare-{datetime.date.today()}.json'))
@@ -909,8 +945,8 @@ def main():
                 continue
             f = sc[4:]
             for app in apps.values():
-                if app.kind != 'slicenv':
-                    continue
+                if app.kind != 'slicenv' or app.name.startswith('slicenv-'):
+                    continue  # --baseline дав би той самий виклик рушія вдруге
                 inputs = capture_slicenv_inputs(app).get(f)
                 if not inputs:
                     log(f'{sc} {app.name}: немає пресетів від нарізки Slicenv (спершу open-{f})')
