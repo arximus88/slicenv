@@ -46,7 +46,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - **Moonraker:** find Klipper printers on the network (mDNS) or add one by address (plus an API key if Moonraker requires one), see its status and a live MJPEG camera (snapshots as a fallback), set nozzle and bed temperatures with material presets, home and jog the axes, set the part fan, send G-code from a console, trigger an emergency stop, pause, resume or cancel, and upload G-code with or without starting the print. So far this has been tested only against a Moonraker emulator, not on real hardware ([docs/KLIPPER.md](docs/KLIPPER.md)).
 - **Model library:** thumbnails for STL, 3MF, OBJ and G-code from folders you choose, with search and live updates.
 - **MCP for AI agents:** the `slicenv-mcp` stdio server, and an HTTP server built into the app that edits the open project live with shared undo ([docs/MCP.en.md](docs/MCP.en.md)).
-- **Claude on the web (Experimental):** a claude.ai chat can add models, arrange plates, change settings, slice and look at the layers, also while Slicenv runs in the tray (Linux and Windows). You need your own Cloudflare Worker, and only you can start a print ([docs/RELAY.md](docs/RELAY.md), in Ukrainian).
+- **Claude on the web (Experimental):** a claude.ai chat can add models, arrange plates, change settings, slice and look at the layers, also while Slicenv runs in the tray (Linux and Windows). The address is the same for everyone and you sign in with a code from Slicenv; you can run your own Cloudflare Worker instead. Only you can start a print ([docs/RELAY.md](docs/RELAY.md), in Ukrainian).
 
 ## Why Slicenv?
 
