@@ -2087,7 +2087,6 @@ name = "geometry"
 version = "0.1.9"
 dependencies = [
  "anyhow",
- "image",
  "manifold-csg",
  "project",
 ]

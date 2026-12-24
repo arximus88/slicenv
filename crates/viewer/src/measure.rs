@@ -121,17 +121,6 @@ impl SurfaceFeature {
             Self::Plane(p) => SingleInfo::Plane { normal: p.normal, area: p.area, origin: p.origin },
         }
     }
-
-    /// «Центральна» точка ознаки (режим Shift в Orca): центр кола/багатокутника, центр
-    /// площини, середина ребра.
-    pub fn center_point(&self) -> DVec3 {
-        match self {
-            Self::Point(p) => *p,
-            Self::Edge(e) => e.center.unwrap_or_else(|| e.midpoint()),
-            Self::Circle(c) => c.center,
-            Self::Plane(p) => p.origin,
-        }
-    }
 }
 
 // ───────────────────────── результат вимірювання ─────────────────────────

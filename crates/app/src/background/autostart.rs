@@ -9,11 +9,7 @@ pub const ARGUMENT: &str = "--background";
 
 /// Що запускати: в AppImage — сам образ, а не тимчасово змонтований бінарник.
 fn executable() -> Result<PathBuf> {
-    #[cfg(target_os = "linux")]
-    if let Some(image) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
-        return Ok(image.into());
-    }
-    let exe = std::env::current_exe()?;
+    let exe = paths::host::self_exe_for_restart()?;
     Ok(exe.to_string_lossy().strip_prefix(r"\\?\").map(PathBuf::from).unwrap_or(exe))
 }
 
