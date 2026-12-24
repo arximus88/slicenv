@@ -543,7 +543,7 @@ initialize → tools/list → tools/call (у т.ч. відсутність ін�
 В ізольованому `XDG_CONFIG_HOME` (лише копія `engines.json`, `SLICENV_CLOUD_OFF=1`), дисплей `:94`:
 
 ```text
-Preferences → MCP → увімкнути сервер: Слухає 127.0.0.1:17357
+Налаштування → «Claude й інші AI» → увімкнути сервер: Слухає 127.0.0.1:17357
 curl без Authorization → HTTP 401
 initialize → notifications/initialized → tools/call project_summary
 object 2 size_mm: [95.23, 106.64, 79.8]
