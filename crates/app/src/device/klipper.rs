@@ -30,7 +30,7 @@ use super::{CloudCmd, CloudMsg, CloudState, guard};
 use crate::{
     i18n::tr,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::ToastKind,
     workspace::Workspace,
 };
@@ -1451,7 +1451,7 @@ fn klipper_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Work
                 )
                 .child(
                     ui::accent_button("klipper-add", IconName::Plus, "Перевірити й додати", !adding)
-                        .when(!adding, |b| b.on_click(cx.listener(|ws, _, _, cx| ws.submit_klipper(cx)))),
+                        .when(!adding, |b| b.on_primary(cx.listener(|ws, _, _, cx| ws.submit_klipper(cx)))),
                 )
                 .into_any_element(),
         ),

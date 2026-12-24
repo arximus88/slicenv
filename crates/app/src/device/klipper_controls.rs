@@ -456,7 +456,7 @@ pub fn panel(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace
     );
     let fan_row = temp_row(
         IconName::Fan,
-        "Обдув деталі",
+        "Обдув",
         job.as_ref()
             .and_then(|j| j.part_fan)
             .map_or_else(|| "—".to_owned(), |f| format!("{:.0}%", f * 100.0)),
