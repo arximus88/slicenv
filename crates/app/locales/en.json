@@ -2946,5 +2946,7 @@
   "Клацни, щоб переглянути й надрукувати.": "Click to preview and print.",
   "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повтори slice_plate": "the Slicenv window opened while slicing: the plate is not sliced there yet. Call slice_plate again",
   "пластина {plate} порожня: спершу add_model": "plate {plate} is empty: call add_model first",
-  "Відкриваю шари пластини {plate}…": "Opening layers of plate {plate}…"
+  "Відкриваю шари пластини {plate}…": "Opening layers of plate {plate}…",
+  "Показати всі": "Show all",
+  "не вибрано": "not chosen"
 }

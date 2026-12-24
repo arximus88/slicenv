@@ -1465,17 +1465,66 @@ impl PresetStore {
         Ok(out)
     }
 
-    /// Що зараз вибрано в Bambu Studio (`BambuStudio.conf` → `presets`).
+    /// Що зараз вибрано в Bambu Studio чи OrcaSlicer (`<застосунок>.conf` → `presets`).
     pub fn studio_selection(&self) -> Option<Selection> {
-        let conf = read_json(&self.root.join("BambuStudio.conf"))
-            .or_else(|_| read_json(&self.root.join("OrcaSlicer.conf")))
-            .ok()?;
+        self.studio_choice().map(|(selection, _)| selection)
+    }
+
+    /// Те саме, що [`Self::studio_selection`], і звідки це взято.
+    pub fn studio_choice(&self) -> Option<(Selection, crate::EngineKind)> {
+        self.studio_choice_in(&paths::vendor_config_home())
+    }
+
+    /// Каталог профілів часто лежить у теці рушія, а вибір — завжди в теці налаштувань
+    /// застосунку. Спершу файл поруч із каталогом, далі — застосунок того самого рушія, потім
+    /// інший: назви системних принтерів у них спільні. Беремо лише принтер, який тут є.
+    fn studio_choice_in(&self, config: &Path) -> Option<(Selection, crate::EngineKind)> {
+        use crate::EngineKind::{Bambu, Orca};
+        let own = |dir: &str| config.join(dir);
+        let mut places = vec![
+            (self.root.clone(), "BambuStudio.conf", Bambu),
+            (self.root.clone(), "OrcaSlicer.conf", Orca),
+        ];
+        let bambu = [
+            (own("BambuStudio"), "BambuStudio.conf", Bambu),
+            (own("BambuStudioBeta"), "BambuStudio.conf", Bambu),
+        ];
+        let orca = (own("OrcaSlicer"), "OrcaSlicer.conf", Orca);
+        if self.engine_kind == Some(Orca) {
+            places.push(orca);
+            places.extend(bambu);
+        } else {
+            places.extend(bambu);
+            places.push(orca);
+        }
+        places
+            .into_iter()
+            .find_map(|(dir, file, kind)| Some((self.studio_selection_from(&dir, file)?, kind)))
+    }
+
+    fn studio_selection_from(&self, dir: &Path, file: &str) -> Option<Selection> {
+        let text = fs::read_to_string(dir.join(file)).ok()?;
+        // На Windows після JSON іде рядок «# MD5 checksum …»: читаємо лише перше значення.
+        let conf: Value = serde_json::Deserializer::from_str(&text).into_iter().next()?.ok()?;
         let presets = conf.get("presets")?;
         let str_of = |key: &str| presets.get(key)?.as_str().map(str::to_owned);
+        let known = |kind: Kind, name: &str| self.get(kind, name).is_some_and(|p| p.instantiable);
+        let saved = str_of("machine").filter(|m| !m.is_empty())?;
+        // Власний профіль Studio, якого в цьому каталозі немає, — принтер, на основі якого він.
+        let machine = if known(Kind::Machine, &saved) {
+            saved
+        } else {
+            user_parent(dir, &saved).filter(|m| known(Kind::Machine, m))?
+        };
+        let defaults = self.defaults_for_machine(&machine);
+        let pick = |kind: Kind, saved: Option<String>, default: Option<String>| {
+            saved.filter(|n| known(kind, n)).or(default).unwrap_or_default()
+        };
+        let filament = presets.get("filaments").and_then(|f| f.get(0)?.as_str().map(str::to_owned));
         Some(Selection {
-            machine: str_of("machine")?,
-            process: str_of("process")?,
-            filament: presets.get("filaments")?.get(0)?.as_str()?.to_owned(),
+            process: pick(Kind::Process, str_of("process"), defaults.as_ref().map(|d| d.process.clone())),
+            filament: pick(Kind::Filament, filament, defaults.map(|d| d.filament)),
+            machine,
             bed_type: conf
                 .get("app")
                 .and_then(|a| a.get("curr_bed_type"))
@@ -1520,6 +1569,21 @@ impl PresetStore {
         }
         selection
     }
+}
+
+/// Батько власного профілю принтера `name` у теці налаштувань студії (`user/<акаунт>/machine`).
+fn user_parent(dir: &Path, name: &str) -> Option<String> {
+    if name.contains(['/', '\\']) {
+        return None;
+    }
+    let file = format!("{name}.json");
+    fs::read_dir(dir.join("user"))
+        .ok()?
+        .flatten()
+        .find_map(|user| read_json(&user.path().join("machine").join(&file)).ok())?
+        .get("inherits")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Профілі, з якими проєкт був збережений (`Metadata/project_settings.config` у 3MF).
@@ -1847,11 +1911,48 @@ mod tests {
     #[test]
     fn studio_numeric_plate_selection_is_a_plate_name() {
         let f = Fixture::new();
+        f.put(Kind::Machine, "M", serde_json::json!({"name":"M"}));
         fs::write(f.0.join("BambuStudio.conf"), serde_json::to_vec(&serde_json::json!({"app":{"curr_bed_type":"4"},"presets":{"machine":"M","process":"P","filaments":["F"]}})).unwrap()).unwrap();
         assert_eq!(
             f.open().studio_selection().unwrap().bed_type,
             "Textured PEI Plate"
         );
+    }
+
+    /// Каталог профілів — у теці рушія, а вибір — у теці налаштувань студії.
+    #[test]
+    fn studio_choice_is_read_from_the_vendor_config_dir() {
+        use crate::EngineKind::{Bambu, Orca};
+        let f = Fixture::new();
+        f.put(Kind::Machine, "A1", serde_json::json!({"name":"A1"}));
+        f.put(Kind::Machine, "P1S", serde_json::json!({"name":"P1S"}));
+        let config = tempfile::tempdir().unwrap();
+        let conf = |app: &str, machine: &str, tail: &str| {
+            fs::create_dir_all(config.path().join(app)).unwrap();
+            let json = serde_json::json!({"presets":{"machine":machine,"process":"немає","filaments":[]}});
+            fs::write(config.path().join(app).join(format!("{app}.conf")), format!("{json}{tail}")).unwrap();
+        };
+        let choice = |kind| {
+            let mut store = f.open();
+            store.engine_kind = Some(kind);
+            store.studio_choice_in(config.path()).map(|(s, from)| (s.machine, from))
+        };
+        assert_eq!(choice(Bambu), None);
+        // Рядок контрольної суми пишуть збірки для Windows.
+        conf("BambuStudio", "P1S", "\n# MD5 checksum 0123456789ABCDEF0123456789ABCDEF\n");
+        assert_eq!(choice(Bambu), Some(("P1S".into(), Bambu)));
+        assert_eq!(choice(Orca), Some(("P1S".into(), Bambu)), "OrcaSlicer ще не налаштовано");
+        conf("OrcaSlicer", "A1", "");
+        assert_eq!(choice(Bambu), Some(("P1S".into(), Bambu)));
+        assert_eq!(choice(Orca), Some(("A1".into(), Orca)));
+        // Власний профіль студії — принтер, на основі якого його створено; чужий — нічого.
+        conf("OrcaSlicer", "Мій P1S", "");
+        let user = config.path().join("OrcaSlicer/user/default/machine");
+        fs::create_dir_all(&user).unwrap();
+        fs::write(user.join("Мій P1S.json"), r#"{"inherits":"P1S"}"#).unwrap();
+        assert_eq!(choice(Orca), Some(("P1S".into(), Orca)));
+        conf("OrcaSlicer", "Невідомий", "");
+        assert_eq!(choice(Orca), Some(("P1S".into(), Bambu)));
     }
 
     #[test]
