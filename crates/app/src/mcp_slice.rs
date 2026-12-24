@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::{Result, bail, ensure};
 use gpui::Context;
+pub(crate) use mcp::plate_fit::check_plate;
 use mcp::session::SliceArgs;
 use serde_json::Value;
 
@@ -65,14 +66,6 @@ fn plan(plate: u32, same_profiles: bool, sliced: bool, running: Option<Running>)
         None if same_profiles => Plan::Window,
         None => Plan::Apart,
     }
-}
-
-/// Чи є на пластині що різати: рушій про порожню каже лише «файл не прочитано».
-pub(crate) fn check_plate(project: &project::Project, plate: u32) -> Result<()> {
-    ensure!(project.plates.iter().any(|p| p.index == plate), "немає пластини {plate}");
-    let placed = project.objects.iter().flat_map(|o| &o.instances).any(|i| i.plate == Some(plate));
-    ensure!(placed, "пластина {plate} порожня: спершу add_model");
-    Ok(())
 }
 
 pub(crate) fn same_profiles(args: &SliceArgs, selection: &slicer::Selection) -> bool {
@@ -230,6 +223,11 @@ mod tests {
         let mut project = project::Project::default();
         project.add_plate("").unwrap();
         assert!(check_plate(&project, 1).unwrap_err().to_string().contains("порожня"));
+        let (mesh, bed) = (project::Primitive::Cube.mesh(), ([0.0; 2], [256.0; 2]));
+        let cube = project.add_mesh_object("куб", mesh, 1, [128.0; 2], bed.0, bed.1).unwrap();
+        assert!(check_plate(&project, 1).is_ok());
+        project.set_printable(cube, false).unwrap();
+        assert!(check_plate(&project, 1).unwrap_err().to_string().contains("вимкнено"));
         assert!(check_plate(&project, 2).unwrap_err().to_string().contains("немає"));
     }
 

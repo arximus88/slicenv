@@ -16,6 +16,7 @@ pub mod session;
 mod status;
 pub mod relay;
 pub mod remote;
+pub mod plate_fit;
 pub mod render;
 
 pub use server::Server;

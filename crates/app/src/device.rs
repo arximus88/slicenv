@@ -2486,7 +2486,7 @@ pub(self) fn history_panel(cloud: &CloudState, cx: &mut Context<Workspace>) -> g
 pub(self) fn duration_text(minutes: u64) -> String {
     let (h, m) = (minutes / 60, minutes % 60);
     if h > 0 {
-        crate::tr_format!("{h} год {m:02} хв")
+        crate::tr_format!("{h} год {m} хв")
     } else {
         crate::tr_format!("{m} хв")
     }
@@ -3039,7 +3039,6 @@ impl Workspace {
         } else {
             plate_bed_type(&gcode_3mf, plate, &self.selection.bed_type)
         };
-        let minutes = out.print_time.as_secs() / 60;
         let model_id = self
             .cloud
             .printers
@@ -3051,7 +3050,7 @@ impl Workspace {
         let plate_label = crate::tr_format!("Пластина {plate}");
         // (іконка, виділене, решта): час і вага — цифри, за якими вирішують, чи друкувати.
         let job_facts: Vec<(IconName, String, String)> = vec![
-            (IconName::Clock, duration_text(minutes), String::new()),
+            (IconName::Clock, crate::preview::short_time(out.print_time.as_secs_f32()), String::new()),
             (
                 IconName::Disc,
                 crate::tr_format!("{grams:.1} г", grams = out.filament_grams),

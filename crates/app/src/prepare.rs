@@ -35,6 +35,10 @@ pub fn render(
                 cx,
             )
         }))
+        .on_drop(cx.listener(|ws, files: &gpui::ExternalPaths, window, cx| {
+            let position = window.mouse_position();
+            ws.drop_model_files(files.paths().to_vec(), position, window, cx)
+        }))
         .into_any_element();
     docked("prepare-docks", ws, Some(left), center, Some(right), cx)
 }
@@ -478,8 +482,10 @@ fn center(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) 
         .bg(z.editor)
         .child(
             ws.viewport(cx)
+                .children(crate::plate_checks::empty_hint(ws, cx))
                 .child(crate::navigation::cube(ws, cx))
                 .child(crate::tools::toolbar(ws, cx))
+                .children(crate::plate_checks::card(ws, cx))
                 .children(crate::tool_panels::panel(ws, window, cx))
                 .children(crate::tools::readout(ws))
                 .children(crate::plate_controls::tooltip(ws))

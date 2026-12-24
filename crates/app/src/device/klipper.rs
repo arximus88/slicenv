@@ -1225,7 +1225,7 @@ impl Workspace {
         let summary = format!(
             "{project} · {} {plate} · {} · {} · {}",
             tr("пластина"),
-            super::duration_text(out.print_time.as_secs() / 60),
+            crate::preview::short_time(out.print_time.as_secs_f32()),
             crate::tr_format!("{grams:.1} г", grams = out.filament_grams),
             self.selection.filament
         );

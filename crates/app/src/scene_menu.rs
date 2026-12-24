@@ -2,7 +2,7 @@
 //! OrcaSlicer: на порожньому місці — меню столу, на об’єкті — меню об’єкта. Тут же дії
 //! мультивибору (вибрати все, видалити, розкласти) і додавання / заміна / перезавантаження моделей.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use gpui::{AnyElement, Context, PathPromptOptions, Pixels, Point, Window};
 use project::{Handy, InstanceRef, Primitive, Project, VolumeKind};
@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Відстань між об’єктами при розкладанні, мм (як у кнопки «Розкласти»).
-const SPACING: f64 = 6.0;
+pub(crate) const SPACING: f64 = 6.0;
 
 /// Що саме під курсором, коли відкрито меню.
 #[derive(Clone, Debug)]
@@ -436,15 +436,30 @@ impl Workspace {
         if keys.is_empty() {
             return;
         }
-        self.mutate("Дублювання", window, cx, move |p| {
+        let sites = self.sites();
+        let mut placed = Ok(());
+        if self.mutate("Дублювання", window, cx, |p| {
             let mut copies = Vec::new();
+            // Копії вибору лишаються групою — окремою на кожній пластині.
+            let mut groups: BTreeMap<u32, Vec<InstanceRef>> = BTreeMap::new();
             for key in keys {
                 let copy = p.duplicate_instance(key)?;
-                p.translate(copy, project::DVec3::new(10.0, 10.0, 0.0))?;
+                match p.instance(copy)?.plate {
+                    Some(plate) => groups.entry(plate).or_default().push(copy),
+                    None => p.translate(copy, project::DVec3::new(10.0, 10.0, 0.0))?,
+                }
                 copies.push(copy);
             }
+            for (plate, group) in groups {
+                if !sites.place(p, &[group], plate)? {
+                    placed = Err(plate);
+                }
+            }
             Ok(Some(copies))
-        });
+        }) && let Err(plate) = placed
+        {
+            self.tell_no_room(plate, cx);
+        }
     }
 
     /// Центр групи вибраних — у центр столу.
@@ -493,10 +508,13 @@ impl Workspace {
         });
     }
 
-    /// «A»: з вибором із двох і більше об’єктів — лише їх, інакше всю пластину.
+    /// «A»: з вибором із двох і більше об’єктів — лише їх, інакше всю пластину. Вибрано всю
+    /// пластину (Ctrl+A) — це теж уся пластина: якщо місця бракує, решта йде на нові.
     pub fn arrange_selection_or_plate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let keys = self.selection_keys();
-        let selection = (keys.len() >= 2).then_some(keys);
+        let selection = match (&self.project, self.active_plate_number()) {
+            (Some(project), Some(plate)) => arranged_selection(project, plate, self.selection_keys()),
+            _ => None,
+        };
         self.arrange_objects(selection, window, cx);
     }
 
@@ -546,12 +564,17 @@ impl Workspace {
     ) {
         let (center, lo, hi) = self.placement(at);
         let name = crate::i18n::tr(name);
-        if self.mutate(label, window, cx, move |p| {
-            Ok(Some(vec![
-                p.add_mesh_object(&name, mesh, plate, center, lo, hi)?,
-            ]))
+        let sites = self.sites();
+        let mut placed = true;
+        if self.mutate(label, window, cx, |p| {
+            let key = p.add_mesh_object(&name, mesh, plate, center, lo, hi)?;
+            placed = sites.place(p, &[vec![key]], plate)?;
+            Ok(Some(vec![key]))
         }) {
             self.show_plate_number(plate);
+            if !placed {
+                self.tell_no_room(plate, cx);
+            }
         }
     }
 
@@ -627,7 +650,7 @@ impl Workspace {
                             .collect::<Vec<_>>()
                     },
                     move |this, models, window, cx| {
-                        this.add_read_models(models, plate, at, false, window, cx)
+                        this.add_read_models(models, plate, at, window, cx)
                     },
                     cx,
                 );
@@ -648,7 +671,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let origin = self.job_target().geometry().plate_exists(plate);
-        let beside = at.is_none();
         self.spawn_job(
             JobKind::Import,
             origin,
@@ -657,19 +679,19 @@ impl Workspace {
                 vec![(path, model)]
             },
             move |this, models, window, cx| {
-                this.add_read_models(models, plate, at, beside, window, cx)
+                this.add_read_models(models, plate, at, window, cx)
             },
             cx,
         );
     }
 
-    /// `beside` — розкласти нові моделі навколо наявних на пластині (решта лишається на місці).
+    /// Кожна модель стає в точку `at` (без неї — у центр столу), а якщо там зайнято — на
+    /// найближче вільне місце; наявні на пластині об’єкти не рухаються.
     pub(crate) fn add_read_models(
         &mut self,
         models: Vec<(PathBuf, anyhow::Result<project::ImportedModel>)>,
         plate: u32,
         at: Option<[f64; 2]>,
-        beside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -688,37 +710,83 @@ impl Workspace {
             return;
         }
         let (center, lo, hi) = self.placement(at);
-        let many = ready.len() > 1;
-        let crowded = beside
-            && self.project.as_ref().is_some_and(|p| {
-                p.plates
-                    .iter()
-                    .any(|pl| pl.index == plate && !pl.objects.is_empty())
-            });
-        if self.mutate("Додавання моделей", window, cx, move |p| {
-            let mut keys = Vec::new();
+        let sites = self.sites();
+        let mut placed = true;
+        if self.mutate("Додавання моделей", window, cx, |p| {
+            let mut groups = Vec::new();
             for model in ready {
-                keys.extend(p.add_model(model, plate, center, lo, hi)?);
+                groups.push(p.add_model(model, plate, center, lo, hi)?);
             }
-            // 3MF з кількома пластинами приходить зі своїм розкладом на всі пластини
-            // джерела: що не влазить у стіл одним блоком, розкладаємо.
-            let spill = {
-                let (mut a, mut b) = (glam::DVec3::MAX, glam::DVec3::MIN);
-                for key in &keys {
-                    if let Ok(Some(bounds)) = p.instance_bounds(*key) {
-                        a = a.min(bounds.min);
-                        b = b.max(bounds.max);
-                    }
-                }
-                keys.len() > 1 && (b.x - a.x > hi[0] - lo[0] || b.y - a.y > hi[1] - lo[1])
-            };
-            if many || crowded || spill {
-                // Кілька файлів з одного місця не мають лягти один на одного.
-                let _ = p.arrange_instances_on_bed(plate, &keys, SPACING, lo, hi);
-            }
-            Ok(Some(keys))
+            // Модель із кількох об’єктів (3MF) лишається групою; розклад із кількох пластин, що
+            // цілим не влазить, `place_beside` розбирає.
+            placed = sites.place(p, &groups, plate)?;
+            Ok(Some(groups.concat()))
         }) {
             self.show_plate_number(plate);
+            if !placed {
+                self.tell_no_room(plate, cx);
+            }
+        }
+    }
+
+    /// Файли моделей, кинуті на стіл із файлового менеджера.
+    pub(crate) fn drop_model_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let gcode = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcode"));
+        if self.project.is_none() || paths.iter().any(gcode) {
+            if let Some(path) = paths.into_iter().next() {
+                self.open(path, window, cx);
+            }
+            return;
+        }
+        let Some((plate, at)) = self.drop_target(position) else {
+            self.toast(ToastKind::Error, crate::i18n::tr("У проєкті немає пластини"), cx);
+            return;
+        };
+        let origin = self.job_target().geometry().plate_exists(plate);
+        self.spawn_job(
+            JobKind::Import,
+            origin,
+            move || paths.into_iter().map(|p| (p.clone(), project::read_model(&p))).collect::<Vec<_>>(),
+            move |this, models, window, cx| this.add_read_models(models, plate, at, window, cx),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Стіл і сусідні пластини, серед яких шукають місце новим об’єктам.
+    pub(crate) fn sites(&self) -> Sites {
+        Sites {
+            bed: self.bed_bounds(),
+            offsets: self
+                .plates
+                .iter()
+                .filter(|p| p.number > 0)
+                .map(|p| (p.number, self.plate_offset(p.number)))
+                .collect(),
+        }
+    }
+
+    /// Нові об’єкти стоять поруч зі столом. Про завелику модель скаже картка «не вміщується».
+    pub(crate) fn tell_no_room(&mut self, plate: u32, cx: &mut Context<Self>) {
+        let volume = self.build_volume();
+        let too_big = self.project.as_ref().is_some_and(|p| {
+            self.selection_keys().iter().any(|k| {
+                matches!(p.instance_bounds(*k), Ok(Some(b)) if matches!(volume.fit(b), project::Fit::TooBig(_)))
+            })
+        });
+        if !too_big {
+            self.toast_with_action(
+                ToastKind::Warning,
+                crate::i18n::tr("На столі немає вільного місця: нове стоїть поруч і не надрукується"),
+                crate::widgets::ToastAction::Arrange { epoch: self.project_epoch, plate },
+                cx,
+            );
         }
     }
 
@@ -1507,6 +1575,41 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
         ),
     ]);
     entries
+}
+
+/// Де стоять пластини сцени: новий об’єкт, якому на столі немає місця, не має лягти на сусідню.
+pub(crate) struct Sites {
+    bed: ([f64; 2], [f64; 2]),
+    offsets: Vec<(u32, glam::Vec3)>,
+}
+
+impl Sites {
+    /// Знаходить місце групам на пластині `plate`; `false` — комусь довелося стати поруч зі столом.
+    pub(crate) fn place(&self, p: &mut Project, groups: &[Vec<InstanceRef>], plate: u32) -> anyhow::Result<bool> {
+        let offset = |n| self.offsets.iter().find(|(p, _)| *p == n).map_or(glam::Vec3::ZERO, |(_, o)| *o);
+        let own = offset(plate);
+        let (lo, hi) = self.bed;
+        let avoid: Vec<_> = self
+            .offsets
+            .iter()
+            .filter(|(n, _)| *n != plate)
+            .map(|(_, o)| {
+                let d = [f64::from(o.x - own.x), f64::from(o.y - own.y)];
+                ([lo[0] + d[0], lo[1] + d[1]], [hi[0] + d[0], hi[1] + d[1]])
+            })
+            .collect();
+        p.place_beside(groups, plate, self.bed, SPACING, &avoid)
+    }
+}
+
+/// Кого розкладати за «A»: `None` — усю пластину.
+fn arranged_selection(project: &Project, plate: u32, keys: Vec<InstanceRef>) -> Option<Vec<InstanceRef>> {
+    let whole = project.objects.iter().all(|o| {
+        o.instances.iter().enumerate().all(|(instance, i)| {
+            i.plate != Some(plate) || keys.contains(&InstanceRef { object: o.id, instance })
+        })
+    });
+    (keys.len() >= 2 && !whole).then_some(keys)
 }
 
 // ---- дії меню об’єкта ----

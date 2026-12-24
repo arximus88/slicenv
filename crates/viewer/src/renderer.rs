@@ -180,6 +180,7 @@ pub struct Renderer {
     /// Вибрана негативна частина чи модифікатор, видна й усередині моделі.
     modifier_xray: Option<(wgpu::Buffer, u32)>,
     highlight: Vec<(wgpu::Buffer, u32)>,
+    warnings: Vec<(wgpu::Buffer, u32)>,
     hover: Option<(wgpu::Buffer, u32)>,
     overlay: Option<(wgpu::Buffer, u32)>,
     surface_overlay: Option<(wgpu::Buffer, u32)>,
@@ -651,6 +652,7 @@ impl Renderer {
             modifiers: None,
             modifier_xray: None,
             highlight: Vec::new(),
+            warnings: Vec::new(),
             hover: None,
             overlay: None,
             surface_overlay: None,
@@ -934,6 +936,16 @@ impl Renderer {
                     [0.175, 0.418, 0.807, 1.0],
                 )
             })
+            .collect();
+    }
+
+    /// Рамки об’єктів із зауваженням (перетин, не на столі): трохи ширші за рамку вибору,
+    /// щоб обидві було видно на тому самому об’єкті.
+    pub fn set_warnings(&mut self, bounds: impl IntoIterator<Item = (glam::Vec3, glam::Vec3)>) {
+        let margin = glam::Vec3::splat(0.8);
+        self.warnings = bounds
+            .into_iter()
+            .map(|(lo, hi)| box_lines(&self.device, "warnings", lo - margin, hi + margin, [0.86, 0.36, 0.03, 1.0]))
             .collect();
     }
 
@@ -1900,7 +1912,7 @@ impl Renderer {
                 pass.draw(0..*count, 0..1);
             }
 
-            for (buffer, count) in self.hover.iter().chain(&self.highlight) {
+            for (buffer, count) in self.hover.iter().chain(&self.warnings).chain(&self.highlight) {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..*count, 0..1);

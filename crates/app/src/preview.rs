@@ -932,7 +932,7 @@ pub fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoEleme
     if ws.preview.is_none() {
         // Невдала нарізка — картка: що сталось, хто виправляє, що зробити, деталі.
         if let crate::workspace::SliceState::Failed(err, failure) = &ws.slice_state {
-            let card = failure_card(err.clone(), failure.clone(), ws.can_slice(), ws.slice_exhausted, ws.slice_fallback.clone(), cx);
+            let card = failure_card(err.clone(), failure.clone(), ws.can_slice(), ws.slice_exhausted, ws.slice_fallback.clone(), ws.plate_problem(), cx);
             let page = div()
                 .relative()
                 .flex()
@@ -1067,6 +1067,7 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
     let can_slice = ws.can_slice();
     let stale = ws.active_slice_stale();
     let no_engine = ws.engine_missing();
+    let nothing = ws.slice_blocker().filter(|_| !no_engine);
     let hint = match slice_progress(ws, cx) {
         Some(progress) => progress,
         None if ws.preview_loading() => div()
@@ -1095,6 +1096,8 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(crate::i18n::tr(if no_engine {
                                 "Немає рушія нарізки"
+                            } else if nothing.is_some() {
+                                "Нарізати нічого"
                             } else if stale {
                                 "Нарізка застаріла"
                             } else {
@@ -1106,13 +1109,13 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
                             .text_xs()
                             .text_color(z.text_muted)
                             .whitespace_normal()
-                            .child(crate::i18n::tr(if no_engine {
+                            .child(nothing.unwrap_or_else(|| crate::i18n::tr(if no_engine {
                                 "Slicenv нарізає через OrcaSlicer або Bambu Studio. Встанови один із них кнопкою «Встановити рушій» угорі."
                             } else if stale {
                                 "Пластину або параметри змінено після нарізки — наріж її знову."
                             } else {
                                 "Нарізай пластину — тут з’являться траєкторії по шарах, час і витрата філаменту."
-                            })),
+                            }))),
                     ),
             )
             // Без рушія дія одна — на панелі вгорі; другої кнопки тут немає.
@@ -1668,7 +1671,6 @@ fn legend_section(
         ColorScheme::LineType => out.extend(line_type_table(ws, cx)),
         ColorScheme::Filament => {
             let colors = &preview.options.filaments;
-            let with_cost = preview.report.tools.iter().any(|t| t.cost.is_some());
             let m: Vec<String> = preview
                 .report
                 .tools
@@ -1685,22 +1687,10 @@ fn legend_section(
                 col_width(m.iter().map(String::as_str), ""),
                 col_width(g.iter().map(String::as_str), ""),
             );
-            let cost_h = crate::i18n::tr("Вартість");
-            let w_cost = col_width(["0.00"], &cost_h);
-            let mut columns = vec![(w_m + w_g + 12., "Філамент")];
-            if with_cost {
-                columns.push((w_cost, "Вартість"));
-            }
-            out.push(table_header("", &columns, false).into_any_element());
+            out.push(table_header("", &[(w_m + w_g + 12., "Філамент")], false).into_any_element());
             for (i, tool) in preview.report.tools.iter().enumerate() {
                 let color = colors.get(usize::from(tool.tool)).copied().map(srgb_hsla);
-                let mut cells = vec![cell(w_m, m[i].clone()), cell(w_g, g[i].clone())];
-                if with_cost {
-                    cells.push(cell(
-                        w_cost,
-                        tool.cost.map(|c| format!("{c:.2}")).unwrap_or_default(),
-                    ));
-                }
+                let cells = vec![cell(w_m, m[i].clone()), cell(w_g, g[i].clone())];
                 out.push(
                     table_row(
                         ("filament-row", usize::from(tool.tool)),
@@ -1811,20 +1801,21 @@ fn stat_row(label: &str, value: String) -> gpui::Div {
         )
 }
 
-/// «Загальна оцінка» Bambu: філамент, вартість і час; рядки без даних не показуються.
+/// «Загальна оцінка» Bambu: філамент і час; рядки без даних не показуються. Вартості немає:
+/// профілі не кажуть, у якій вона валюті, а голе число нічого не означає.
 fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
     let z = zed();
     let r = &preview.report;
     let mut rows = vec![ui::group_title("Загальна оцінка").into_any_element()];
     let filament = |(m, g): (f64, f64)| crate::tr_format!("{m:.2} м  {g:.2} г");
-    if let Some(total) = r.total_filament {
-        rows.push(stat_row("Увесь філамент", filament(total)).into_any_element());
+    let total = r.total_filament.map(filament);
+    // Без підтримок і башти модель і є весь філамент: однакове двічі не показуємо.
+    let model = r.model_filament.map(filament).filter(|m| Some(m) != total.as_ref());
+    if let Some(total) = total {
+        rows.push(stat_row("Увесь філамент", total).into_any_element());
     }
-    if let Some(model) = r.model_filament {
-        rows.push(stat_row("Філамент моделі", filament(model)).into_any_element());
-    }
-    if let Some(cost) = r.cost {
-        rows.push(stat_row("Вартість", format!("{cost:.2}")).into_any_element());
+    if let Some(model) = model {
+        rows.push(stat_row("Філамент моделі", model).into_any_element());
     }
     if let Some(p) = r.prepare {
         rows.push(stat_row("Підготовка", short_time(p)).into_any_element());
@@ -1891,9 +1882,6 @@ fn all_plates_section(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Vec<gp
             );
         }
     }
-    if let Some(cost) = summary.cost() {
-        rows.push(stat_row("Вартість", format!("{cost:.2}")).into_any_element());
-    }
     // Головне число розділу — сумарний час: виділено, як «Загальний час» оцінки.
     rows.push(
         stat_row("Час друку", short_time(summary.time_s))
@@ -1943,7 +1931,7 @@ fn note(text: String) -> gpui::Div {
 }
 
 /// Текст «Копіювати»: рядок на пластину (час і вага), разом, філамент по слотах,
-/// вартість і явна примітка про ненарізані.
+/// і явна примітка про ненарізані.
 fn project_summary_text(summary: &gcode::ProjectSummary) -> String {
     let mut lines = Vec::new();
     for plate in &summary.plates {
@@ -1977,9 +1965,6 @@ fn project_summary_text(summary: &gcode::ProjectSummary) -> String {
                 None => crate::tr_format!("Філамент {n}: {m:.2} м", n = tool.tool + 1, m = tool.m),
             });
         }
-    }
-    if let Some(cost) = summary.cost() {
-        lines.push(crate::tr_format!("Вартість: {cost:.2}", cost = cost));
     }
     if !summary.unsliced.is_empty() {
         let list = summary.unsliced.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
@@ -2178,6 +2163,7 @@ fn failure_card(
     can_slice: bool,
     exhausted: bool,
     fallback: Option<crate::engines::SliceFallback>,
+    problem: Option<crate::plate_checks::Problem>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     use slicer::FailureKind;
@@ -2187,7 +2173,7 @@ fn failure_card(
         Some(f) => (
             f.kind,
             tr(f.title),
-            tr(f.hint),
+            crate::i18n::tr_rendered(&f.hint),
             f.reason.clone(),
             f.code.map(|c| crate::tr_format!("код {}", c)).or(f.signal.map(|s| {
                 // Windows: NTSTATUS аварії (0xC0000005), а не «сигнал −1073741819».
@@ -2237,6 +2223,8 @@ fn failure_card(
         code_of.is_some_and(|c| matches!(c, -15 | -16 | -17 | -18 | -25 | -51));
     // Новіша версія 3MF: допомагає лише дозвіл рушію відкривати такі файли.
     let newer_file = code_of == Some(-24);
+    // «Немає чого різати»: виправляє дія з моделлю, а не повтор нарізки.
+    let problem = problem.filter(|_| code_of.is_some_and(|c| slicer::NOTHING_TO_SLICE.contains(&c)));
     div()
         .flex()
         .size_full()
@@ -2361,6 +2349,9 @@ fn failure_card(
                                 .on_click(cx.listener(|this, _, window, cx| this.open_packages(window, cx))),
                             ),
                         })
+                        .when_some(problem, |d, problem| {
+                            d.child(crate::plate_checks::fix_button("failed-slice-fix", problem, cx))
+                        })
                         .when(newer_file, |d| {
                             d.child(
                                 ui::accent_button("failed-slice-newer", IconName::Scissors, "Дозволити новіші 3MF і нарізати", true)
@@ -2387,7 +2378,7 @@ fn failure_card(
                             )
                         })
                         .child(
-                            (if settings_problem || newer_file || exhausted {
+                            (if settings_problem || newer_file || exhausted || problem.is_some() {
                                 ui::ghost_button("failed-slice-retry", Some(IconName::Scissors), "Нарізати знову").when(!can_slice, |d| ui::Toggle::inert(d, true))
                             } else {
                                 ui::accent_button("failed-slice-retry", IconName::Scissors, "Нарізати знову", can_slice)

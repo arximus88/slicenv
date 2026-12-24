@@ -98,10 +98,22 @@ impl Workspace {
     /// Після будь-якої зміни проєкту: перебудувати сітки, рамку вибору й скинути нарізку.
     pub(crate) fn project_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _profile = settings::profile::Span::new("project_changed");
-        self.finish_checkpoint();
+        let before = self.finish_checkpoint();
+        self.project_changed_since(before, window, cx);
+    }
+
+    /// `before` — проєкт до зміни: з ним чинними лишаються нарізки пластин, яких вона не торкнулась.
+    pub(crate) fn project_changed_since(
+        &mut self,
+        before: Option<Project>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.edited = true;
-        // Зупиняє нарізку; застарілою стає лише пластина, чий вміст змінився (`plate_strip`).
-        self.invalidate_geometry();
+        match &before {
+            Some(before) => self.invalidate_changed(before),
+            None => self.invalidate_geometry(),
+        }
         self.preview = None;
         if let Some(project) = &self.project {
             match plates_of(project) {
@@ -113,6 +125,8 @@ impl Workspace {
                         .and_then(|n| self.plates.iter().position(|p| p.number == n))
                         .unwrap_or(0)
                         .min(self.plates.len().saturating_sub(1));
+                    self.forget_gone_plates();
+                    self.restore_slice_state();
                     self.sync_plate_scene();
                 }
                 Err(err) => self.error = Some(crate::i18n::tr_error(&err).into()),
@@ -176,6 +190,7 @@ impl Workspace {
             }
         }
         self.renderer.set_highlights(boxes);
+        self.sync_warning_boxes();
         // Наведення перерахується з наступним рухом миші.
         self.hovered = None;
         self.renderer.set_hover(None);
@@ -411,7 +426,16 @@ impl Workspace {
             return;
         };
         let mut arranged = project.clone();
-        let report = match arranged.arrange_contours(number, keys.as_deref(), lo, hi, options, true) {
+        let mut report = arranged.arrange_contours(number, keys.as_deref(), lo, hi, options, true);
+        // Деталь на весь стіл не лишає місця для відступу від краю.
+        if options.margin > 0.0
+            && report.as_ref().is_err_and(|e| e.downcast_ref::<project::ArrangeCapacity>().is_some_and(|c| c.fitted == 0))
+        {
+            let to_the_edge = project::ArrangeOptions { margin: 0.0, ..options };
+            arranged = project.clone();
+            report = arranged.arrange_contours(number, keys.as_deref(), lo, hi, to_the_edge, true);
+        }
+        let report = match report {
             Ok(report) => report,
             Err(err) => {
                 let message = if let Some(capacity) = err.downcast_ref::<project::ArrangeCapacity>() {
@@ -490,6 +514,7 @@ impl Workspace {
                 self.project_changed(window, cx);
                 if let Some(i) = self.plates.iter().position(|p| p.number == index) {
                     self.show_plate(i);
+                    self.reveal_active_plate();
                 }
             }
             Err(err) => self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx),
@@ -507,7 +532,7 @@ impl Workspace {
         // Як у Bambu Studio й Orca: пластина зникає разом зі своїми об’єктами. Якщо лишити
         // їх «поза пластиною», вони стоять на місці видаленої, а наступні пластини зсуваються
         // на її слот поверх них — і здається, що видалено останню пластину.
-        self.mutate("Видалення пластини", window, cx, move |p| {
+        let deleted = self.mutate("Видалення пластини", window, cx, move |p| {
             let members: Vec<_> = p
                 .objects
                 .iter()
@@ -521,6 +546,9 @@ impl Workspace {
             p.delete_plate(number)?;
             Ok(Some(Vec::new()))
         });
+        if deleted {
+            self.reveal_active_plate();
+        }
     }
 
     /// 3MF збережено в Bambu Studio: Orca порівнює його версію зі своєю, хоча це різні програми.
@@ -954,6 +982,7 @@ impl Workspace {
             bounds,
             object_bounds,
         });
+        self.sync_warning_boxes();
     }
 
     /// Після зміни трансформації під час перетягування: лише матриця й рамка.
@@ -1417,6 +1446,16 @@ pub fn panel(
                 .when(!printable, |d| {
                     d.child(ui::icon(IconName::EyeOff).text_color(z.warning))
                         .tooltip(|window, cx| Tooltip::new("Не друкується").build(window, cx))
+                })
+                .when_some(ws.instance_problem(key, plate.number), |d, why| {
+                    let why = SharedString::from(why);
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("obj-problem-{}-{}", key.object, key.instance)))
+                            .flex_none()
+                            .child(ui::icon(IconName::TriangleAlert).text_color(z.warning))
+                            .tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx)),
+                    )
                 })
                 .child(
                     div()

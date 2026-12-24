@@ -1266,6 +1266,19 @@ pub enum ToastAction {
     ShowSlice { epoch: u64, plate: u32 },
     /// «Перезавантажити»: змінені на диску вихідні файли об’єктів.
     ReloadSources,
+    /// «Розкласти» пластину, на якій забракло місця (документ — за його епохою).
+    Arrange { epoch: u64, plate: u32 },
+}
+
+impl ToastAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::SliceWarnings => "Показати",
+            Self::ShowSlice { .. } => "Переглянути",
+            Self::ReloadSources => "Перезавантажити",
+            Self::Arrange { .. } => "Розкласти",
+        }
+    }
 }
 
 pub struct Toast {
@@ -1316,6 +1329,27 @@ impl crate::workspace::Workspace {
             .ok();
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Дія сповіщення `id`: її дають і кнопка, і вся картка. Удруге (клік по кнопці доходить і до
+    /// картки) сповіщення вже немає.
+    fn run_toast_action(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.toasts.iter().position(|t| t.id == id && t.action.is_some()) else { return };
+        match self.toasts.remove(index).action {
+            Some(ToastAction::SliceWarnings) => self.show_after_slice_warnings(window, cx),
+            Some(ToastAction::ShowSlice { epoch, plate }) => self.show_sliced_plate(epoch, plate, cx),
+            Some(ToastAction::ReloadSources) => self.reload_pending_sources(cx),
+            Some(ToastAction::Arrange { epoch, plate }) => {
+                let index = self.plates.iter().position(|p| p.number == plate);
+                if let Some(index) = index.filter(|_| epoch == self.project_epoch) {
+                    self.enter_page(crate::workspace::Page::Prepare, cx);
+                    self.show_plate(index);
+                    self.arrange_plate(window, cx);
+                }
+            }
+            None => {}
+        }
         cx.notify();
     }
 
@@ -1474,8 +1508,9 @@ impl crate::workspace::Workspace {
                     ToastKind::Error => (IconName::CircleX, z.error),
                 };
                 let id = t.id;
-                div()
-                    .id(("toast", id))
+                // Картка тримає вказівник на собі: клік не доходить до поля під нею, а поле не
+                // показує своєї підказки поверх сповіщення.
+                ui::scene_control(("toast", id))
                     .flex()
                     .items_start()
                     .gap(px(8.))
@@ -1491,33 +1526,25 @@ impl crate::workspace::Workspace {
                     .text_sm()
                     .child(div().pt(px(3.)).child(ui::icon(icon).text_color(color)))
                     .child(div().flex_1().min_w_0().pt(px(1.)).child(t.text.clone()))
-                    .children(t.action.map(|action| match action {
-                        ToastAction::SliceWarnings => ui::ghost_button(("toast-action", id), None, "Показати")
+                    .when(t.action.is_some(), |d| {
+                        d.cursor_pointer().on_click(
+                            cx.listener(move |this, _, window, cx| this.run_toast_action(id, window, cx)),
+                        )
+                    })
+                    .children(t.action.map(|action| {
+                        ui::ghost_button(("toast-action", id), None, action.label())
                             // Без рамки підпис не відрізнити від тексту сповіщення.
                             .border_1()
                             .border_color(z.border)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.toasts.retain(|t| t.id != id);
-                                this.show_after_slice_warnings(window, cx);
-                            })),
-                        ToastAction::ShowSlice { epoch, plate } => ui::ghost_button(("toast-action", id), None, "Переглянути")
-                            .border_1()
-                            .border_color(z.border)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.toasts.retain(|t| t.id != id);
-                                this.show_sliced_plate(epoch, plate, cx);
-                            })),
-                        ToastAction::ReloadSources => ui::ghost_button(("toast-action", id), None, "Перезавантажити")
-                            .border_1()
-                            .border_color(z.border)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.toasts.retain(|t| t.id != id);
-                                this.reload_pending_sources(cx);
-                            })),
+                                cx.stop_propagation();
+                                this.run_toast_action(id, window, cx)
+                            }))
                     }))
                     .child(
                         ui::icon_button(("toast-close", id), IconName::X, "Закрити").on_click(
                             cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.toasts.retain(|t| t.id != id);
                                 cx.notify();
                             }),

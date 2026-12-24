@@ -74,7 +74,7 @@ pub(crate) enum Rest {
     Leave,
 }
 
-type Span = Range<i32>;
+pub(crate) type Span = Range<i32>;
 
 #[derive(Default, PartialEq, Eq)]
 struct Mask {
@@ -112,7 +112,7 @@ struct Grid {
     border: IVec2,
 }
 
-fn union(row: &mut Vec<Span>, mut span: Span) {
+pub(crate) fn union(row: &mut Vec<Span>, mut span: Span) {
     let first = row.partition_point(|s| s.end < span.start);
     let end = first + row[first..].partition_point(|s| s.start <= span.end);
     if first == end {
@@ -222,13 +222,50 @@ fn raster_size(size: DVec2) -> IVec2 {
 }
 
 impl Grid {
+    fn new(lo: [f64; 2], hi: [f64; 2], options: ArrangeOptions) -> Result<Self> {
+        ensure!(
+            options.spacing.is_finite() && options.spacing >= 0.0,
+            "некоректний проміжок"
+        );
+        ensure!(
+            options.margin.is_finite() && options.margin >= 0.0,
+            "некоректний відступ"
+        );
+        let origin = DVec2::from_array(lo) + options.margin;
+        let dims = DVec2::from_array(hi) - options.margin - origin;
+        ensure!(
+            dims.is_finite() && dims.min_element() > 0.0,
+            "некоректний стіл"
+        );
+        let step = 0.5_f64.max(dims.max_element() / 1024.0);
+        let size = (dims / step).floor().as_ivec2();
+        let gap = options.spacing / step;
+        Ok(Grid {
+            origin,
+            size,
+            step,
+            gap,
+            border: IVec2::splat(gap.ceil() as i32).min(size),
+        })
+    }
+
     fn item(&self, project: &Project, key: InstanceRef, bounds: Bounds, rotate: bool) -> Result<Item> {
+        self.group_item(project, &[key], bounds, rotate)
+    }
+
+    /// Several instances as one rigid item; `bounds` are their common bounds.
+    fn group_item(&self, project: &Project, keys: &[InstanceRef], bounds: Bounds, rotate: bool) -> Result<Item> {
+        let key = *keys.first().ok_or_else(|| anyhow::anyhow!("порожня модель"))?;
         let size = bounds.size().truncate();
-        let local: Vec<_> = project
-            .world_triangles(key)?
-            .into_iter()
-            .map(|(_, _, v)| v.map(|v| v.truncate() - bounds.min.truncate()))
-            .collect();
+        let mut local: Vec<[DVec2; 3]> = Vec::new();
+        for key in keys {
+            local.extend(
+                project
+                    .world_triangles(*key)?
+                    .into_iter()
+                    .map(|(_, _, v)| v.map(|v| v.truncate() - bounds.min.truncate())),
+            );
+        }
         let mut shapes: Vec<Shape> = Vec::new();
         let mut area = 0;
         for angle in 0..if rotate { 4 } else { 1 } {
@@ -496,6 +533,58 @@ impl Project {
         Ok(self.place_contours(plate, keys, lo, hi, options, rest)?.0)
     }
 
+    /// Moves instances of a plate as one rigid body to the nearest free place; they stay put when
+    /// theirs is free. `false` — there is no room, nothing changed.
+    pub(crate) fn move_group(
+        &mut self,
+        plate: u32,
+        keys: &[InstanceRef],
+        (lo, hi): ([f64; 2], [f64; 2]),
+        options: ArrangeOptions,
+    ) -> Result<bool> {
+        ensure!(!self.plate_locked(plate), "пластина заблокована");
+        let grid = Grid::new(lo, hi, options)?;
+        let mut bed = vec![Vec::new(); (grid.size.y + 2 * grid.border.y) as usize];
+        let mut group: Option<Bounds> = None;
+        for (key, bounds) in self.plate_bounds(Some(plate))? {
+            if keys.contains(&key) {
+                group = Some(group.map_or(bounds, |g| Bounds {
+                    min: g.min.min(bounds.min),
+                    max: g.max.max(bounds.max),
+                }));
+            } else {
+                grid.stamp_original(self, &mut bed, key, bounds)?;
+            }
+        }
+        let group = group.ok_or_else(|| anyhow::anyhow!("порожня сітка"))?;
+        ensure!(group.size().is_finite(), "некоректні габарити");
+        let item = grid.group_item(self, keys, group, false)?;
+        let Some(shape) = item.shapes.first() else {
+            return Ok(false);
+        };
+        let start = (group.min.truncate() - grid.origin) / grid.step;
+        let end = (group.max.truncate() - grid.origin) / grid.step;
+        // Округлення до клітинки менше за неї саму, тож зайнятість перевіряє та сама маска.
+        let at = start.round().as_ivec2();
+        let halo = (shape.clearance.size.y - shape.core.size.y) / 2;
+        if start.cmpge(DVec2::splat(-1e-6)).all()
+            && end.cmple(grid.size.as_dvec2() + 1e-6).all()
+            && next_x(&bed, &shape.clearance, at.x, at.y + grid.border.y - halo) == at.x
+        {
+            return Ok(true);
+        }
+        let items = [item];
+        let placed = pack(&items, &[0], bed, &grid, ArrangePreset::LessMovement, 0);
+        let Some(place) = placed.first() else {
+            return Ok(false);
+        };
+        let shift = grid.origin + place.at.as_dvec2() * grid.step - group.min.truncate();
+        for key in keys {
+            self.translate(*key, shift.extend(0.0))?;
+        }
+        Ok(true)
+    }
+
     pub(crate) fn place_contours(
         &mut self,
         plate: u32,
@@ -512,30 +601,9 @@ impl Project {
             .ok_or_else(|| anyhow::anyhow!("немає пластини"))?;
         ensure!(!plate_info.locked, "пластина заблокована");
         let bed_type = plate_info.bed_type.clone();
-        ensure!(
-            options.spacing.is_finite() && options.spacing >= 0.0,
-            "некоректний проміжок"
-        );
-        ensure!(
-            options.margin.is_finite() && options.margin >= 0.0,
-            "некоректний відступ"
-        );
-        let origin = DVec2::from_array(lo) + options.margin;
+        let grid = Grid::new(lo, hi, options)?;
+        let (origin, step) = (grid.origin, grid.step);
         let dims = DVec2::from_array(hi) - options.margin - origin;
-        ensure!(
-            dims.is_finite() && dims.min_element() > 0.0,
-            "некоректний стіл"
-        );
-        let step = 0.5_f64.max(dims.max_element() / 1024.0);
-        let size = (dims / step).floor().as_ivec2();
-        let gap = options.spacing / step;
-        let grid = Grid {
-            origin,
-            size,
-            step,
-            gap,
-            border: IVec2::splat(gap.ceil() as i32).min(size),
-        };
         let bounds = self.plate_bounds(Some(plate))?;
         let chosen = keys.map(|keys| keys.iter().copied().collect::<BTreeSet<_>>());
         let mut items = Vec::new();

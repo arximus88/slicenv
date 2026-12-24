@@ -644,6 +644,8 @@ impl Workspace {
             return;
         };
         let mut staged = project.clone();
+        let (lo, hi) = self.bed_bounds();
+        let mut groups = Vec::new();
         let mut next = staged.objects.iter().map(|o| o.id).max().unwrap_or(0);
         for p in imported {
             for mut object in p.objects {
@@ -657,9 +659,22 @@ impl Workspace {
                     instance.plate = Some(number);
                 }
                 staged.objects.push(object);
+                groups.push(vec![InstanceRef { object: id, instance: 0 }]);
             }
         }
         staged.sync_plates();
+        // Координати STL — система CAD, а не місце на столі: центр, а як зайнято — поруч.
+        let placed = groups
+            .iter()
+            .try_for_each(|g| staged.center_on_bed(g[0], lo, hi))
+            .and_then(|()| self.sites().place(&mut staged, &groups, number));
+        let placed = match placed {
+            Ok(placed) => placed,
+            Err(err) => {
+                self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
+                return;
+            }
+        };
         self.checkpoint("Імпорт моделей");
         self.project = Some(staged);
         self.selected_volume = None;
@@ -669,12 +684,31 @@ impl Workspace {
         });
         self.selected_instances = self.selected.into_iter().collect();
         self.project_changed(window, cx);
+        if !placed {
+            self.tell_no_room(number, cx);
+        }
     }
 }
 
 impl Workspace {
     pub fn invalidate_geometry(&mut self) {
         self.invalidate_geometry_live();
+        self.rebuild_instance_bounds();
+    }
+
+    /// Як `invalidate_geometry`, але відомо, яким проєкт був до зміни: застарівають лише пластини,
+    /// чий вміст справді інший, а нарізка решти триває.
+    pub(crate) fn invalidate_changed(&mut self, before: &project::Project) {
+        let changed = self.project.as_ref().map_or_else(Vec::new, |p| crate::plate_strip::changed_plates(before, p));
+        self.note_plate_edits(changed.iter().copied());
+        if self.slicing_any_of(&changed) {
+            self.stop_slice();
+        } else {
+            // Шари показаної пластини прочитаються заново: нарізка, що йде, про них не знає.
+            self.jobs.cancel(JobKind::GcodePreview);
+            self.early_preview = None;
+        }
+        self.reset_geometry_caches();
         self.rebuild_instance_bounds();
     }
 

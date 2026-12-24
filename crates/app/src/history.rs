@@ -82,12 +82,13 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn finish_checkpoint(&mut self) {
-        if let Some(before) = self.history_pending.take()
-            && let Some(project) = &self.project
-        {
-            self.history.record(before, project);
-        }
+    /// Записує зміну в історію й повертає проєкт, яким він був до неї.
+    pub(crate) fn finish_checkpoint(&mut self) -> Option<project::Project> {
+        let before = self.history_pending.take()?;
+        let project = self.project.as_ref()?;
+        let was = before.project.clone();
+        self.history.record(before, project);
+        Some(was)
     }
 
     pub(crate) fn restore_history(
@@ -111,6 +112,7 @@ impl Workspace {
             self.history.undo(project, selection)
         };
         let Some(selection) = restored else { return };
+        let plates = before.plates.len();
         let colour_only = crate::filament_color::differs_only_in_colour(&before, project);
         self.selected = selection.primary;
         self.selected_instances = selection.instances;
@@ -123,7 +125,8 @@ impl Workspace {
             // Кольори слотів геометрії не міняють: нарізка й «Перегляд» лишаються.
             self.edited = true;
         } else {
-            self.project_changed(window, cx);
+            self.finish_checkpoint();
+            self.project_changed_since(Some(before), window, cx);
         }
         // Switch the displayed mesh without reframing the camera.
         if let Some(index) = selection
@@ -131,9 +134,14 @@ impl Workspace {
             .and_then(|number| self.plates.iter().position(|p| p.number == number))
         {
             self.active_plate = index;
+            self.restore_slice_state();
             self.sync_plate_scene();
             self.refresh_modifiers();
             self.sync_selection(window, cx);
+        }
+        // Пластин стало інакше — сцена перешикувалась, і камера могла лишитися над порожнечею.
+        if self.project.as_ref().is_some_and(|p| p.plates.len() != plates) {
+            self.reveal_active_plate();
         }
         window.focus(&self.focus, cx);
         cx.notify();

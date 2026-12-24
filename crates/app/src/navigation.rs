@@ -29,9 +29,23 @@ struct Drag {
     direction: Option<Vec3>,
 }
 struct Tween {
-    from: [f32; 2],
-    to: [f32; 2],
+    from: viewer::Camera,
+    to: viewer::Camera,
     start: Instant,
+    seconds: f32,
+}
+
+/// Положення камери між `from` і `to`: `t` від 0 до 1.
+fn between(from: &viewer::Camera, to: &viewer::Camera, t: f32) -> viewer::Camera {
+    let smooth = t * t * (3. - 2. * t);
+    let mix = |a: f32, b: f32| a + (b - a) * smooth;
+    viewer::Camera {
+        target: from.target.lerp(to.target, smooth),
+        yaw: mix(from.yaw, to.yaw),
+        pitch: mix(from.pitch, to.pitch),
+        distance: mix(from.distance, to.distance),
+        fov_deg: to.fov_deg,
+    }
 }
 struct Face {
     normal: Vec3,
@@ -189,14 +203,34 @@ impl Workspace {
         let delta = (yaw - self.camera.yaw + std::f32::consts::PI)
             .rem_euclid(std::f32::consts::TAU)
             - std::f32::consts::PI;
-        self.navigation.tween = Some(Tween {
-            from: [self.camera.yaw, self.camera.pitch],
-            to: [
-                self.camera.yaw + delta,
-                direction.z.asin().clamp(-1.5603, 1.5603),
-            ],
-            start: Instant::now(),
+        let mut to = self.camera.clone();
+        to.yaw += delta;
+        to.pitch = direction.z.asin().clamp(-1.5603, 1.5603);
+        self.fly_to(to, 0.18);
+    }
+    fn fly_to(&mut self, to: viewer::Camera, seconds: f32) {
+        self.navigation.tween = Some(Tween { from: self.camera.clone(), to, start: Instant::now(), seconds });
+        self.dirty = true;
+    }
+    /// Плавно наводить камеру на показану пластину, якщо її стіл не весь у кадрі.
+    pub(crate) fn reveal_active_plate(&mut self) {
+        let (Some(view), Some(number)) = (self.viewport_bounds, self.active_plate_number()) else { return };
+        if self.page != crate::workspace::Page::Prepare {
+            return;
+        }
+        let aspect = f32::from(view.size.width) / f32::from(view.size.height).max(1.);
+        let (lo, hi) = self.bed_bounds();
+        let offset = self.scene_offset(number);
+        let shown = [[lo[0], lo[1]], [hi[0], lo[1]], [lo[0], hi[1]], [hi[0], hi[1]]].iter().all(|[x, y]| {
+            let corner = Vec3::new(*x as f32, *y as f32, 0.) + offset;
+            self.camera.project_point(corner, aspect).is_some_and(|p| p.abs().max_element() <= 1.)
         });
+        if !shown {
+            let from = self.camera.clone();
+            self.frame_active_plate();
+            let to = std::mem::replace(&mut self.camera, from);
+            self.fly_to(to, 0.3);
+        }
     }
     fn finish_navigation(&mut self, cx: &mut Context<Self>) {
         if let Some(drag) = self.navigation.drag.take() {
@@ -234,10 +268,8 @@ impl Workspace {
         let Some(tween) = &self.navigation.tween else {
             return;
         };
-        let t = (tween.start.elapsed().as_secs_f32() / 0.18).min(1.);
-        let smooth = t * t * (3. - 2. * t);
-        self.camera.yaw = tween.from[0] + (tween.to[0] - tween.from[0]) * smooth;
-        self.camera.pitch = tween.from[1] + (tween.to[1] - tween.from[1]) * smooth;
+        let t = (tween.start.elapsed().as_secs_f32() / tween.seconds).min(1.);
+        self.camera = between(&tween.from, &tween.to, t);
         if t >= 1. {
             self.navigation.tween = None;
         }
@@ -249,7 +281,13 @@ impl Workspace {
 
 pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     if !ws.preferences.navigation_cube {
-        return div().into_any_element();
+        // Без куба політ камери рухає лише цей елемент.
+        let entity = cx.entity();
+        let tick = canvas(
+            |_, _, _| (),
+            move |_, (), window, cx| entity.update(cx, |this, cx| this.tick_navigation(window, cx)),
+        );
+        return tick.absolute().size_0().into_any_element();
     }
     let entity = cx.entity();
     let prepare = ws.page == crate::workspace::Page::Prepare;

@@ -1,0 +1,227 @@
+//! Місце для доданих моделей, перетини й завеликі об’єкти.
+use project::{
+    BuildVolume, DVec3, Fit, IndexedMesh, InstanceRef, NothingToPrint, Primitive, Project, VolumeKind,
+    fitting_percent,
+};
+
+const BED: ([f64; 2], [f64; 2]) = ([0.0; 2], [256.0; 2]);
+const VOLUME: BuildVolume = BuildVolume { lo: BED.0, hi: BED.1, height: Some(256.0) };
+
+fn cuboid(x: f64, y: f64, z: f64) -> IndexedMesh {
+    let mut mesh = IndexedMesh::default();
+    for i in 0..8 {
+        let pick = |bit: usize, v: f64| if i >> bit & 1 == 1 { v } else { 0.0 };
+        mesh.positions.push([pick(0, x), pick(1, y), pick(2, z)]);
+    }
+    mesh.triangles = vec![
+        [0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
+        [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5],
+    ];
+    mesh
+}
+
+fn project() -> Project {
+    let mut p = Project::default();
+    p.add_plate("").unwrap();
+    p
+}
+
+fn add(p: &mut Project, name: &str, size: [f64; 3], at: [f64; 2]) -> InstanceRef {
+    p.add_mesh_object(name, cuboid(size[0], size[1], size[2]), 1, at, BED.0, BED.1).unwrap()
+}
+
+fn min(p: &Project, key: InstanceRef) -> DVec3 {
+    p.instance_bounds(key).unwrap().unwrap().min
+}
+
+fn inside(p: &Project, key: InstanceRef) -> bool {
+    VOLUME.fit(p.instance_bounds(key).unwrap().unwrap()) == Fit::Inside
+}
+
+#[test]
+fn an_added_model_moves_to_free_space_and_the_rest_stays() {
+    let mut p = project();
+    let stand = add(&mut p, "підставка", [80.0, 70.0, 75.0], [128.0; 2]);
+    let before = p.instance(stand).unwrap().clone();
+    // Брелок з’являється в центрі столу — всередині підставки.
+    let tag = add(&mut p, "брелок", [40.0, 20.0, 3.0], [128.0; 2]);
+    assert_eq!(p.overlapping_instances(1).unwrap(), [(stand, tag)]);
+    assert!(p.place_beside(&[vec![tag]], 1, BED, 5.0, &[]).unwrap());
+    assert_eq!(p.instance(stand).unwrap(), &before);
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+    assert!(inside(&p, tag));
+    let (a, b) = (p.instance_bounds(stand).unwrap().unwrap(), p.instance_bounds(tag).unwrap().unwrap());
+    let gap = (b.min - a.max).max(a.min - b.max);
+    assert!(gap.x.max(gap.y) >= 5.0, "{gap}");
+    // Найближче місце, а не кут столу.
+    assert!(gap.x.max(gap.y) < 7.0, "{gap}");
+}
+
+#[test]
+fn a_free_place_is_kept_exactly() {
+    let mut p = project();
+    add(&mut p, "a", [20.0; 3], [40.0; 2]);
+    let key = add(&mut p, "b", [20.0; 3], [120.3, 99.7]);
+    let before = p.instance(key).unwrap().clone();
+    assert!(p.place_beside(&[vec![key]], 1, BED, 5.0, &[]).unwrap());
+    assert_eq!(p.instance(key).unwrap(), &before);
+}
+
+#[test]
+fn several_models_from_one_point_do_not_pile_up_and_a_group_keeps_its_layout() {
+    let mut p = project();
+    let a = add(&mut p, "a", [50.0; 3], [128.0; 2]);
+    let lid = add(&mut p, "кришка", [30.0, 30.0, 5.0], [110.0, 128.0]);
+    let pin = add(&mut p, "штифт", [5.0, 5.0, 9.0], [150.0, 128.0]);
+    let single = add(&mut p, "b", [50.0; 3], [128.0; 2]);
+    let apart = min(&p, pin) - min(&p, lid);
+    assert!(p.place_beside(&[vec![lid, pin], vec![single]], 1, BED, 5.0, &[]).unwrap());
+    assert!((min(&p, pin) - min(&p, lid) - apart).length() < 1e-9);
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+    assert!([a, lid, pin, single].iter().all(|k| inside(&p, *k)));
+}
+
+#[test]
+fn without_room_the_model_waits_beside_the_bed_and_clear_of_the_neighbour_plate() {
+    let mut p = project();
+    let big = add(&mut p, "плита", [250.0, 250.0, 5.0], [128.0; 2]);
+    let before = p.instance(big).unwrap().clone();
+    let next_plate = ([307.2, 0.0], [563.2, 256.0]);
+    let (a, b) = (add(&mut p, "a", [40.0; 3], [128.0; 2]), add(&mut p, "b", [40.0; 3], [128.0; 2]));
+    assert!(!p.place_beside(&[vec![a], vec![b]], 1, BED, 5.0, &[next_plate]).unwrap());
+    assert_eq!(p.instance(big).unwrap(), &before);
+    for key in [a, b] {
+        assert_eq!(p.instance(key).unwrap().plate, Some(1));
+        let bounds = p.instance_bounds(key).unwrap().unwrap();
+        assert_eq!(VOLUME.fit(bounds), Fit::Outside);
+        let clear = |(lo, hi): ([f64; 2], [f64; 2])| {
+            (0..2).any(|i| bounds.min[i] >= hi[i] || bounds.max[i] <= lo[i])
+        };
+        assert!(clear(BED) && clear(next_plate), "{bounds:?}");
+    }
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+}
+
+#[test]
+fn a_locked_plate_takes_nothing() {
+    let mut p = project();
+    let key = add(&mut p, "a", [10.0; 3], [128.0; 2]);
+    p.set_plate_locked(1, true).unwrap();
+    let before = p.clone();
+    assert!(p.place_beside(&[vec![key]], 1, BED, 5.0, &[]).is_err());
+    assert_eq!(p, before);
+}
+
+#[test]
+fn overlaps_mean_shared_volume_not_touching_or_standing_under() {
+    let mut p = project();
+    let a = add(&mut p, "a", [20.0; 3], [50.0, 50.0]);
+    // Дотик гранями.
+    add(&mut p, "дотик", [20.0; 3], [70.0, 50.0]);
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+    // Прошивка на міліметр.
+    let c = add(&mut p, "c", [20.0; 3], [50.0, 69.0]);
+    assert_eq!(p.overlapping_instances(1).unwrap(), [(a, c)]);
+    p.set_printable(c, false).unwrap();
+    assert!(p.overlapping_instances(1).unwrap().is_empty(), "не друкується — не заважає");
+    // Стоїть під піднятою плитою: проєкції збігаються, тіла — ні.
+    let plate = add(&mut p, "полиця", [60.0, 60.0, 4.0], [180.0, 180.0]);
+    p.translate(plate, DVec3::new(0.0, 0.0, 40.0)).unwrap();
+    let under = add(&mut p, "під нею", [20.0; 3], [180.0, 180.0]);
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+    p.translate(under, DVec3::new(0.0, 0.0, 30.0)).unwrap();
+    assert_eq!(p.overlapping_instances(1).unwrap(), [(plate, under)]);
+}
+
+#[test]
+fn a_peg_in_a_real_hole_and_parts_of_one_object_are_fine() {
+    let mut p = project();
+    let block = add(&mut p, "блок", [40.0, 40.0, 20.0], [128.0; 2]);
+    let peg = add(&mut p, "штифт", [10.0, 10.0, 25.0], [128.0; 2]);
+    assert_eq!(p.overlapping_instances(1).unwrap(), [(block, peg)]);
+    p.add_primitive_volume(block, VolumeKind::NegativeVolume, "отвір", cuboid(12.0, 12.0, 60.0)).unwrap();
+    assert!(p.overlapping_instances(1).unwrap().is_empty(), "штифт стоїть у вирізаному отворі");
+    // Деталь усередині деталі того самого об’єкта — задум автора.
+    let mut p = project();
+    let key = add(&mut p, "збірка", [40.0; 3], [128.0; 2]);
+    p.add_primitive_volume(key, VolumeKind::Part, "вставка", cuboid(10.0, 10.0, 10.0)).unwrap();
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+    // А дві копії в одному місці — перетин.
+    p.duplicate_instance(key).unwrap();
+    assert_eq!(p.overlapping_instances(1).unwrap().len(), 1);
+}
+
+#[test]
+fn curved_and_rotated_bodies_are_compared_by_shape_not_by_box() {
+    let mut p = project();
+    let mesh = Primitive::Cylinder.mesh();
+    let size = mesh.bounds().unwrap().size();
+    let a = p.add_mesh_object("a", mesh.clone(), 1, [100.0; 2], BED.0, BED.1).unwrap();
+    // По діагоналі рамки перетинаються, а круги — ні.
+    let near = size.x * 0.75;
+    let b = p.add_mesh_object("b", mesh, 1, [100.0 + near; 2], BED.0, BED.1).unwrap();
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+    p.translate(b, DVec3::new(-size.x * 0.2, -size.x * 0.2, 0.0)).unwrap();
+    assert_eq!(p.overlapping_instances(1).unwrap(), [(a, b)]);
+}
+
+#[test]
+fn a_model_larger_than_the_bed_names_the_largest_scale_that_fits() {
+    let mut p = project();
+    assert_eq!(p.nothing_to_print(1, &VOLUME).unwrap(), Some(NothingToPrint::Empty));
+    let key = add(&mut p, "плита", [400.0, 300.0, 30.0], [128.0; 2]);
+    let Some(NothingToPrint::TooBig { key: found, name, percent }) = p.nothing_to_print(1, &VOLUME).unwrap() else {
+        panic!("завелика модель — не порожня пластина");
+    };
+    assert_eq!((found, name.as_str(), percent), (key, "плита", 64.0));
+    // Сама на пластині лишається посеред столу, а не їде за нього.
+    assert!(!p.place_beside(&[vec![key]], 1, BED, 5.0, &[]).unwrap());
+    assert_eq!(p.instance_bounds(key).unwrap().unwrap().center().truncate(), DVec3::splat(128.0).truncate());
+    assert_eq!(p.shrink_to_fit(key, &VOLUME, 5.0).unwrap(), 64.0);
+    assert!(inside(&p, key));
+    assert_eq!(p.nothing_to_print(1, &VOLUME).unwrap(), None);
+    // Ще на відсоток більша вже не влізла б.
+    p.scale(key, DVec3::splat(65.0 / 64.0)).unwrap();
+    assert!(matches!(VOLUME.fit(p.instance_bounds(key).unwrap().unwrap()), Fit::TooBig(_)));
+    p.set_printable(key, false).unwrap();
+    assert_eq!(p.nothing_to_print(1, &VOLUME).unwrap(), Some(NothingToPrint::AllDisabled));
+}
+
+#[test]
+fn height_and_current_scale_count_too() {
+    let mut p = project();
+    let key = add(&mut p, "вежа", [20.0, 20.0, 100.0], [128.0; 2]);
+    p.scale(key, DVec3::splat(4.0)).unwrap();
+    let bounds = p.instance_bounds(key).unwrap().unwrap();
+    let Fit::TooBig(factor) = VOLUME.fit(bounds) else { panic!("400 мм заввишки") };
+    assert_eq!(fitting_percent(p.instance(key).unwrap(), factor), 256.0);
+    assert_eq!(BuildVolume { height: None, ..VOLUME }.fit(bounds), Fit::Inside, "без відомої висоти її не перевіряємо");
+}
+
+#[test]
+fn shrinking_does_not_land_on_a_neighbour() {
+    let mut p = project();
+    let small = add(&mut p, "куб", [20.0; 3], [128.0; 2]);
+    let before = p.instance(small).unwrap().clone();
+    let big = add(&mut p, "ваза", [10.0, 10.0, 400.0], [128.0; 2]);
+    p.shrink_to_fit(big, &VOLUME, 5.0).unwrap();
+    assert_eq!(p.instance(small).unwrap(), &before);
+    assert!(p.overlapping_instances(1).unwrap().is_empty());
+    assert!(inside(&p, big));
+}
+
+/// Велика сцена: пошук перетинів не має бути помітним навіть у debug-збірці.
+#[test]
+fn a_large_scene_is_checked_quickly() {
+    let mut p = project();
+    let mesh = Primitive::Sphere.mesh();
+    let size = mesh.bounds().unwrap().size().x;
+    let step = size * 0.8;
+    for i in 0..100 {
+        let at = [f64::from(i % 10) * step + 20.0, f64::from(i / 10) * step + 20.0];
+        p.add_mesh_object("куля", mesh.clone(), 1, at, [0.0; 2], [1e4; 2]).unwrap();
+    }
+    let started = std::time::Instant::now();
+    assert!(p.overlapping_instances(1).unwrap().len() >= 180);
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}

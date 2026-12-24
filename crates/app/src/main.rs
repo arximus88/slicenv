@@ -36,6 +36,7 @@ mod objects;
 mod open_plugin;
 mod orient;
 mod pick;
+mod plate_checks;
 mod plate_controls;
 mod plate_slice;
 mod plate_strip;

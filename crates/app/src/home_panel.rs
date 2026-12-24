@@ -248,6 +248,20 @@ impl Workspace {
             .or_else(|| self.plates.iter().map(|p| p.number).find(|n| *n > 0))
     }
 
+    /// Пластина під курсором (вона стає показаною) і точка на ній; повз пластини — показана.
+    pub(crate) fn drop_target(&mut self, position: gpui::Point<gpui::Pixels>) -> Option<(u32, Option<[f64; 2]>)> {
+        if let Some(index) = self.plate_at(position) {
+            self.show_plate(index);
+            let number = self.plates[index].number;
+            let at = self.bed_point(position).map(|p| {
+                let local = p - self.plate_offset(number);
+                [f64::from(local.x), f64::from(local.y)]
+            });
+            return Some((number, at));
+        }
+        Some((self.target_plate()?, None))
+    }
+
     /// Картку кинули на ціль. Без проєкту модель відкривається; G-code — завжди «Перегляд».
     pub fn drop_library_model(
         &mut self,
@@ -273,16 +287,7 @@ impl Workspace {
         }
         let mut at = None;
         if let DropTarget::Bed(position) = target {
-            if let Some(index) = self.plate_at(position) {
-                self.show_plate(index);
-                if let Some(number) = self.plates.get(index).map(|p| p.number).filter(|n| *n > 0)
-                {
-                    at = self.bed_point(position).map(|p| {
-                        let local = p - self.plate_offset(number);
-                        [f64::from(local.x), f64::from(local.y)]
-                    });
-                }
-            }
+            at = self.drop_target(position).and_then(|(_, at)| at);
         } else if self.page != Page::Prepare {
             self.enter_page(Page::Prepare, cx);
         }

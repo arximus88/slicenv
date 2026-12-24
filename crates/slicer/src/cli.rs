@@ -239,6 +239,10 @@ impl SliceCancellation {
         }
     }
 }
+/// Коди CLI «на пластині немає що різати»: рушій не розрізняє порожню пластину й модель, що не
+/// вміщується на стіл. Різницю знає лише той, у кого є проєкт.
+pub const NOTHING_TO_SLICE: [i32; 2] = [-50, -60];
+
 /// Хто має виправляти невдалу нарізку.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailureKind {
@@ -263,8 +267,8 @@ pub struct SliceFailure {
     pub kind: FailureKind,
     /// Коротко, що сталося (заголовок картки).
     pub title: &'static str,
-    /// Що зробити.
-    pub hint: &'static str,
+    /// Що зробити; з іменами й числами — уже підставлений шаблон.
+    pub hint: std::borrow::Cow<'static, str>,
     /// Рядки `[error]` з логу рушія й stderr — найконкретніша причина.
     pub details: Vec<String>,
     pub log: PathBuf,
@@ -316,7 +320,7 @@ pub fn explain_failure(code: Option<i32>, signal: Option<i32>) -> (FailureKind, 
         Some(-21 | -22) => (Model, "Не вдалося розкласти об’єкти", "Розстав або зорієнтуй об’єкти вручну."),
         Some(-24) => (Model, "Файл новішої версії Bambu Studio", "Натисни «Дозволити новіші 3MF і нарізати» нижче або онови рушій нарізки. Цей перемикач є й у вікні «Рушій нарізки» (кнопка з шестернею вгорі панелі «Друк»)."),
         Some(-25) => (Model, "Функція, якої немає в цьому рушії", "Онови рушій до новішої версії."),
-        Some(-50 | -60) => (Model, "На пластині немає що друкувати", "Додай об’єкти або увімкни друк для наявних."),
+        Some(-50 | -60) => (Model, "На пластині немає що друкувати", "Додайте об’єкти або увімкніть друк для наявних."),
         Some(-51) => (Model, "Рушій забракував параметри", "Причина — у тексті рушія вище; зміни вказаний параметр."),
         Some(-52 | -102 | -104) => (Model, "Об’єкт за межами столу", "Об’єкт або траєкторія виходить за стіл чи в заборонену зону. Пересунь об’єкти всередину пластини."),
         Some(-58 | -59) => (Model, "Модель надто складна", "Забагато трикутників або нарізка задовга. Спрости сітку."),
@@ -730,7 +734,7 @@ pub fn slice_with_engine_cancellable(
                 }
                 let mut failure = error.downcast::<SliceFailure>()?;
                 failure.title = "Рушій аварійно завершується навіть у сумісному режимі";
-                failure.hint = SAFE_MODE_FAILED_HINT;
+                failure.hint = SAFE_MODE_FAILED_HINT.into();
                 failure.safe_mode_exhausted = true;
                 return Err(failure.into());
             }
@@ -740,6 +744,11 @@ pub fn slice_with_engine_cancellable(
 
 /// Порада, коли не допоміг і сумісний режим: не вимога, а варіант.
 pub const SAFE_MODE_FAILED_HINT: &str = "Slicenv уже спробував сумісний режим (лише G-code, без назв пластин, без налаштувань проєкту). Найчастіше допомагає інша версія рушія; якщо повторюється лише на цій моделі — надішли лог.";
+
+/// Попередження, коли рушій відмовив через перетин траєкторій і нарізку повторено без перевірки.
+pub const PATH_CONFLICT: &str = "Траєкторії об’єктів перетинаються (G-code path conflict): об’єкти накладаються \
+     або стоять надто близько. Bambu Studio й Orca лише попереджають про це — \
+     перевір шари в Preview або рознеси об’єкти.";
 
 /// Одна спроба нарізки на заданій стадії сумісного режиму.
 struct SliceAttempt<'a> {
@@ -831,12 +840,7 @@ impl SliceAttempt<'_> {
         let mut conflict_warning = None;
         if status.code() == Some(CLI_GCODE_PATH_CONFLICTS) && info.supports_flag("--no-check") {
             (status, result) = run(true)?;
-            conflict_warning = Some(
-                "Траєкторії об’єктів перетинаються (G-code path conflict): об’єкти накладаються \
-                 або стоять надто близько. Bambu Studio й Orca лише попереджають про це — \
-                 перевір шари в Preview або рознеси об’єкти."
-                    .to_owned(),
-            );
+            conflict_warning = Some(PATH_CONFLICT.to_owned());
         }
         let produced = if gcode_only { &gcode_path } else { &gcode_3mf };
         if !status.success()
@@ -887,7 +891,7 @@ impl SliceAttempt<'_> {
                 signal,
                 kind,
                 title,
-                hint,
+                hint: hint.into(),
                 details,
                 log: log_path.to_owned(),
                 crashed,
@@ -909,8 +913,11 @@ impl SliceAttempt<'_> {
                         (plates.len() == 1 && plates[0].get("id").is_none()).then(|| &plates[0])
                     })
             });
+        // Повний час, з підготовкою: те саме число, що в шапці G-code і в архіві. OrcaSlicer часу в
+        // result.json не пише — тоді береться архів. `main_predication` (без підготовки, на 6–7 хв
+        // менше) часом друку не є.
         let result_time = result_plate
-            .and_then(|p| finite_nonnegative(p.get("main_predication").and_then(Value::as_f64)));
+            .and_then(|p| finite_nonnegative(p.get("total_predication").and_then(Value::as_f64)));
         let result_weight = result_plate
             .and_then(|p| p.get("filaments"))
             .and_then(Value::as_array)

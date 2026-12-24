@@ -72,6 +72,8 @@ exit 0
         .run()
         .unwrap();
     assert_eq!(out["filament_g"], 1.25, "{out}");
+    // Повний час із шапки G-code, а не «model printing time» без підготовки.
+    assert_eq!(out["print_time_s"], 60, "{out}");
 
     let process: Value = serde_json::from_slice(&fs::read(capture.join("process.json")).unwrap()).unwrap();
     assert_eq!(process["sparse_infill_density"], "40%");
