@@ -115,7 +115,7 @@ impl State {
             return status(IconName::Circle, z.text_muted, "Вимкнено", tr("Вимкнено"), false);
         }
         if preferences.mcp_relay_url.is_empty() {
-            let text = tr("Спершу вкажи адресу воркера в кроці 1");
+            let text = tr("Спершу вкажіть адресу воркера в кроці 1");
             return status(IconName::TriangleAlert, z.warning, "Потрібна адреса воркера", text, false);
         }
         if let Some(error) = &self.error {
@@ -206,7 +206,7 @@ impl Workspace {
         let agent = background::agent(cx);
         let connected = agent.read(cx).relay.connected();
         let current = current_step(has_address, connected, self.preferences.mcp_relay_used);
-        let titles = ["Вкажи адресу воркера", "Увімкни зв’язок", "Додай конектор у claude.ai"];
+        let titles = ["Вкажіть адресу воркера", "Увімкніть зв’язок", "Додайте конектор у claude.ai"];
         let total = titles.len();
         // Теперішній крок названо й тут: у низькому вікні сам він може бути нижче.
         let heading = match titles.get(current - 1) {
@@ -218,9 +218,15 @@ impl Workspace {
             .flex_col()
             .gap(px(8.))
             .child(
-                hint("Чат у браузері бачить відкритий проєкт, нарізає його й може надіслати сюди модель. Друкуєш лише ти: команд принтеру в чату немає.")
+                hint("Чат на claude.ai бачитиме відкритий проєкт і нарізатиме його. Друкуєте лише ви. Знадобляться акаунт Cloudflare, термінал і bun.")
                     .whitespace_normal(),
             )
+            .when(!has_address, |d| {
+                d.child(
+                    hint("Користуєтеся Claude Code або Claude Desktop? Це простіше: виберіть «Програми на цьому комп’ютері».")
+                        .whitespace_normal(),
+                )
+            })
             .child(pref_title(&heading));
 
         // 1. Адреса.
@@ -243,7 +249,7 @@ impl Workspace {
             )
             .when(!has_address, |d| {
                 d.child(
-                    hint("Воркер — маленька програма у твоєму акаунті Cloudflare. Вона з’єднує сайт claude.ai із цим комп’ютером, бо напряму чат сюди не дістане. Спільного воркера Slicenv не має: розгорни свій (безплатного плану досить) або візьми адресу в того, кому довіряєш, — воркер бачить усе, що ти передаєш.")
+                    hint("Воркер — маленька програма у вашому акаунті Cloudflare. Вона з’єднує сайт claude.ai із цим комп’ютером, бо напряму чат сюди не дістане. Спільного воркера Slicenv не має: розгорніть свій (безплатного плану досить) або візьміть адресу в того, кому довіряєте, — воркер бачить усе, що ви передаєте.")
                         .whitespace_normal(),
                 )
                 .child(
@@ -296,7 +302,7 @@ impl Workspace {
             content = content
                 .child(line("Ідентифікатор пристрою", id.clone()).child(copy_button("relay-copy-id", "Копіювати", id)))
                 .child(
-                    hint("Не секрет. Впиши його в ALLOWED_DEVICES свого воркера, щоб ним не користувалися чужі.")
+                    hint("Не секрет. Впишіть його в ALLOWED_DEVICES свого воркера, щоб ним не користувалися чужі.")
                         .whitespace_normal(),
                 );
         }
@@ -305,21 +311,21 @@ impl Workspace {
         // 3. Конектор.
         let (step, content) = Self::step(3, current, titles[2]);
         let content = match &credentials {
-            None => content.child(hint("Адреса й токен з’являться тут, щойно ввімкнеш зв’язок.").whitespace_normal()),
+            None => content.child(hint("Адреса й токен з’являться тут, щойно ввімкнете зв’язок.").whitespace_normal()),
             Some(credentials) => {
                 let url = credentials.mcp_url();
                 // Без «Bearer»: claude.ai додає його сам, коли вибрано «Authorization: Bearer».
                 let token = credentials.client_token.clone();
                 content
-                    .child(hint("У claude.ai: Customize → Connectors → Add custom connector. Встав адресу:").whitespace_normal())
+                    .child(hint("У claude.ai: Customize → Connectors → Add custom connector. Вставте адресу:").whitespace_normal())
                     .child(line("Адреса конектора", url.clone()).child(copy_button("relay-copy-url", "Копіювати", url)))
-                    .child(hint("У Sign-in method вибери API key, у Send as — Authorization: Bearer. Встав токен і не надсилай його в чат:").whitespace_normal())
+                    .child(hint("У Sign-in method виберіть API key, у Send as — Authorization: Bearer. Вставте токен і не надсилайте його в чат:").whitespace_normal())
                     .child(
                         line("Токен", "••••••••••••••••".into())
                             .child(copy_button("relay-copy-token", "Копіювати", token)),
                     )
                     .when(current <= total, |d| {
-                        d.child(hint("Перевір: запитай у чаті «Що відкрито в Slicenv?». Крок позначиться сам, коли чат звернеться.").whitespace_normal())
+                        d.child(hint("Перевірте: запитайте в чаті «Що відкрито в Slicenv?». Крок позначиться сам, коли чат звернеться.").whitespace_normal())
                     })
             }
         };
@@ -340,7 +346,7 @@ impl Workspace {
             if page.is_open(Details::Relay) {
                 body = body.child(row(
                     "Новий токен",
-                    Some("Якщо токен побачив хтось чужий. Старий перестане діяти, щойно Slicenv підключиться: видали конектор у claude.ai і додай знову з новим."),
+                    Some("Якщо токен побачив хтось чужий. Старий перестане діяти, щойно Slicenv підключиться: видаліть конектор у claude.ai і додайте знову з новим."),
                     ui::ghost_button("relay-token-new", Some(IconName::RefreshCw), "Створити")
                         .border_1()
                         .border_color(z.border_variant)
