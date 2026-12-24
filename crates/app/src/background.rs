@@ -200,7 +200,7 @@ pub(crate) fn start(launch: Launch, requests: Option<Requests>, cloud: Rc<RefCel
     // Автозапуск прибрали засобами системи — перемикач не має твердити інше.
     if preferences.autostart && !autostart::refresh() {
         preferences.autostart = false;
-        let _ = preferences.save();
+        save_preferences(&preferences, cx);
     }
     if launch.background {
         agent.update(cx, |agent, cx| {
@@ -276,9 +276,7 @@ fn toggle_relay(cx: &mut App) -> bool {
     if !flip(&mut preferences) {
         return true;
     }
-    if let Err(err) = preferences.save() {
-        eprintln!("[background] preferences: {err:#}");
-    }
+    save_preferences(&preferences, cx);
     agent.update(cx, |agent, cx| agent.start_relay(&preferences, cx));
     false
 }
@@ -496,6 +494,14 @@ fn notify(tag: &'static str, title: &str, body: &str, cx: &App) {
     });
 }
 
+/// Зберігає налаштування без вікна; про помилку каже сповіщення, бо підказці ніде з’явитися.
+fn save_preferences(preferences: &Preferences, cx: &App) {
+    if let Err(err) = preferences.save() {
+        eprintln!("[background] preferences: {err:#}");
+        notify("preferences", "Не вдалося зберегти налаштування", &crate::i18n::tr_error(&err), cx);
+    }
+}
+
 fn draft_failed(cx: &mut App) {
     let body = "Відкрий Slicenv і збережи проєкт: після вимкнення комп’ютера він зникне.";
     notify("draft", "Чернетку проєкту не записано", body, cx);
@@ -664,7 +670,7 @@ impl Agent {
         }
         self.rest(cx);
         match event {
-            Event::Called => self.mark_used(),
+            Event::Called => self.mark_used(cx),
             Event::Sliced => notify("chat", "Claude нарізав пластину в Slicenv", "Клацни, щоб переглянути й надрукувати.", cx),
             Event::Edited(tool) => {
                 let switch = self.switch.clone();
@@ -694,7 +700,7 @@ impl Agent {
     }
 
     /// Останній крок налаштування: чат уже звертався.
-    fn mark_used(&self) {
+    fn mark_used(&self, cx: &App) {
         if self.relay.token_pending {
             return;
         }
@@ -702,7 +708,7 @@ impl Agent {
             && !preferences.mcp_relay_used
         {
             preferences.mcp_relay_used = true;
-            let _ = preferences.save();
+            save_preferences(&preferences, cx);
         }
     }
 

@@ -441,6 +441,7 @@ impl Workspace {
 
     pub fn save_preferences(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = self.preferences.save() {
+            let e = crate::i18n::tr_error(&e);
             self.toast(
                 ToastKind::Error,
                 crate::tr_format!("Не вдалося зберегти налаштування: {e:#}"),

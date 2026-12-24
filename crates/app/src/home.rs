@@ -234,9 +234,7 @@ impl Workspace {
                 .cloned()
                 .collect(),
         );
-        if let Err(err) = self.preferences.save() {
-            self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
-        }
+        self.save_preferences(cx);
     }
 
     /// Системний діалог вибору теки: замінює корені або додає ще один.
@@ -351,7 +349,7 @@ impl Workspace {
             return;
         }
         self.preferences.library_view = view;
-        self.save_preferences_quietly(cx);
+        self.save_preferences(cx);
         cx.notify();
     }
 
@@ -360,15 +358,9 @@ impl Workspace {
         self.library_menu = None;
         if self.preferences.library_sort != sort {
             self.preferences.library_sort = sort;
-            self.save_preferences_quietly(cx);
+            self.save_preferences(cx);
         }
         cx.notify();
-    }
-
-    fn save_preferences_quietly(&mut self, cx: &mut Context<Self>) {
-        if let Err(err) = self.preferences.save() {
-            self.toast(ToastKind::Error, format!("{err:#}"), cx);
-        }
     }
 
     /// Клік по картці чи рядку: один — вибрати (деталі в бічній панелі), подвійний — відкрити.
