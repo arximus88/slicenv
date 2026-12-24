@@ -715,8 +715,37 @@ fn mesh_fingerprint(mesh: &IndexedMesh) -> u64 {
 
 fn read_model(bytes: &[u8]) -> Result<ModelFile> {
     let source: Arc<str> = std::str::from_utf8(bytes)?.into();
-    let tree = XmlNode::parse(source.clone())?;
-    let mut reader = Reader::from_str(&source);
+    // Дерево й сітки — два незалежні проходи тим самим текстом: малі файли по черзі.
+    if source.len() < 1 << 20 {
+        let tree = XmlNode::parse(source.clone())?;
+        return Ok(ModelFile { tree, meshes: read_meshes(&source)?, objects: OnceLock::new() });
+    }
+    let (tree, meshes) = std::thread::scope(|scope| {
+        let tree = scope.spawn(|| XmlNode::parse(source.clone()));
+        let meshes = read_meshes(&source);
+        (tree.join().expect("дерево 3MF"), meshes)
+    });
+    Ok(ModelFile { tree: tree?, meshes: meshes?, objects: OnceLock::new() })
+}
+
+type Meshes = HashMap<u32, (Arc<IndexedMesh>, OnceLock<u64>)>;
+
+/// Три перші атрибути елемента з іменами `keys` саме в цьому порядку, без сутностей (`&`)
+/// і чогось після них; інакше `None` — тоді повний розбір із перевірками quick-xml.
+fn three<'a>(tag: &'a str, keys: [&str; 3]) -> Option<[&'a str; 3]> {
+    let mut rest = tag.split_once(|c: char| c.is_ascii_whitespace())?.1;
+    let mut out = [""; 3];
+    for (slot, key) in out.iter_mut().zip(keys) {
+        rest = rest.trim_ascii_start().strip_prefix(key)?.strip_prefix("=\"")?;
+        let end = memchr::memchr(b'"', rest.as_bytes())?;
+        *slot = &rest[..end];
+        rest = &rest[end + 1..];
+    }
+    (rest.trim_ascii().is_empty() && !out.iter().any(|v| v.contains(['&', '<']))).then_some(out)
+}
+
+fn read_meshes(source: &str) -> Result<Meshes> {
+    let mut reader = Reader::from_str(source);
     let mut current = None;
     let mut meshes = HashMap::new();
     let mut mesh = IndexedMesh::default();
@@ -733,6 +762,12 @@ fn read_model(bytes: &[u8]) -> Result<ModelFile> {
                     mesh = IndexedMesh::default();
                 }
                 "vertex" => {
+                    if let Some(v) = three(&e, ["x", "y", "z"]) {
+                        let p = [v[0].parse::<f64>()?, v[1].parse()?, v[2].parse()?];
+                        ensure!(p.iter().all(|n| n.is_finite()), "нескінченна вершина");
+                        mesh.positions.push(p);
+                        continue;
+                    }
                     let a = attrs(&e)?;
                     let mut p = [0.; 3];
                     for (i, key) in ["x", "y", "z"].iter().enumerate() {
@@ -745,6 +780,10 @@ fn read_model(bytes: &[u8]) -> Result<ModelFile> {
                     mesh.positions.push(p);
                 }
                 "triangle" => {
+                    if let Some(v) = three(&e, ["v1", "v2", "v3"]) {
+                        mesh.triangles.push([v[0].parse()?, v[1].parse()?, v[2].parse()?]);
+                        continue;
+                    }
                     let mut a = attrs(&e)?;
                     let mut t = [0; 3];
                     for (i, key) in ["v1", "v2", "v3"].iter().enumerate() {
@@ -774,11 +813,7 @@ fn read_model(bytes: &[u8]) -> Result<ModelFile> {
             _ => {}
         }
     }
-    Ok(ModelFile {
-        tree,
-        meshes,
-        objects: OnceLock::new(),
-    })
+    Ok(meshes)
 }
 
 fn resolve_path(parent: &str, path: &str) -> Result<String> {

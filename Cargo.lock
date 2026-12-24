@@ -5257,6 +5257,7 @@ dependencies = [
  "anyhow",
  "earcutr",
  "glam",
+ "memchr",
  "quick-xml 0.42.0",
  "serde",
  "serde_json",
