@@ -88,7 +88,8 @@ impl Drop for Cloud {
 /// Що зробити, щойно вікно відкриється.
 pub(crate) enum Work {
     Show,
-    Open(PathBuf),
+    /// Файли й теки з одного запуску.
+    Open(Vec<PathBuf>),
     NewProject,
     /// Зв’язок ще не налаштовано.
     RelaySettings,
@@ -220,7 +221,7 @@ pub(crate) fn start(launch: Launch, requests: Option<Requests>, cloud: Rc<RefCel
         });
         return;
     }
-    let work = launch.path().map_or(Work::Show, Work::Open);
+    let work = opened(&launch);
     agent.update(cx, |agent, cx| {
         agent.waiting.push(work);
         agent.refresh_tray(cx);
@@ -236,10 +237,14 @@ pub(crate) fn start(launch: Launch, requests: Option<Requests>, cloud: Rc<RefCel
     }
 }
 
+fn opened(launch: &Launch) -> Work {
+    Some(launch.paths()).filter(|p| !p.is_empty()).map_or(Work::Show, Work::Open)
+}
+
 /// Другий запуск програми. Автозапуск поверх відкритого Slicenv нічого не змінює.
 fn launched(launch: Launch, cx: &mut App) {
     if !launch.background {
-        let work = launch.path().map_or(Work::Show, Work::Open);
+        let work = opened(&launch);
         show(work, launch.display, cx);
     }
 }
@@ -359,15 +364,16 @@ async fn connect_display(_: Display, _: &mut gpui::AsyncApp) -> anyhow::Result<(
 fn open_window(cx: &mut App) -> anyhow::Result<()> {
     let renderer = viewer::Renderer::new()?;
     let agent = agent(cx);
-    let (work, cloud) = agent.update(cx, |agent, _| (std::mem::take(&mut agent.waiting), agent.cloud.clone()));
+    let (mut work, cloud) = agent.update(cx, |agent, _| (std::mem::take(&mut agent.waiting), agent.cloud.clone()));
     let cloud = cloud.borrow_mut().take();
     // Тека в аргументах — додатковий корінь бібліотеки на цей сеанс; файл просто відкривається.
-    let (libraries, work): (Vec<_>, Vec<_>) =
-        work.into_iter().partition(|w| matches!(w, Work::Open(path) if path.is_dir()));
-    let library = libraries.into_iter().find_map(|w| match w {
-        Work::Open(path) => Some(path),
-        _ => None,
-    });
+    let mut library = None;
+    for work in &mut work {
+        if let Work::Open(paths) = work {
+            library = library.or_else(|| paths.iter().find(|p| p.is_dir()).cloned());
+            paths.retain(|p| !p.is_dir());
+        }
+    }
     let bounds = Bounds::centered(None, size(px(1560.), px(940.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -434,8 +440,13 @@ fn run_work(work: Work, open: &Open, cx: &mut App) {
     let _ = open.handle.update(cx, |_, window, cx| {
         workspace.update(cx, |ws, cx| match work {
             Work::Show => {}
-            Work::Open(path) if path.is_dir() => ws.show_library(path, cx),
-            Work::Open(path) => ws.open(path, window, cx),
+            Work::Open(paths) => {
+                let (folders, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
+                if let Some(folder) = folders.into_iter().next() {
+                    ws.show_library(folder, cx);
+                }
+                ws.open_many(files, window, cx);
+            }
             Work::NewProject => ws.new_project(window, cx),
             Work::RelaySettings => ws.open_preferences_at(crate::preferences::Section::Mcp, window, cx),
         })

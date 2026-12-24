@@ -149,6 +149,18 @@ impl Camera {
         (clip.w > 0.0).then(|| glam::Vec2::new(clip.x, clip.y) / clip.w)
     }
 
+    /// Чи вміщується в кадр уся рамка.
+    pub fn sees(&self, lo: Vec3, hi: Vec3, aspect: f32) -> bool {
+        (0..8).all(|i| {
+            let corner = Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            );
+            self.project_point(corner, aspect).is_some_and(|p| p.abs().max_element() <= 1.0)
+        })
+    }
+
     /// Промінь зі світу камери через точку кадру: `ndc` у [-1, 1], Y догори.
     pub fn ray(&self, ndc: glam::Vec2, aspect: f32) -> (Vec3, Vec3) {
         let inv = self.view_proj(aspect).inverse();
@@ -178,6 +190,10 @@ mod tests {
                 let projected = camera.view_proj(aspect).project_point3(p);
                 assert!(projected.x.abs() < 1. && projected.y.abs() < 1.);
             }
+            assert!(camera.sees(lo, hi, aspect));
+            // Висока модель на тому самому столі вже не вміщується, а поза спиною — тим паче.
+            assert!(!camera.sees(lo, hi.with_z(3000.), aspect));
+            assert!(!camera.sees(camera.eye() * 2., camera.eye() * 2. + Vec3::ONE, aspect));
         }
     }
 

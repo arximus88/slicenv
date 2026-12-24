@@ -205,6 +205,13 @@ pub struct Workspace {
     pub slice_state: SliceState,
     /// Preview, відкритий з G-code ще до кінця нарізки (`load_early_preview`).
     pub(crate) early_preview: Option<crate::preview::EarlyPreview>,
+    /// Який стіл уже має `renderer` (принтер, тип пластини, рушій): файли читаємо лише при зміні.
+    /// Поруч із рендерером, бо вікно з фону отримує новий.
+    pub(crate) bed_look: String,
+    /// Файли, що чекають, доки відкриється попередній ([`Workspace::open_many`]).
+    open_queue: std::collections::VecDeque<PathBuf>,
+    /// Тека з G-code, розпакованим із `.gcode.3mf` без моделей ([`sliced_only`]).
+    unpacked_gcode: Option<tempfile::TempDir>,
     /// Ревізія входу нарізки: зростає з кожною зміною, після якої G-code застарілий
     /// (значення редакторів, профілі, конфіг об’єктів, пластина, геометрія).
     pub slice_revision: u64,
@@ -373,6 +380,44 @@ pub(crate) fn machine_selection(
         selection.filament = filament;
     }
     selection
+}
+
+/// Скільки проєктів відкривати за раз: кожен — вкладка з усіма сітками в пам’яті.
+const OPEN_AT_ONCE: usize = 20;
+
+pub(crate) fn is_gcode(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcode"))
+}
+
+/// Що виявилося у файлі, який відкривають як проєкт.
+enum Opened {
+    Model(Option<Box<project::Project>>, Vec<Plate>),
+    /// Лише нарізка: розпакований G-code і тека, що живе, доки його показують.
+    Gcode((tempfile::TempDir, PathBuf)),
+}
+
+/// `.gcode.3mf` без моделей (так зберігає нарізану пластину Bambu Studio): редагувати нічого, тож
+/// показуємо шари першої нарізаної пластини, а не порожній стіл.
+fn sliced_only(path: &std::path::Path) -> Option<(tempfile::TempDir, PathBuf)> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let plate = |name: &str| name.strip_prefix("Metadata/plate_")?.strip_suffix(".gcode")?.parse::<u32>().ok();
+    let number = archive.file_names().filter_map(|name| plate(&name.ok()?)).min()?;
+    let dir = tempfile::tempdir().ok()?;
+    let name = path.file_stem()?.to_string_lossy().into_owned();
+    let name = if is_gcode(std::path::Path::new(&name)) { name } else { format!("{name}.gcode") };
+    let gcode = dir.path().join(name);
+    let mut entry = archive.by_name(&format!("Metadata/plate_{number}.gcode")).ok()?;
+    std::io::copy(&mut entry, &mut std::fs::File::create(&gcode).ok()?).ok()?;
+    Some((dir, gcode))
+}
+
+/// Черга відкриття без повторів: моделі, тоді один G-code. Друге — скільки файлів не взято.
+fn open_order(paths: impl IntoIterator<Item = PathBuf>) -> (std::collections::VecDeque<PathBuf>, usize) {
+    let mut seen = std::collections::HashSet::new();
+    let (gcode, models): (Vec<_>, Vec<_>) =
+        paths.into_iter().filter(|p| seen.insert(p.clone())).partition(|p| is_gcode(p));
+    let skipped = models.len().saturating_sub(OPEN_AT_ONCE) + gcode.len().saturating_sub(1);
+    (models.into_iter().take(OPEN_AT_ONCE).chain(gcode.into_iter().take(1)).collect(), skipped)
 }
 
 impl Workspace {
@@ -599,6 +644,9 @@ impl Workspace {
             machine_editor: None,
             slice_state: SliceState::Idle,
             early_preview: None,
+            open_queue: Default::default(),
+            unpacked_gcode: None,
+            bed_look: String::new(),
             slice_revision: 0,
             plate_slicing: Default::default(),
             checks: Default::default(),
@@ -903,11 +951,38 @@ impl Workspace {
         self.jobs.attach(job, task);
     }
 
+    /// Кілька файлів (командний рядок, файловий менеджер): кожен проєкт — у своїй вкладці, по
+    /// черзі. G-code показує сама сторінка «Перегляд», тож із кількох лишився б останній: беремо
+    /// перший і відкриваємо після проєктів.
+    pub(crate) fn open_many(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.jobs.is_running(JobKind::Open) {
+            self.open_queue.clear();
+        }
+        let (queue, skipped) = open_order(self.open_queue.drain(..).chain(paths));
+        self.open_queue = queue;
+        if skipped > 0 {
+            self.toast(crate::widgets::ToastKind::Warning, crate::tr_format!("Не відкрито файлів: {n}. За раз — до {max} моделей і один G-code", n = skipped, max = OPEN_AT_ONCE), cx);
+        }
+        self.open_next(window, cx);
+    }
+
+    fn open_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while !self.jobs.is_running(JobKind::Open) {
+            let Some(path) = self.open_queue.pop_front() else { return };
+            self.open_file(path, window, cx);
+        }
+    }
+
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_queue.clear();
+        self.open_file(path, window, cx);
+    }
+
+    fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         // Готовий G-code — одразу «Перегляд» (GUI-бенч Preview, файли з інших слайсерів).
         // Проєкт не замінюється, тож і питати про незбережені зміни не треба: confirm_discard
         // скинув би `edited`, а зміни лишились би в пам’яті без захисту.
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcode")) {
+        if is_gcode(&path) {
             self.cancel_slice();
             self.load_foreign_preview(path, cx);
             return;
@@ -952,18 +1027,26 @@ impl Workspace {
             move || {
                 // Редагований проєкт; якщо його формат ще не підтримується — лише перегляд.
                 match crate::objects::load_project(&load_path) {
-                    Ok((project, plates)) => Ok((Some(project), plates)),
+                    Ok((project, _)) if project.objects.is_empty() && let Some(sliced) = sliced_only(&load_path) => {
+                        Ok(Opened::Gcode(sliced))
+                    }
+                    Ok((project, plates)) => Ok(Opened::Model(Some(Box::new(project)), plates)),
                     Err(err) => {
                         eprintln!(
                             "проєкт {}: {err:#}; відкриваю лише для перегляду",
                             load_path.display()
                         );
-                        load_model(&load_path).map(|plates| (None, plates))
+                        load_model(&load_path).map(|plates| Opened::Model(None, plates))
                     }
                 }
             },
             move |this, result, window, cx| match result {
-                Ok((project, plates)) => this.install_with_open_mode(project, plates, path, window, cx),
+                Ok(Opened::Model(project, plates)) => this.install_with_open_mode(project.map(|p| *p), plates, path, window, cx),
+                Ok(Opened::Gcode((dir, gcode))) => {
+                    this.cancel_slice();
+                    this.unpacked_gcode = Some(dir);
+                    this.load_foreign_preview(gcode, cx);
+                }
                 Err(err) => this.error = Some(crate::library::open_error(&failed, &err).into()),
             },
             cx,
@@ -1209,7 +1292,8 @@ impl Workspace {
         let (lo, hi) = self.bed_bounds();
         self.renderer
             .set_bed_bounds(lo.map(|v| v as f32), hi.map(|v| v as f32));
-        self.preview = None;
+        // Готовий G-code з файлу лишається: під час запуску профілі завантажуються вже після нього.
+        self.preview.take_if(|p| !p.foreign);
         if self.page == Page::Preview {
             self.enter_page(Page::Preview, cx);
         }
@@ -1356,7 +1440,10 @@ impl Workspace {
             self.jobs.rekind(JobKind::Slice, JobKind::McpSlice);
         }
         for kind in [JobKind::Slice, JobKind::GcodePreview] {
-            self.jobs.cancel(kind);
+            // Готовий G-code з файлу від профілів і моделі не залежить.
+            if kind != JobKind::GcodePreview || !self.reading_foreign_preview() {
+                self.jobs.cancel(kind);
+            }
         }
         // Рушій спільний для GUI і MCP-сесій поза цим вікном.
         if !self.jobs.is_running(JobKind::McpSlice) {
@@ -1626,6 +1713,45 @@ fn preview_dock(chosen: Option<bool>, window: f32) -> bool {
 }
 
 #[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    /// Регресія: `.gcode.3mf` без моделей відкривався порожнім столом.
+    #[test]
+    fn a_sliced_package_without_models_gives_its_gcode() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ваза.gcode.3mf");
+        let pack = |names: &[&str]| {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for name in names {
+                zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(name.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        };
+        pack(&["Metadata/plate_10.gcode", "Metadata/plate_2.gcode", "Metadata/plate_2.gcode.md5"]);
+        let (_dir, gcode) = sliced_only(&path).unwrap();
+        assert_eq!(gcode.file_name().unwrap(), "ваза.gcode");
+        assert_eq!(std::fs::read_to_string(gcode).unwrap(), "Metadata/plate_2.gcode");
+        pack(&["3D/3dmodel.model"]);
+        assert!(sliced_only(&path).is_none());
+    }
+
+    /// Моделі відкриваються всі, G-code — останнім (він показується поверх), повтори й
+    /// зайві файли не відкриваються, а рахуються.
+    #[test]
+    fn many_files_open_models_first_then_one_gcode() {
+        let paths = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(PathBuf::from).collect() };
+        let (queue, skipped) = open_order(paths(&["a.gcode", "b.stl", "b.stl", "c.gcode.3mf", "d.GCODE"]));
+        assert_eq!(Vec::from(queue), paths(&["b.stl", "c.gcode.3mf", "a.gcode"]));
+        assert_eq!(skipped, 1);
+        let (queue, skipped) = open_order((0..25).map(|n| PathBuf::from(format!("{n}.stl"))));
+        assert_eq!((queue.len(), skipped), (OPEN_AT_ONCE, 5));
+    }
+}
+
+#[cfg(test)]
 mod dock_tests {
     use super::preview_dock;
 
@@ -1653,12 +1779,15 @@ impl Render for Workspace {
         self.show_document_fields(window, cx);
         self.sync_window_title(window);
         self.sync_slot_colours(cx);
+        // Попередній файл прочитано — черга наступного.
+        self.open_next(window, cx);
         self.ensure_plate_checks(cx);
+        self.ensure_fresh_slices(cx);
         self.show_error(cx);
         let content = match self.page {
             Page::Home => crate::home::render(self, window, cx).into_any_element(),
             Page::Prepare => crate::prepare::render(self, window, cx).into_any_element(),
-            Page::Preview => crate::preview::render(self, cx).into_any_element(),
+            Page::Preview => crate::preview::page(self, cx).into_any_element(),
             Page::Device => crate::device::render(self, window, cx).into_any_element(),
         };
         if !self.shows_project_bar() {

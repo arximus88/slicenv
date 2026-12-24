@@ -137,7 +137,6 @@ fn main() {
         return;
     }
     paths::migrate_xdg();
-    // `slicenv [тека-з-моделями | файл-моделі]`
     let arg = std::env::args_os().nth(1).map(PathBuf::from);
     if arg.as_deref() == Some(Path::new(device::CLOUD_PROBE_ARG)) {
         unsafe { cloud::configure_tls_env() };
@@ -158,8 +157,8 @@ fn main() {
     if hidden && !(preferences.background && background::tray::SUPPORTED) {
         return;
     }
-    // `slicenv [тека-з-моделями | файл-моделі]`; дозвіл на фокус — до gpui, він забирає його собі.
-    let launch = background::instance::Launch::new(arg.filter(|_| !hidden), hidden);
+    // `slicenv [тека-з-моделями | файл-моделі]…`; дозвіл на фокус — до gpui, він забирає його собі.
+    let launch = background::instance::Launch::new(std::env::args_os().skip(1).map(PathBuf::from).filter(|_| !hidden), hidden);
     let diagnostics = paths::env("SLICENV_CLOUD_ONLY").is_some();
     let requests = if diagnostics {
         None

@@ -24,8 +24,10 @@ const ACCEPTED: u8 = 1;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Launch {
-    /// Файл або тека з аргументів, байти абсолютного шляху.
+    /// Перший файл або тека з аргументів, байти абсолютного шляху.
     open: Option<Vec<u8>>,
+    /// Решта аргументів окремо: Slicenv до 0.2, який ще працює, прочитає хоч перший.
+    more: Vec<Vec<u8>>,
     /// Автозапуск: вікна не відкривати.
     pub background: bool,
     /// Де показати вікно: фон міг стартувати до графічної сесії.
@@ -55,13 +57,13 @@ impl Display {
 }
 
 impl Launch {
-    pub fn new(open: Option<PathBuf>, background: bool) -> Self {
-        let open = open.map(|p| to_bytes(&std::path::absolute(&p).unwrap_or(p)));
-        Self { open, background, display: Display::detect() }
+    pub fn new(open: impl IntoIterator<Item = PathBuf>, background: bool) -> Self {
+        let mut all = open.into_iter().map(|p| to_bytes(&std::path::absolute(&p).unwrap_or(p)));
+        Self { open: all.next(), more: all.collect(), background, display: Display::detect() }
     }
 
-    pub fn path(&self) -> Option<PathBuf> {
-        self.open.as_deref().map(from_bytes)
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.open.iter().chain(&self.more).map(|p| from_bytes(p)).collect()
     }
 }
 
@@ -511,9 +513,10 @@ mod tests {
         let requests = first(claim(dir.path(), "a", &Launch::default(), 2000));
         let ui = std::thread::spawn(move || requests.recv_blocking().unwrap().accept());
         let file = dir.path().join("Тіло 1.3mf");
-        let launch = Launch::new(Some(file.clone()), false);
+        let files = vec![file, dir.path().join("друга.stl")];
+        let launch = Launch::new(files.clone(), false);
         assert!(matches!(claim(dir.path(), "a", &launch, 5000), Claim::Forwarded));
-        assert_eq!(ui.join().unwrap().path(), Some(file));
+        assert_eq!(ui.join().unwrap().paths(), files);
     }
 
     #[test]

@@ -240,7 +240,7 @@ impl Workspace {
     }
 
     /// Номер пластини, куди класти модель: поточна, а якщо показано «поза пластинами» — перша.
-    fn target_plate(&self) -> Option<u32> {
+    pub(crate) fn target_plate(&self) -> Option<u32> {
         self.plates
             .get(self.active_plate)
             .map(|p| p.number)
@@ -419,14 +419,12 @@ pub fn drop_external(ws: &mut Workspace, paths: &[PathBuf], window: &mut Window,
     for folder in folders {
         ws.add_library_root(folder, cx);
     }
-    // Відкриття — одна задача, нове скасовує попереднє: беремо першу модель.
-    let model = files.iter().find(|p| library::is_library_file(p)).cloned();
-    match model {
-        Some(path) => ws.open(path, window, cx),
-        None if !files.is_empty() => {
-            ws.toast(ToastKind::Warning, crate::i18n::tr("Slicenv відкриває STL, OBJ, 3MF і G-code"), cx)
-        }
-        None => {}
+    let any = !files.is_empty();
+    let models: Vec<_> = files.into_iter().filter(|p| library::is_library_file(p)).collect();
+    if !models.is_empty() {
+        ws.open_many(models, window, cx);
+    } else if any {
+        ws.toast(ToastKind::Warning, crate::i18n::tr("Slicenv відкриває STL, OBJ, 3MF і G-code"), cx);
     }
 }
 
