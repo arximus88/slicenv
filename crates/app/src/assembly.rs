@@ -696,6 +696,22 @@ impl Workspace {
         self.rebuild_instance_bounds();
     }
 
+    /// Як `invalidate_geometry`, але відомо, яким проєкт був до зміни: застарівають лише пластини,
+    /// чий вміст справді інший, а нарізка решти триває.
+    pub(crate) fn invalidate_changed(&mut self, before: &project::Project) {
+        let changed = self.project.as_ref().map_or_else(Vec::new, |p| crate::plate_strip::changed_plates(before, p));
+        self.note_plate_edits(changed.iter().copied());
+        if self.slicing_any_of(&changed) {
+            self.stop_slice();
+        } else {
+            // Шари показаної пластини прочитаються заново: нарізка, що йде, про них не знає.
+            self.jobs.cancel(JobKind::GcodePreview);
+            self.early_preview = None;
+        }
+        self.reset_geometry_caches();
+        self.rebuild_instance_bounds();
+    }
+
     /// Як `invalidate_geometry`, але без точних рамок: під час живого жесту (Move/Rotate/
     /// Scale) рамка вибраного береться з кутів стартової, точні — після відпускання.
     pub fn invalidate_geometry_live(&mut self) {

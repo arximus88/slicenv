@@ -172,6 +172,18 @@ fn plate_content(project: &project::Project, number: u32) -> u64 {
     h.finish()
 }
 
+/// Пластини, від чиєї зміни залежить їхній G-code. Обидва проєкти живі, тож адреси сіток не
+/// можуть збігтися випадково, і порівняння відбитків точне. Змінилося щось спільне для всього
+/// проєкту — усі пластини.
+pub(crate) fn changed_plates(before: &project::Project, after: &project::Project) -> Vec<u32> {
+    let shared = before.config != after.config || before.metadata != after.metadata;
+    let mut plates: Vec<u32> = before.plates.iter().chain(&after.plates).map(|p| p.index).collect();
+    plates.sort_unstable();
+    plates.dedup();
+    plates.retain(|n| shared || plate_content(before, *n) != plate_content(after, *n));
+    plates
+}
+
 /// Сторона мініатюри: парна, щоб не з’їжджала на масштабах 125/150 %.
 fn thumb_size(count: usize) -> f32 {
     if count > 8 { 56. } else { 64. }
@@ -491,9 +503,25 @@ impl Workspace {
 
     /// Змінилась геометрія показаної пластини.
     pub(crate) fn note_plate_edit(&mut self) {
-        if let Some(number) = self.plates.get(self.active_plate).map(|p| p.number) {
+        let active = self.plates.get(self.active_plate).map(|p| p.number);
+        self.note_plate_edits(active);
+    }
+
+    pub(crate) fn note_plate_edits(&mut self, plates: impl IntoIterator<Item = u32>) {
+        for number in plates {
             *self.plate_slicing.edits.entry(number).or_default() += 1;
         }
+    }
+
+    /// Нарізки пластин, яких більше немає: новій пластині з тим самим номером вони чужі.
+    pub(crate) fn forget_gone_plates(&mut self) {
+        let plates = &self.plates;
+        self.plate_slicing.results.retain(|n, _| plates.iter().any(|p| p.number == *n));
+    }
+
+    /// Чи торкаються зміни пластин `changed` нарізки, яка зараз іде.
+    pub(crate) fn slicing_any_of(&self, changed: &[u32]) -> bool {
+        self.plate_slicing.current.is_none_or(|n| changed.contains(&n))
     }
 
     /// Черга «Нарізати всі» скасовується разом з нарізкою.
@@ -990,6 +1018,77 @@ mod tests {
         assert_eq!(colour_changes(&sliced, &colours(&["#FFFFFF", "#000000"])), [(1, "#000000".to_owned())]);
         assert!(colour_changes(&sliced, &sliced).is_empty());
         assert!(colour_changes(&sliced, &colours(&["", "#F6DA5A", "#000000"])).is_empty());
+    }
+
+    /// Дві пластини з кубом на кожній.
+    fn two_plates() -> (project::Project, Vec<project::InstanceRef>) {
+        let mut project = project::Project::default();
+        let keys = (0..2)
+            .map(|_| {
+                let plate = project.add_plate("").unwrap();
+                let mesh = project::Primitive::Cube.mesh();
+                project.add_mesh_object("куб", mesh, plate, [128.0; 2], [0.0; 2], [256.0; 2]).unwrap()
+            })
+            .collect();
+        (project, keys)
+    }
+
+    /// Нова порожня пластина (і Ctrl+Z після неї) не торкається G-code сусідніх.
+    #[test]
+    fn adding_a_plate_leaves_other_slices_fresh() {
+        let (before, _) = two_plates();
+        let mut after = before.clone();
+        let added = after.add_plate("").unwrap();
+        assert!(changed_plates(&before, &before).is_empty());
+        assert!(!changed_plates(&before, &after).iter().any(|n| *n != added));
+        assert!(!changed_plates(&after, &before).iter().any(|n| *n != added));
+    }
+
+    /// Усе, від чого залежить G-code пластини, робить її нарізку застарілою — і лише її.
+    #[test]
+    fn a_real_edit_always_makes_the_slice_stale() {
+        type Edit = fn(&mut project::Project, project::InstanceRef);
+        let edits: [(&str, Edit); 7] = [
+            ("рух", |p, k| p.translate(k, project::DVec3::new(1.0, 0.0, 0.0)).unwrap()),
+            ("масштаб", |p, k| p.scale(k, project::DVec3::splat(0.5)).unwrap()),
+            ("друк вимкнено", |p, k| p.set_printable(k, false).unwrap()),
+            ("сітка на місці", |p, k| {
+                let object = p.objects.iter_mut().find(|o| o.id == k.object).unwrap();
+                Arc::make_mut(&mut object.volumes[0].mesh).positions[0][2] += 0.25;
+            }),
+            ("налаштування об’єкта", |p, k| {
+                let object = p.objects.iter_mut().find(|o| o.id == k.object).unwrap();
+                object.config.insert("wall_loops".into(), "5".into());
+            }),
+            ("ще один об’єкт", |p, k| {
+                p.duplicate_instance(k).unwrap();
+            }),
+            ("видалення", |p, k| p.delete_instances(&[k]).unwrap()),
+        ];
+        for (name, edit) in edits {
+            let (before, keys) = two_plates();
+            let mut after = before.clone();
+            edit(&mut after, keys[1]);
+            assert_eq!(changed_plates(&before, &after), [2], "{name}");
+            // Скасування — теж зміна: повернута пластина — не та, яку щойно нарізали.
+            assert_eq!(changed_plates(&after, &before), [2], "{name}");
+        }
+    }
+
+    /// Пластини перенумеровуються: нарізка другої не стає нарізкою першої.
+    #[test]
+    fn a_deleted_plate_never_lends_its_slice() {
+        let (before, keys) = two_plates();
+        let mut after = before.clone();
+        after.delete_instances(&[keys[0]]).unwrap();
+        after.delete_plate(1).unwrap();
+        assert_eq!(changed_plates(&before, &after), [1, 2]);
+        let mut moved = before.clone();
+        moved.move_to_plate(keys[0], Some(2)).unwrap();
+        assert_eq!(changed_plates(&before, &moved), [1, 2]);
+        let mut shared = before.clone();
+        shared.config.insert("curr_bed_type".into(), "Cool Plate".into());
+        assert_eq!(changed_plates(&before, &shared), [1, 2]);
     }
 
     /// Колір не входить у штамп нарізки: пластина лишається «нарізаною».
