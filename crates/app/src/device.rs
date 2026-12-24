@@ -529,6 +529,9 @@ fn save_cache(account: Option<&str>, list: &[cloud::Printer]) {
 /// Відбиток налаштування хмари: плагін і файл сесії. Зміна (вхід у майстрі записав сесію,
 /// встановлено плагін) — привід підключитися знову без перезапуску.
 fn setup_stamp() -> String {
+    if CLOUD_HELD.load(std::sync::atomic::Ordering::Acquire) {
+        return "held".into();
+    }
     // Режим офлайн вимкнули — простій закінчується і сесія стартує сама.
     if paths::offline::active() {
         return "offline".into();
@@ -634,8 +637,20 @@ fn idle_command(cmd: CloudCmd) -> Idle {
     }
 }
 
+/// Перший запуск: до вибору людини хмара не під’єднується, навіть якщо в Bambu Studio вже є
+/// вхід, — інакше «Працювати офлайн» у майстрі запізнилося б.
+static CLOUD_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Притримати хмару чи відпустити; повертає попередній стан.
+pub(crate) fn hold_cloud(on: bool) -> bool {
+    CLOUD_HELD.swap(on, std::sync::atomic::Ordering::AcqRel)
+}
+
 /// Що бракує для сесії, ще до завантаження плагіна.
 fn setup_phase() -> Result<Options, source::Phase> {
+    if CLOUD_HELD.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(source::Phase::NeedPlugin(None));
+    }
     // До плагіна: закритий плагін сам ходить у мережу, тож у режимі офлайн його не вантажимо.
     if paths::offline::active() {
         return Err(source::Phase::Offline);
@@ -2885,16 +2900,20 @@ impl Workspace {
         }
     }
 
-    /// Принтер не під’єднано: нарізаний файл передається програмі, яка вміє друкувати, —
-    /// Bambu Connect або встановленому Bambu Studio, — чи експортується.
+    /// Принтер не під’єднано: головна дія — під’єднати його; поруч — передати нарізаний файл
+    /// програмі, яка тут справді є, або експортувати. Поради залежать від принтера й ОС:
+    /// Bambu Connect для Linux не випускають, а принтерам інших виробників він не підходить.
     fn open_handoff_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let crate::workspace::SliceState::Done(out) = &self.slice_state else {
             return;
         };
         let sliced = out.gcode_3mf.clone();
-        let connect = crate::bambu_connect::installed();
-        let studio = slicer::Engine::discover(slicer::EngineKind::Bambu)
-            .ok()
+        let other = self.other_vendor_printer();
+        let connect = !other && crate::bambu_connect::installed();
+        let offer_connect = !other && !connect && print_paths::Os::current() != print_paths::Os::Linux;
+        let studio = (!other)
+            .then(|| slicer::Engine::discover(slicer::EngineKind::Bambu).ok())
+            .flatten()
             .map(|engine| engine.path);
         let name = format!(
             "{} {}",
@@ -2905,87 +2924,69 @@ impl Workspace {
                 .unwrap_or_else(|| "model".into()),
             self.plate_to_slice().unwrap_or(1)
         );
+        let text = if other {
+            "Під’єднайте принтер із Klipper, щоб друкувати звідси, або збережіть G-code."
+        } else if connect || offer_connect {
+            "Під’єднайте принтер, щоб друкувати звідси, або передайте файл у Bambu Connect — безкоштовну програму Bambu Lab."
+        } else if studio.is_some() {
+            "Під’єднайте принтер, щоб друкувати звідси, або збережіть файл і надрукуйте його з картки пам’яті чи з Bambu Studio."
+        } else {
+            "Під’єднайте принтер, щоб друкувати звідси, або збережіть файл і надрукуйте його з картки пам’яті."
+        };
         self.open_modal(
             Rc::new(move |_, _, cx| {
-                let z = zed();
-                let primary = if connect {
+                let quiet = |id: &'static str, icon: IconName, label: &'static str| {
+                    ui::ghost_button(id, Some(icon), label).border_1().border_color(zed().border_variant)
+                };
+                let connect_button = if connect {
                     let (sliced, name) = (sliced.clone(), name.clone());
-                    ui::accent_button("handoff-connect", IconName::Send, "Надіслати через Bambu Connect", true)
-                        .on_click(cx.listener(move |ws, _, _, cx| {
+                    Some(quiet("handoff-connect", IconName::Send, "Надіслати через Bambu Connect").on_click(
+                        cx.listener(move |ws, _, _, cx| {
                             ws.close_modal(cx);
                             ws.send_via_bambu_connect(&sliced, &name, cx);
-                        }))
-                        .into_any_element()
+                        }),
+                    ))
                 } else {
-                    ui::ghost_button("handoff-get-connect", Some(IconName::ExternalLink), "Завантажити Bambu Connect")
-                        .border_1()
-                        .border_color(z.border_variant)
-                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(crate::bambu_connect::DOWNLOAD_URL)))
-                        .into_any_element()
+                    offer_connect.then(|| {
+                        quiet("handoff-get-connect", IconName::ExternalLink, "Завантажити Bambu Connect")
+                            .on_click(cx.listener(|_, _, _, cx| cx.open_url(crate::bambu_connect::DOWNLOAD_URL)))
+                    })
                 };
                 let studio_button = studio.clone().map(|studio| {
                     let (sliced, name) = (sliced.clone(), name.clone());
-                    ui::ghost_button("handoff-studio", Some(IconName::ExternalLink), "Відкрити в Bambu Studio")
-                        .border_1()
-                        .border_color(z.border_variant)
-                        .on_click(cx.listener(move |ws, _, _, cx| {
+                    quiet("handoff-studio", IconName::ExternalLink, "Відкрити в Bambu Studio").on_click(cx.listener(
+                        move |ws, _, _, cx| {
                             ws.close_modal(cx);
                             ws.open_in_bambu_studio(&studio, &sliced, &name, cx);
-                        }))
+                        },
+                    ))
                 });
                 crate::widgets::modal(
                     "Принтер не під’єднано",
-                    540.,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .p(px(14.))
-                        .gap(px(10.))
-                        .child(div().text_sm().child(tr(
-                            "Slicenv ще не має зв’язку з принтером, але нарізаний файл можна передати програмі, яка надрукує його сама.",
-                        )))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
-                                .pl(px(8.))
-                                .text_sm()
-                                .child(if connect {
-                                    tr("Bambu Connect — офіційна програма Bambu Lab для сторонніх слайсерів: файл відкриється в ній, там виберіть принтер і натисніть «Друк». Працює і через хмару, і в локальній мережі.")
-                                } else {
-                                    tr("Bambu Connect — безкоштовна програма Bambu Lab для сторонніх слайсерів. Встановіть її й увійдіть акаунтом Bambu — тут з’явиться кнопка «Надіслати через Bambu Connect».")
-                                })
-                                .when(studio.is_some(), |d| {
-                                    d.child(tr("Bambu Studio — файл відкриється в режимі перегляду, друк запускається звідти."))
-                                })
-                                .child(tr("Або під’єднайте принтер у локальній мережі за кодом доступу з його екрана — тоді Slicenv друкуватиме сам.")),
-                        ),
+                    580.,
+                    div().p(px(14.)).child(div().max_w(px(552.)).text_sm().whitespace_normal().child(tr(text))),
                     Some(
                         div()
                             .flex()
+                            .flex_1()
                             .flex_wrap()
+                            .justify_end()
                             .gap(px(6.))
-                            .child(
-                                ui::ghost_button("handoff-export", Some(IconName::Download), "Експортувати…")
-                                    .border_1()
-                                    .border_color(z.border_variant)
-                                    .on_click(cx.listener(|ws, _, window, cx| {
-                                        ws.close_modal(cx);
-                                        ws.prompt_export(window, cx);
-                                    })),
-                            )
-                            .child(
-                                ui::ghost_button("handoff-lan", Some(IconName::Wifi), "Додати принтер у мережі")
-                                    .border_1()
-                                    .border_color(z.border_variant)
-                                    .on_click(cx.listener(|ws, _, window, cx| {
-                                        ws.close_modal(cx);
-                                        ws.open_lan_dialog(None, window, cx);
-                                    })),
-                            )
                             .children(studio_button)
-                            .child(primary)
+                            .children(connect_button)
+                            .child(quiet("handoff-export", IconName::Download, "Експортувати…").on_click(cx.listener(
+                                |ws, _, window, cx| {
+                                    ws.close_modal(cx);
+                                    ws.prompt_export(window, cx);
+                                },
+                            )))
+                            .child(
+                                ui::accent_button("handoff-add-printer", IconName::Wifi, "Під’єднати принтер", true)
+                                    .on_click(cx.listener(|ws, _, window, cx| {
+                                        ws.close_modal(cx);
+                                        ws.open_add_printer(window, cx);
+                                    })),
+                            )
                             .into_any_element(),
                     ),
                 )

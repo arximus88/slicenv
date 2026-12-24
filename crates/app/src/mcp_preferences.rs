@@ -31,8 +31,8 @@ struct PageState {
 }
 impl Page {
     pub(crate) fn new(preferences: &Preferences, scroll: gpui::ScrollHandle) -> Self {
-        // Одразу те, чим людина вже користується; ще нічим — claude.ai.
-        let web = preferences.mcp_relay_enabled || !preferences.mcp_enabled;
+        // Одразу те, чим людина вже користується; ще нічим — простіший, локальний шлях.
+        let web = preferences.mcp_relay_enabled;
         Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), scroll }))
     }
     pub(crate) fn is_open(&self, details: Details) -> bool {
@@ -188,10 +188,31 @@ impl Workspace {
                     })
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .whitespace_normal()
-                            .child(crate::i18n::tr(title)),
+                            .flex()
+                            .items_start()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_normal()
+                                    .child(crate::i18n::tr(title)),
+                            )
+                            .when(web, |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .px(px(6.))
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(z.border)
+                                        .text_xs()
+                                        .text_color(z.text_muted)
+                                        .child(crate::i18n::tr("Пробна")),
+                                )
+                            }),
                     )
                     .child(hint(subtitle).whitespace_normal())
                     .child(div().flex_1())
@@ -296,7 +317,7 @@ impl Workspace {
             body = body.child(notice(
                 IconName::Info,
                 z.warning,
-                crate::tr_format!("Порт змінено на {port}. Скопіюй команду підключення наново: у вже підключених програмах лишилася стара адреса."),
+                crate::tr_format!("Порт змінено на {port}. Скопіюйте команду підключення наново: у вже підключених програмах лишилася стара адреса."),
             ));
         }
         body = body
@@ -323,12 +344,12 @@ impl Workspace {
         body = body
             .child(row(
                 "Claude Code",
-                Some("Встав команду в термінал. Програма бачить проєкт, відкритий у цьому вікні."),
+                Some("Вставте команду в термінал. Програма бачить проєкт, відкритий у цьому вікні."),
                 copied("mcp-claude", "Копіювати команду", command.clone(), cx),
             ))
             .child(row(
                 "Claude Desktop",
-                Some("Додай JSON у claude_desktop_config.json. Програма працює з власною копією проєкту; сервер вище для цього не потрібен."),
+                Some("Додайте JSON у claude_desktop_config.json. Програма працює з власною копією проєкту; сервер вище для цього не потрібен."),
                 copy_button("mcp-stdio", "Копіювати JSON", stdio.clone()),
             ))
             .child(row(
@@ -376,7 +397,7 @@ impl Workspace {
                 match mcp::http::token(&Preferences::path().with_file_name("mcp-token"), true) {
                     Ok(_) => {
                         ws.restart_mcp(window, cx);
-                        let text = crate::i18n::tr("Новий токен створено. Скопіюй команду підключення наново");
+                        let text = crate::i18n::tr("Новий токен створено. Скопіюйте команду підключення наново");
                         ws.toast(ToastKind::Info, text, cx);
                     }
                     Err(e) => ws.toast(ToastKind::Error, crate::i18n::tr_rendered(&e.to_string()), cx),

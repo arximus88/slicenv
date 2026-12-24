@@ -6,8 +6,7 @@
 //! вибір переживає зміну принтера й сопла. Власні профілі (не системні) видно завжди: людина
 //! створила їх сама.
 //!
-//! Той самий компонент [`FilamentPicker`] стоїть у діалозі «Мої філаменти» й на кроці
-//! «Філаменти» майстра. Список віртуальний (`uniform_list`): рендеряться лише видимі рядки.
+//! Компонент вибору — [`FilamentPicker`] у діалозі «Мої філаменти». Список віртуальний (`uniform_list`): рендеряться лише видимі рядки.
 
 use std::{collections::HashSet, ops::Range, rc::Rc, sync::Arc};
 
@@ -65,14 +64,6 @@ const ROW_H: f32 = 28.;
 const ALL_TYPES: &str = "Усі типи";
 const ALL_VENDORS: &str = "Усі виробники";
 
-/// Поточний філамент і з чого вибирати заміну (майстер показує, яким філамент стане).
-pub struct CurrentFilament {
-    pub name: String,
-    pub default: Option<String>,
-    /// Профілі, сумісні з поточним принтером, за абеткою.
-    pub names: Vec<String>,
-}
-
 pub struct FilamentPicker {
     catalog: Arc<FilamentCatalog>,
     /// Вибрані ключі в порядку вибору (так і зберігаються).
@@ -93,7 +84,6 @@ pub struct FilamentPicker {
     shown: Rc<Vec<usize>>,
     scroll: UniformListScrollHandle,
     height: f32,
-    current: Option<CurrentFilament>,
     _subs: Vec<Subscription>,
 }
 
@@ -141,7 +131,6 @@ impl FilamentPicker {
             shown: Rc::default(),
             scroll: UniformListScrollHandle::new(),
             height: 420.,
-            current: None,
             _subs: subs,
         };
         this.rebuild_filters(cx);
@@ -149,25 +138,8 @@ impl FilamentPicker {
         this
     }
 
-    pub fn with_current(mut self, current: CurrentFilament) -> Self {
-        self.current = Some(current);
-        self
-    }
-
     pub fn chosen(&self) -> &[String] {
         &self.chosen
-    }
-
-    /// Яким буде поточний філамент після збереження вибору: (назва, чи це заміна).
-    pub fn next_current(&self) -> Option<(String, bool)> {
-        let current = self.current.as_ref()?;
-        if self.chosen.is_empty() {
-            return None;
-        }
-        match preferred_filament(&current.names, current.default.as_deref(), &current.name, &self.chosen) {
-            Some(name) => Some((name, true)),
-            None => Some((current.name.clone(), false)),
-        }
     }
 
     pub fn set_height(&mut self, height: f32) {
@@ -489,7 +461,7 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 if this.filament_catalog_for == key {
                     this.filament_catalog = Some((key, catalog));
-                    // Майстер чекає на каталог, щоб показати список.
+                    // Відкрите вікно чекає на каталог, щоб показати список.
                     cx.notify();
                 }
             })
@@ -564,13 +536,7 @@ impl Workspace {
         let store = self.presets.clone()?;
         let (machines, target) = self.filament_targets(cx);
         let compatible = Arc::new(store.compatible_filament_keys(machines.iter().map(String::as_str)));
-        let machine = self.selection.machine.clone();
-        let current = CurrentFilament {
-            name: self.selection.filament.clone(),
-            default: store.defaults_for_machine(&machine).map(|s| s.filament),
-            names: store.compatible(slicer::Kind::Filament, &machine).into_iter().map(|p| p.name.clone()).collect(),
-        };
-        Some(cx.new(|cx| FilamentPicker::new(catalog, chosen, compatible, target, window, cx).with_current(current)))
+        Some(cx.new(|cx| FilamentPicker::new(catalog, chosen, compatible, target, window, cx)))
     }
 
     /// Діалог «Мої філаменти» (пункт «Вибрати філаменти…» у списку філаменту й налаштування).

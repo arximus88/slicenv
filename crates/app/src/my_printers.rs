@@ -115,8 +115,14 @@ enum Row {
     /// Заголовок вендора й індекси моделей групи, що пройшли пошук.
     Header { vendor: String, shown: Rc<Vec<usize>>, total: usize },
     Cards(Vec<usize>),
-    Empty,
+    /// Пошук нічого не дав: чому й що робити далі.
+    Empty(String),
+    /// Кінець повного списку: «Мого принтера немає».
+    Missing,
 }
+
+/// «Мого принтера немає»: створити власний профіль; аргумент — що шукали.
+pub type OnMissing = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 pub struct PrinterPicker {
     catalog: Arc<PrinterCatalog>,
@@ -128,6 +134,7 @@ pub struct PrinterPicker {
     current: Option<PrinterKey>,
     /// Майстер: позначати на картці модель, що стане поточним принтером.
     show_primary: bool,
+    on_missing: Option<OnMissing>,
     query: Entity<InputState>,
     list: ListState,
     rows: Rc<Vec<Row>>,
@@ -159,6 +166,7 @@ impl PrinterPicker {
             primary: None,
             current: None,
             show_primary: false,
+            on_missing: None,
             query,
             list: ListState::new(0, ListAlignment::Top, px(300.)),
             rows: Rc::default(),
@@ -187,13 +195,40 @@ impl PrinterPicker {
         self
     }
 
+    /// Куди веде «Створити принтер…», коли моделі в списку немає.
+    pub fn on_missing(mut self, action: OnMissing) -> Self {
+        self.on_missing = Some(action);
+        self
+    }
+
+    /// «Показати всі»: прибрати пошук.
+    fn show_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |q, cx| q.set_value("", window, cx));
+        self.rebuild(cx);
+        self.list.scroll_to(gpui::ListOffset::default());
+        cx.notify();
+    }
+
     /// Вибрати модель і зробити її поточним принтером (принтер з мережі в майстрі).
     pub fn choose_primary(&mut self, key: PrinterKey, cx: &mut Context<Self>) {
         if !self.chosen.contains(&key) {
             self.chosen.push(key.clone());
         }
         self.primary = Some(key);
+        self.reveal_primary();
         cx.notify();
+    }
+
+    /// Прокрутити сітку до моделі, яку позначили за людину: інакше вона лишилась би за краєм.
+    fn reveal_primary(&self) {
+        let Some(key) = &self.primary else { return };
+        let row = self.rows.iter().position(|row| {
+            matches!(row, Row::Cards(items) if items.iter().any(|&i| key.is(&self.catalog.models[i])))
+        });
+        // Перші два ряди видно й так, а заголовок виробника корисний.
+        if let Some(row) = row.filter(|row| *row > 2) {
+            self.list.scroll_to(gpui::ListOffset { item_ix: row - 1, offset_in_item: px(0.) });
+        }
     }
 
     /// Яка з вибраних моделей стане поточним принтером: взята з мережі, інакше модель поточного
@@ -212,6 +247,7 @@ impl PrinterPicker {
         if columns != self.columns {
             self.columns = columns;
             self.rebuild(cx);
+            self.reveal_primary();
         }
     }
 
@@ -235,7 +271,9 @@ impl PrinterPicker {
             start = end;
         }
         if rows.is_empty() {
-            rows.push(Row::Empty);
+            rows.push(Row::Empty(self.query.read(cx).value().trim().to_owned()));
+        } else if query.is_empty() {
+            rows.push(Row::Missing);
         }
         self.list.reset(rows.len());
         self.rows = Rc::new(rows);
@@ -282,15 +320,44 @@ fn render_row(
     primary: Option<&PrinterKey>,
     covers: &Entity<RetainAllImageCache>,
     picker: &WeakEntity<PrinterPicker>,
+    on_missing: Option<&OnMissing>,
 ) -> AnyElement {
     let z = zed();
+    let create = |id: &'static str, label: &'static str, query: String| {
+        on_missing.cloned().map(|action| {
+            ui::ghost_button(id, Some(IconName::CirclePlus), label)
+                .border_1()
+                .border_color(z.border_variant)
+                .on_click(move |_, window, cx| action(query.clone(), window, cx))
+        })
+    };
     match row {
-        Row::Empty => div()
-            .p(px(12.))
-            .text_sm()
-            .text_color(z.text_muted)
-            .child(tr("Нічого не знайдено"))
+        Row::Missing => div()
+            .flex()
+            .py(px(8.))
+            .children(create("printer-missing", "Мого принтера немає…", String::new()))
             .into_any_element(),
+        Row::Empty(query) => {
+            let picker = picker.clone();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(12.))
+                .child(div().max_w(px(520.)).text_sm().text_color(z.text_muted).whitespace_normal().child(crate::tr_format!(
+                    "«{query}» у списку немає. Створіть свій профіль на основі схожого принтера."
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .children(create("printer-create", "Створити принтер…", query.clone()))
+                        .child(ui::ghost_button("printer-show-all", None, "Показати всі").on_click(move |_, window, cx| {
+                            picker.update(cx, |p, cx| p.show_all(window, cx)).ok();
+                        })),
+                )
+                .into_any_element()
+        }
         Row::Header { vendor, shown, total } => {
             let selected = catalog.models.iter().filter(|m| &m.vendor == vendor && chosen.contains(&PrinterKey::of(m))).count();
             let all = shown.iter().all(|&i| chosen.contains(&PrinterKey::of(&catalog.models[i])));
@@ -452,13 +519,17 @@ impl Render for PrinterPicker {
         let covers = self.covers.clone();
         let card_w = self.card_w;
         let picker = cx.entity().downgrade();
+        let on_missing = self.on_missing.clone();
         let grid = list(self.list.clone(), move |ix, _, _| {
             rows.get(ix)
-                .map(|row| render_row(row, ix, card_w, &catalog, &chosen, primary.as_ref(), &covers, &picker))
+                .map(|row| render_row(row, ix, card_w, &catalog, &chosen, primary.as_ref(), &covers, &picker, on_missing.as_ref()))
                 .unwrap_or_else(|| div().into_any_element())
         })
         .size_full();
-        let summary = if count == 0 {
+        let summary = if count == 0 && self.show_primary {
+            // У майстрі це вже сказано в заголовку кроку.
+            div().flex_1().into_any_element()
+        } else if count == 0 {
             div()
                 .flex_1()
                 .min_w_0()
@@ -597,7 +668,16 @@ impl Workspace {
             },
         };
         let chosen = self.preferences.my_printers.clone();
-        let picker = cx.new(|cx| PrinterPicker::new(catalog, chosen, window, cx));
+        let workspace = cx.entity().downgrade();
+        let missing: OnMissing = Rc::new(move |name, window, cx| {
+            workspace
+                .update(cx, |ws, cx| {
+                    ws.close_modal(cx);
+                    ws.open_create_missing_printer(name, window, cx);
+                })
+                .ok();
+        });
+        let picker = cx.new(|cx| PrinterPicker::new(catalog, chosen, window, cx).on_missing(missing));
         self.open_modal(
             Rc::new(move |_, window, cx| {
                 let viewport = window.viewport_size();

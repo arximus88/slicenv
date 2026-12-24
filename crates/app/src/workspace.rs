@@ -123,6 +123,10 @@ pub struct Workspace {
     pub library_selected: Option<PathBuf>,
     /// Показана пластина в бічній панелі (індекс у `Details::plates`).
     pub library_plate: usize,
+    /// Панель вибраної моделі на «Головній» показано (`Workspace::select_library`).
+    pub library_panel: bool,
+    /// Нещодавні файли, що є на диску: для «Головної» (`crate::home`).
+    pub recent: Vec<crate::library::Entry>,
     /// Кеш деталей за шляхом; запис чинний, доки розмір і дата файлу ті самі.
     pub library_details: std::collections::HashMap<PathBuf, crate::home_panel::DetailsSlot>,
     /// Фонове читання деталей вибраної моделі; новий вибір замінює (скасовує) попереднє.
@@ -508,6 +512,8 @@ impl Workspace {
             library_watch: None,
             library_selected: None,
             library_plate: 0,
+            library_panel: false,
+            recent: Vec::new(),
             library_details: Default::default(),
             library_details_task: None,
             library_bed: None,
@@ -952,6 +958,7 @@ impl Workspace {
         self.untitled = false;
         self.save_target = None;
         self.renderer.set_highlight(None);
+        self.remember_file(&path, cx);
         self.model_name = path
             .file_name()
             .map_or_else(
@@ -1037,8 +1044,8 @@ impl Workspace {
 
     fn load_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match crate::engines::startup_engine() {
-            // Перший запуск без рушія: це пояснить майстер, тост англійською тут зайвий.
-            Err(_) if !self.preferences.wizard_done => {}
+            // Рушія немає: про це кажуть майстер, «Головна», кнопка «Встановити рушій» і панель.
+            Err(e) => eprintln!("[engines] {e:#}"),
             engine => self.activate_engine(engine, window, cx),
         }
         // Інакше — коли рушій завантажиться (`switch_engine`).

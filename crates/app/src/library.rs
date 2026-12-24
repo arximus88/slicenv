@@ -94,6 +94,27 @@ impl Entry {
     }
 }
 
+/// Нещодавні файли для «Головної»: ті, що є на диску, у тому самому порядку, з прев’ю.
+/// Видалені чи недоступні (від’єднаний диск) просто не показуються.
+pub fn recent_entries(paths: &[PathBuf], limit: usize) -> Vec<Entry> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+            Some(Entry {
+                path: path.clone(),
+                root: usize::MAX,
+                name: display_name(path).into(),
+                details: path.parent().map(dir_name).unwrap_or_default().into(),
+                size: meta.len(),
+                modified: meta.modified().ok(),
+                thumbnail: load_thumbnail(path),
+            })
+        })
+        .take(limit)
+        .collect()
+}
+
 /// Результат сканування всіх коренів.
 #[derive(Default)]
 pub struct Scan {
@@ -1013,6 +1034,26 @@ mod tests {
         assert_eq!(printer_short_name("Bambu Lab H2D 0.6 nozzle"), "Bambu Lab H2D");
         assert_eq!(printer_short_name("Voron 2.4 350"), "Voron 2.4 350");
         assert_eq!(printer_short_name("My nozzle"), "My nozzle");
+    }
+
+    #[test]
+    fn recent_entries_skip_files_that_are_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, b"x").unwrap();
+            path
+        };
+        let (a, b, c) = (file("a.gcode"), file("b.gcode"), file("c.gcode"));
+        fs::remove_file(&b).unwrap();
+        let folder = dir.path().to_path_buf();
+        let names = |limit| -> Vec<String> {
+            let paths = [folder.clone(), c.clone(), b.clone(), a.clone()];
+            recent_entries(&paths, limit).iter().map(|e| e.name.to_string()).collect()
+        };
+        assert_eq!(names(8).len(), 2);
+        assert!(names(8)[0].starts_with('c') && names(8)[1].starts_with('a'));
+        assert_eq!(names(1).len(), 1);
     }
 
     #[test]

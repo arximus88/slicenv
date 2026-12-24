@@ -1,7 +1,10 @@
-//! Майстер налаштування: що таке Slicenv → рушій нарізки → принтер → з’єднання → готово.
+//! Майстер налаштування: рушій нарізки (лише коли його немає) → принтер → готово.
 //!
-//! Показується сам при першому запуску (`Preferences::wizard_done`) і з налаштувань.
-//! Кожен крок можна пропустити; стан кроків живе в `Wizard`, тож «Назад» нічого не губить.
+//! Показується сам при першому запуску (`Preferences::wizard_done`) і з налаштувань, з першого
+//! незробленого кроку. Доки людина нічого не вибрала, програма не ходить в інтернет: рушій
+//! ставиться з кнопки, профілі рушія чекають на згоду (`Workspace::may_fetch_profiles`), а
+//! хмара — на кінець майстра (`device::hold_cloud`). З’єднання з принтером — окремий діалог
+//! ([`Scope::AddPrinter`]), його відкривають «Друкувати» і сторінка «Пристрій».
 //! Будівельні блоки — наявні: менеджер пакетів (`packages`), LAN-робітник (`device::lan`),
 //! `cloud::plugin` / `cloud::account`. Усе, що вантажить закритий плагін Bambu, іде в
 //! дочірньому процесі цього ж застосунку (`child_main`), як `--cloud-probe`.
@@ -35,53 +38,63 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Step {
-    Welcome,
-    /// «Повністю офлайн» — до рушія: від нього залежить, чи можна щось завантажувати.
-    Network,
     Engine,
     Printer,
-    Filament,
-    Connection,
     Done,
+    /// Лише в окремих діалогах ([`Scope`]), у рейці його немає.
+    Connection,
 }
 
 impl Step {
-    const ALL: [Step; 7] = [
-        Step::Welcome,
-        Step::Network,
-        Step::Engine,
-        Step::Printer,
-        Step::Filament,
-        Step::Connection,
-        Step::Done,
-    ];
+    /// Кроки рейки; «Рушій» — лише коли його бракувало ([`Wizard::steps`]).
+    const RAIL: [Step; 3] = [Step::Engine, Step::Printer, Step::Done];
     fn title(self) -> &'static str {
         match self {
-            Step::Welcome => "Вітання",
-            Step::Network => "Мережа",
             Step::Engine => "Рушій нарізки",
             Step::Printer => "Принтер",
-            Step::Filament => "Філаменти",
-            Step::Connection => "З’єднання",
             Step::Done => "Готово",
+            Step::Connection => "З’єднання",
         }
     }
     fn icon(self) -> IconName {
         match self {
-            Step::Welcome => IconName::Sparkles,
-            Step::Network => IconName::Globe,
             Step::Engine => IconName::Cpu,
             Step::Printer => IconName::Printer,
-            Step::Filament => IconName::Spool,
-            Step::Connection => IconName::Network,
             Step::Done => IconName::CircleCheck,
+            Step::Connection => IconName::Network,
         }
     }
-    fn next(self) -> Option<Step> {
-        Self::ALL.get(self as usize + 1).copied()
+}
+
+/// Єдина залита кнопка підвалу; її ж натискає Enter. Немає що підтвердити — немає й кнопки,
+/// тож Enter нічого не пропускає.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Primary {
+    Next,
+    OpenModel,
+    InstallEngine,
+}
+
+/// `engine` — рушій готовий, `missing` — його немає й він не завантажується, `printer` —
+/// модель позначено.
+fn primary_action(step: Step, engine: bool, missing: bool, printer: bool) -> Option<Primary> {
+    match step {
+        Step::Engine => engine.then_some(Primary::Next),
+        Step::Printer => printer.then_some(Primary::OpenModel),
+        Step::Done if missing => Some(Primary::InstallEngine),
+        Step::Done => Some(Primary::OpenModel),
+        Step::Connection => None,
     }
-    fn prev(self) -> Option<Step> {
-        (self as usize).checked_sub(1).map(|i| Self::ALL[i])
+}
+
+/// Перший незроблений крок: з нього починається й перший запуск, і повернення з налаштувань.
+fn first_step(missing: bool, printer: bool) -> Step {
+    if missing {
+        Step::Engine
+    } else if printer {
+        Step::Done
+    } else {
+        Step::Printer
     }
 }
 
@@ -93,7 +106,7 @@ pub enum Method {
     Klipper,
 }
 
-/// Для чого відкрито майстер: перший запуск (усі кроки) чи один діалог.
+/// Для чого відкрито майстер: рейка кроків чи один діалог.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scope {
     Full,
@@ -101,14 +114,6 @@ pub enum Scope {
     AddPrinter,
     /// «Bambu Cloud» з діалогу друку, модалки плагіна чи рядка хмари: лише хмара.
     Cloud,
-}
-
-/// З чого зібрано крок «Філаменти»: зміниться щось — компонент збирається заново.
-#[derive(PartialEq)]
-struct FilamentBasis {
-    catalog: usize,
-    printers: Vec<crate::my_printers::PrinterKey>,
-    machine: String,
 }
 
 struct LanForm {
@@ -184,13 +189,19 @@ pub struct Wizard {
     pub step: Step,
     focus: FocusHandle,
     engines: Vec<Engine>,
+    /// Крок «Рушій» є в рейці: рушія бракувало, коли майстер відкрили або згодом.
+    show_engine: bool,
+    /// Рушій вибрала чи встановила сама людина: можна завантажити його профілі, а коли він
+    /// запрацює — перейти далі.
+    engine_chosen: bool,
     /// Родина, яку майстер зараз встановлює через менеджер пакетів.
     install_family: Option<&'static str>,
+    /// Родина, встановлення якої не вдалося: її пропонує «Спробувати ще раз».
+    failed_family: Option<&'static str>,
     /// «Мої принтери» — той самий компонент, що в діалозі зі списку принтера.
     picker: Option<Entity<crate::my_printers::PrinterPicker>>,
-    /// «Мої філаменти» — той самий компонент, що в діалозі зі списку філаменту; поруч — для
-    /// якого каталогу, принтерів і поточного профілю його зібрано.
-    filaments: Option<(Entity<crate::my_filaments::FilamentPicker>, FilamentBasis)>,
+    /// Модель, позначена за налаштуваннями Bambu Studio чи OrcaSlicer.
+    studio: Option<(crate::my_printers::PrinterKey, EngineKind)>,
     method: Method,
     pub scope: Scope,
     lan: LanForm,
@@ -269,18 +280,30 @@ impl Wizard {
             ));
         }
         Self {
-            step: Step::Welcome,
+            step: Step::Printer,
             focus: cx.focus_handle(),
             engines: Vec::new(),
+            show_engine: false,
+            engine_chosen: false,
             install_family: None,
+            failed_family: None,
             picker: None,
-            filaments: None,
+            studio: None,
             method: Method::Lan,
             scope: Scope::Full,
             lan,
             cloud,
             _subs: subs,
         }
+    }
+
+    fn steps(&self) -> &'static [Step] {
+        if self.show_engine { &Step::RAIL } else { &Step::RAIL[1..] }
+    }
+
+    fn go(&mut self, step: Step) {
+        self.step = step;
+        self.show_engine |= step == Step::Engine;
     }
 
     /// Режим офлайн змінився: крок хмари перевіряється заново при показі.
@@ -341,17 +364,28 @@ impl Workspace {
 
     /// Один вхід «Додати принтер» — для «+» у доку, порожнього стану й кроку майстра.
     pub(crate) fn open_add_printer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let method = self.wizard.as_ref().map_or(Method::Lan, |w| w.method);
+        let method = match &self.wizard {
+            Some(w) => w.method,
+            None if self.other_vendor_printer() => Method::Klipper,
+            None => Method::Lan,
+        };
         self.open_scoped(Scope::AddPrinter, method, window, cx);
+    }
+
+    /// Вибрано принтер іншого виробника, не Bambu Lab: способи Bambu йому не підходять.
+    pub(crate) fn other_vendor_printer(&self) -> bool {
+        self.presets
+            .as_ref()
+            .and_then(|store| store.vendor_for_machine(&self.selection.machine))
+            .is_some_and(|vendor| vendor != "BBL")
     }
 
     fn open_scoped(&mut self, scope: Scope, method: Method, window: &mut Window, cx: &mut Context<Self>) {
         if self.wizard.is_none() {
-            let mut w = Wizard::new(window, cx);
-            w.scope = scope;
-            self.wizard = Some(w);
+            self.wizard = Some(Wizard::new(window, cx));
         }
         let Some(w) = &mut self.wizard else { return };
+        w.scope = scope;
         w.step = Step::Connection;
         let recheck = w.method != method || w.cloud.stage != CloudStage::Ready;
         w.method = method;
@@ -363,7 +397,9 @@ impl Workspace {
 
     pub fn open_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.wizard.is_none() {
-            self.wizard = Some(Wizard::new(window, cx));
+            let mut w = Wizard::new(window, cx);
+            w.go(first_step(self.engine_missing(), self.printer_chosen()));
+            self.wizard = Some(w);
         }
         self.close_modal(cx);
         if let Some(w) = &self.wizard {
@@ -376,11 +412,52 @@ impl Workspace {
     /// Майстер одразу на кроці рушія: знайдені на комп’ютері й встановлення в один клік.
     pub fn open_engine_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_wizard(window, cx);
+        self.wizard_go(Step::Engine, window, cx);
+    }
+
+    /// Принтер вибрала людина: у майстрі, у списку на «Підготовці» чи в «Моїх принтерах».
+    fn printer_chosen(&self) -> bool {
+        !self.preferences.my_printers.is_empty() || !self.preferences.printer.is_empty()
+    }
+
+    fn full_wizard(&self) -> Option<&Wizard> {
+        self.wizard.as_ref().filter(|w| w.scope == Scope::Full)
+    }
+
+    /// Крок «Рушій» на екрані: він сам показує хід і помилку встановлення, тост зайвий.
+    pub(crate) fn wizard_shows_engine(&self) -> bool {
+        self.modal.is_none() && self.full_wizard().is_some_and(|w| w.step == Step::Engine)
+    }
+
+    /// Людина сама вибрала рушій (кнопка в майстрі чи файл).
+    pub(crate) fn wizard_engine_chosen(&mut self) {
         if let Some(w) = &mut self.wizard {
-            w.step = Step::Engine;
+            w.engine_chosen = true;
         }
-        self.wizard_enter(window, cx);
-        cx.notify();
+    }
+
+    /// Чи можна брати профілі рушія з GitHub без запитання. На першому запуску — лише для
+    /// рушія, який вибрала людина: знайдений на комп’ютері чекає на її згоду.
+    pub(crate) fn may_fetch_profiles(&self) -> bool {
+        self.preferences.wizard_done || self.full_wizard().is_none_or(|w| w.engine_chosen)
+    }
+
+    /// Активація рушія завершилася: вибраний людиною — далі; знайдений, але непридатний —
+    /// назад до кроку «Рушій», бо без нього немає й списку принтерів.
+    pub(crate) fn wizard_engine_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(w) = self.full_wizard() else { return };
+        let (step, chosen) = (w.step, w.engine_chosen);
+        if self.engine.is_some() {
+            if step == Step::Engine && chosen {
+                if let Some(w) = &mut self.wizard {
+                    w.engine_chosen = false;
+                }
+                let next = if self.printer_chosen() { Step::Done } else { Step::Printer };
+                self.wizard_go(next, window, cx);
+            }
+        } else if step == Step::Printer {
+            self.wizard_go(Step::Engine, window, cx);
+        }
     }
 
     /// Esc і «Пропустити»: майстер більше не з’являється сам.
@@ -389,13 +466,10 @@ impl Workspace {
             .wizard
             .as_ref()
             .is_some_and(|w| w.step == Step::Done || w.scope != Scope::Full);
+        let done_before = self.preferences.wizard_done;
         self.finish_wizard(window, cx);
-        if !finished {
-            self.toast(
-                ToastKind::Info,
-                tr("Майстер можна відкрити знову: Налаштування редактора → «Майстер налаштування»"),
-                cx,
-            );
+        if !finished && !done_before {
+            self.toast(ToastKind::Info, tr(COME_BACK), cx);
         }
     }
 
@@ -412,44 +486,85 @@ impl Workspace {
             self.preferences.wizard_done = true;
             self.save_preferences(cx);
         }
+        // Вибір зроблено: тепер хмарі можна під’єднуватися (якщо не ввімкнено офлайн).
+        if crate::device::hold_cloud(false) {
+            self.cloud.send(crate::device::CloudCmd::Reconnect);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
+    fn wizard_primary(&self, cx: &gpui::App) -> Option<Primary> {
+        let w = self.full_wizard()?;
+        let printer = w.picker.as_ref().is_some_and(|p| !p.read(cx).chosen().is_empty());
+        primary_action(w.step, self.engine.is_some() && !self.engine_loading, self.engine_missing(), printer)
+    }
+
+    /// Enter і залита кнопка: головна дія кроку, якщо вона є.
     pub fn wizard_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(step) = self.wizard.as_ref().map(|w| w.step) else {
-            return;
-        };
         // Окремий діалог має одну кнопку «Готово».
         if self.wizard.as_ref().is_some_and(|w| w.scope != Scope::Full) {
             return self.finish_wizard(window, cx);
         }
-        if step == Step::Printer {
-            self.apply_wizard_machine(cx);
-        }
-        if step == Step::Filament {
-            self.apply_wizard_filaments(cx);
-        }
-        match step.next() {
-            Some(next) => self.wizard_go(next, window, cx),
-            None => self.finish_wizard(window, cx),
+        match self.wizard_primary(cx) {
+            Some(Primary::Next) => self.wizard_advance(window, cx),
+            Some(Primary::OpenModel) => self.wizard_open_model(window, cx),
+            Some(Primary::InstallEngine) => self.wizard_go(Step::Engine, window, cx),
+            None => {}
         }
     }
 
+    /// Наступний крок рейки — і зі зробленим вибором, і без нього.
+    fn wizard_advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.full_wizard().map(|w| w.step) {
+            // Без рушія списку принтерів немає: показувати там нічого.
+            Some(Step::Engine) if self.engine_missing() => self.wizard_go(Step::Done, window, cx),
+            Some(Step::Engine) => self.wizard_go(Step::Printer, window, cx),
+            Some(Step::Printer) => {
+                self.apply_wizard_machine(cx);
+                self.wizard_go(Step::Done, window, cx);
+            }
+            Some(Step::Done) => self.finish_wizard(window, cx),
+            Some(Step::Connection) | None => {}
+        }
+    }
+
+    /// «Відкрити модель…»; коли модель уже відкрито (файл передали програмі) — просто до неї.
+    fn wizard_open_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.full_wizard().is_some_and(|w| w.step == Step::Printer) {
+            self.apply_wizard_machine(cx);
+        }
+        let opened = self.wizard_has_model();
+        self.finish_wizard(window, cx);
+        if self.project.is_some() {
+            self.enter_page(Page::Prepare, cx);
+        } else if !opened {
+            self.prompt_open(window, cx);
+        }
+    }
+
+    fn wizard_has_model(&self) -> bool {
+        self.project.is_some() || self.jobs.is_running(crate::jobs::JobKind::Open)
+    }
+
     pub fn wizard_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(prev) = self
-            .wizard
-            .as_ref()
-            .filter(|w| w.scope == Scope::Full)
-            .and_then(|w| w.step.prev())
-        {
+        if let Some(prev) = self.wizard_previous() {
             self.wizard_go(prev, window, cx);
         }
     }
 
+    fn wizard_previous(&self) -> Option<Step> {
+        let w = self.full_wizard()?;
+        // Без рушія крок «Принтер» порожній: назад — одразу до рушія.
+        if w.step == Step::Done && self.engine_missing() {
+            return Some(Step::Engine);
+        }
+        w.steps().iter().rev().copied().find(|s| *s < w.step)
+    }
+
     fn wizard_go(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         let Some(w) = &mut self.wizard else { return };
-        w.step = step;
+        w.go(step);
         // Поле з фокусом могло лишитися на попередньому кроці: Enter знову має означати «Далі».
         window.focus(&w.focus, cx);
         self.wizard_enter(window, cx);
@@ -476,7 +591,6 @@ impl Workspace {
                 }
             }
             Step::Printer => self.wizard_prepare_picker(window, cx),
-            Step::Filament => self.wizard_prepare_filaments(window, cx),
             Step::Connection => {
                 if self.wizard.as_ref().is_some_and(|w| {
                     w.method == Method::Cloud
@@ -504,6 +618,8 @@ impl Workspace {
         }
         if let Some(w) = &mut self.wizard {
             w.install_family = Some(family);
+            w.failed_family = None;
+            w.engine_chosen = true;
         }
         self.packages.installed_executable = None;
         self.packages.error = None;
@@ -548,6 +664,7 @@ impl Workspace {
             self.activate_engine(Ok(Engine { kind, path }), window, cx);
         } else if self.packages.error.is_some() {
             w.install_family = None;
+            w.failed_family = Some(family);
         }
     }
 
@@ -555,8 +672,6 @@ impl Workspace {
 
     /// Компонент вибору для поточного каталогу (каталог міняється з рушієм; вибране лишається).
     fn wizard_prepare_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Каталог філаментів — наступний крок: хай будується у фоні, поки людина вибирає принтери.
-        self.filament_catalog(cx);
         let Some(catalog) = self.printer_catalog(cx) else { return };
         let Some(w) = &self.wizard else { return };
         let current = w.picker.as_ref().map(|p| p.read(cx));
@@ -565,9 +680,28 @@ impl Workspace {
         }
         let chosen = current.map_or_else(|| self.preferences.my_printers.clone(), |p| p.chosen().to_vec());
         let machine_model = catalog.model_of(&self.selection.machine).map(crate::my_printers::PrinterKey::of);
-        let picker = cx.new(|cx| crate::my_printers::PrinterPicker::new(catalog, chosen, window, cx).with_primary(machine_model));
+        // Ще нічого не вибирали: позначити принтер, з яким людина вже працює в іншій студії.
+        let studio = (chosen.is_empty() && !self.printer_chosen())
+            .then(|| {
+                let (selection, kind) = self.presets.as_ref()?.studio_choice()?;
+                Some((crate::my_printers::PrinterKey::of(catalog.model_of(&selection.machine)?), kind))
+            })
+            .flatten();
+        let workspace = cx.entity().downgrade();
+        let missing = std::rc::Rc::new(move |name: String, window: &mut Window, cx: &mut gpui::App| {
+            workspace.update(cx, |ws, cx| ws.open_create_missing_printer(name, window, cx)).ok();
+        });
+        let picker = cx.new(|cx| {
+            crate::my_printers::PrinterPicker::new(catalog, chosen, window, cx)
+                .with_primary(machine_model)
+                .on_missing(missing)
+        });
+        if let Some((key, _)) = &studio {
+            picker.update(cx, |p, cx| p.choose_primary(key.clone(), cx));
+        }
         if let Some(w) = &mut self.wizard {
             w.picker = Some(picker);
+            w.studio = studio;
         }
         self.wizard_pick_from_network(cx);
     }
@@ -617,8 +751,15 @@ impl Workspace {
         self.set_my_printers(chosen, cx);
         let Some(store) = self.presets.clone() else { return };
         let Some(model) = catalog.models.iter().find(|m| crate::my_printers::PrinterKey::of(m) == first) else { return };
-        // Поточний профіль уже цієї моделі (інше сопло) — не перемикати.
-        if catalog.model_of(&self.selection.machine).is_some_and(|m| crate::my_printers::PrinterKey::of(m) == first) {
+        // Поточний профіль уже цієї моделі й вибраний свідомо (хай з іншим соплом) — не
+        // перемикати. Типовий профіль рушія ще ніхто не вибирав: у ньому буває сопло 0.2.
+        let deliberate = !self.preferences.printer.is_empty()
+            || self.wizard.as_ref().is_some_and(|w| w.studio.as_ref().is_some_and(|(key, _)| *key == first));
+        if deliberate && catalog.model_of(&self.selection.machine).is_some_and(|m| crate::my_printers::PrinterKey::of(m) == first) {
+            if self.preferences.printer.is_empty() {
+                self.preferences.printer = self.selection.machine.clone();
+                self.save_preferences(cx);
+            }
             return;
         }
         let Some(name) = crate::my_printers::preferred_machine(model).map(str::to_owned) else { return };
@@ -633,46 +774,23 @@ impl Workspace {
         }
     }
 
-    // ---- філаменти ----
-
-    /// Компонент кроку «Філаменти» для поточного каталогу, «Моїх принтерів» і принтера.
-    fn wizard_prepare_filaments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(catalog) = self.filament_catalog(cx) else { return };
-        let basis = FilamentBasis {
-            catalog: Arc::as_ptr(&catalog) as usize,
-            printers: self.preferences.my_printers.clone(),
-            machine: self.selection.machine.clone(),
-        };
-        let Some(w) = &self.wizard else { return };
-        if w.filaments.as_ref().is_some_and(|(_, b)| *b == basis) {
-            return;
+    /// Принтер створено з кроку «Принтер»: його модель — серед вибраних, далі — підсумок.
+    pub(crate) fn wizard_printer_created(
+        &mut self,
+        key: crate::my_printers::PrinterKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(w) = self.wizard.as_mut().filter(|w| w.scope == Scope::Full) else { return };
+        let mut chosen = w.picker.take().map(|p| p.read(cx).chosen().to_vec()).unwrap_or_default();
+        w.studio = None;
+        for known in self.preferences.my_printers.iter().chain([&key]) {
+            if !chosen.contains(known) {
+                chosen.push(known.clone());
+            }
         }
-        let chosen = w
-            .filaments
-            .as_ref()
-            .map_or_else(|| self.preferences.my_filaments.clone(), |(p, _)| p.read(cx).chosen().to_vec());
-        let Some(picker) = self.new_filament_picker(chosen, window, cx) else { return };
-        if let Some(w) = &mut self.wizard {
-            w.filaments = Some((picker, basis));
-        }
-    }
-
-    /// «Далі» з кроку «Філаменти»: вибране — у «Мої філаменти»; поточний філамент, якого
-    /// серед вибраних немає, замінюється на вибраний (як підказано під списком).
-    fn apply_wizard_filaments(&mut self, cx: &mut Context<Self>) {
-        let Some(picker) = self.wizard.as_ref().and_then(|w| w.filaments.as_ref()).map(|(p, _)| p.clone()) else { return };
-        let (chosen, next) = {
-            let p = picker.read(cx);
-            (p.chosen().to_vec(), p.next_current())
-        };
-        if chosen.is_empty() {
-            return;
-        }
-        self.set_my_filaments(chosen, cx);
-        if let Some((filament, true)) = next {
-            let selection = slicer::Selection { filament, ..self.selection.clone() };
-            self.set_selection(selection, cx);
-        }
+        self.set_my_printers(chosen, cx);
+        self.wizard_go(Step::Done, window, cx);
     }
 
     // ---- LAN ----
@@ -1595,6 +1713,10 @@ fn finish_login(tokens: &cloud::Tokens, country: &str) -> LoginOutcome {
 
 const CARD_WIDTH: f32 = 920.;
 const RAIL_WIDTH: f32 = 210.;
+/// Найменша висота коротких кроків: щоб картка не стрибала, коли з’являється хід встановлення.
+const FITTED_MIN_H: f32 = 400.;
+/// Як повернутися до майстра — назва й розділ такі, як на екрані налаштувань.
+const COME_BACK: &str = "Повернутися: Налаштування → «Майстер налаштування»";
 
 pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
@@ -1614,19 +1736,18 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
     let height = (f32::from(viewport.height) - 96.).clamp(460., 680.);
     let card_width = if scope == Scope::Full { CARD_WIDTH } else { CARD_WIDTH - RAIL_WIDTH };
     let width = (f32::from(viewport.width) - 64.).min(card_width);
-    let connected = connection_summary(ws).0;
+    // Список принтерів займає всю висоту; решта кроків короткі — картка стискається до вмісту.
+    let fits = matches!(step, Step::Engine | Step::Done);
+    let first = w.steps().first() == Some(&step);
 
     let body = match step {
-        Step::Welcome => welcome(),
-        Step::Network => network_step(ws, cx),
         Step::Engine => engine_step(ws, cx),
         Step::Printer => printer_step(ws, window, cx),
-        Step::Filament => filament_step(ws, window, cx),
         Step::Connection => connection_step(ws, window, cx),
         Step::Done => done_step(ws, cx),
     };
     let (title, subtitle) = match scope {
-        Scope::Full => step_heading(step),
+        Scope::Full => step_heading(ws, step),
         Scope::AddPrinter => (
             "Додати принтер",
             "У локальній мережі, через Bambu Cloud або Klipper.",
@@ -1651,15 +1772,15 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .id("wizard")
                 .flex()
                 .w(px(width))
-                .when(step == Step::Welcome, |d| d.max_h(px(height)))
-                .when(step != Step::Welcome, |d| d.h(px(height)))
+                .when(fits, |d| d.min_h(px(FITTED_MIN_H)).max_h(px(height)))
+                .when(!fits, |d| d.h(px(height)))
                 .rounded(px(8.))
                 .border_1()
                 .border_color(z.border)
                 .bg(z.panel)
                 .shadow_lg()
                 .overflow_hidden()
-                .when(scope == Scope::Full, |d| d.child(rail(step, connected, cx)))
+                .when(scope == Scope::Full, |d| d.child(rail(ws, step, cx)))
                 .child(
                     div()
                         .flex()
@@ -1684,13 +1805,19 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                                         .flex_1()
                                         .min_w_0()
                                         .gap(px(2.))
+                                        // Одне речення про програму — над першим кроком.
+                                        .when(scope == Scope::Full && first, |d| {
+                                            d.child(div().pb(px(8.)).text_sm().text_color(z.text_muted).whitespace_normal().child(tr(
+                                                "Slicenv готує моделі до друку, нарізає їх і надсилає на принтери Bambu Lab та Klipper.",
+                                            )))
+                                        })
                                         .child(
                                             div()
                                                 .text_lg()
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .child(tr(title)),
                                         )
-                                        .child(div().text_sm().text_color(z.text_muted).child(tr(subtitle))),
+                                        .child(div().text_sm().text_color(z.text_muted).whitespace_normal().child(tr(subtitle))),
                                 )
                                 // ✕ — те саме, що «Пропустити налаштування» / Esc (на «Готово» — «Завершити»).
                                 .child(
@@ -1710,11 +1837,8 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                         .child(
                             div()
                                 .id("wizard-body")
-                                // «Вітання» коротке: картка стискається до вмісту, а не лишає
-                                // порожнє поле під ним. Решта кроків — фіксованої висоти, щоб
-                                // картка не стрибала, поки дані кроку довантажуються.
-                                .when(step == Step::Welcome, |d| d.flex_shrink(1.).min_h_0())
-                                .when(step != Step::Welcome, |d| d.flex_1().min_h_0())
+                                .flex_1()
+                                .min_h_0()
                                 .overflow_y_scroll()
                                 .px(px(24.))
                                 .pb(px(16.))
@@ -1726,43 +1850,42 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
         .into_any_element()
 }
 
-fn step_heading(step: Step) -> (&'static str, &'static str) {
+fn step_heading(ws: &Workspace, step: Step) -> (&'static str, &'static str) {
     match step {
-        Step::Welcome => (
-            "Вітаємо в Slicenv",
-            "Кілька кроків — і можна нарізати модель та надіслати її на свій принтер.",
-        ),
-        Step::Network => (
-            "Мережа",
-            "Чи може Slicenv звертатися в інтернет. Змінити можна будь-коли в налаштуваннях.",
+        Step::Engine if ws.engine.is_some() => (
+            "Рушій нарізки",
+            "Рушій перетворює модель на команди для принтера.",
         ),
         Step::Engine => (
-            "Рушій нарізки",
-            "Slicenv готує модель, а G-code рахує перевірений рушій — Bambu Studio або OrcaSlicer.",
+            "Встановіть рушій нарізки",
+            "Рушій перетворює модель на команди для принтера. Без нього Slicenv не нарізає.",
         ),
         Step::Printer => (
-            "Ваші принтери",
-            "Позначте моделі, які у вас є: у списку принтера лишаться лише їхні профілі.",
+            "Який у вас принтер?",
+            "Виберіть модель. Кілька принтерів — позначте всі.",
         ),
-        Step::Filament => (
-            "Ваші філаменти",
-            "Позначте матеріали, якими друкуєте: у списку філаменту лишаться лише вони.",
+        Step::Done if ws.engine_missing() => (
+            "Залишився рушій нарізки",
+            "Моделі вже можна відкривати й розставляти. Щоб нарізати, встановіть рушій.",
         ),
-        Step::Connection => (
-            "З’єднання з принтером",
-            "Як Slicenv надсилатиме завдання й показуватиме стан друку.",
-        ),
-        Step::Done => ("Усе готово", "Ось що налаштовано. Змінити можна будь-коли."),
+        Step::Done => ("Можна нарізати", "Відкрийте модель і натисніть «Нарізати»."),
+        Step::Connection => ("", ""),
     }
 }
 
-/// Рейка кроків. Галочка «З’єднання» — за результатом (принтер справді на зв’язку), а не за
-/// тим, що крок пройдено (D19).
-fn rail(current: Step, connected: bool, cx: &mut Context<Workspace>) -> AnyElement {
+/// Рейка кроків. Галочка — за станом (рушій є, принтер вибрано), а не за пройденим кроком.
+fn rail(ws: &Workspace, current: Step, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
-    let items = Step::ALL.into_iter().enumerate().map(|(i, step)| {
-        let done = step < current && (step != Step::Connection || connected);
+    let steps = ws.wizard.as_ref().map_or(&[][..], |w| w.steps());
+    let (engine, printer) = (ws.engine.is_some(), ws.printer_chosen());
+    let items = steps.iter().copied().enumerate().map(|(i, step)| {
         let active = step == current;
+        let done = !active
+            && match step {
+                Step::Engine => engine,
+                Step::Printer => printer,
+                _ => false,
+            };
         div()
             .id(("wizard-rail", i))
             .flex()
@@ -1835,7 +1958,8 @@ fn rail(current: Step, connected: bool, cx: &mut Context<Workspace>) -> AnyEleme
                 .px(px(6.))
                 .text_xs()
                 .text_color(z.text_placeholder)
-                .child(tr("Майстер можна відкрити знову в налаштуваннях редактора.")),
+                .whitespace_normal()
+                .child(tr(COME_BACK)),
         )
         .into_any_element()
 }
@@ -1865,14 +1989,13 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             .child(ui::kbd("Enter"))
             .into_any_element();
     }
-    let next_label = match step {
-        Step::Welcome => "Почати",
-        Step::Done => "Завершити",
-        Step::Engine if ws.engine.is_none() => "Пропустити крок",
-        Step::Printer if w.picker.as_ref().is_none_or(|p| p.read(cx).chosen().is_empty()) => "Пропустити крок",
-        Step::Filament if w.filaments.as_ref().is_none_or(|(p, _)| p.read(cx).chosen().is_empty()) => "Пропустити крок",
-        Step::Connection if !connection_summary(ws).0 => "Пропустити крок",
-        _ => "Далі",
+    let primary = ws.wizard_primary(cx);
+    // Тиха кнопка: далі без вибору або, коли вибір є, до підсумку замість моделі.
+    let quiet = match (step, primary) {
+        (Step::Done, _) => Some("Завершити"),
+        (_, Some(Primary::Next)) => None,
+        (Step::Printer, Some(_)) => Some("Далі"),
+        _ => Some("Пропустити крок"),
     };
     div()
         .flex()
@@ -1891,21 +2014,8 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             )
             .child(ui::kbd("Esc"))
         })
-        // Короткий шлях для тих, хто прийшов лише відкрити файл: поруч із «Пропустити», а не
-        // окремою кнопкою під вмістом кроку.
-        .when(step == Step::Welcome, |d| {
-            d.child(div().flex_none().w(px(1.)).h(px(16.)).mx(px(4.)).bg(z.border_variant))
-                .child(
-                    ui::ghost_button("wizard-open-now", Some(IconName::FolderOpen), "Відкрити модель…")
-                        .text_color(z.text_muted)
-                        .on_click(cx.listener(|ws, _, window, cx| {
-                            ws.close_wizard(window, cx);
-                            ws.prompt_open(window, cx);
-                        })),
-                )
-        })
         .child(div().flex_1())
-        .when(step.prev().is_some(), |d| {
+        .when(ws.wizard_previous().is_some(), |d| {
             d.child(
                 ui::ghost_button("wizard-back", Some(IconName::ArrowLeft), "Назад")
                     .border_1()
@@ -1913,21 +2023,44 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                     .on_click(cx.listener(|ws, _, window, cx| ws.wizard_back(window, cx))),
             )
         })
-        .child(
-            ui::accent_button(
-                "wizard-next",
-                if step == Step::Done {
-                    IconName::Check
-                } else {
-                    IconName::ArrowRight
-                },
-                next_label,
-                true,
-            )
-            .on_click(cx.listener(|ws, _, window, cx| ws.wizard_next(window, cx))),
-        )
-        .child(ui::kbd("Enter"))
+        .children(quiet.map(|label| {
+            ui::ghost_button("wizard-advance", None, label)
+                .border_1()
+                .border_color(z.border_variant)
+                .on_click(cx.listener(|ws, _, window, cx| ws.wizard_advance(window, cx)))
+        }))
+        .children(primary.map(|primary| {
+            let (icon, label) = match primary {
+                Primary::Next => (IconName::ArrowRight, "Далі"),
+                Primary::OpenModel if ws.wizard_has_model() => (IconName::ArrowRight, "До моделі"),
+                Primary::OpenModel => (IconName::FolderOpen, "Відкрити модель…"),
+                Primary::InstallEngine => (IconName::Download, "Встановити рушій"),
+            };
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    ui::accent_button("wizard-next", icon, label, true)
+                        .on_click(cx.listener(|ws, _, window, cx| ws.wizard_next(window, cx))),
+                )
+                .child(ui::kbd("Enter"))
+        }))
         .into_any_element()
+}
+
+/// «Працювати офлайн» — тихе посилання першого екрана; увімкнено — те саме місце вимикає.
+fn offline_link(id: &'static str, offline: bool, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
+    ui::ghost_button(
+        id,
+        Some(if offline { IconName::GlobeOff } else { IconName::Globe }),
+        if offline { "Вимкнути режим офлайн" } else { "Працювати офлайн" },
+    )
+    .tooltip(|window, cx| {
+        gpui_component::tooltip::Tooltip::new(tr(crate::preferences::OFFLINE_HINT)).build(window, cx)
+    })
+    .on_click(cx.listener(move |ws, _, _, cx| ws.set_offline(!offline, cx)))
 }
 
 // ---- дрібні будівельні блоки ----
@@ -2003,167 +2136,6 @@ fn field(
 }
 
 // ---- кроки ----
-
-fn welcome() -> AnyElement {
-    let z = zed();
-    let row = |icon: IconName, title: &str, text: &str| {
-        div()
-            .flex()
-            .items_start()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(32.))
-                    .rounded(px(6.))
-                    .bg(z.accent_bg)
-                    .border_1()
-                    .border_color(z.accent_border)
-                    .child(ui::icon(icon).text_color(z.accent)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr(title)))
-                    .child(muted(text)),
-            )
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(16.))
-        .child(muted(if cfg!(target_os = "linux") {
-            "Slicenv — слайсер для Linux: відкриває моделі STL і 3MF, готує їх до друку, нарізає рушієм Bambu Studio чи OrcaSlicer і надсилає на принтер Bambu Lab."
-        } else {
-            "Slicenv відкриває моделі STL і 3MF, готує їх до друку, нарізає рушієм Bambu Studio чи OrcaSlicer і надсилає на принтер Bambu Lab."
-        }))
-        .child(
-            card()
-                .gap(px(14.))
-                .child(row(
-                    IconName::Globe,
-                    "Мережа",
-                    "Звичайний режим або повністю офлайн — без хмари й завантажень з інтернету.",
-                ))
-                .child(row(
-                    IconName::Cpu,
-                    "Рушій нарізки",
-                    // Встановлення з Slicenv є лише там, де працює менеджер рушіїв.
-                    if crate::packages::MANAGER_SUPPORTED {
-                        if cfg!(windows) {
-                            "Знайдемо встановлений Bambu Studio чи OrcaSlicer або встановимо OrcaSlicer за кілька хвилин — без інсталятора й прав адміністратора."
-                        } else {
-                            "Знайдемо встановлений Bambu Studio чи OrcaSlicer або встановимо OrcaSlicer за кілька хвилин — без root і без Flatpak."
-                        }
-                    } else {
-                        "Знайдемо встановлений Bambu Studio чи OrcaSlicer, а якщо його немає — покажемо, де завантажити офіційний інсталятор."
-                    },
-                ))
-                .child(row(
-                    IconName::Printer,
-                    "Принтер",
-                    "Позначимо ваші моделі — або визначимо їх за принтерами в мережі.",
-                ))
-                .child(row(
-                    IconName::Spool,
-                    "Філаменти",
-                    "Позначимо матеріали, якими друкуєте, — у списку лишаться лише вони.",
-                ))
-                .child(row(
-                    IconName::Network,
-                    "З’єднання",
-                    "Локальна мережа без акаунта (рекомендовано), Bambu Cloud або без принтера — лише нарізка й експорт G-code.",
-                )),
-        )
-        .child(note(
-            IconName::Info,
-            z.accent,
-            tr("Займе 2–3 хвилини. Кожен крок можна пропустити, а майстер — відкрити знову: Налаштування редактора → «Майстер налаштування»."),
-        ))
-        .into_any_element()
-}
-
-/// Крок «Мережа»: один перемикач «Повністю офлайн» і два переліки — що працює без
-/// інтернету і що вимикається, щоб рішення було видно до кроків, які щось завантажують.
-fn network_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
-    let z = zed();
-    let offline = ws.preferences.offline;
-    let item = |icon: IconName, color: gpui::Hsla, text: &str| {
-        div()
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .child(div().pt(px(2.)).child(ui::icon(icon).text_color(color)))
-            .child(div().flex_1().min_w_0().text_sm().whitespace_normal().child(tr(text)))
-    };
-    let works = [
-        "Нарізка, прев’ю й експорт G-code",
-        "Принтери Bambu Lab у локальній мережі (LAN): стан, камера, друк",
-        "Принтери Klipper (Moonraker) у локальній мережі",
-        "Уже встановлені рушії й профілі принтерів",
-    ];
-    let needs = [
-        "Bambu Cloud і встановлення мережевого плагіна Bambu",
-        "Встановлення й оновлення рушіїв з GitHub",
-        "Завантаження профілів принтерів, яких немає в рушії",
-        "Відкритий плагін і Support Fins з GitHub",
-    ];
-    let mut need_list = card().gap(px(6.)).child(label(if offline { "Вимкнено" } else { "Потребує інтернету" }));
-    for text in needs {
-        need_list = need_list.child(if offline {
-            item(IconName::GlobeOff, z.text_placeholder, text).text_color(z.text_muted)
-        } else {
-            item(IconName::Globe, z.text_muted, text)
-        });
-    }
-    let mut work_list = card().gap(px(6.)).child(label("Працює без інтернету"));
-    for text in works {
-        work_list = work_list.child(item(IconName::CircleCheck, z.success, text));
-    }
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .child(
-            card()
-                .when(offline, |d| d.border_color(z.accent_border))
-                .child(
-                    div()
-                        .id("wizard-offline-row")
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .cursor_pointer()
-                        .child(ui::icon(if offline { IconName::GlobeOff } else { IconName::Globe }).text_color(if offline { z.accent } else { z.text_muted }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.))
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr("Повністю офлайн")))
-                                .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(tr(crate::preferences::OFFLINE_HINT))),
-                        )
-                        .child(widgets::switch("wizard-offline", offline))
-                        .on_click(cx.listener(move |ws, _, _, cx| ws.set_offline(!offline, cx))),
-                ),
-        )
-        .child(div().flex().gap(px(12.)).child(div().flex_1().min_w_0().child(work_list)).child(div().flex_1().min_w_0().child(need_list)))
-        .child(small("Перемикач також у Налаштуваннях редактора → «Плагіни й хмара». Посилання на сторінки (changelog, завантаження) відкриваються у вашому браузері — це не звернення Slicenv."))
-        .into_any_element()
-}
-
-/// Офіційні сторінки завантаження — там, де Slicenv не встановлює рушії сам.
-const ORCA_DOWNLOAD: &str = "https://github.com/OrcaSlicer/OrcaSlicer/releases/latest";
-const BAMBU_DOWNLOAD: &str = "https://bambulab.com/en/download/studio";
 
 fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
@@ -2244,6 +2216,7 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                             .inert(busy)
                             .when(!busy, |d| {
                                 d.on_click(cx.listener(move |ws, _, window, cx| {
+                                    ws.wizard_engine_chosen();
                                     ws.activate_engine(Ok(candidate.clone()), window, cx)
                                 }))
                             })
@@ -2255,60 +2228,8 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     }
 
     // Установка.
-    let installing = w.install_family.filter(|_| ws.packages.busy);
-    if !crate::packages::MANAGER_SUPPORTED {
-        // Менеджер рушіїв уміє лише Linux-збірки: тут — офіційні сторінки завантаження.
-        // Після установки «Шукати знову» перечитує `engines::installed()`.
-        if w.engines.is_empty() && ws.engine.is_none() {
-            body = body.child(note(
-                IconName::Info,
-                z.warning,
-                tr("Рушія нарізки не знайдено. Встановіть Bambu Studio або OrcaSlicer офіційним інсталятором і натисніть «Шукати знову» — або вкажіть виконуваний файл вручну."),
-            ));
-        }
-        let download = |id: &'static str, family: &'static str, title: &str, text: &str, url: &'static str| {
-            card().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(crate::packages::engine_logo(family))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr(title)))
-                            .child(div().text_xs().text_color(z.text_muted).child(tr(text)))
-                            .child(div().text_xs().text_color(z.text_placeholder).truncate().child(url)),
-                    )
-                    .child(
-                        ui::ghost_button(id, Some(IconName::ExternalLink), "Завантажити")
-                            .border_1()
-                            .border_color(z.border_variant)
-                            .on_click(move |_, _, cx| cx.open_url(url)),
-                    ),
-            )
-        };
-        body = body
-            .child(label("Де завантажити"))
-            .child(download(
-                "wizard-download-orca",
-                "orca",
-                "OrcaSlicer",
-                "Відкритий форк Bambu Studio: більше калібрувань і профілів інших виробників.",
-                ORCA_DOWNLOAD,
-            ))
-            .child(download(
-                "wizard-download-bambu",
-                "bambu",
-                "Bambu Studio",
-                "Офіційний слайсер Bambu Lab: нові принтери й функції Bambu з’являються в ньому першими.",
-                BAMBU_DOWNLOAD,
-            ));
-    } else if let Some(family) = installing {
+    let missing = ws.engine_missing();
+    if let Some(family) = w.install_family.filter(|_| ws.packages.busy) {
         let progress = ws.packages.progress.clone();
         let text = progress
             .as_ref()
@@ -2327,9 +2248,10 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                                 .flex()
                                 .flex_col()
                                 .flex_1()
+                                .min_w_0()
                                 .child(div().text_sm().child(crate::tr_format!(
                                     "Встановлюю {name}",
-                                    name = if family == "orca" { "OrcaSlicer" } else { "Bambu Studio" }
+                                    name = crate::packages::product_name(family)
                                 )))
                                 .child(div().text_xs().text_color(z.text_muted).child(text)),
                         )
@@ -2346,147 +2268,123 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                         ),
                 )
                 .child(widgets::progress(progress.and_then(|p| p.percent).unwrap_or(2.)))
-                .child(small(&crate::tr_format!(
-                    "Пакет перевіряється за SHA256 і ставиться у вашу теку даних ({dir}), без root.",
-                    dir = crate::shorten_home(&paths::data_dir())
-                ))),
+                .child(small("Офіційна збірка з GitHub. Slicenv перевірить файл і встановить його лише для вас.")),
         );
-    } else if ui::offline() {
+        return body.into_any_element();
+    }
+    if missing && !ui::offline() {
+        // Знайдений рушій, якому бракує профілів, має власну кнопку — встановлення поруч тихе.
+        let main = ws.profile_recovery.is_none();
+        let orca = if main {
+            ui::accent_button("wizard-install-orca", IconName::Download, install_label(ws, "orca"), !busy)
+        } else {
+            ui::ghost_button("wizard-install-orca", Some(IconName::Download), install_label(ws, "orca"))
+                .border_1()
+                .border_color(z.border_variant)
+        };
+        let error = ws.packages.error.clone().zip(w.failed_family);
+        body = body
+            .child(
+                card()
+                    .when(main, |d| d.border_color(z.accent_border))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(crate::packages::engine_logo("orca"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(2.))
+                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("OrcaSlicer"))
+                                    .child(
+                                        div().text_xs().text_color(z.text_muted).whitespace_normal().child(tr(
+                                            "Безкоштовний, підтримує принтери Bambu Lab та інших виробників.",
+                                        )),
+                                    ),
+                            )
+                            .child(orca.inert(busy).when(!busy, |d| d.on_click(install_listener("orca", cx)))),
+                    ),
+            )
+            .children(error.map(|(error, family)| {
+                note(IconName::CircleX, z.error, error).items_center().child(
+                    ui::ghost_button("wizard-install-retry", Some(IconName::RefreshCw), "Спробувати ще раз")
+                        .border_1()
+                        .border_color(z.border_variant)
+                        .inert(busy)
+                        .when(!busy, |d| d.on_click(install_listener(family, cx))),
+                )
+            }))
+            .child(
+                div().flex().child(
+                    ui::ghost_button("wizard-install-bambu", Some(IconName::Download), install_label(ws, "bambu"))
+                        .inert(busy)
+                        .when(!busy, |d| d.on_click(install_listener("bambu", cx))),
+                ),
+            );
+    } else if missing {
         body = body.child(ws.offline_note(
             "wizard-engine-leave-offline",
-            if w.engines.is_empty() && ws.engine.is_none() {
-                "Рушія нарізки не знайдено, а встановлення з інтернету вимкнено в режимі офлайн. Встановіть Bambu Studio чи OrcaSlicer іншим способом або вимкніть режим офлайн."
-            } else {
-                "Встановлення й оновлення рушіїв вимкнено в режимі офлайн."
-            },
+            "Рушія нарізки не знайдено, а встановлення з інтернету вимкнено в режимі офлайн. Встановіть Bambu Studio чи OrcaSlicer іншим способом або вимкніть режим офлайн.",
             cx,
         ));
-    } else {
-        let recommend = w.engines.is_empty() && ws.engine.is_none();
-        let option = |id: &'static str, family: &'static str, title: &str, text: &str, primary: bool, cx: &mut Context<Workspace>| {
-            // Розмір і «вже встановлено» — коли список випусків уже отримано.
-            let release = crate::packages::newest_stable(&ws.packages.releases, family);
-            let asset = release.and_then(crate::packages::recommended_asset);
-            let installed = release
-                .zip(asset)
-                .is_some_and(|(r, a)| crate::packages::installed(&ws.packages.managed, r, a).is_some());
-            let meta = release.zip(asset).map(|(r, a)| {
-                crate::tr_format!(
-                    "{tag} · {mb:.0} МБ",
-                    tag = r["tag"].as_str().unwrap_or("").trim_start_matches('v'),
-                    mb = a["size"].as_f64().unwrap_or(0.) / 1048576.
-                )
-            });
-            card()
-                .when(primary, |d| d.border_color(z.accent_border))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(crate::packages::engine_logo(family))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(tr(title)))
-                                        .when(primary, |d| d.child(badge("Рекомендовано", z.accent))),
-                                )
-                                .child(div().text_xs().text_color(z.text_muted).child(tr(text)))
-                                .children(meta.map(|m| div().text_xs().text_color(z.text_placeholder).child(m))),
-                        )
-                        .child(if installed {
-                            badge("Встановлено", z.success).into_any_element()
-                        } else if primary {
-                            ui::accent_button(id, IconName::Download, "Встановити", !busy)
-                                .when(!busy, |d| {
-                                    d.on_click(cx.listener(move |ws, _, window, cx| ws.wizard_install(family, window, cx)))
-                                })
-                                .into_any_element()
-                        } else {
-                            ui::ghost_button(id, Some(IconName::Download), "Встановити")
-                                .border_1()
-                                .border_color(z.border_variant)
-                                .inert(busy)
-                                .when(!busy, |d| {
-                                    d.on_click(cx.listener(move |ws, _, window, cx| ws.wizard_install(family, window, cx)))
-                                })
-                                .into_any_element()
-                        }),
-                )
-        };
-        if recommend {
-            body = body.child(note(
-                IconName::Info,
-                z.warning,
-                tr("Рушія нарізки не знайдено. Встановіть його звідси: офіційні Linux-збірки з GitHub (OrcaSlicer ≈ 130 МБ, Bambu Studio ≈ 250 МБ), перевірені за SHA256."),
-            ));
-        }
-        body = body
-            .child(label(if recommend { "Встановити рушій" } else { "Встановити ще один" }))
-            .child(option(
-                "wizard-install-orca",
-                "orca",
-                "OrcaSlicer · стабільний випуск",
-                "Відкритий форк Bambu Studio: більше калібрувань і профілів інших виробників.",
-                recommend,
-                cx,
-            ))
-            .child(option(
-                "wizard-install-bambu",
-                "bambu",
-                "Bambu Studio · стабільний випуск",
-                "Офіційний слайсер Bambu Lab: нові принтери й функції Bambu з’являються в ньому першими.",
-                false,
-                cx,
-            ));
     }
-    if let Some(error) = ws.packages.error.clone().filter(|_| w.install_family.is_some() || !ws.packages.busy) {
-        if !ws.packages.status.is_empty() && ws.packages.status != "Готово" {
-            body = body.child(note(IconName::CircleX, z.error, error));
-        }
-    }
-    if crate::fast_preview::SUPPORTED {
-        body = body.child(card().child(crate::preferences::fast_preview_row(ws, cx)));
-    }
-    body = body.child(
+    let offline = ui::offline();
+    body.child(
         div()
             .flex()
+            .flex_col()
+            .items_start()
             .gap(px(8.))
-            .when(crate::packages::MANAGER_SUPPORTED, |d| {
-                d.child(
-                    ui::ghost_button("wizard-engine-packages", Some(IconName::Package), "Інші версії й канали…")
-                        .on_click(cx.listener(|ws, _, window, cx| ws.open_packages(window, cx))),
-                )
-            })
-            .when(!crate::packages::MANAGER_SUPPORTED, |d| {
-                d.child(
-                    ui::ghost_button("wizard-engine-rescan", Some(IconName::RefreshCw), "Шукати знову")
-                        .inert(busy)
-                        .when(!busy, |d| d.on_click(cx.listener(|ws, _, window, cx| {
-                            ws.wizard_enter(window, cx);
-                            cx.notify();
-                        }))),
-                )
-            })
             .child(
-                ui::ghost_button("wizard-engine-file", Some(IconName::FolderOpen), "Вказати виконуваний файл…")
+                ui::ghost_button("wizard-engine-file", Some(IconName::FolderOpen), "У мене вже є рушій…")
                     .on_click(cx.listener(|ws, _, window, cx| ws.prompt_engine(EngineKind::Orca, window, cx))),
-            ),
-    );
-    body.into_any_element()
+            )
+            // В офлайні без рушія вимикач уже є в плашці вище.
+            .when(!(missing && offline), |d| d.child(offline_link("wizard-engine-offline", offline, cx))),
+    )
+    .into_any_element()
+}
+
+fn install_listener(
+    family: &'static str,
+    cx: &Context<Workspace>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + use<> {
+    let workspace = cx.entity().downgrade();
+    move |_, window, cx| {
+        workspace.update(cx, |ws, cx| ws.wizard_install(family, window, cx)).ok();
+    }
+}
+
+/// «Встановити OrcaSlicer · ≈ 190 МБ». Розмір — зі списку випусків; доки його не отримано —
+/// приблизний, відомий лише для збірок Linux.
+fn install_label(ws: &Workspace, family: &'static str) -> String {
+    let name = crate::packages::product_name(family);
+    let known = crate::packages::newest_stable(&ws.packages.releases, family)
+        .and_then(crate::packages::recommended_asset)
+        .and_then(|asset| asset["size"].as_f64())
+        .map(|bytes| (bytes / 1048576.).round() as u64);
+    let usual = cfg!(target_os = "linux").then_some(if family == "orca" { 190 } else { 180 });
+    match known.or(usual) {
+        Some(mb) => crate::tr_format!("Встановити {name} · ≈ {mb} МБ"),
+        None => crate::tr_format!("Встановити {name}"),
+    }
 }
 
 fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
+    if ws.presets.is_none() && ws.engine_loading {
+        return note(
+            IconName::Info,
+            z.text_muted,
+            tr("Рушій ще завантажує профілі — список принтерів з’явиться за мить."),
+        )
+        .into_any_element();
+    }
     if ws.presets.is_none() {
         return div()
             .flex()
@@ -2495,11 +2393,7 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
             .child(note(
                 IconName::TriangleAlert,
                 z.warning,
-                tr(if ws.engine_loading {
-                    "Рушій ще завантажує профілі — список принтерів з’явиться за мить."
-                } else {
-                    "Профілі принтерів беруться з рушія нарізки. Спершу виберіть або встановіть рушій."
-                }),
+                tr("Профілі принтерів беруться з рушія нарізки. Спершу виберіть або встановіть рушій."),
             ))
             .child(
                 div().flex().child(
@@ -2531,6 +2425,15 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
         .filter(|(_, model, _)| !model.is_empty())
         .collect();
     let has_network = !network.is_empty();
+    let studio = w
+        .studio
+        .as_ref()
+        .filter(|(key, _)| picker.as_ref().is_some_and(|p| p.read(cx).chosen().contains(key)))
+        .map(|(key, kind)| {
+            let (studio, model) = (engine_title(*kind), key.model.clone());
+            crate::tr_format!("Взято з {studio}: {model}")
+        });
+    let has_studio = studio.is_some();
     if has_network {
         let chips = network.into_iter().enumerate().map(|(i, (name, model, ip))| {
             let key = ws.model_for_code(&model);
@@ -2583,6 +2486,16 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
             .child(div().flex().flex_wrap().gap(px(8.)).children(chips));
     }
 
+    body = body.children(studio.map(|text| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_sm()
+            .child(ui::icon(IconName::CircleCheck).text_color(z.success))
+            .child(div().flex_1().min_w_0().truncate().child(text))
+    }));
+
     let Some(picker) = picker else {
         return body
             .child(
@@ -2601,17 +2514,25 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
     let card = (f32::from(viewport.width) - 64.).min(CARD_WIDTH);
     // Рейка й межа картки, відступи тіла (24 + 24); рамку сітки віднімає сам компонент.
     let width = card - RAIL_WIDTH - 2. - 48.;
-    let height = (f32::from(viewport.height) - 96.).clamp(460., 680.) - 206. - if has_network { 76. } else { 0. };
+    let height = (f32::from(viewport.height) - 96.).clamp(460., 680.)
+        - 206.
+        - if has_network { 76. } else { 0. }
+        - if has_studio { 32. } else { 0. }
+        // Речення про програму над першим кроком.
+        - if ws.wizard.as_ref().is_some_and(|w| w.show_engine) { 0. } else { 28. };
+    let several = picker.read(cx).chosen().len() > 1;
     picker.update(cx, |p, cx| p.set_frame(width, height.max(220.), cx));
     let current_model = ws
         .printer_catalog
         .as_ref()
         .and_then(|(_, c)| c.model_of(&ws.selection.machine))
         .map(crate::my_printers::PrinterKey::of);
-    body = body.child(picker).children(primary.map(|first| {
+    let current = primary.filter(|_| several).map(|first| {
         let model = &first.model;
         div()
             .flex()
+            .flex_1()
+            .min_w_0()
             .items_center()
             .gap(px(6.))
             .text_xs()
@@ -2623,56 +2544,20 @@ fn printer_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
             } else {
                 crate::tr_format!("Поточним принтером стане {model} (позначка «поточний») — перша вибрана в сітці. Сопло змінюється у списку на «Підготовці».")
             }))
-    }));
-    body.into_any_element()
-}
-
-fn filament_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
-    let z = zed();
-    if ws.presets.is_none() {
-        return note(
-            IconName::TriangleAlert,
-            z.warning,
-            tr("Профілі філаментів беруться з рушія нарізки. Спершу виберіть або встановіть рушій."),
-        )
-        .into_any_element();
-    }
-    // Каталог міг щойно добудуватися, а «Мої принтери» — змінитися на попередньому кроці.
-    ws.wizard_prepare_filaments(window, cx);
-    let Some((picker, _)) = ws.wizard.as_ref().and_then(|w| w.filaments.as_ref()) else {
-        return div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .p(px(10.))
-            .child(ui::spinner("wizard-filaments"))
-            .child(muted("Читаю профілі філаментів…"))
-            .into_any_element();
-    };
-    let picker = picker.clone();
-    let next = picker.read(cx).next_current();
-    let height = (f32::from(window.viewport_size().height) - 96.).clamp(460., 680.) - 190.;
-    picker.update(cx, |p, _| p.set_height(height.max(240.)));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .child(picker)
-        .children(next.map(|(name, replaced)| {
+    });
+    // Рушій уже є, тож крок «Рушій» з тим самим посиланням не показано.
+    let offline = (!ws.wizard.as_ref().is_some_and(|w| w.show_engine))
+        .then(|| offline_link("wizard-offline", ui::offline(), cx).text_xs().text_color(z.text_muted));
+    body.child(picker)
+        .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .text_xs()
-                .text_color(z.text_muted)
-                .whitespace_normal()
-                .child(ui::icon(IconName::Info).size(px(12.)).text_color(z.text_muted))
-                .child(div().flex_1().min_w_0().child(if replaced {
-                    crate::tr_format!("Поточним філаментом стане {name}: попереднього немає серед вибраних.")
-                } else {
-                    crate::tr_format!("Поточний філамент — {name}: серед вибраних, лишається.")
-                }))
-        }))
+                .gap(px(12.))
+                .min_h(px(24.))
+                .child(current.unwrap_or_else(|| div().flex_1()))
+                .children(offline),
+        )
         .into_any_element()
 }
 
@@ -2684,7 +2569,7 @@ fn connection_step(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
     let method = w.method;
     let scope = w.scope;
     // Один рядок-перемикач замість трьох великих карток; під ним — одне речення про вибраний
-    // спосіб. «Пізніше» — це «Пропустити крок» у підвалі.
+    // спосіб.
     let segment = |id: &'static str, m: Method, icon: IconName, title: &'static str, cx: &mut Context<Workspace>| {
         ui::ghost_button(id, Some(icon), title)
             .toggled(method == m)
@@ -3600,68 +3485,24 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
     body.into_any_element()
 }
 
-/// Підсумок з’єднання за фактичним станом, а не за вибраною вкладкою чи файлом сесії: галочка
-/// лише коли принтер справді доданий (LAN, Klipper) або хмара підключилася (D1, D19).
-fn connection_summary(ws: &Workspace) -> (bool, String) {
-    let printer_name = |p: &cloud::Printer| {
-        if p.name.is_empty() {
-            lan::model_name(&p.model).to_owned()
-        } else {
-            p.name.clone()
-        }
-    };
+/// Під’єднаний принтер за фактичним станом, а не за вибраною вкладкою чи файлом сесії: він
+/// справді доданий (LAN, Klipper) або хмара підключилася (D1, D19).
+fn connection_summary(ws: &Workspace) -> Option<String> {
     if let Some(p) = ws.cloud.lan.printers.first() {
-        return (true, crate::tr_format!("Локальна мережа · {name}", name = printer_name(p)));
+        let name = if p.name.is_empty() { lan::model_name(&p.model).to_owned() } else { p.name.clone() };
+        return Some(crate::tr_format!("Локальна мережа · {name}"));
     }
     if let Some(p) = ws.cloud.klipper.printers().next() {
-        return (true, crate::tr_format!("Klipper · {name}", name = p.name.clone()));
+        return Some(crate::tr_format!("Klipper · {name}", name = p.name.clone()));
     }
-    let source = &ws.cloud.source;
-    let signed_in = ws
-        .wizard
-        .as_ref()
-        .and_then(|w| w.cloud.signed_in.clone())
-        .filter(|n| !n.is_empty());
-    if ws.cloud.connected && source.connected() {
+    (ws.cloud.connected && ws.cloud.source.connected()).then(|| {
         let count = ws.cloud.printers.len();
-        return (
-            true,
-            match signed_in {
-                Some(nick) => crate::tr_format!("Bambu Cloud · {nick} · принтерів: {count}"),
-                None => crate::tr_format!("Bambu Cloud · принтерів: {count}"),
-            },
-        );
-    }
-    // Офлайн: хмари немає взагалі — не показувати її як налаштоване з’єднання.
-    if ws.preferences.offline || matches!(source, crate::device::source::Phase::Offline) {
-        return (false, tr("без принтера: нарізка й експорт G-code; хмару вимкнено в режимі офлайн"));
-    }
-    let cloud_chosen = ws.wizard.as_ref().is_some_and(|w| w.method == Method::Cloud);
-    match source {
-        crate::device::source::Phase::NeedPlugin(None) | crate::device::source::Phase::Disabled
-            if !cloud_chosen =>
-        {
-            (false, tr("без принтера: нарізка й експорт G-code"))
-        }
-        _ if !cloud_chosen && signed_in.is_none() => (false, tr("без принтера: нарізка й експорт G-code")),
-        _ => (false, crate::tr_format!("Bambu Cloud — {state}", state = lower_first(&source.text()))),
-    }
-}
-
-/// Стан після тире — з малої: «Bambu Cloud — вимкнено…», навіть якщо текст помилки з великої.
-fn lower_first(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_lowercase().chain(chars).collect(),
-        None => String::new(),
-    }
+        crate::tr_format!("Bambu Cloud · принтерів: {count}")
+    })
 }
 
 fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
-    let Some(w) = &ws.wizard else {
-        return div().into_any_element();
-    };
     let row = |icon: IconName, ok: bool, title: &str, value: String| {
         div()
             .flex()
@@ -3680,30 +3521,23 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                     .child(ui::icon(icon).text_color(if ok { z.success } else { z.text_placeholder })),
             )
             .child(div().w(px(120.)).flex_none().text_sm().text_color(z.text_muted).child(tr(title)))
-            .child(div().flex_1().min_w_0().text_sm().child(value))
+            .child(div().flex_1().min_w_0().text_sm().whitespace_normal().child(value))
     };
     let engine = match &ws.engine {
         Some(e) => (true, format!("{} {}", engine_title(e.kind), version_text(&ws.engine_label))),
-        None => (false, tr("не вибрано — нарізка недоступна, поки не встановите рушій")),
+        None if ws.engine_loading => (false, tr("Перевіряю рушій і завантажую профілі принтерів…")),
+        None => (false, tr("не встановлено")),
     };
-    let printer = (ws.presets.is_some(), ws.selection.machine.clone());
-    let filament = (
-        ws.presets.is_some() && !ws.selection.filament.is_empty(),
-        match ws.preferences.my_filaments.len() {
-            0 => ws.selection.filament.clone(),
-            count => {
-                let name = ws.selection.filament.clone();
-                crate::tr_format!("{name} · вибрано філаментів: {count}")
-            }
-        },
-    );
-    let connection = connection_summary(ws);
-    let network = if ws.preferences.offline {
-        (true, tr("повністю офлайн — без хмари й завантажень; LAN і Klipper працюють"))
+    let model = ws.selection.machine.clone();
+    let printer = if ws.printer_chosen() {
+        // Рушія ще немає — назви профілю теж, є лише вибрана колись модель.
+        (true, if model.is_empty() { ws.preferences.printer.clone() } else { model })
+    } else if model.is_empty() {
+        (false, tr("не вибрано"))
     } else {
-        (true, tr("звичайний режим"))
+        (false, crate::tr_format!("не вибрано — поки що {model}"))
     };
-    let _ = w;
+    let connection = connection_summary(ws);
     div()
         .flex()
         .flex_col()
@@ -3712,16 +3546,25 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             card()
                 .gap(px(0.))
                 .py(px(6.))
-                .child(row(IconName::Globe, network.0, "Мережа", network.1))
-                .child(ui::divider())
-                .child(row(IconName::Cpu, engine.0, "Рушій", engine.1))
-                .child(ui::divider())
                 .child(row(IconName::Printer, printer.0, "Принтер", printer.1))
                 .child(ui::divider())
-                .child(row(IconName::Spool, filament.0, "Філамент", filament.1))
-                .child(ui::divider())
-                .child(row(IconName::Network, connection.0, "З’єднання", connection.1)),
+                .child(row(IconName::Cpu, engine.0, "Рушій", engine.1))
+                .when_some(connection.clone(), |d, text| {
+                    d.child(ui::divider()).child(row(IconName::Network, true, "З’єднання", text))
+                }),
         )
+        .when(connection.is_none(), |d| {
+            d.child(
+                div().flex().child(
+                    ui::ghost_button("wizard-connect", Some(IconName::Wifi), "Під’єднати принтер…").on_click(
+                        cx.listener(|ws, _, window, cx| {
+                            ws.finish_wizard(window, cx);
+                            ws.open_add_printer(window, cx);
+                        }),
+                    ),
+                ),
+            )
+        })
         .when(crate::file_assoc::SUPPORTED, |d| {
             let (description, control) = crate::file_assoc::control("wizard-file-assoc", cx);
             d.child(
@@ -3744,34 +3587,34 @@ fn done_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                 ),
             )
         })
-        .child(label("Що далі"))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .child(
-                    ui::accent_button("wizard-open-model", IconName::FolderOpen, "Відкрити модель…", true)
-                        .on_click(cx.listener(|ws, _, window, cx| {
-                            ws.finish_wizard(window, cx);
-                            ws.prompt_open(window, cx);
-                        })),
-                )
-                .when(!ws.cloud.printers.is_empty() || ws.cloud.source.busy() || ws.cloud.connected, |d| {
-                    d.child(
-                        ui::ghost_button("wizard-open-device", Some(IconName::Printer), "Сторінка «Пристрій»")
-                            .border_1()
-                            .border_color(z.border_variant)
-                            .on_click(cx.listener(|ws, _, window, cx| {
-                                ws.finish_wizard(window, cx);
-                                ws.enter_page(Page::Device, cx);
-                                cx.notify();
-                            })),
-                    )
-                })
-        )
-        .child(small(
-            "Клавіші: Ctrl+O — відкрити модель, Ctrl+R — нарізати, Ctrl+5 — сторінка «Пристрій», Ctrl+, — налаштування.",
-        ))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wizard_opens_at_the_first_unfinished_step() {
+        assert_eq!(first_step(true, false), Step::Engine);
+        assert_eq!(first_step(true, true), Step::Engine);
+        assert_eq!(first_step(false, false), Step::Printer);
+        assert_eq!(first_step(false, true), Step::Done);
+    }
+
+    /// Enter і залита кнопка нічого не пропускають: без рушія чи без вибору їх просто немає.
+    #[test]
+    fn the_filled_button_never_skips_a_step() {
+        assert_eq!(primary_action(Step::Engine, false, true, false), None);
+        assert_eq!(primary_action(Step::Engine, true, false, false), Some(Primary::Next));
+        assert_eq!(primary_action(Step::Printer, true, false, false), None);
+        assert_eq!(primary_action(Step::Printer, true, false, true), Some(Primary::OpenModel));
+    }
+
+    /// Без рушія підсумок веде до встановлення, а не каже, що все готово.
+    #[test]
+    fn done_without_an_engine_offers_to_install_it() {
+        assert_eq!(primary_action(Step::Done, false, true, true), Some(Primary::InstallEngine));
+        assert_eq!(primary_action(Step::Done, true, false, false), Some(Primary::OpenModel));
+    }
 }

@@ -443,6 +443,8 @@ struct Form {
     custom_choice: Cell<Option<usize>>,
     name: Entity<InputState>,
     suggestion: RefCell<String>,
+    /// Принтера немає в списку: основу людина вибирає сама, з поясненням, на що це впливає.
+    missing: bool,
     width: Entity<InputState>,
     depth: Entity<InputState>,
     height: Entity<InputState>,
@@ -505,7 +507,7 @@ impl Form {
             .selected_index()
             .and_then(|i| self.bases.get(i))
             .cloned()
-            .unwrap_or_default();
+            .ok_or_else(|| anyhow::anyhow!("{}", tr("Виберіть принтер, на основі якого створити профіль")))?;
         Ok(PrinterSpec {
             base,
             name: self.name.read(cx).value().trim().to_owned(),
@@ -535,6 +537,16 @@ fn suggested_name(store: &PresetStore, base: &str, group: Option<&CustomBase>) -
 impl Workspace {
     /// Діалог «Створити принтер» (пункт під списком принтера, «Мої принтери», налаштування).
     pub(crate) fn open_create_printer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.create_printer_dialog(None, window, cx);
+    }
+
+    /// «Мого принтера немає»: та сама форма без підставленої основи — чужий стартовий G-code
+    /// (типово A1) на принтері з Klipper небезпечний. `name` — що людина шукала.
+    pub(crate) fn open_create_missing_printer(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.create_printer_dialog(Some(name), window, cx);
+    }
+
+    fn create_printer_dialog(&mut self, missing: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(store) = self.presets.clone() else {
             self.toast(ToastKind::Warning, tr("Профілі принтерів беруться з рушія нарізки. Спершу виберіть або встановіть рушій."), cx);
             return;
@@ -549,20 +561,27 @@ impl Workspace {
             self.toast(ToastKind::Warning, tr("У рушія немає системних профілів принтерів"), cx);
             return;
         }
-        let current = store
-            .system_ancestor(Kind::Machine, &self.selection.machine)
-            .unwrap_or_else(|| bases[0].clone());
-        let selected = bases.iter().position(|b| *b == current).unwrap_or(0);
-        let dims = store
-            .flatten(Kind::Machine, &bases[selected])
-            .ok()
+        let current = match &missing {
+            Some(_) => String::new(),
+            None => store
+                .system_ancestor(Kind::Machine, &self.selection.machine)
+                .unwrap_or_else(|| bases[0].clone()),
+        };
+        let selected = match &missing {
+            Some(_) => None,
+            None => Some(bases.iter().position(|b| *b == current).unwrap_or(0)),
+        };
+        let dims = selected
+            .and_then(|i| store.flatten(Kind::Machine, &bases[i]).ok())
             .and_then(|c| dimensions(&c));
         let input = |value: String, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).default_value(value))
         };
         let (w, d, h, n) = dims.map_or((256., 256., 250., 0.4), |d| (d.width, d.depth, d.height, d.nozzle));
+        // Основи ще немає — розміри невідомі: підставлені числа здалися б справжніми.
+        let size = |value: f64| if missing.is_some() { String::new() } else { num(value) };
         let base = cx.new(|cx| {
-            Dropdown::new(bases.iter().cloned().map(SharedString::from).collect(), Some(selected), cx)
+            Dropdown::new(bases.iter().cloned().map(SharedString::from).collect(), selected, cx)
                 .searchable("Пошук…", window, cx)
         });
         // «Власний (без бази)» — загальні машини OrcaSlicer (вендор Custom: MyKlipper,
@@ -577,7 +596,10 @@ impl Workspace {
         let custom_choice = custom
             .iter()
             .position(|g| g.nozzles.iter().any(|(_, name)| name == &current));
-        let suggestion = suggested_name(&store, &current, custom_choice.map(|i| &custom[i]));
+        let suggestion = match &missing {
+            Some(name) => name.clone(),
+            None => suggested_name(&store, &current, custom_choice.map(|i| &custom[i])),
+        };
         let form = Rc::new(Form {
             base: base.clone(),
             bases,
@@ -585,11 +607,13 @@ impl Workspace {
             custom,
             custom_choice: Cell::new(custom_choice),
             name: input(suggestion.clone(), window, cx),
-            suggestion: RefCell::new(suggestion),
-            width: input(num(w), window, cx),
-            depth: input(num(d), window, cx),
-            height: input(num(h), window, cx),
-            nozzle: input(num(n), window, cx),
+            // Назву з пошуку людина ввела сама: вибір основи її не змінює.
+            suggestion: RefCell::new(if missing.is_some() { String::new() } else { suggestion }),
+            missing: missing.is_some(),
+            width: input(size(w), window, cx),
+            depth: input(size(d), window, cx),
+            height: input(size(h), window, cx),
+            nozzle: input(size(n), window, cx),
             error: RefCell::new(None),
         });
         // Інша база — нові початкові значення й назва (якщо назву ще не правили).
@@ -667,24 +691,29 @@ impl Workspace {
                 return;
             }
         };
+        let model = store
+            .flatten(Kind::Machine, name)
+            .ok()
+            .and_then(|c| c.get("printer_model")?.as_str().map(str::to_owned));
+        let key = store
+            .vendor_for_machine(name)
+            .zip(model)
+            .map(|(vendor, model)| crate::my_printers::PrinterKey { vendor, model });
         // «Мої принтери» фільтрують за моделлю: модель бази має бути серед вибраних, інакше
         // новий принтер зникне зі списку, щойно виберуть інший.
-        if !self.preferences.my_printers.is_empty() {
-            let model = store
-                .flatten(Kind::Machine, name)
-                .ok()
-                .and_then(|c| c.get("printer_model")?.as_str().map(str::to_owned));
-            if let (Some(vendor), Some(model)) = (store.vendor_for_machine(name), model) {
-                let key = crate::my_printers::PrinterKey { vendor, model };
-                if !self.preferences.my_printers.contains(&key) {
-                    self.preferences.my_printers.push(key);
-                    self.save_preferences(cx);
-                }
-            }
+        if let Some(key) = &key
+            && !self.preferences.my_printers.is_empty()
+            && !self.preferences.my_printers.contains(key)
+        {
+            self.preferences.my_printers.push(key.clone());
+            self.save_preferences(cx);
         }
         self.presets = Some(store);
         self.on_preset_picked(Kind::Machine, &DropdownEvent::Confirm(name.to_owned().into()), window, cx);
         self.refresh_machine_list(cx);
+        if let Some(key) = key {
+            self.wizard_printer_created(key, window, cx);
+        }
         self.toast(ToastKind::Success, crate::tr_format!("Створено принтер «{name}»"), cx);
         cx.notify();
     }
@@ -787,7 +816,11 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
                 .text_sm()
                 .text_color(z.text_muted)
                 .whitespace_normal()
-                .child(tr("Профіль у полі «На основі» задає початковий і кінцевий G-code, швидкості та інші параметри.")),
+                .child(tr(if form.missing {
+                    "Виберіть принтер зі схожою прошивкою й кінематикою: з нього візьметься стартовий G-code."
+                } else {
+                    "Профіль у полі «На основі» задає початковий і кінцевий G-code, швидкості та інші параметри."
+                })),
         )
         .children(custom_section)
         .child(label("На основі"))

@@ -139,6 +139,30 @@ fn config(
     Ok(cfg)
 }
 
+/// Сервер недосяжний: немає інтернету, DNS, з’єднання чи відповіді. Інтерфейс може
+/// впізнати її (`downcast_ref`) і назвати, з чим саме немає зв’язку.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unreachable;
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Немає зв’язку із сервером. Перевірте інтернет і спробуйте ще раз.")
+    }
+}
+impl std::error::Error for Unreachable {}
+
+/// Помилка `curl` людською мовою; код — лише в журнал, без URL і тіла: там можуть бути секрети.
+fn failure(code: Option<i32>) -> anyhow::Error {
+    eprintln!("[http] curl: {code:?}");
+    match code {
+        // Проксі, DNS, з’єднання, HTTP/2, обрив, час вийшов, TLS-рукостискання, порожня
+        // відповідь, помилки надсилання й приймання.
+        Some(5 | 6 | 7 | 16 | 18 | 28 | 35 | 52 | 55 | 56 | 92) => Unreachable.into(),
+        Some(22) => anyhow::anyhow!("Сервер відмовив у завантаженні. Спробуйте пізніше."),
+        _ => anyhow::anyhow!("Не вдалося отримати дані з мережі. Спробуйте ще раз."),
+    }
+}
+
 /// Запущений `curl`, що вже отримав конфіг; відповідь — у його stdout.
 pub(crate) fn curl(args: &[&str], cfg: &str) -> Result<std::process::Child> {
     let mut child = paths::host::curl()
@@ -220,8 +244,7 @@ impl Transport for Curl {
             .read_to_end(&mut raw)?;
         let status = child.wait()?;
         if !status.success() {
-            // Без URL і тіла: у них можуть бути секрети.
-            bail!("Мережевий запит не вдався (код curl {:?})", status.code());
+            return Err(failure(status.code()));
         }
         let response = parse_included(&raw)?;
         ensure!(
@@ -280,7 +303,7 @@ impl Transport for Curl {
         let status = child.wait()?;
         result?;
         if !status.success() {
-            bail!("Завантаження не вдалося (код curl {:?})", status.code());
+            return Err(failure(status.code()));
         }
         Ok(total)
     }
@@ -289,6 +312,18 @@ impl Transport for Curl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_failures_are_told_without_curl_codes() {
+        for code in [Some(6), Some(7), Some(28)] {
+            assert!(failure(code).downcast_ref::<Unreachable>().is_some(), "{code:?}");
+        }
+        for code in [Some(7), Some(22), Some(60), None] {
+            let text = failure(code).to_string();
+            assert!(!text.contains("curl") && !text.contains("Some"), "{text}");
+        }
+        assert!(failure(Some(22)).downcast_ref::<Unreachable>().is_none());
+    }
 
     /// Режим офлайн: `curl` не запускається, помилка — саме [`paths::offline::Offline`].
     #[test]

@@ -597,6 +597,7 @@ impl Workspace {
                 self.edited = false;
                 self.untitled = false;
                 self.drop_draft();
+                self.remember_file(&target, cx);
                 self.toast(
                     ToastKind::Success,
                     crate::tr_format!("Збережено {}", crate::shorten_home(&target)),

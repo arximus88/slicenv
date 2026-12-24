@@ -175,6 +175,8 @@ fn main() {
         return;
     }
     let cloud = std::rc::Rc::new(std::cell::RefCell::new(background::Cloud::default()));
+    // Перший запуск: хмара чекає, доки людина пройде чи пропустить майстер.
+    device::hold_cloud(!hidden && !preferences.wizard_done && paths::env("SLICENV_NO_WIZARD").is_none());
     if !hidden {
         cloud.borrow_mut().start();
     }

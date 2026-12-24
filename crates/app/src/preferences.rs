@@ -61,6 +61,8 @@ pub struct Preferences {
     pub library_roots: Option<Vec<PathBuf>>,
     /// Недавні теки бібліотеки, найновіша перша.
     pub library_recent: Vec<PathBuf>,
+    /// Нещодавно відкриті й збережені моделі та проєкти, найновіший перший (`crate::home`).
+    pub recent_files: Vec<PathBuf>,
     /// Вигляд бібліотеки «Головної»: сітка карток чи список.
     pub library_view: crate::library::View,
     /// Порядок карток бібліотеки.
@@ -106,6 +108,7 @@ impl Default for Preferences {
             reload_sources: Default::default(),
             library_roots: None,
             library_recent: Vec::new(),
+            recent_files: Vec::new(),
             library_view: Default::default(),
             library_sort: Default::default(),
             print_options: Default::default(),
@@ -269,7 +272,7 @@ impl Section {
             Section::Engines => "Рушій нарізки",
             Section::Plugins => "Плагіни й хмара",
             Section::Printers => "Принтери й з’єднання",
-            Section::Mcp => "MCP (AI-агенти)",
+            Section::Mcp => "Claude й інші AI",
             Section::About => "Про програму",
         }
     }
@@ -312,7 +315,7 @@ fn row_owned(label: String, description: Option<&str>, control: impl IntoElement
 pub(crate) fn hint(text: &str) -> gpui::Div {
     div().text_xs().text_color(theme::zed().text_muted).child(crate::i18n::tr(text))
 }
-/// Перемикач «Швидкий перегляд шарів» — однаковий у налаштуваннях і в майстрі.
+/// Перемикач «Швидкий перегляд шарів».
 pub(crate) fn fast_preview_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
     row(
         "Швидкий перегляд шарів",
@@ -329,7 +332,7 @@ fn section_gap() -> gpui::Div {
     div().h(px(10.))
 }
 
-/// Що робить «Повністю офлайн» — однаково в налаштуваннях і в майстрі.
+/// Що робить «Повністю офлайн»: рядок у налаштуваннях, підказка в майстрі.
 pub(crate) const OFFLINE_HINT: &str = "Жодних звернень в інтернет: Bambu Cloud, завантаження плагіна, рушіїв і профілів вимкнено. Принтери в локальній мережі (LAN, Klipper) працюють — це не інтернет.";
 
 /// Плагін Bambu Lab, завантажений за згодою, і кнопка, що її відкликає. `None` — нема чого.
@@ -405,15 +408,18 @@ impl Workspace {
         if let Some(w) = &mut self.wizard {
             w.reset_cloud_check();
         }
-        self.toast(
-            ToastKind::Info,
-            crate::i18n::tr(if on {
-                "Режим офлайн увімкнено: застосунок не звертається в інтернет"
-            } else {
-                "Режим офлайн вимкнено"
-            }),
-            cx,
-        );
+        // У майстрі перемикач на екрані, і тост накрив би його кнопки.
+        if self.wizard.is_none() {
+            self.toast(
+                ToastKind::Info,
+                crate::i18n::tr(if on {
+                    "Режим офлайн увімкнено: застосунок не звертається в інтернет"
+                } else {
+                    "Режим офлайн вимкнено"
+                }),
+                cx,
+            );
+        }
         cx.notify();
     }
 

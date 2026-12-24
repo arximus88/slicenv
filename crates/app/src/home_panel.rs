@@ -28,6 +28,9 @@ const DETAILS_CACHE: usize = 64;
 /// Скільки тримати картку над вкладкою проєкту, щоб вона відкрилась (і можна було кинути на стіл).
 const SPRING_DELAY: Duration = Duration::from_millis(700);
 
+/// Пауза перед першою появою бічної панелі — довша за подвійний клік.
+const PANEL_DELAY: Duration = Duration::from_millis(450);
+
 /// Запис кешу деталей: чинний, доки розмір і дата файлу ті самі. `details: None` — читаються.
 pub struct DetailsSlot {
     size: u64,
@@ -149,6 +152,19 @@ impl Workspace {
         if self.library_selected.as_ref() != Some(&path) {
             self.library_selected = Some(path);
             self.library_plate = 0;
+        }
+        // Панель звужує сітку, і картки переїжджають: чекаємо, доки мине час подвійного кліку,
+        // щоб другий клік не влучив у сусідню модель.
+        if !self.library_panel {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PANEL_DELAY).await;
+                this.update(cx, |ws, cx| {
+                    ws.library_panel = true;
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
         self.ensure_library_details(cx);
         cx.notify();
@@ -391,25 +407,34 @@ fn file_kind(path: &Path) -> String {
     }
 }
 
+/// Файли з файлового менеджера кинули на «Головну»: моделі відкриваються, теки стають коренями
+/// бібліотеки.
+pub fn drop_external(ws: &mut Workspace, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Workspace>) {
+    let (folders, files): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| p.is_dir());
+    for folder in folders {
+        ws.add_library_root(folder, cx);
+    }
+    // Відкриття — одна задача, нове скасовує попереднє: беремо першу модель.
+    let model = files.iter().find(|p| library::is_library_file(p)).cloned();
+    match model {
+        Some(path) => ws.open(path, window, cx),
+        None if !files.is_empty() => {
+            ws.toast(ToastKind::Warning, crate::i18n::tr("Slicenv відкриває STL, OBJ, 3MF і G-code"), cx)
+        }
+        None => {}
+    }
+}
+
 /// Права панель «Головної»: прев’ю, габарити, «Влазить у …», дії й деталі вибраної моделі.
-pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+/// Нічого не вибрано — панелі немає, місце лишається карткам.
+pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let z = zed();
     let header = ui::panel_header_text(crate::i18n::tr("Модель"), Vec::new());
     let entry = ws
         .library_selected
         .as_ref()
         .and_then(|p| ws.library.iter().find(|e| &e.path == p));
-    let Some(entry) = entry else {
-        return ui::dock()
-            .child(header)
-            .child(div().flex_1().px(px(16.)).child(ui::empty_state(
-                IconName::MousePointerClick,
-                "Виберіть модель",
-                "Клік по картці показує деталі, подвійний клік відкриває. Картку можна перетягнути на вкладку проєкту.",
-                Vec::new(),
-            )))
-            .into_any_element();
-    };
+    let entry = entry?;
     let path = entry.path.clone();
     let name = entry.name.clone();
     let thumbnail = entry.thumbnail.clone();
@@ -726,7 +751,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         .min_h_0()
         .overflow_y_scroll()
         .child(content);
-    ui::dock().child(header).child(body).into_any_element()
+    Some(ui::dock().child(header).child(body).into_any_element())
 }
 
 #[cfg(test)]
