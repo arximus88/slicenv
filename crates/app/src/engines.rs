@@ -282,6 +282,8 @@ pub(crate) enum ProfileFetch {
     Idle,
     Running { done: usize, total: usize },
     Failed(String),
+    /// Перший запуск: рушій знайдено на комп’ютері, а завантажити профілі людина ще не дозволила.
+    Ask,
 }
 
 /// «OrcaSlicer 2.5.0» для повідомлень.
@@ -416,12 +418,27 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
     let name = engine_name(engine.kind, version);
     let body = div().flex().flex_col().gap(px(6.)).py(px(6.));
     Some(match &ws.profile_fetch {
-        ProfileFetch::Failed(_) if ui::offline() => body
+        ProfileFetch::Failed(_) | ProfileFetch::Ask if ui::offline() => body
             .child(ws.offline_note(
                 "fetch-profiles-leave-offline",
                 "Цей рушій не має власного каталогу профілів, а завантаження профілів з інтернету вимкнено в режимі офлайн. Виберіть інший рушій або вимкніть режим офлайн.",
                 cx,
             ))
+            .into_any_element(),
+        ProfileFetch::Ask => body
+            .child(div().text_sm().whitespace_normal().child(crate::tr_format!(
+                "Знайдено {name}, але без профілів принтерів. Slicenv візьме їх з офіційного випуску на GitHub.",
+                name = name.as_str()
+            )))
+            .child(
+                div().flex().child(
+                    ui::accent_button("fetch-profiles-ask", IconName::Download, "Завантажити профілі", !ws.engine_loading)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.wizard_engine_chosen();
+                            this.fetch_engine_profiles(window, cx)
+                        })),
+                ),
+            )
             .into_any_element(),
         ProfileFetch::Failed(_) => body
             .child(
@@ -762,7 +779,7 @@ impl Workspace {
         if self.packages.busy {
             self.toast(
                 ToastKind::Warning,
-                "Дочекайся завершення операції з пакетами рушіїв",
+                "Дочекайтеся завершення операції з пакетами рушіїв",
                 cx,
             );
             return;
@@ -878,12 +895,16 @@ impl Workspace {
                     }
                     Err(e) if e.is::<slicer::ProfileCatalogMissing>() => {
                         // Не помилка для користувача: профілі готуються самі, тихо, з прогресом.
-                        eprintln!("[engines] {e:#} — завантажую профілі з тегу випуску");
+                        eprintln!("[engines] {e:#} — профілі беруться з тегу випуску");
                         this.profile_recovery =
                             Some((recovery_candidate, recovery_version, format!("{e:#}")));
                         this.recovery_carry = Some(carry.clone());
-                        this.profile_fetch = ProfileFetch::Idle;
-                        this.fetch_engine_profiles(window, cx);
+                        if this.may_fetch_profiles() {
+                            this.profile_fetch = ProfileFetch::Idle;
+                            this.fetch_engine_profiles(window, cx);
+                        } else {
+                            this.profile_fetch = ProfileFetch::Ask;
+                        }
                     }
                     Err(e) => {
                         this.slice_after_engine_switch = None;
@@ -896,6 +917,7 @@ impl Workspace {
                 }
                 if !this.engine_loading {
                     this.join_background(window, cx);
+                    this.wizard_engine_settled(window, cx);
                 }
                 cx.notify();
             })
@@ -1073,6 +1095,7 @@ impl Workspace {
                     eprintln!("[engines] не вдалося записати рушій у список: {e:#}");
                 }
                 this.refresh_engine_lists();
+                this.wizard_engine_chosen();
                 this.activate_engine(Ok(engine.clone()), window, cx)
             })
             .ok();

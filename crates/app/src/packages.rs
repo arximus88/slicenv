@@ -416,15 +416,24 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
+                        let installing = install_family.is_some() || this.packages.pending_family.is_some();
                         this.packages.pending_family = None;
                         // Скасування — не помилка: червоного рядка й тосту не треба.
                         if this.packages.cancel.load(std::sync::atomic::Ordering::Acquire) {
                             this.packages.status = "Скасовано".into();
                         } else {
                             this.packages.status = "Операцію не завершено".into();
-                            let e = crate::i18n::tr_error(&e);
+                            let e = if !e.chain().any(|c| c.is::<cloud::http::Unreachable>()) {
+                                crate::i18n::tr_error(&e)
+                            } else if installing {
+                                crate::i18n::tr("Не вдалося завантажити рушій: немає зв’язку з GitHub. Перевірте інтернет і спробуйте ще раз.")
+                            } else {
+                                crate::i18n::tr("Немає зв’язку з GitHub. Перевірте інтернет і спробуйте ще раз.")
+                            };
                             this.packages.error = Some(e.clone());
-                            this.toast(ToastKind::Error, crate::tr_format!("Пакети: {e:#}"), cx);
+                            if !this.wizard_shows_engine() {
+                                this.toast(ToastKind::Error, crate::tr_format!("Пакети: {e:#}"), cx);
+                            }
                         }
                     }
                 }
@@ -600,7 +609,7 @@ impl Workspace {
                         let manifest=manifest.clone();
                         row=row.child(ui::icon(IconName::CircleCheck).text_color(z.success))
                             .child(div().text_xs().text_color(z.success).child(crate::i18n::tr(if active {"Активна"} else if exact {"Встановлено"} else {"Інша збірка встановлена"})))
-                            .child(ui::icon_button(SharedString::from(format!("package-remove-{ri}-{ai}")),IconName::Trash,if active {"Спочатку вибери інший рушій"} else {"Видалити цю версію"})
+                            .child(ui::icon_button(SharedString::from(format!("package-remove-{ri}-{ai}")),IconName::Trash,if active {"Спочатку виберіть інший рушій"} else {"Видалити цю версію"})
                                 .inert(active || ws.packages.busy).when(!active && !ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.remove_package(manifest.clone(),window,cx)))));
                     } else {
                         let offline=ui::offline();
@@ -654,7 +663,7 @@ impl Workspace {
                 .when(!offline,|d|d.child(channels))
                 .when(!offline || ws.packages.busy,|d|d.child(status))
                 .child(rows);
-            if ws.packages.releases.is_empty() && !ws.packages.busy && !offline {body=body.child(div().text_sm().child(crate::i18n::tr("У цьому каналі немає опублікованих збірок для цієї системи.")));}
+            if ws.packages.releases.is_empty() && !ws.packages.busy && !offline && ws.packages.error.is_none() {body=body.child(div().text_sm().child(crate::i18n::tr("У цьому каналі немає опублікованих збірок для цієї системи.")));}
             // Bambu публікує portable-zip для Windows; якщо його в каналі немає — лише інсталятор.
             if cfg!(windows) && !ws.packages.busy && !ws.packages.releases.is_empty() && !ws.packages.releases.iter().any(|r| r["family"]=="bambu") {
                 body=body.child(div().flex().items_center().gap(px(8.)).p(px(10.)).rounded(px(6.)).border_1().border_color(z.border_variant)
@@ -663,7 +672,11 @@ impl Workspace {
                     .child(ui::ghost_button("package-bambu-download",Some(IconName::ExternalLink),"Сторінка завантаження").on_click(|_,_,cx|cx.open_url(BAMBU_DOWNLOAD)))
                     .child(ui::ghost_button("package-bambu-rescan",Some(IconName::RefreshCw),"Шукати знову").on_click(cx.listener(|this,_,_,cx|{this.refresh_engine_lists();cx.notify();}))));
             }
-            if let Some(error)=&ws.packages.error {body=body.child(div().text_xs().text_color(z.error).child(error.clone()));}
+            if let Some(error)=&ws.packages.error {body=body.child(div().flex().items_center().gap(px(8.)).text_xs()
+                .child(div().flex_1().min_w_0().whitespace_normal().text_color(z.error).child(error.clone()))
+                // Список не отримано — одна дія, що це виправляє.
+                .when(ws.packages.releases.is_empty() && !ws.packages.busy && !offline,|d|d.child(ui::ghost_button("package-retry",Some(IconName::RefreshCw),"Спробувати ще раз").border_1().border_color(z.border_variant)
+                    .on_click(cx.listener(|this,_,window,cx|this.refresh_packages(this.packages.channel,window,cx))))));}
             widgets::modal("Пакети рушіїв",860.,body,None).into_any_element()
         }),window,cx);
     }

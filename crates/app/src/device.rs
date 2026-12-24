@@ -529,6 +529,9 @@ fn save_cache(account: Option<&str>, list: &[cloud::Printer]) {
 /// Відбиток налаштування хмари: плагін і файл сесії. Зміна (вхід у майстрі записав сесію,
 /// встановлено плагін) — привід підключитися знову без перезапуску.
 fn setup_stamp() -> String {
+    if CLOUD_HELD.load(std::sync::atomic::Ordering::Acquire) {
+        return "held".into();
+    }
     // Режим офлайн вимкнули — простій закінчується і сесія стартує сама.
     if paths::offline::active() {
         return "offline".into();
@@ -634,8 +637,20 @@ fn idle_command(cmd: CloudCmd) -> Idle {
     }
 }
 
+/// Перший запуск: до вибору людини хмара не під’єднується, навіть якщо в Bambu Studio вже є
+/// вхід, — інакше «Працювати офлайн» у майстрі запізнилося б.
+static CLOUD_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Притримати хмару чи відпустити; повертає попередній стан.
+pub(crate) fn hold_cloud(on: bool) -> bool {
+    CLOUD_HELD.swap(on, std::sync::atomic::Ordering::AcqRel)
+}
+
 /// Що бракує для сесії, ще до завантаження плагіна.
 fn setup_phase() -> Result<Options, source::Phase> {
+    if CLOUD_HELD.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(source::Phase::NeedPlugin(None));
+    }
     // До плагіна: закритий плагін сам ходить у мережу, тож у режимі офлайн його не вантажимо.
     if paths::offline::active() {
         return Err(source::Phase::Offline);
