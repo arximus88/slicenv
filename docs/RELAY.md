@@ -1,10 +1,8 @@
 # Зв’язок із claude.ai: Slicenv із чату в браузері
 
 Чат claude.ai (зокрема 3D Builds) надсилає модель у Slicenv на комп’ютері людини, бачить рендер і
-нарізає. Налаштовує й друкує людина. Стан: **пробна версія**. Воркер розгорнуто на
-`mcp.slicenv.borys.app` і перевірено зі справжнім claude.ai: модель, пластини, параметри, нарізка.
-Він приймає лише пристрої з `ALLOWED_DEVICES`, тож іншим людям поки потрібен
-[власний воркер](#розгортання).
+нарізає. Налаштовує й друкує людина. Стан: **пробна версія**. Перевірено зі справжнім claude.ai: модель, пластини, параметри, нарізка. Спільного воркера немає:
+кожному потрібен [власний](#розгортання).
 
 ## Схема
 
@@ -70,7 +68,7 @@ curl у середовищі Claude ──PUT /u/<id>/<ключ>────▶ 
 
 ## Робота у фоні
 
-«Працювати у фоні, коли вікно закрито» (MCP → «Claude у вебі» і «Загальні»; типово вимкнено): процес
+«Працювати у фоні, коли вікно закрито» («Claude й інші AI» → «Claude у вебі» і «Загальні»; типово вимкнено): процес
 лишається без вікна з іконкою в треї. «Запускати разом із системою» — те саме одразу після входу
 (`slicenv --background`). Є на Windows і Linux; на macOS зв’язок діє, доки відкрите вікно.
 
@@ -197,8 +195,8 @@ bun run dev                                               # http://127.0.0.1:878
 ```
 
 Без вікна (з тимчасовим HOME): `cargo run -p mcp --example relay_headless -- ws://127.0.0.1:8787 <тека>
---allow-edit [модель.3mf]` друкує адресу конектора й токен. У застосунку — Ctrl+, → MCP → «Claude у
-вебі», адреса `ws://127.0.0.1:8787`. Claude Code: `claude mcp add --transport http slicenv-relay
+--allow-edit [модель.3mf]` друкує адресу конектора й токен. У застосунку — Ctrl+, → «Claude й інші AI» →
+«Claude у вебі», адреса `ws://127.0.0.1:8787`. Claude Code: `claude mcp add --transport http slicenv-relay
 <адреса> --header "Authorization: Bearer <токен>"`.
 
 Фон без налаштувань вручну: `"background": true` у тимчасовому `preferences.json` і `slicenv --background`.
@@ -214,7 +212,7 @@ bun run dev                                               # http://127.0.0.1:878
 2. `bun run check && bun test`
 3. `bunx wrangler deploy` → адреса `https://slicenv-relay.<піддомен>.workers.dev`. Свій домен — `routes` з
    `custom_domain: true` у `wrangler.jsonc`.
-4. У Slicenv: Ctrl+, → MCP → «Claude у вебі» — вставити адресу й увімкнути зв’язок. Скопіювати
+4. У Slicenv: Ctrl+, → «Claude й інші AI» → «Claude у вебі» — вставити адресу й увімкнути зв’язок. Скопіювати
    «Ідентифікатор пристрою» (32 символи, що стоять в адресі після `/mcp/`), вписати в `ALLOWED_DEVICES` і
    розгорнути ще раз.
 5. claude.ai: Customize → Connectors → Add custom connector → адреса, **Sign-in method** — **API key**,

@@ -33,9 +33,9 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
 - **Profiles**
   - Printer, process and filament presets come from the engine's own profiles.
   - Edit them: filament overrides, multi-line G-code, illustrated help for each setting.
-  - The interface is in English and Ukrainian, switchable live. Setting labels come from the engine's own translations.
+  - The interface is in English and Ukrainian, switchable live. Setting labels come from the engine's own translations, with Slicenv's texts where the engine has none.
 - **Preview**
-  - Layers and toolpaths, layer and move sliders, colour schemes (line type, speed, flow, fan, temperature), time and filament estimates.
+  - Layers and toolpaths, layer and move sliders, colour schemes (line type, speed, acceleration, flow, fan, temperature and more), time and filament estimates.
   - **Photo mode** renders the sliced plate as the finished print. The material comes from your filament profile (Matte, Silk, PETG, Marble, CF and more), with studio lighting and visible layer lines. You can save a PNG up to 3840 px ([docs/PHOTO-MODE.md](docs/PHOTO-MODE.md)).
 - **Printer (Bambu Lab)**
   - **LAN mode:** discovery, status, camera and printing in pure Rust, without the Bambu plugin or an account ([docs/LAN.md](docs/LAN.md)).
@@ -45,6 +45,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - **Moonraker:** find Klipper printers on the network (mDNS) or add one by address (plus an API key if Moonraker requires one), see its status and a live MJPEG camera (snapshots as a fallback), set nozzle and bed temperatures with material presets, home and jog the axes, set the part fan, send G-code from a console, trigger an emergency stop, pause, resume or cancel, and upload G-code with or without starting the print. So far this has been tested only against a Moonraker emulator, not on real hardware ([docs/KLIPPER.md](docs/KLIPPER.md)).
 - **Model library:** thumbnails for STL, 3MF, OBJ and G-code from folders you choose, with search and live updates.
 - **MCP for AI agents:** the `slicenv-mcp` stdio server, and an HTTP server built into the app that edits the open project live with shared undo ([docs/MCP.en.md](docs/MCP.en.md)).
+- **Claude on the web (Experimental):** a claude.ai chat can add models, arrange plates, change settings, slice and look at the layers, also while Slicenv runs in the tray (Linux and Windows). You need your own Cloudflare Worker, and only you can start a print ([docs/RELAY.md](docs/RELAY.md), in Ukrainian).
 
 ## Why Slicenv?
 
@@ -80,7 +81,7 @@ No. The engines (both AGPL-3.0) and the optional closed-source Bambu plugin are 
 | OS | Status |
 |---|---|
 | **Linux x86_64** (Wayland/X11) | Main platform. Packages tested on Arch, Fedora, Ubuntu, Debian, openSUSE and NixOS. |
-| **Windows 10/11 x64** | Works and is tested on real hardware. Portable zip. |
+| **Windows 10/11 x64** | Works and is tested on real hardware. Installer or portable zip. |
 | **macOS** (Apple Silicon / Intel) | Experimental: the code is ported but not yet run on a real Mac. No Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
 
 ## Install

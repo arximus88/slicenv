@@ -11,6 +11,8 @@
 | [PORTING.md](PORTING.md) | macOS і Windows: каталоги, матриця можливостей, що перевірено |
 | [UPSTREAM.md](UPSTREAM.md) | Версії Bambu Studio / Orca і оновлення |
 | [UI-PERFORMANCE.md](UI-PERFORMANCE.md) | Профілювання інтерфейсу (`SLICENV_PROFILE=1`) |
+| [research/v020-perf.md](research/v020-perf.md) | Швидкість 0.2.0: що ввійшло, числа й умови, що відхилено |
+| [research/v020-code.md](research/v020-code.md) | Огляд коду перед 0.2.0: повтори, баги; нагорі — що зроблено, а що ні |
 | [PREVIEW_ORBIT.md](PREVIEW_ORBIT.md), [PREVIEW_STATS.md](PREVIEW_STATS.md) | Продуктивність Preview |
 | [PHOTO-MODE.md](PHOTO-MODE.md) | Preview «Фото»: PBR-валики, матеріали філаменту, студійне світло, етапи 2–3 |
 | [MATERIALS-RESEARCH.md](MATERIALS-RESEARCH.md) | Як виглядають філаменти на фото: числа за сімействами, джерела, чого бракує |
@@ -18,6 +20,7 @@
 | [IDEAS.md](IDEAS.md) | Ідеї на майбутнє (не реалізовано) |
 | [../packaging/README.md](../packaging/README.md) | Пакування для Linux, Windows, macOS |
 | [PUBLISHING.md](PUBLISHING.md) | Публікація у Flathub і AUR, перший реліз, оновлення версій |
+| [research/release-0-2-0-prep.md](research/release-0-2-0-prep.md) | Випуск 0.2.0: порядок для людини, що має оновити сайт |
 
 ## Крейти
 
@@ -65,6 +68,7 @@
 | Документ | Про що |
 |---|---|
 | [research/v020-onboarding-design.md](research/v020-onboarding-design.md), [research/v020-onboarding-newcomer.md](research/v020-onboarding-newcomer.md) | Перший запуск перед 0.2.0: аудит дизайнера (22 знахідки, цільовий сценарій, тексти) і щоденник новачка |
+| [research/v020-ux.md](research/v020-ux.md) | UX перед 0.2.0: 50 знахідок; нагорі — що зроблено, а що ні |
 | [LANGUAGES.md](LANGUAGES.md) | Мови інтерфейсу |
 | [TRANSLATION-COVERAGE.md](TRANSLATION-COVERAGE.md) | Покриття англійського перекладу |
 | [SETTING-HELP.md](SETTING-HELP.md) | Довідка параметрів |

@@ -10,7 +10,7 @@ This needs the Slicenv connector (tools such as `project_summary` and `create_up
 ## Steps
 
 1. **Check the connection.** Call `project_summary`.
-   - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → MCP → Claude on the web. Stop until they have.
+   - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → Claude and other AI → Claude on the web. Stop until they have.
    - "No project is open" is fine when you can edit: `add_model` creates one.
    - A project about something else is open: call `new_project`. It opens a new tab and leaves the user's project as it is. Add to the open project only when the user asks for that or it already holds this model.
    - `render_layers` missing: the same, the tool list is out of date.
