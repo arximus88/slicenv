@@ -1,6 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
 import { budget, CODE_MS, HUB, MINUTE, today, type Usage, within } from "./access";
 
+/** Звідки запит: хеші адреси (IPv6 — мережі /64) і ширшої мережі (/48), яку легко отримати одному. */
+export interface Source {
+  ip: string;
+  net: string;
+}
+
 export type Redeemed = { device: string } | { error: "wrong" | "attempt" | "limited" };
 
 /**
@@ -34,22 +40,24 @@ export class Hub extends DurableObject<Env> {
     this.#sql.exec("DELETE FROM codes WHERE device = ?", device);
   }
 
-  /** Гасить код. Хибний зараховується спробі входу, адресі й усім разом. */
-  redeem(hash: string, attempt: string, ip: string): Redeemed {
+  /** Гасить код. Хибний зараховується спробі входу, адресі й мережі. */
+  redeem(hash: string, attempt: string, from: Source): Redeemed {
     this.#prune();
-    if (this.#count("wrong") >= HUB.total || this.#count(`ip:${ip}`) >= HUB.perIp) return { error: "limited" };
+    if (this.#count(`ip:${from.ip}`) >= HUB.perIp || this.#count(`net:${from.net}`) >= HUB.perNet) return { error: "limited" };
     if (this.#count(`try:${attempt}`) >= HUB.perAttempt) return { error: "attempt" };
     const [row] = this.#sql.exec<{ device: string }>("DELETE FROM codes WHERE hash = ? RETURNING device", hash).toArray();
     if (row) return { device: row.device };
-    for (const key of ["wrong", `ip:${ip}`, `try:${attempt}`]) this.#add(key, HUB.windowMs);
+    for (const key of [`ip:${from.ip}`, `net:${from.net}`, `try:${attempt}`]) this.#add(key, HUB.windowMs);
     return { error: this.#count(`try:${attempt}`) >= HUB.perAttempt ? "attempt" : "wrong" };
   }
 
   /** Чи прийняти пристрій, якого сервер ще не бачив. */
-  admit(ip: string): boolean {
+  admit(from: Source): boolean {
     this.#prune();
-    if (this.#count("new") >= HUB.newTotal || this.#count(`new:${ip}`) >= HUB.newPerIp) return false;
-    for (const key of ["new", `new:${ip}`]) this.#add(key, 24 * 60 * MINUTE);
+    const [ip, net] = [`new:${from.ip}`, `newnet:${from.net}`];
+    if (this.#count("new") >= HUB.newTotal || this.#count(ip) >= HUB.newPerIp || this.#count(net) >= HUB.newPerNet) return false;
+    this.#add("new", 60 * MINUTE);
+    for (const key of [ip, net]) this.#add(key, 24 * 60 * MINUTE);
     return true;
   }
 

@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { budget, CODE_MS, type Refusal, tier, today, type Usage, within } from "./access";
 import { Grants, type LoginRequest, type Poll, type Tokens } from "./grants";
 import { bearerHash, declaredLength, fail, fromHex, Rate, readText, refuse, sameHash, sealed, sha256, Signal, toHex } from "./http";
-import { ipKey, resourceOf, unauthorized } from "./oauth";
+import { resourceOf, sourceOf, unauthorized } from "./oauth";
 import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, MB, PROTOCOL, TIMES, type ToApp } from "./protocol";
 import { LOST, OFFLINE, offlineReply, parseRpc, REFUSED, REVOKED, type Rpc, TIMEOUT } from "./rpc";
 
@@ -56,6 +56,15 @@ const LEASE = 20;
 const encoder = new TextEncoder();
 const OFFLINE_UPLOAD = new UploadFailure(503, "Slicenv is not connected");
 
+const clientHash = (request: Request) => fromHex(request.headers.get("x-slicenv-client-hash") ?? "");
+
+/** Чи це справді підключення застосунку: до обліку, щоб порожні запити не займали місць нових пристроїв. */
+function handshake(request: Request): Response | null {
+  if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return fail(426, "expected a WebSocket");
+  if (request.headers.get("x-slicenv-protocol") !== PROTOCOL) return fail(409, "unsupported protocol version");
+  return clientHash(request) ? null : fail(400, "bad client hash");
+}
+
 /**
  * Один встановлений Slicenv: його WebSocket і запити Claude до нього.
  *
@@ -94,6 +103,8 @@ export class Device extends DurableObject<Env> {
       return this.#failures.hit() ? fail(401, "unauthorized") : fail(429, "too many failed attempts");
     }
     if (kind !== "device") return this.#mcp(request);
+    const bad = handshake(request);
+    if (bad) return bad;
     const refusal = await this.#admit(request, pinning);
     return refusal ? refuse(refusal) : this.#connect(request, hash!);
   }
@@ -107,6 +118,8 @@ export class Device extends DurableObject<Env> {
   async #connectShared(request: Request): Promise<Response> {
     const secret = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
     if (toHex(await sha256(`slicenv-device:${secret}`)).slice(0, 32) !== this.#device) return fail(401, "unauthorized");
+    const bad = handshake(request);
+    if (bad) return bad;
     const { kv } = this.ctx.storage;
     const device = await sha256(secret);
     const pinned = kv.get<Uint8Array>("device");
@@ -124,7 +137,7 @@ export class Device extends DurableObject<Env> {
   async #admit(request: Request, isNew: boolean): Promise<Refusal | null> {
     const refusal = await this.#spend({ requests: 1 });
     if (refusal || tier(this.env, this.#device) !== "shared") return refusal;
-    if (isNew && !(await this.#hub().admit(await ipKey(request)))) return "busy";
+    if (isNew && !(await this.#hub().admit(await sourceOf(request)))) return "busy";
     await this.ctx.storage.setAlarm(Date.now() + TIMES.abandonedMs);
     return null;
   }
@@ -260,11 +273,7 @@ export class Device extends DurableObject<Env> {
   // ---------- застосунок ----------
 
   #connect(request: Request, device: Uint8Array): Response {
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return fail(426, "expected a WebSocket");
-    if (request.headers.get("x-slicenv-protocol") !== PROTOCOL) return fail(409, "unsupported protocol version");
-    const client = fromHex(request.headers.get("x-slicenv-client-hash") ?? "");
-    if (!client) return fail(400, "bad client hash");
-
+    const client = clientHash(request)!;
     const { kv } = this.ctx.storage;
     const pinned = kv.get<Uint8Array>("device");
     // Двоє нових водночас: закріпить лише перший.

@@ -5,6 +5,7 @@ import { findClient, isLoopback, redirectAllowed } from "./client";
 import type { Device } from "./device";
 import { callback, deviceOf, type LoginRequest, SCOPE } from "./grants";
 import { randomHex, readText, sha256, toHex } from "./http";
+import type { Source } from "./hub";
 import { form, type FormError, type Lang, language, notice, waiting } from "./page";
 
 const NO_STORE = { "cache-control": "no-store" };
@@ -145,7 +146,7 @@ export async function authorize(request: Request, env: Env, url: URL): Promise<R
   const typed = code.toUpperCase().replace(/[\s-]/g, "");
   if (!CODE.test(typed)) return again("wrong");
   const hash = toHex(await sha256(`slicenv-code:${typed}`));
-  const found = await env.HUB.getByName("hub").redeem(hash, attempt, await ipKey(request));
+  const found = await env.HUB.getByName("hub").redeem(hash, attempt, await sourceOf(request));
   if ("error" in found) return again(found.error);
   if (closed(tier(env, found.device))) return notice(lang, "paused", 503);
   const id = await env.DEVICE.getByName(found.device).begin(login, browser, String(request.cf?.country ?? ""));
@@ -222,11 +223,12 @@ async function readForm(request: Request): Promise<Record<string, string> | null
   return Object.keys(fields).length === params.length ? fields : null;
 }
 
-/** Адреса — лише для лічильника спроб, хешем; IPv6 — цілою мережею /64, яку має одна людина. */
-export async function ipKey(request: Request): Promise<string> {
+/** Адреса — лише для лічильників, хешем. IPv6 — мережами: /64 має одна людина, /48 легко отримати одному. */
+export async function sourceOf(request: Request): Promise<Source> {
   const ip = request.headers.get("cf-connecting-ip") ?? "local";
-  const net = ip.includes(":") ? expand(ip).slice(0, 4).join(":") : ip;
-  return toHex(await sha256(`slicenv-ip:${net}`)).slice(0, 32);
+  const parts = ip.includes(":") ? expand(ip) : null;
+  const key = async (net: string) => toHex(await sha256(`slicenv-ip:${net}`)).slice(0, 32);
+  return { ip: await key(parts?.slice(0, 4).join(":") ?? ip), net: await key(parts?.slice(0, 3).join(":") ?? ip) };
 }
 
 function expand(ip: string): string[] {

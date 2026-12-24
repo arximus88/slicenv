@@ -36,7 +36,7 @@
     "SHARED": "",
     // Межі спільного сервера на добу: на один пристрій і на всіх разом (безплатний план Cloudflare).
     // Ключі: requests, uploads, mb, seconds (скільки тривали виклики). Чого не названо — без межі.
-    "DEVICE_DAILY": "requests=2000 uploads=100 mb=1000 seconds=10800",
+    "DEVICE_DAILY": "requests=600 uploads=100 mb=1000 seconds=3600",
     "SHARED_DAILY": "requests=50000 uploads=5000 mb=100000 seconds=80000",
     // Чиїм застосункам можна просити доступ: домени їхніх client_id й адрес повернення.
     "OAUTH_CLIENT_HOSTS": "claude.ai,claude.com"

@@ -67,7 +67,7 @@ class Shared extends App {
   constructor() {
     super(PORT);
     this.id = sha(`slicenv-device:${this.secret}`).slice(0, 32);
-    this.extra = { "x-slicenv-mode": "oauth" };
+    this.extra = { "x-slicenv-mode": "oauth", "cf-connecting-ip": freshIp() };
     this.onFrame = (f) => {
       if (f.t === "req") this.answer(f, { from: this.id, grant: f.grant });
       if (f.t !== "auth_request" || this.answerWith === "silence") return;
@@ -505,6 +505,42 @@ test("перебір кодів: межа на спробу входу й на �
   expect((await elsewhere.enter(good)).status).toBe(303);
 });
 
+test("перебір з багатьох адрес не закриває входу іншим; мережа /48 має свою межу", async () => {
+  const app = (await new Shared().connect()) as Shared;
+  const good = await app.code();
+  const from = async (ip: string) => {
+    const login = new Login();
+    login.ip = ip;
+    await login.open();
+    return login;
+  };
+  // Більше за колишню спільну межу: 126 адрес по 5 хибних кодів.
+  await Promise.all(Array.from({ length: 126 }, async (_, i) => {
+    const login = await from(`203.0.113.${i}`);
+    for (let n = 0; n < HUB.perAttempt; n++) await login.enter(newCode());
+  }));
+  for (let i = 0; i < HUB.perNet / HUB.perAttempt; i++) {
+    const login = await from(`2001:db8:7:${i.toString(16)}::1`);
+    for (let n = 0; n < HUB.perAttempt; n++) await login.enter(newCode());
+  }
+  expect(await (await (await from("2001:db8:7:ffff::1")).enter(newCode())).text()).toContain("in 10 minutes");
+  expect((await (await from("2001:db8:8::1")).enter(good)).status).toBe(303);
+}, 60_000);
+
+test("запит без рукостискання WebSocket не займає місця нового пристрою", async () => {
+  const ip = "192.0.2.77";
+  const visit = (over: Record<string, string>) => {
+    const app = new Shared();
+    return fetch(`${BASE}/device/${app.id}`, {
+      headers: { authorization: `Bearer ${app.secret}`, "x-slicenv-mode": "oauth", "cf-connecting-ip": ip, ...over },
+    });
+  };
+  for (let i = 0; i <= HUB.newPerIp; i++) expect((await visit({})).status).toBe(426);
+  const app = new Shared();
+  app.extra = { ...app.extra, "cf-connecting-ip": ip };
+  await app.connect();
+});
+
 test("добова межа пристрою: зрозуміла відмова в чаті, перелік інструментів лишається", async () => {
   const app = (await new Shared().connect()) as Shared;
   const { access } = await connect(app);
@@ -560,7 +596,10 @@ test("вимикач: нових не пускає, у чаті пояснює, 
   server = await serve(PORT, { ...VARS, SHARED_DAILY: "requests=1" }, true);
   const late = new Shared();
   const busy = await fetch(`${BASE}/device/${late.id}`, {
-    headers: { authorization: `Bearer ${late.secret}`, "x-slicenv-mode": "oauth" },
+    headers: {
+      upgrade: "websocket", authorization: `Bearer ${late.secret}`, "x-slicenv-mode": "oauth",
+      "x-slicenv-protocol": "1", "x-slicenv-client-hash": sha(late.token),
+    },
   });
   expect([busy.status, busy.headers.get("x-slicenv-reason")]).toEqual([503, "busy"]);
   // Дозвіл переживає перезапуски сервера.
