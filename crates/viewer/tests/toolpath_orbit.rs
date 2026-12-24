@@ -32,6 +32,7 @@ fn storage_toolpath_ranges_rebind_and_orbit() {
         None,
         vec![],
         Some((Vec3::ZERO, Vec3::splat(20.))),
+        true,
     );
     assert!(data.lod.is_some(), "прямі сегменти мають злитись");
     renderer.set_toolpath_lod(false);
@@ -47,6 +48,7 @@ fn storage_toolpath_ranges_rebind_and_orbit() {
         None,
         vec![],
         data.bounds,
+        true,
     );
     renderer.set_toolpath(&slice);
     renderer.set_all_layers_visible();

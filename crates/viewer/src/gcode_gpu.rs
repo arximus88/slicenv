@@ -1,4 +1,6 @@
-use crate::{FlatVertex, ToolpathGpuData, ToolpathInstance};
+use std::ops::Range;
+
+use crate::{FlatVertex, ToolpathGpuData, ToolpathInstance, par};
 
 use gcode::Toolpath;
 use gcode::{ColorScheme, ViewOptions, filament_colors, gradient};
@@ -15,83 +17,64 @@ pub struct BuiltToolpath {
     pub range: Option<(f32, f32)>,
 }
 
-pub trait ToolpathGpuExt {
-    fn to_gpu_data(&self, device: &wgpu::Device) -> ToolpathGpuData;
-    fn build(&self, device: &wgpu::Device, options: &ViewOptions) -> BuiltToolpath;
-    /// Буфери для режиму «Фото»: колір інстансу — слот філаменту й прапорці
-    /// (`photo::bead`), усі ролі екструзії, шви як горбики.
-    fn build_photo(&self, device: &wgpu::Device) -> BuiltToolpath;
+/// Лінії траєкторії до передачі на GPU: екструзія, переміщення й межі шарів у них.
+#[derive(Default)]
+pub struct Lines {
+    pub instances: Vec<ToolpathInstance>,
+    pub instance_segment: Vec<u32>,
+    pub layer_ranges: Vec<Range<u32>>,
+    pub travel_vertices: Vec<FlatVertex>,
+    pub travel_segment: Vec<u32>,
+    pub travel_layer_ranges: Vec<Range<u32>>,
 }
 
-impl ToolpathGpuExt for Toolpath {
-    fn build_photo(&self, device: &wgpu::Device) -> BuiltToolpath {
-        let p = crate::photo::bead::instances(self);
-        let gpu = ToolpathGpuData::new(
-            device,
-            &p.instances,
-            p.layer_ranges,
-            Some(&p.travel_vertices),
-            p.travel_layer_ranges,
-            self.bounds(),
-        );
-        BuiltToolpath {
-            gpu,
-            instance_segment: p.instance_segment,
-            travel_segment: p.travel_segment,
-            range: None,
+impl Lines {
+    /// Складає частини, побудовані для груп сусідніх шарів, у порядку друку.
+    pub(crate) fn concat(parts: Vec<Self>) -> Self {
+        let mut out = Self::default();
+        let (mut lines, mut segments, mut travel, mut travel_segments) = (vec![], vec![], vec![], vec![]);
+        let (mut at, mut travel_at) = (0u32, 0u32);
+        for p in parts {
+            out.layer_ranges.extend(p.layer_ranges.iter().map(|r| r.start + at..r.end + at));
+            out.travel_layer_ranges.extend(p.travel_layer_ranges.iter().map(|r| r.start + travel_at..r.end + travel_at));
+            at += p.instances.len() as u32;
+            travel_at += p.travel_vertices.len() as u32;
+            lines.push(p.instances);
+            segments.push(p.instance_segment);
+            travel.push(p.travel_vertices);
+            travel_segments.push(p.travel_segment);
         }
+        out.instances = par::concat(lines);
+        out.instance_segment = par::concat(segments);
+        out.travel_vertices = par::concat(travel);
+        out.travel_segment = par::concat(travel_segments);
+        out
     }
 
-    /// Створює готові GPU буфери для відображення траєкторії у рендерері `viewer`.
-    fn to_gpu_data(&self, device: &wgpu::Device) -> ToolpathGpuData {
-        self.build(device, &ViewOptions::default()).gpu
-    }
-
-    /// Буфери з кольорами вибраної схеми; приховані типи ліній не потрапляють у буфер.
-    fn build(&self, device: &wgpu::Device, options: &ViewOptions) -> BuiltToolpath {
-        let times = self.layer_times();
-        let range = self.value_range_with_times(options, &times);
-        let filaments = if options.filaments.is_empty() {
-            filament_colors(self)
-        } else {
-            options.filaments.clone()
-        };
-        let color = |seg: &gcode::Segment, time: f32| -> [f32; 4] {
-            let rgb = match options.scheme {
-                ColorScheme::LineType => {
-                    let [r, g, b, _] = seg.role.color_srgb();
-                    [r, g, b]
-                }
-                ColorScheme::Filament => filaments
-                    .get(usize::from(seg.tool))
-                    .copied()
-                    .unwrap_or(gradient(0.5)),
-                scheme => {
-                    let (lo, hi) = range.unwrap_or((0.0, 1.0));
-                    let t = if hi - lo > 1e-6 {
-                        (scheme.value(seg, time) - lo) / (hi - lo)
-                    } else {
-                        0.5
-                    };
-                    gradient(t)
-                }
-            };
-            [rgb[0], rgb[1], rgb[2], 1.0]
-        };
-
-        let mut instances = Vec::with_capacity(self.segments.len());
-        let mut instance_segment = Vec::with_capacity(self.segments.len());
-        let mut layer_ranges = Vec::with_capacity(self.layers.len());
+    /// Звичайні шари (не «Фото») для групи `layers`; `times` — час цих шарів.
+    fn of_layers(
+        toolpath: &Toolpath,
+        layers: &[gcode::Layer],
+        times: &[f32],
+        options: &ViewOptions,
+        color: impl Fn(&gcode::Segment, f32) -> [f32; 4],
+    ) -> Self {
+        let first = layers[0].segment_range.start;
+        let count = layers[layers.len() - 1].segment_range.end - first;
+        let mut instances = Vec::with_capacity(count);
+        let mut instance_segment = Vec::with_capacity(count);
+        let mut layer_ranges = Vec::with_capacity(layers.len());
         let mut travel_vertices = Vec::new();
         let mut travel_segment = Vec::new();
-        let mut travel_layer_ranges = Vec::with_capacity(self.layers.len());
+        let mut travel_layer_ranges = Vec::with_capacity(layers.len());
 
-        let mut markers = self.markers.iter().peekable();
-        for (layer, time) in self.layers.iter().zip(&times) {
+        // Позначки впорядковані за сегментом: групі — лише свої.
+        let mut markers = toolpath.markers[toolpath.markers.partition_point(|m| (m.segment as usize) < first)..].iter().peekable();
+        for (layer, time) in layers.iter().zip(times) {
             let start_inst = instances.len() as u32;
             let start_travel = travel_vertices.len() as u32;
 
-            for (index, seg) in self.segments[layer.segment_range.clone()]
+            for (index, seg) in toolpath.segments[layer.segment_range.clone()]
                 .iter()
                 .enumerate()
             {
@@ -159,22 +142,109 @@ impl ToolpathGpuExt for Toolpath {
             layer_ranges.push(start_inst..instances.len() as u32);
             travel_layer_ranges.push(start_travel..travel_vertices.len() as u32);
         }
+        Self { instances, instance_segment, layer_ranges, travel_vertices, travel_segment, travel_layer_ranges }
+    }
 
-        ToolpathInstance::join(&mut instances);
-        let gpu = ToolpathGpuData::new(
-            device,
-            &instances,
-            layer_ranges,
-            Some(&travel_vertices),
-            travel_layer_ranges,
-            self.bounds(),
-        );
-        BuiltToolpath {
-            gpu,
-            instance_segment,
-            travel_segment,
-            range,
+    #[cfg(test)]
+    pub(crate) fn same_bytes(&self, other: &Self) -> bool {
+        fn bytes<T: bytemuck::NoUninit>(v: &[T]) -> &[u8] {
+            bytemuck::cast_slice(v)
         }
+        bytes(&self.instances) == bytes(&other.instances)
+            && self.instance_segment == other.instance_segment
+            && self.layer_ranges == other.layer_ranges
+            && bytes(&self.travel_vertices) == bytes(&other.travel_vertices)
+            && self.travel_segment == other.travel_segment
+            && self.travel_layer_ranges == other.travel_layer_ranges
+    }
+
+    /// CPU-частина [`ToolpathGpuExt::build`]: лінії й межі градієнтної схеми.
+    fn new(toolpath: &Toolpath, options: &ViewOptions) -> (Self, Option<(f32, f32)>) {
+        let times = toolpath.layer_times();
+        let range = toolpath.value_range_with_times(options, &times);
+        let filaments = if options.filaments.is_empty() {
+            filament_colors(toolpath)
+        } else {
+            options.filaments.clone()
+        };
+        let color = |seg: &gcode::Segment, time: f32| -> [f32; 4] {
+            let rgb = match options.scheme {
+                ColorScheme::LineType => {
+                    let [r, g, b, _] = seg.role.color_srgb();
+                    [r, g, b]
+                }
+                ColorScheme::Filament => filaments
+                    .get(usize::from(seg.tool))
+                    .copied()
+                    .unwrap_or(gradient(0.5)),
+                scheme => {
+                    let (lo, hi) = range.unwrap_or((0.0, 1.0));
+                    let t = if hi - lo > 1e-6 {
+                        (scheme.value(seg, time) - lo) / (hi - lo)
+                    } else {
+                        0.5
+                    };
+                    gradient(t)
+                }
+            };
+            [rgb[0], rgb[1], rgb[2], 1.0]
+        };
+
+        let layers = &toolpath.layers;
+        let groups = par::groups(layers.len(), |k| layers[k].segment_range.end);
+        let parts = par::map(groups, |g| Self::of_layers(toolpath, &layers[g.clone()], &times[g], options, color));
+        let mut out = Self::concat(parts);
+        ToolpathInstance::join(&mut out.instances);
+        (out, range)
+    }
+}
+
+fn upload(
+    device: &wgpu::Device,
+    lines: Lines,
+    bounds: Option<(glam::Vec3, glam::Vec3)>,
+    range: Option<(f32, f32)>,
+    lod: bool,
+) -> BuiltToolpath {
+    let gpu = ToolpathGpuData::new(
+        device,
+        &lines.instances,
+        lines.layer_ranges,
+        Some(&lines.travel_vertices),
+        lines.travel_layer_ranges,
+        bounds,
+        lod,
+    );
+    BuiltToolpath {
+        gpu,
+        instance_segment: lines.instance_segment,
+        travel_segment: lines.travel_segment,
+        range,
+    }
+}
+
+pub trait ToolpathGpuExt {
+    fn to_gpu_data(&self, device: &wgpu::Device) -> ToolpathGpuData;
+    fn build(&self, device: &wgpu::Device, options: &ViewOptions) -> BuiltToolpath;
+    /// Буфери для режиму «Фото»: колір інстансу — слот філаменту й прапорці
+    /// (`photo::bead`), усі ролі екструзії, шви як горбики.
+    fn build_photo(&self, device: &wgpu::Device) -> BuiltToolpath;
+}
+
+impl ToolpathGpuExt for Toolpath {
+    fn build_photo(&self, device: &wgpu::Device) -> BuiltToolpath {
+        upload(device, crate::photo::bead::instances(self), self.bounds(), None, false)
+    }
+
+    /// Створює готові GPU буфери для відображення траєкторії у рендерері `viewer`.
+    fn to_gpu_data(&self, device: &wgpu::Device) -> ToolpathGpuData {
+        self.build(device, &ViewOptions::default()).gpu
+    }
+
+    /// Буфери з кольорами вибраної схеми; приховані типи ліній не потрапляють у буфер.
+    fn build(&self, device: &wgpu::Device, options: &ViewOptions) -> BuiltToolpath {
+        let (lines, range) = Lines::new(self, options);
+        upload(device, lines, self.bounds(), range, true)
     }
 }
 
@@ -240,5 +310,22 @@ mod tests {
         let (shown, _) = visible.visible_ranges(&t, 0..1, after);
         let (off, _) = hidden.visible_ranges(&t, 0..1, after);
         assert_eq!(shown.len(), off.len() + 1);
+    }
+
+    #[test]
+    fn layer_buffers_do_not_depend_on_thread_count() {
+        for seed in 1..=4 {
+            let t = gcode::parse(&crate::photo::bead::random_gcode(seed, 24)).unwrap();
+            for scheme in [ColorScheme::LineType, ColorScheme::Filament, ColorScheme::LayerTime] {
+                let mut options = ViewOptions { scheme, ..Default::default() };
+                options.hidden = [gcode::Role::Wipe].into_iter().collect();
+                let (one, range) = par::with_threads(1, || Lines::new(&t, &options));
+                assert!(one.instances.len() > 1500);
+                for threads in [2, 5, 16] {
+                    let (many, other) = par::with_threads(threads, || Lines::new(&t, &options));
+                    assert!(one.same_bytes(&many) && range == other, "зерно {seed}, потоків {threads}");
+                }
+            }
+        }
     }
 }

@@ -818,6 +818,7 @@ impl Workspace {
         self.engine_loading = true;
         self.engine_revision += 1;
         let revision = self.engine_revision;
+        let presets_at_start = self.presets.clone();
         cx.spawn_in(window, async move |this, cx| {
             let (result, recovery_version) = cx
                 .background_executor()
@@ -833,7 +834,7 @@ impl Workspace {
                 }
                 this.engine_loading = false;
                 match result {
-                    Ok((engine, info, schema, store)) => {
+                    Ok((engine, info, schema, mut store)) => {
                         let moved = !carried.is_empty() && this.project_epoch != document;
                         if moved || this.pending_edits().len() != edits_at_start {
                             this.slice_after_engine_switch = None;
@@ -867,6 +868,10 @@ impl Workspace {
                         } else {
                             this.selection.clone()
                         };
+                        // Пресет, збережений, доки каталог читався, у прочитаному міг ще не з’явитись.
+                        if !crate::preset_manage::is_same_store(this.presets.as_ref(), presets_at_start.as_ref()) {
+                            slicer::Kind::ALL.into_iter().for_each(|kind| store.rescan_own(kind));
+                        }
                         this.presets = Some(Arc::new(store));
                         this.set_selection(selection, cx);
                         if initial {

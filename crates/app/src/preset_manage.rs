@@ -58,6 +58,15 @@ fn kind_label(kind: Kind) -> &'static str {
     }
 }
 
+/// Те саме сховище, а не рівне: поки хтось тримає попереднє, будь-яка зміна дає нову копію.
+pub(crate) fn is_same_store(a: Option<&Arc<PresetStore>>, b: Option<&Arc<PresetStore>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 impl Workspace {
     fn editor_slot(&mut self, kind: PresetType) -> &mut Option<PresetEditor> {
         match kind {
@@ -77,16 +86,48 @@ impl Workspace {
         self.set_selection(selection, cx);
     }
 
-    /// Змінює сховище пресетів і перечитує його з диска.
-    fn with_store<T>(
+    /// Змінює власні пресети: файл і сховище — одразу, решта каталогу перечитується у фоні.
+    pub(crate) fn with_store<T>(
         &mut self,
         change: impl FnOnce(&mut PresetStore) -> anyhow::Result<T>,
+        cx: &mut Context<Self>,
     ) -> anyhow::Result<T> {
-        let store = self.presets.as_mut().context("Профілі ще не завантажені")?;
-        let out = change(Arc::make_mut(store))?;
-        let reloaded = store.reload()?;
-        *store = Arc::new(reloaded);
+        let mut store = PresetStore::clone(self.presets.as_ref().context("Профілі ще не завантажені")?);
+        let out = change(&mut store)?;
+        // Завжди нова адреса: за нею `printer_catalog` впізнає, що профілі змінились.
+        self.presets = Some(Arc::new(store));
+        self.reload_presets(cx);
         Ok(out)
+    }
+
+    /// Повне перечитування профілів (в Orca — 12 тисяч файлів) у фоні: підхоплює те, що змінили
+    /// інші програми. Власні зміни у сховищі вже є, тож зазвичай нічого не міняється. Поки воно
+    /// йшло, сховище могли змінити чи замінити (нове збереження, інший рушій) — тоді прочитане
+    /// застаріло й відкидається; нова зміна запустила власне перечитування.
+    fn reload_presets(&mut self, cx: &mut Context<Self>) {
+        let Some(current) = self.presets.clone() else { return };
+        let read = cx.background_executor().spawn(async move {
+            let fresh = current.reload().map(|fresh| (!fresh.same_presets(&current)).then_some(fresh));
+            (current, fresh)
+        });
+        // Попереднє перечитування замінюється: воно почалось до цієї зміни.
+        self.presets_reload = Some(cx.spawn(async move |this, cx| {
+            let (started_from, fresh) = read.await;
+            this.update(cx, |this, cx| {
+                if !is_same_store(this.presets.as_ref(), Some(&started_from)) {
+                    return;
+                }
+                match fresh {
+                    Ok(None) => {}
+                    Ok(Some(fresh)) => {
+                        this.presets = Some(Arc::new(fresh));
+                        this.set_selection(this.selection.clone(), cx);
+                    }
+                    Err(err) => this.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx),
+                }
+            })
+            .ok();
+        }));
     }
 
     /// «Зберегти» у власний пресет: підтвердження перезапису.
@@ -168,7 +209,7 @@ impl Workspace {
         let editor = self.editor(kind).context("немає редактора")?;
         let name = editor.preset.parent().to_owned();
         let edits = editor.preset.file_edits()?;
-        self.with_store(|store| store.update_user(kind.into(), &name, &edits))?;
+        self.with_store(|store| store.update_user(kind.into(), &name, &edits), cx)?;
         let store = self.presets.clone().context("Профілі ще не завантажені")?;
         let mut fresh = PresetEditor::new(self.settings_schema, &store, kind, &name)?;
         fresh.lineage = Lineage::load(&store, kind, &name);
@@ -200,7 +241,7 @@ impl Workspace {
             let source = source.clone();
             Rc::new(move |ws: &mut Workspace, cx: &mut Context<Workspace>| {
                 let new = name.read(cx).value().trim().to_owned();
-                match ws.with_store(|store| store.duplicate(kind.into(), &source, &new)) {
+                match ws.with_store(|store| store.duplicate(kind.into(), &source, &new), cx) {
                     Ok(()) => {
                         ws.close_modal(cx);
                         ws.select_preset(kind, &new, cx);
@@ -359,7 +400,7 @@ impl Workspace {
 
     fn finish_import(&mut self, json: &Map<String, Value>, name: &str, cx: &mut Context<Self>) {
         let parent = json.get("inherits").and_then(Value::as_str).unwrap_or_default().to_owned();
-        match self.with_store(|store| store.import_user(json, name)) {
+        match self.with_store(|store| store.import_user(json, name), cx) {
             Ok(kind) => {
                 self.close_modal(cx);
                 let machine = self.selection.machine.clone();

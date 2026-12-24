@@ -2069,6 +2069,7 @@ version = "0.1.9"
 dependencies = [
  "anyhow",
  "glam",
+ "memchr",
  "serde_json",
 ]
 
@@ -5255,6 +5256,7 @@ dependencies = [
  "anyhow",
  "earcutr",
  "glam",
+ "memchr",
  "quick-xml 0.42.0",
  "serde",
  "serde_json",

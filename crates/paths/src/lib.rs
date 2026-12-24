@@ -220,6 +220,18 @@ fn xdg_home(value: Option<OsString>, home: PathBuf, fallback: &str) -> PathBuf {
         .unwrap_or_else(|| home.join(fallback))
 }
 
+/// Скільки потоків брати на одну важку фонову роботу (побудова траєкторії, каталог профілів).
+/// Чверть ядер лишається інтерфейсу й рушію, що може різати поруч; понад 8 потоків уже впирається
+/// в пам’ять, а не в процесор.
+pub fn workers() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| workers_for(std::thread::available_parallelism().map_or(1, |n| n.get())))
+}
+
+fn workers_for(cores: usize) -> usize {
+    (cores - cores / 4).clamp(1, 8)
+}
+
 /// Домашній каталог користувача: `HOME` на Unix, `USERPROFILE` на Windows (`HOME` — запасний,
 /// його виставляють MSYS/Git Bash). Порожній шлях, якщо не задано нічого.
 pub fn home_dir() -> PathBuf {
@@ -344,6 +356,12 @@ pub fn state_dir() -> PathBuf {
 #[cfg(test)]
 mod xdg_tests {
     use super::*;
+
+    #[test]
+    fn heavy_work_leaves_cores_for_the_interface() {
+        assert_eq!([1, 2, 4, 6, 8, 16, 64].map(super::workers_for), [1, 2, 3, 5, 6, 8, 8]);
+    }
+
     /// Те саме, що Bambu Studio / OrcaSlicer: `GetUserDataDir()` на macOS/Windows, XDG на Linux.
     #[test]
     fn vendor_dirs_match_upstream_data_dir() {

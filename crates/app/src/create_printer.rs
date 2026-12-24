@@ -683,14 +683,18 @@ impl Workspace {
 
     /// Після запису: перечитати профілі, показати модель у «Моїх принтерах» і вибрати принтер.
     fn created_printer(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let added = self.with_store(
+            |store| {
+                store.rescan_own(Kind::Machine);
+                Ok(())
+            },
+            cx,
+        );
+        if let Err(e) = added {
+            self.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx);
+            return;
+        }
         let Some(store) = self.presets.clone() else { return };
-        let store = match store.reload() {
-            Ok(store) => Arc::new(store),
-            Err(e) => {
-                self.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx);
-                return;
-            }
-        };
         let model = store
             .flatten(Kind::Machine, name)
             .ok()
@@ -708,7 +712,6 @@ impl Workspace {
             self.preferences.my_printers.push(key.clone());
             self.save_preferences(cx);
         }
-        self.presets = Some(store);
         self.on_preset_picked(Kind::Machine, &DropdownEvent::Confirm(name.to_owned().into()), window, cx);
         self.refresh_machine_list(cx);
         if let Some(key) = key {

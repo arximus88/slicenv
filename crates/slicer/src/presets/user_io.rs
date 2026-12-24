@@ -17,7 +17,7 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value, json};
 
-use super::{Kind, PresetStore, read_json, scan, validate_user_name};
+use super::{Kind, PresetStore, read_json, validate_user_name};
 
 /// Службові ключі файлу пресета: ідентичність і походження, а не налаштування друку.
 /// Порівняння, фільтр «Лише змінені» й експорт їх не рахують.
@@ -202,6 +202,7 @@ impl PresetStore {
         let mut bytes = serde_json::to_vec_pretty(&json)?;
         bytes.push(b'\n');
         paths::atomic::write_private(&path, &bytes)?;
+        self.rescan_own(kind);
         Ok(())
     }
 
@@ -257,11 +258,7 @@ impl PresetStore {
             let _ = fs::remove_file(&path);
             return Err(err);
         }
-        scan(&directory, kind, None, &mut self.presets);
-        for preset in self.presets.values_mut() {
-            preset.own = preset.path.starts_with(&self.own_root);
-        }
-        self.resolve_compatibility();
+        self.rescan_own(kind);
         Ok(())
     }
 

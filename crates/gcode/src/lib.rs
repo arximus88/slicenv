@@ -10,7 +10,7 @@ mod view;
 
 pub use arc::tessellate_arc;
 pub use model::{FilamentUse, GcodeStats, Layer, Marker, Role, Segment, Toolpath};
-pub use parser::{parse, parse_file};
+pub use parser::{Cancel, parse, parse_cancellable, parse_file, parse_file_cancellable};
 pub use report::{EngineReport, LineRow, Report, Source, ToolRow};
 pub use summary::{ProjectSummary, SlicedPlate, summarize};
 pub use time::{MoveKind, TimeTotals};

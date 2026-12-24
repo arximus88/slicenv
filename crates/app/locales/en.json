@@ -2936,5 +2936,8 @@
   "Файлу «{}» уже немає: його видалили або перемістили.": "“{}” is gone: it was deleted or moved.",
   "Проєкт уже закрито. Файл не записано": "The project is already closed. The file was not written",
   "Відкрито іншу пластину або проєкт. Зображення не збережено": "Another plate or project is open now. The image was not saved",
-  "Зберегти зміни в цих проєктах перед закриттям?": "Save changes to these projects before closing?"
+  "Зберегти зміни в цих проєктах перед закриттям?": "Save changes to these projects before closing?",
+  "розбір G-code скасовано": "G-code reading was cancelled",
+  "внутрішня помилка розбору G-code": "internal error while reading the G-code",
+  "не вдалося прочитати XML моделі": "could not read the model XML"
 }

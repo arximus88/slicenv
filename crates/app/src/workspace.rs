@@ -161,6 +161,8 @@ pub struct Workspace {
     pub engine_revision: u64,
     pub settings_schema: &'static settings::Schema,
     pub presets: Option<Arc<PresetStore>>,
+    /// Фонове перечитування каталогу після зміни пресета (`reload_presets`).
+    pub(crate) presets_reload: Option<gpui::Task<()>>,
     /// Моделі принтерів поточного сховища (ключ — адреса `presets`), для «Моїх принтерів».
     pub(crate) printer_catalog: Option<(usize, Arc<slicer::PrinterCatalog>)>,
     /// Для якого сховища каталог уже будується у фоні.
@@ -550,6 +552,7 @@ impl Workspace {
             engine_revision: 0,
             settings_schema: crate::preset_editor::schema(),
             presets: None,
+            presets_reload: None,
             printer_catalog: None,
             printer_catalog_for: 0,
             project_banner: Default::default(),

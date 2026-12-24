@@ -100,6 +100,7 @@ fn async_readback_resize_cutaway_and_device_loss() {
         None,
         vec![],
         Some((lo, hi)),
+        true,
     );
     renderer.set_toolpath(&toolpath);
     let toolpath_clipped = renderer.render(67, 53, &camera);
