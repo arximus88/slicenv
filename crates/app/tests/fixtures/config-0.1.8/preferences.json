@@ -1,0 +1,46 @@
+{
+  "mcp_enabled": true,
+  "mcp_allow_edit": true,
+  "mcp_port": 7357,
+  "theme": "omarchy",
+  "omarchy_font": true,
+  "language": "uk",
+  "zoom_to_cursor": false,
+  "reverse_zoom": true,
+  "left_drag_moves": false,
+  "navigation_cube": false,
+  "section_plane": false,
+  "arrange_preset": "less_movement",
+  "remember_scheme": false,
+  "last_scheme": 2,
+  "wizard_done": true,
+  "printer": "Bambu Lab A1 0.4 nozzle",
+  "my_printers": [
+    {
+      "vendor": "BBL",
+      "model": "Bambu Lab A1"
+    }
+  ],
+  "my_filaments": [
+    "Bambu PLA Basic"
+  ],
+  "open_3mf": "geometry",
+  "reload_sources": "always",
+  "library_roots": [
+    "/home/user/Моделі"
+  ],
+  "library_recent": [
+    "/home/user/Моделі/Нові"
+  ],
+  "library_view": "list",
+  "library_sort": "modified",
+  "print_options": {
+    "TEST00000000001": {
+      "bed_leveling": false,
+      "flow_cali": true,
+      "vibration_cali": false,
+      "timelapse": true
+    }
+  },
+  "offline": true
+}
