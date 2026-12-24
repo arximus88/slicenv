@@ -32,7 +32,7 @@ use settings::{
 use crate::{
     theme::zed,
     ui::{self, IconName},
-    workspace::Workspace,
+    workspace::{Page, Workspace},
 };
 
 type Key = ([(u64, u64); 3], String, bool, usize);
@@ -44,6 +44,8 @@ pub(crate) enum PopoverAnchor {
     Strip,
     /// Лічильник на кнопці «Нарізати».
     Slice,
+    /// Трикутник біля підсумку нарізки в рядку стану вікна.
+    Status,
 }
 
 /// Стан запобіжників документа: кеш перевірки, спливне вікно й параметр, до якого вели «Показати».
@@ -52,9 +54,11 @@ pub(crate) struct GuardState {
     cache: RefCell<Option<(Key, Rc<[Issue]>)>>,
     /// Відкрите спливне вікно зі списком зауважень.
     pub popover: Option<PopoverAnchor>,
-    /// Межі позначок у рядку стану й лічильника на «Нарізати» з останнього кадру.
+    /// Межі позначок у рядку стану доку, лічильника на «Нарізати» й трикутника в рядку стану
+    /// вікна з останнього кадру.
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
     slice_bounds: Rc<Cell<Bounds<Pixels>>>,
+    status_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Розгорнутий список підстановок значень у групі «Після нарізки».
     pub changes_open: bool,
     /// Рядок редактора, підсвічений «Показати», поки зауваження до нього лишається.
@@ -119,10 +123,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// «Показати» в сповіщенні про нарізку: спливне вікно біля позначок рядка стану.
+    /// «Показати» в сповіщенні про нарізку: спливне вікно біля позначок доку «Друк», а коли док
+    /// сховано — біля трикутника в рядку стану вікна.
     pub(crate) fn show_after_slice_warnings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.guard.changes_open = false;
-        self.guard.popover = Some(PopoverAnchor::Strip);
+        let docked = self.right_dock && matches!(self.page, Page::Prepare | Page::Preview);
+        self.guard.popover = Some(if docked { PopoverAnchor::Strip } else { PopoverAnchor::Status });
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -408,6 +414,41 @@ pub(crate) fn chips(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyEl
     )
 }
 
+/// Трикутник із числом попереджень чинної нарізки біля її підсумку в рядку стану вікна.
+pub(crate) fn status_mark(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
+    let count = ws.after_slice_messages();
+    if count == 0 {
+        return None;
+    }
+    let z = zed();
+    let tip: SharedString = crate::tr_format!("Попереджень нарізки: {n} — натисніть, щоб прочитати", n = count).into();
+    let open = ws.guard.popover == Some(PopoverAnchor::Status);
+    Some(
+        div()
+            .id("status-slice-warnings")
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .h(px(20.))
+            .px(px(6.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .text_color(z.text)
+            .hover(|s| s.bg(z.element_hover))
+            .when(open, |d| d.bg(z.element_selected))
+            .child(ui::icon(IconName::TriangleAlert).size(px(14.)).text_color(z.warning))
+            .child(count.to_string())
+            .child(bounds_tracker(&ws.guard.status_bounds))
+            .role(gpui::Role::Button)
+            .aria_label(tip.clone())
+            .when(!open, |d| d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_guard_popover(PopoverAnchor::Status, window, cx)))
+            .into_any_element(),
+    )
+}
+
 /// Один пункт списку: причина з числами, «Виправити» й «Показати».
 fn issue_row(ws: &Workspace, i: usize, issue: &Issue, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
@@ -469,6 +510,7 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
     let bounds = match anchor {
         PopoverAnchor::Strip => ws.guard.strip_bounds.get(),
         PopoverAnchor::Slice => ws.guard.slice_bounds.get(),
+        PopoverAnchor::Status => ws.guard.status_bounds.get(),
     };
     let header = div()
         .flex()
@@ -516,6 +558,7 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
         rows.extend(issues.iter().enumerate().map(|(i, issue)| issue_row(ws, i, issue, cx)));
     }
     let (strip, slice) = (ws.guard.strip_bounds.clone(), ws.guard.slice_bounds.clone());
+    let status = ws.guard.status_bounds.clone();
     // Лічильник виступає за кнопку: межі кнопки з запасом під нього.
     let slice_hit = move |p: &gpui::Point<Pixels>| {
         let b = slice.get();
@@ -536,17 +579,22 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
         .font_family(crate::theme::UI_FONT)
         .on_mouse_down_out(cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
             // Клік по самій позначці перемикає вікно сам — тут не закриваємо.
-            if !strip.get().contains(&e.position) && !slice_hit(&e.position) {
+            if !strip.get().contains(&e.position) && !status.get().contains(&e.position) && !slice_hit(&e.position) {
                 this.close_guard_popover(cx);
             }
         }))
         .child(header)
         .child(div().id("guard-popover-list").max_h(px(360.)).overflow_y_scrollbar().children(rows));
+    // Рядок стану — внизу вікна: звідти список відкривається вгору.
+    let (corner, position) = match anchor {
+        PopoverAnchor::Status => (Anchor::BottomLeft, point(bounds.left(), bounds.top() - px(4.))),
+        _ => (Anchor::TopRight, point(bounds.right(), bounds.bottom() + px(4.))),
+    };
     Some(
         deferred(
             anchored()
-                .anchor(Anchor::TopRight)
-                .position(point(bounds.right(), bounds.bottom() + px(4.)))
+                .anchor(corner)
+                .position(position)
                 .snap_to_window_with_margin(px(8.))
                 .child(card),
         )

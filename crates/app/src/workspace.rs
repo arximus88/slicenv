@@ -1598,6 +1598,7 @@ impl Workspace {
                     .text_color(color)
                     .children(activity),
             )
+            .children(crate::guard_rails::status_mark(self, cx))
             .child(div().flex_1())
             .when(scene, |d| {
                 d.child(div().px(px(6.)).child(geometry))
