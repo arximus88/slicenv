@@ -35,6 +35,10 @@ pub fn render(
                 cx,
             )
         }))
+        .on_drop(cx.listener(|ws, files: &gpui::ExternalPaths, window, cx| {
+            let position = window.mouse_position();
+            ws.drop_model_files(files.paths().to_vec(), position, window, cx)
+        }))
         .into_any_element();
     docked("prepare-docks", ws, Some(left), center, Some(right), cx)
 }

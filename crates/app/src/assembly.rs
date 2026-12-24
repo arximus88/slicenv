@@ -644,6 +644,8 @@ impl Workspace {
             return;
         };
         let mut staged = project.clone();
+        let (lo, hi) = self.bed_bounds();
+        let mut groups = Vec::new();
         let mut next = staged.objects.iter().map(|o| o.id).max().unwrap_or(0);
         for p in imported {
             for mut object in p.objects {
@@ -657,9 +659,22 @@ impl Workspace {
                     instance.plate = Some(number);
                 }
                 staged.objects.push(object);
+                groups.push(vec![InstanceRef { object: id, instance: 0 }]);
             }
         }
         staged.sync_plates();
+        // Координати STL — система CAD, а не місце на столі: центр, а як зайнято — поруч.
+        let placed = groups
+            .iter()
+            .try_for_each(|g| staged.center_on_bed(g[0], lo, hi))
+            .and_then(|()| self.sites().place(&mut staged, &groups, number));
+        let placed = match placed {
+            Ok(placed) => placed,
+            Err(err) => {
+                self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
+                return;
+            }
+        };
         self.checkpoint("Імпорт моделей");
         self.project = Some(staged);
         self.selected_volume = None;
@@ -669,6 +684,9 @@ impl Workspace {
         });
         self.selected_instances = self.selected.into_iter().collect();
         self.project_changed(window, cx);
+        if !placed {
+            self.tell_no_room(number, cx);
+        }
     }
 }
 

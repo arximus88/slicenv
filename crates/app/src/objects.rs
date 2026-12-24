@@ -398,7 +398,16 @@ impl Workspace {
             return;
         };
         let mut arranged = project.clone();
-        let report = match arranged.arrange_contours(number, keys.as_deref(), lo, hi, options, true) {
+        let mut report = arranged.arrange_contours(number, keys.as_deref(), lo, hi, options, true);
+        // Деталь на весь стіл не лишає місця для відступу від краю.
+        if options.margin > 0.0
+            && report.as_ref().is_err_and(|e| e.downcast_ref::<project::ArrangeCapacity>().is_some_and(|c| c.fitted == 0))
+        {
+            let to_the_edge = project::ArrangeOptions { margin: 0.0, ..options };
+            arranged = project.clone();
+            report = arranged.arrange_contours(number, keys.as_deref(), lo, hi, to_the_edge, true);
+        }
+        let report = match report {
             Ok(report) => report,
             Err(err) => {
                 let message = if let Some(capacity) = err.downcast_ref::<project::ArrangeCapacity>() {
