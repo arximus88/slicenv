@@ -583,13 +583,13 @@ pub fn read_details(path: &Path) -> Details {
                     ..Default::default()
                 });
             }
-            Err(err) => details.error = Some(format!("{err:#}")),
+            Err(err) => details.error = Some(open_error(path, &err)),
         },
         "3mf" => {
             let (config, mut images) = match read_3mf_meta(path) {
                 Ok(v) => v,
                 Err(err) => {
-                    details.error = Some(format!("{err:#}"));
+                    details.error = Some(open_error(path, &err));
                     return details;
                 }
             };
@@ -630,7 +630,7 @@ pub fn read_details(path: &Path) -> Details {
                 }
                 Err(err) => {
                     // Нарізаний `.gcode.3mf` чи невідомий формат: лише мініатюри й метадані.
-                    details.error = Some(format!("{err:#}"));
+                    details.error = Some(open_error(path, &err));
                     details.plates = images
                         .into_iter()
                         .map(|(number, bytes)| PlateDetails {
@@ -803,9 +803,64 @@ impl Watch {
     }
 }
 
+/// Чому файл не відкрився — словами для людини; технічний ланцюжок іде лише в журнал.
+pub(crate) fn open_error(path: &Path, err: &anyhow::Error) -> String {
+    use std::io::ErrorKind;
+    eprintln!("файл {}: {err:#}", path.display());
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    let io = err.chain().find_map(|link| link.downcast_ref::<std::io::Error>()).map(|e| e.kind());
+    match io {
+        Some(ErrorKind::NotFound) => {
+            crate::tr_format!("Файлу «{name}» немає: його перенесли, перейменували або видалили.")
+        }
+        Some(ErrorKind::PermissionDenied) => {
+            crate::tr_format!("Немає дозволу читати «{name}». Перевірте права доступу до файлу.")
+        }
+        Some(kind) if !matches!(kind, ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::UnexpectedEof) => {
+            crate::tr_format!("Не вдалося прочитати «{name}» з диска. Спробуйте ще раз.")
+        }
+        _ if !is_supported(path) => {
+            crate::tr_format!("Slicenv не відкриває файли такого типу: «{name}». Підходять 3MF і STL.")
+        }
+        _ => crate::tr_format!("«{name}» пошкоджено або збережено в незнайомому форматі."),
+    }
+}
+
+fn is_supported(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| viewer::SUPPORTED_EXTENSIONS.iter().any(|s| e.eq_ignore_ascii_case(s)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Причина — зрозумілими словами, без «os error 2» і англійських слів бібліотек.
+    #[test]
+    fn open_errors_speak_human() {
+        let dir = tempfile::tempdir().unwrap();
+        let load = |name: &str, bytes: Option<&[u8]>| {
+            let path = dir.path().join(name);
+            if let Some(bytes) = bytes {
+                std::fs::write(&path, bytes).unwrap();
+            }
+            match viewer::load_model(&path) {
+                Ok(_) => panic!("{name} відкрився"),
+                Err(err) => open_error(&path, &err),
+            }
+        };
+        let missing = [load("a.3mf", None), load("a.stl", None)];
+        let broken = load("b.3mf", Some(b"not a zip"));
+        let foreign = load("c.step", Some(b"ISO-10303-21"));
+        let expect = |text: &str| crate::i18n::tr(text);
+        for text in &missing {
+            assert!(!text.contains("os error"), "{text}");
+        }
+        assert_ne!(missing[0], broken);
+        assert_eq!(broken, expect("«{name}» пошкоджено або збережено в незнайомому форматі.").replace("{name}", "b.3mf"));
+        assert_eq!(missing[1], expect("Файлу «{name}» немає: його перенесли, перейменували або видалили.").replace("{name}", "a.stl"));
+        assert!(foreign.contains("c.step") && foreign.contains("STL"), "{foreign}");
+    }
 
     fn touch(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
