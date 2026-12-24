@@ -2009,10 +2009,8 @@
   "HTTP: недопустиме ім’я заголовка": "HTTP: invalid header name",
   "HTTP: відповідь без заголовків": "HTTP: response without headers",
   "HTTP: некоректний рядок стану": "HTTP: invalid status line",
-  "Мережевий запит не вдався (код curl {:?})": "Network request failed (curl code {:?})",
   "HTTP: відповідь завелика": "HTTP: response is too large",
   "Завантаження завелике": "Download is too large",
-  "Завантаження не вдалося (код curl {:?})": "Download failed (curl code {:?})",
   "Bambu не видав токен": "Bambu did not issue a token",
   "{} — не звичайний файл": "{} is not a regular file",
   "{} завеликий": "{} is too large",
@@ -2948,5 +2946,8 @@
   "пластина {plate} порожня: спершу add_model": "plate {plate} is empty: call add_model first",
   "Відкриваю шари пластини {plate}…": "Opening layers of plate {plate}…",
   "Показати всі": "Show all",
-  "не вибрано": "not chosen"
+  "не вибрано": "not chosen",
+  "Немає зв’язку із сервером. Перевірте інтернет і спробуйте ще раз.": "The server is unreachable. Check your internet connection and try again.",
+  "Сервер відмовив у завантаженні. Спробуйте пізніше.": "The server refused the download. Try again later.",
+  "Не вдалося отримати дані з мережі. Спробуйте ще раз.": "Couldn’t get data from the network. Try again."
 }
