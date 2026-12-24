@@ -1,0 +1,384 @@
+{
+  "additional_fan_full_speed_layer": {
+    "label_uk": "Повна швидкість із шару"
+  },
+  "alternate_extra_wall": {
+    "effect_uk": "Міцність: шари краще тримаються один одного, а часу додається небагато.",
+    "effect_en": "Strength: layers hold together better for little extra time."
+  },
+  "bottom_color_penetration_layers": {
+    "label_uk": "Шарів фарби знизу",
+    "effect_uk": "Насиченість кольору: на скільки шарів углиб іде фарба знизу.",
+    "effect_en": "Depth of colour: how many layers up the paint goes from the bottom."
+  },
+  "bottom_shell_layers": {
+    "label_uk": "Шарів знизу",
+    "effect_uk": "Міцність і щільність дна: більше шарів — міцніше, але довше.",
+    "effect_en": "Strength and tightness of the bottom: more layers are stronger but slower."
+  },
+  "bottom_shell_thickness": {
+    "label_uk": "Товщина низу",
+    "effect_uk": "Міцність дна: якщо шарів замало для цієї товщини, рушій додасть ще.",
+    "effect_en": "Strength of the bottom: the engine adds layers when there are too few for this thickness."
+  },
+  "bottom_surface_pattern": {
+    "label_uk": "Малюнок низу",
+    "effect_uk": "Вигляд нижньої поверхні. На міцність майже не впливає.",
+    "effect_en": "Look of the underside. Strength hardly changes."
+  },
+  "bridge_speed": {
+    "effect_uk": "Якість мостів: як рівно пластик ляже над порожнечею.",
+    "effect_en": "Quality of bridges: how evenly plastic spans a gap."
+  },
+  "brim_type": {
+    "effect_uk": "Чи прилипне деталь: тонке поле навколо неї. Потім його треба відламати.",
+    "effect_en": "Bed adhesion: a thin rim around the part that you snap off afterwards."
+  },
+  "brim_width": {
+    "effect_uk": "Чи прилипне деталь: ширша кайма тримає краще, але довше знімати.",
+    "effect_en": "Bed adhesion: a wider brim holds better but takes longer to remove."
+  },
+  "cool_plate_temp": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "cool_plate_temp_initial_layer": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "default_acceleration": {
+    "effect_uk": "Час і якість: більше — швидше, але на кутах можливі хвилі.",
+    "effect_en": "Time and quality: higher is faster but may leave ripples at corners."
+  },
+  "detect_floating_vertical_shell": {
+    "label_uk": "Виявляти навислі оболонки"
+  },
+  "detect_narrow_internal_solid_infill": {
+    "label_uk": "Вузьке суцільне заповнення"
+  },
+  "enable_circle_compensation": {
+    "label_uk": "Автокомпенсація отворів"
+  },
+  "enable_overhang_bridge_fan": {
+    "label_uk": "Охолоджувати нависання й мости"
+  },
+  "enable_prime_tower": {
+    "effect_uk": "Чистота кольорів: вежа, на якій сопло очищується після зміни філаменту. Додає час і пластик.",
+    "effect_en": "Clean colours: a tower that cleans the nozzle after a filament change. Adds time and plastic."
+  },
+  "enable_support": {
+    "effect_uk": "Чи надрукуються частини, що висять у повітрі. Додає час, пластик і сліди після знімання.",
+    "effect_en": "Whether parts hanging in the air can be printed. Adds time, plastic and marks after removal."
+  },
+  "eng_plate_temp": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "eng_plate_temp_initial_layer": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "ensure_vertical_shell_thickness": {
+    "label_uk": "Товщина похилих стінок"
+  },
+  "filament_flow_ratio": {
+    "effect_uk": "Точність і вигляд: замало — щілини, забагато — напливи.",
+    "effect_en": "Accuracy and looks: too little leaves gaps, too much leaves blobs."
+  },
+  "filament_long_retractions_when_cut": {
+    "label_uk": "Довгий відкат під час обрізання (експер.)"
+  },
+  "filament_max_volumetric_speed": {
+    "effect_uk": "Найбільша швидкість друку цим пластиком. Завищите — стінки вийдуть слабкі й з пропусками.",
+    "effect_en": "The fastest this plastic can be printed. Set too high, walls come out weak and gappy."
+  },
+  "filament_retraction_distances_when_cut": {
+    "label_uk": "Відкат під час обрізання"
+  },
+  "filament_retraction_length": {
+    "effect_uk": "Волоски: більший відкат — чистіше, завеликий забиває сопло.",
+    "effect_en": "Stringing: more retraction is cleaner, too much clogs the nozzle."
+  },
+  "filament_z_hop": {
+    "effect_uk": "Чи не зачепить сопло деталь: воно підіймається перед переїздом. Може додати волосків.",
+    "effect_en": "Keeps the nozzle from hitting the part: it lifts before moving. May add stringing."
+  },
+  "fill_multiline": {
+    "effect_uk": "Міцність: кожна лінія заповнення друкується кілька разів поруч.",
+    "effect_en": "Strength: each infill line is printed several times side by side."
+  },
+  "flush_into_infill": {
+    "label_uk": "Промивати в заповнення",
+    "effect_uk": "Економія пластику: залишки попереднього кольору йдуть усередину деталі, а не у відходи.",
+    "effect_en": "Saves plastic: leftover colour goes inside the part instead of to waste."
+  },
+  "flush_into_objects": {
+    "label_uk": "Промивати в цей об’єкт",
+    "effect_uk": "Економія пластику, але цей об’єкт вийде строкатим: на нього йдуть залишки кольорів.",
+    "effect_en": "Saves plastic, but this object comes out in mixed colours: leftovers go into it."
+  },
+  "flush_into_support": {
+    "label_uk": "Промивати в підтримки",
+    "effect_uk": "Економія пластику: залишки попереднього кольору йдуть у підтримки, а не у відходи.",
+    "effect_en": "Saves plastic: leftover colour goes into supports instead of to waste."
+  },
+  "full_fan_speed_layer": {
+    "label_uk": "Повна швидкість із шару"
+  },
+  "fuzzy_skin": {
+    "effect_uk": "Вигляд і дотик: стінки стають шорсткими. Розміри менш точні, друк довший.",
+    "effect_en": "Look and feel: walls become rough. Dimensions are less exact and printing takes longer."
+  },
+  "hot_plate_temp": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "hot_plate_temp_initial_layer": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "independent_support_layer_height": {
+    "label_uk": "Власна висота шару підтримок"
+  },
+  "infill_direction": {
+    "effect_uk": "Міцність у різних напрямках: кут, під яким лягають лінії заповнення.",
+    "effect_en": "Strength by direction: the angle at which infill lines run."
+  },
+  "infill_instead_top_bottom_surfaces": {
+    "label_uk": "Заповнення замість верху й низу"
+  },
+  "infill_wall_overlap": {
+    "effect_uk": "Міцність: наскільки заповнення заходить на стінку. Замало — відшаровується, забагато — видно зовні.",
+    "effect_en": "Strength: how far infill reaches into the wall. Too little and it peels off, too much and it shows outside."
+  },
+  "initial_layer_flow_ratio": {
+    "label_uk": "Потік першого шару"
+  },
+  "initial_layer_print_height": {
+    "effect_uk": "Чи прилипне деталь: товщий перший шар прощає нерівний стіл, тонший — рівніший знизу.",
+    "effect_en": "Bed adhesion: a thicker first layer forgives an uneven bed, a thinner one leaves a smoother underside."
+  },
+  "initial_layer_speed": {
+    "effect_uk": "Чи прилипне деталь: повільніше — надійніше.",
+    "effect_en": "Bed adhesion: slower is safer."
+  },
+  "inner_wall_speed": {
+    "effect_uk": "Час: ці стінки зовні не видно, тож їх можна друкувати швидше.",
+    "effect_en": "Time: these walls are hidden, so they can be printed faster."
+  },
+  "internal_solid_infill_pattern": {
+    "label_uk": "Малюнок суцільних шарів",
+    "effect_uk": "Міцність і чистота друку суцільних шарів усередині. Зовні не видно.",
+    "effect_en": "Strength and cleanliness of the solid layers inside. Not visible from outside."
+  },
+  "internal_solid_infill_speed": {
+    "effect_uk": "Час: ці шари всередині, на вигляд не впливають.",
+    "effect_en": "Time: these layers are inside and do not affect the look."
+  },
+  "ironing_type": {
+    "effect_uk": "Вигляд: сопло ще раз проходить верх, і він стає гладким. Друк довший.",
+    "effect_en": "Looks: the nozzle passes over the top again to make it smooth. Printing takes longer."
+  },
+  "layer_height": {
+    "effect_uk": "Час і якість: нижчий шар — гладкіші схили, але довший друк; вищий — швидше й грубіше.",
+    "effect_en": "Time and quality: thinner layers give smoother slopes but take longer; thicker layers are faster and rougher."
+  },
+  "line_width": {
+    "effect_uk": "Міцність і деталі: ширша лінія — міцніше, вужча — дрібніші подробиці.",
+    "effect_en": "Strength and detail: wider lines are stronger, narrower lines show finer detail."
+  },
+  "max_travel_detour_distance": {
+    "label_uk": "Найдовший об’їзд периметрів"
+  },
+  "mmu_segmented_region_interlocking_depth": {
+    "label_uk": "Глибина зчеплення кольорів"
+  },
+  "nozzle_temperature": {
+    "effect_uk": "Міцність і чистота: гарячіше — шари краще злипаються, але більше волосків; холодніше — навпаки.",
+    "effect_en": "Strength and cleanliness: hotter bonds layers better but strings more; cooler does the opposite."
+  },
+  "nozzle_temperature_initial_layer": {
+    "effect_uk": "Чи прилипне перший шар: трохи гарячіше — надійніше.",
+    "effect_en": "First-layer adhesion: slightly hotter is safer."
+  },
+  "only_one_wall_first_layer": {
+    "label_uk": "Один периметр на першому шарі",
+    "effect_uk": "Вигляд низу: з одним периметром малюнок першого шару видно краще.",
+    "effect_en": "Look of the underside: a single wall shows more of the first-layer pattern."
+  },
+  "outer_wall_acceleration": {
+    "effect_uk": "Якість: менше — чистіші кути на видимій поверхні.",
+    "effect_en": "Quality: lower gives cleaner corners on the visible surface."
+  },
+  "outer_wall_speed": {
+    "effect_uk": "Якість і час: повільніше — рівніша видима поверхня, швидше — коротший друк, але можливі хвилі.",
+    "effect_en": "Quality and time: slower gives a cleaner visible surface, faster shortens the print but may leave ripples."
+  },
+  "print_flow_ratio": {
+    "label_uk": "Потік для об’єкта"
+  },
+  "print_sequence": {
+    "effect_uk": "Порядок: усі деталі разом шар за шаром або по черзі. По черзі менше волосків, але між деталями потрібне місце.",
+    "effect_en": "Order: all parts together layer by layer, or one after another. The latter strings less but needs room between parts."
+  },
+  "raft_layers": {
+    "effect_uk": "Чи прилипне деталь: додаткова основа під нею. Довше, більше пластику, грубіший низ.",
+    "effect_en": "Bed adhesion: an extra base under the part. Slower, more plastic, rougher underside."
+  },
+  "reduce_crossing_wall": {
+    "effect_uk": "Чистота поверхні: сопло об’їжджає стінки, тож менше волосків. Друк трохи довший.",
+    "effect_en": "Clean surfaces: the nozzle goes around walls, so there is less stringing. Printing takes slightly longer."
+  },
+  "reduce_fan_stop_start_freq": {
+    "label_uk": "Не вимикати вентилятор"
+  },
+  "seam_position": {
+    "effect_uk": "Вигляд: де на стінці буде помітна риска, з якої починається кожен шар.",
+    "effect_en": "Looks: where the visible line left by the start of each layer runs along the wall."
+  },
+  "skirt_loops": {
+    "effect_uk": "Чистий початок друку: лінії навколо деталі, на яких сопло розписується.",
+    "effect_en": "A clean start: lines around the part that prime the nozzle."
+  },
+  "slice_closing_radius": {
+    "label_uk": "Закривати щілини до"
+  },
+  "slow_down_for_layer_cooling": {
+    "label_uk": "Сповільнювати для охолодження",
+    "effect_uk": "Якість дрібних деталей: шар устигає охолонути, але друк довший.",
+    "effect_en": "Quality of small parts: each layer has time to cool, but printing takes longer."
+  },
+  "smooth_speed_discontinuity_area": {
+    "label_uk": "Згладжувати стрибки швидкості"
+  },
+  "sparse_infill_anchor": {
+    "label_uk": "Кріплення заповнення"
+  },
+  "sparse_infill_anchor_max": {
+    "label_uk": "Найдовше кріплення заповнення"
+  },
+  "sparse_infill_density": {
+    "effect_uk": "Міцність, вага й час: щільніше — міцніше, але важче й довше. Для звичайних речей досить 10–20 %, понад 50 % потрібно рідко.",
+    "effect_en": "Strength, weight and time: denser is stronger but heavier and slower. 10–20% is enough for everyday parts; above 50% is rarely needed."
+  },
+  "sparse_infill_pattern": {
+    "effect_uk": "Міцність і час: сітчасті й об’ємні малюнки тримають навантаження з усіх боків, прості лінії — швидші.",
+    "effect_en": "Strength and time: grid-like and 3D patterns take loads from every side, plain lines are faster."
+  },
+  "sparse_infill_speed": {
+    "effect_uk": "Час: заповнення не видно, тож саме тут найбезпечніше пришвидшити.",
+    "effect_en": "Time: infill is hidden, so this is the safest place to speed up."
+  },
+  "spiral_mode": {
+    "effect_uk": "Для ваз: одна безперервна стінка без шва, заповнення й верху. Гладко, але неміцно.",
+    "effect_en": "For vases: a single continuous wall with no seam, infill or top. Smooth but not strong."
+  },
+  "supertack_plate_temp": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "supertack_plate_temp_initial_layer": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "support_critical_regions_only": {
+    "label_uk": "Лише критичні місця"
+  },
+  "support_interface_not_for_body": {
+    "label_uk": "Не брати філамент інтерфейсу для основи"
+  },
+  "support_object_first_layer_gap": {
+    "label_uk": "Проміжок до моделі на першому шарі"
+  },
+  "support_object_xy_distance": {
+    "label_uk": "Відстань до моделі по XY"
+  },
+  "support_on_build_plate_only": {
+    "effect_uk": "Сліди на деталі: підтримки ростуть лише від столу, а не від самої моделі.",
+    "effect_en": "Marks on the part: supports grow only from the bed, never from the model itself."
+  },
+  "support_threshold_angle": {
+    "effect_uk": "Скільки буде підтримок: менший кут — менше підтримок, але нависання можуть провиснути.",
+    "effect_en": "How much support there is: a smaller angle means less support, but overhangs may sag."
+  },
+  "support_top_z_distance": {
+    "effect_uk": "Знімання й вигляд: більший зазор — легше зняти, менший — рівніша поверхня під підтримкою.",
+    "effect_en": "Removal and looks: a larger gap comes off easier, a smaller one leaves a smoother surface."
+  },
+  "support_type": {
+    "effect_uk": "Як знімати й скільки пластику: «дерево» легше зняти й воно економніше, звичайні тримають рівні площини.",
+    "effect_en": "Removal and plastic: tree supports come off easier and use less, normal ones hold flat areas better."
+  },
+  "textured_plate_temp": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "textured_plate_temp_initial_layer": {
+    "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
+    "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
+  },
+  "timelapse_type": {
+    "effect_uk": "Лише відео: як рухається голова для кадрів таймлапсу. Може додати час.",
+    "effect_en": "Video only: how the head moves for time-lapse frames. May add time."
+  },
+  "top_color_penetration_layers": {
+    "label_uk": "Шарів фарби зверху",
+    "effect_uk": "Насиченість кольору: на скільки шарів углиб іде фарба зверху.",
+    "effect_en": "Depth of colour: how many layers down the paint goes from the top."
+  },
+  "top_one_wall_type": {
+    "label_uk": "Один периметр зверху",
+    "effect_uk": "Вигляд верху: з одним периметром більше місця лишається малюнку. На міцність майже не впливає.",
+    "effect_en": "Look of the top: a single wall leaves more room for the pattern. Strength hardly changes."
+  },
+  "top_shell_layers": {
+    "label_uk": "Шарів зверху",
+    "effect_uk": "Верх без дірок і міцність: замало шарів — крізь верх видно заповнення.",
+    "effect_en": "A closed top and strength: with too few layers the infill shows through."
+  },
+  "top_shell_thickness": {
+    "label_uk": "Товщина верху",
+    "effect_uk": "Верх без дірок: якщо шарів замало для цієї товщини, рушій додасть ще.",
+    "effect_en": "A closed top: the engine adds layers when there are too few for this thickness."
+  },
+  "top_solid_infill_flow_ratio": {
+    "label_uk": "Потік верхньої поверхні"
+  },
+  "top_surface_density": {
+    "label_uk": "Щільність верху"
+  },
+  "top_surface_pattern": {
+    "label_uk": "Малюнок верху",
+    "effect_uk": "Вигляд верхньої поверхні. На міцність майже не впливає.",
+    "effect_en": "Look of the top surface. Strength hardly changes."
+  },
+  "top_surface_speed": {
+    "effect_uk": "Вигляд верху й час: повільніше — рівніше.",
+    "effect_en": "Look of the top and time: slower is smoother."
+  },
+  "travel_speed": {
+    "effect_uk": "Час: швидкість руху без друку. Зависока може збити тонку деталь.",
+    "effect_en": "Time: how fast the head moves without printing. Too fast may knock over a thin part."
+  },
+  "wall_generator": {
+    "effect_uk": "Якість тонких місць: Arachne краще друкує вузькі стінки й літери, Classic — передбачуваніший.",
+    "effect_en": "Quality of thin parts: Arachne prints narrow walls and lettering better, Classic is more predictable."
+  },
+  "wall_loops": {
+    "effect_uk": "Міцність: більше периметрів — міцніша деталь, але більше пластику й часу. Діє сильніше, ніж щільність заповнення.",
+    "effect_en": "Strength: more walls make a stronger part but use more plastic and time. This matters more than infill density."
+  },
+  "wall_sequence": {
+    "effect_uk": "Точність і нависання: зовнішній периметр першим — точніші розміри, внутрішній першим — кращі нависання.",
+    "effect_en": "Accuracy and overhangs: outer wall first gives truer dimensions, inner wall first gives cleaner overhangs."
+  },
+  "wall_transition_angle": {
+    "label_uk": "Кут переходу периметрів"
+  },
+  "wall_transition_filter_deviation": {
+    "label_uk": "Фільтр переходу периметрів"
+  },
+  "z_direction_outwall_speed_continuous": {
+    "label_uk": "Рівна швидкість стінки по Z (експер.)"
+  }
+}

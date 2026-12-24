@@ -130,6 +130,15 @@ an engine catalog can never be overwritten by our file, and our file still
 shows when neither schema nor engine has the words. The generator is not
 involved: `tools/generate.py` keeps writing only the generated catalogs.
 
+## Plain words (`schema/plain.json`)
+
+`schema/plain.json` holds what a newcomer reads first: `key → {label_uk,
+effect_uk, effect_en}`, every field optional. `label_uk` is a shorter Ukrainian
+label that wins over every source above (`OptionDef::label`); the engine's own
+label stays available through `OptionDef::engine_label` and is still searched.
+`effect_*` is one sentence on what the setting changes in the print — strength,
+time, quality — shown above the engine's tooltip (`OptionDef::effect`).
+
 ### Adding a translation
 
 1. List the gaps: `python3 -I crates/settings/tools/uk_todo.py` writes

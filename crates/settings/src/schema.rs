@@ -149,6 +149,17 @@ fn localized<'a>(english: &'a str, ukrainian: &'a str, own: &'a str, locale: Loc
     }
 }
 
+/// Людські слова про параметр: `schema/plain.json`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlainText {
+    /// Коротший за переклад рушія: довгий у вузькій панелі обрізався до нерозрізненного.
+    pub label_uk: String,
+    /// На що впливає: міцність, час, вигляд, чи прилипне деталь.
+    pub effect_uk: String,
+    pub effect_en: String,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct OptionDef {
     #[serde(rename = "type")]
@@ -180,6 +191,9 @@ pub struct OptionDef {
     /// з непорожнього англійського джерела (переклад перекладає щось наявне).
     #[serde(default)]
     pub own_uk: LocalizedOption,
+    /// Коротший підпис і речення «на що впливає» (`schema/plain.json`), наші слова обома мовами.
+    #[serde(skip)]
+    pub plain: PlainText,
     /// `print_config_def` or `bambu_compatibility`; the latter is preserved legacy data.
     #[serde(default)]
     pub origin: String,
@@ -191,6 +205,17 @@ pub struct OptionDef {
 
 impl OptionDef {
     pub fn label(&self, locale: Locale) -> &str {
+        if locale == Locale::Uk && !self.plain.label_uk.is_empty() {
+            return &self.plain.label_uk;
+        }
+        self.engine_label(locale)
+    }
+    /// На що параметр впливає — одне-два речення без термінів; порожньо, якщо ще не написано.
+    pub fn effect(&self, locale: Locale) -> &str {
+        if locale == Locale::Uk { &self.plain.effect_uk } else { &self.plain.effect_en }
+    }
+    /// Підпис, як у самому рушії: за ним параметр шукають ті, хто прийшов з Bambu Studio.
+    pub fn engine_label(&self, locale: Locale) -> &str {
         localized(&self.label, &self.uk.label, &self.own_uk.label, locale)
     }
     pub fn full_label(&self, locale: Locale) -> &str {
@@ -354,7 +379,32 @@ impl Schema {
                 }
             }
         }
-        Ok(Self { options, layout })
+        let plain: BTreeMap<String, PlainText> =
+            serde_json::from_str(include_str!("../schema/plain.json")).context("schema/plain.json — людські слова про параметри")?;
+        for (key, text) in plain {
+            if let Some(def) = options.get_mut(&key) {
+                def.plain = text;
+            }
+        }
+        let mut schema = Self { options, layout };
+        schema.unescape_percent();
+        Ok(schema)
+    }
+
+    /// Частина перекладів рушія зберігає `%%` від printf, хоча англійський текст уже має `%`:
+    /// людина бачила «100%%».
+    pub(crate) fn unescape_percent(&mut self) {
+        for def in self.options.values_mut() {
+            for (english, uk) in [
+                (&def.label, &mut def.uk.label),
+                (&def.full_label, &mut def.uk.full_label),
+                (&def.tooltip, &mut def.uk.tooltip),
+            ] {
+                if uk.contains("%%") && !english.contains("%%") {
+                    *uk = uk.replace("%%", "%");
+                }
+            }
+        }
     }
 
     pub fn pages(&self, kind: PresetType) -> &[Page] {
