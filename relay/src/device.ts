@@ -1,7 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { bearerHash, declaredLength, fail, fromHex, Rate, readText, sameHash, sealed, Signal } from "./http";
-import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, PROTOCOL, TIMES, type ToApp } from "./protocol";
-import { LOST, OFFLINE, offlineReply, parseRpc, type Rpc, TIMEOUT } from "./rpc";
+import { budget, CODE_MS, type Refusal, tier, today, type Usage, within } from "./access";
+import { Grants, type LoginRequest, type Poll, type Tokens } from "./grants";
+import { bearerHash, declaredLength, fail, fromHex, Rate, readText, refuse, sameHash, sealed, sha256, Signal, toHex } from "./http";
+import { ipKey, resourceOf, unauthorized } from "./oauth";
+import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, MB, PROTOCOL, TIMES, type ToApp } from "./protocol";
+import { LOST, OFFLINE, offlineReply, parseRpc, REFUSED, REVOKED, type Rpc, TIMEOUT } from "./rpc";
 
 interface Head {
   status: number;
@@ -11,6 +14,7 @@ interface Head {
 /** Запит MCP, на який ще відповідає застосунок. */
 interface Call {
   link: string;
+  grant?: string;
   notification: boolean;
   ack: Signal<true | "lost">;
   head: Signal<Head | "lost">;
@@ -40,6 +44,15 @@ class UploadFailure {
   ) {}
 }
 
+/** Витрати пристрою за добу на спільному сервері. */
+interface Day extends Usage {
+  day: string;
+  /** Скільки запитів і секунд уже зараховано спільному запобіжнику: він питається раз на `LEASE`. */
+  leased: number;
+  reported: number;
+}
+const LEASE = 20;
+
 const encoder = new TextEncoder();
 const OFFLINE_UPLOAD = new UploadFailure(503, "Slicenv is not connected");
 
@@ -58,10 +71,21 @@ export class Device extends DurableObject<Env> {
   #uploadRate = new Rate(LIMITS.uploadRate);
   #badKeys = new Rate(LIMITS.badKeyRate);
   #failures = new Rate(LIMITS.failedAuthRate);
+  #codes = new Rate(LIMITS.codeRate);
+  #device = this.ctx.id.name ?? "";
+  #grants = new Grants(this.ctx.storage.kv, this.#device);
 
   async fetch(request: Request): Promise<Response> {
-    const [, kind, , key] = new URL(request.url).pathname.split("/");
+    const url = new URL(request.url);
+    const [, kind, id, key] = url.pathname.split("/");
     if (kind === "u") return this.#upload(request, key ?? "");
+    if (kind === "mcp" && id === undefined) {
+      const token = request.headers.get("authorization")?.slice("Bearer ".length) ?? "";
+      const grant = await this.#grants.authenticate(token, resourceOf(url));
+      if (!grant || tier(this.env, this.#device) === "denied") return unauthorized(url, true);
+      return this.#mcp(request, grant);
+    }
+    if (kind === "device" && request.headers.get("x-slicenv-mode") === "oauth") return this.#connectShared(request);
     // Перебір: після ліміту невдач чекають усі, хто не довів секрет.
     const hash = await bearerHash(request);
     const expected = this.ctx.storage.kv.get<Uint8Array>(kind === "device" ? "device" : "client");
@@ -69,7 +93,168 @@ export class Device extends DurableObject<Env> {
     if (!pinning && !(hash && expected && sameHash(hash, expected))) {
       return this.#failures.hit() ? fail(401, "unauthorized") : fail(429, "too many failed attempts");
     }
-    return kind === "device" ? this.#connect(request, hash!) : this.#mcp(request);
+    if (kind !== "device") return this.#mcp(request);
+    const refusal = await this.#admit(request, pinning);
+    return refusal ? refuse(refusal) : this.#connect(request, hash!);
+  }
+
+  // ---------- спільний сервер ----------
+
+  /**
+   * Підключення застосунку, що користується OAuth. Його ідентифікатор — хеш секрету, тож чужий
+   * ідентифікатор не зайняти, навіть коли сервер про цей пристрій уже забув.
+   */
+  async #connectShared(request: Request): Promise<Response> {
+    const secret = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
+    if (toHex(await sha256(`slicenv-device:${secret}`)).slice(0, 32) !== this.#device) return fail(401, "unauthorized");
+    const { kv } = this.ctx.storage;
+    const device = await sha256(secret);
+    const pinned = kv.get<Uint8Array>("device");
+    const known = pinned !== undefined && sameHash(pinned, device);
+    const refusal = await this.#admit(request, !known);
+    if (refusal) return refuse(refusal);
+    // Хто закріпив цей ідентифікатор без доказу, нічого по собі не лишає.
+    if (pinned && !known) await this.ctx.storage.deleteAll();
+    const reply = this.#connect(request, device);
+    if (reply.status === 101) kv.put("oauth", true);
+    return reply;
+  }
+
+  /** Чи пустити пристрій на спільний сервер; власного воркера не стосується. */
+  async #admit(request: Request, isNew: boolean): Promise<Refusal | null> {
+    const refusal = await this.#spend({ requests: 1 });
+    if (refusal || tier(this.env, this.#device) !== "shared") return refusal;
+    if (isNew && !(await this.#hub().admit(await ipKey(request)))) return "busy";
+    await this.ctx.storage.setAlarm(Date.now() + TIMES.abandonedMs);
+    return null;
+  }
+
+  /** Пристрій спільного сервера давно не підключався: забути все про нього. */
+  async alarm(): Promise<void> {
+    if (tier(this.env, this.#device) === "owner") return;
+    if (this.ctx.getWebSockets().length > 0) await this.ctx.storage.setAlarm(Date.now() + TIMES.abandonedMs);
+    else await this.ctx.storage.deleteAll();
+  }
+
+  #hub() {
+    return this.env.HUB.getByName("hub");
+  }
+
+  #today(): Day {
+    const day = today();
+    const saved = this.ctx.storage.kv.get<Day>("day");
+    return saved?.day === day ? saved : { day, requests: 0, uploads: 0, mb: 0, seconds: 0, leased: 0, reported: 0 };
+  }
+
+  /** Зараховує витрати; не `null` — спільний сервер відмовляє. Власного воркера не стосується. */
+  async #spend(add: Partial<Usage>): Promise<Refusal | null> {
+    const allowed = tier(this.env, this.#device);
+    if (allowed === "paused") return "paused";
+    if (allowed !== "shared") return null;
+    const day = this.#today();
+    for (const key of ["requests", "uploads", "mb"] as const) day[key] += add[key] ?? 0;
+    if (!within(day, budget(this.env.DEVICE_DAILY))) return "device-limit";
+    const seconds = Math.floor(day.seconds) - day.reported;
+    const share = { requests: day.requests > day.leased ? LEASE : 0, uploads: add.uploads ?? 0, mb: add.mb ?? 0, seconds };
+    const ask = share.requests > 0 || share.uploads > 0;
+    if (ask) {
+      day.leased += share.requests;
+      day.reported += seconds;
+    }
+    // До звернення: одночасні запити мають бачити витрати одне одного.
+    this.ctx.storage.kv.put("day", day);
+    if (!ask || (await this.#hub().spend(share))) return null;
+    const now = this.#today();
+    now.leased -= share.requests;
+    now.reported -= seconds;
+    this.ctx.storage.kv.put("day", now);
+    return "busy";
+  }
+
+  #took(started: number): void {
+    if (tier(this.env, this.#device) !== "shared") return;
+    const day = this.#today();
+    day.seconds += (Date.now() - started) / 1000;
+    this.ctx.storage.kv.put("day", day);
+  }
+
+  /** Код хибним не був: починає вхід і питає людину. `null` — Slicenv не на зв’язку. */
+  async begin(request: LoginRequest, browser: string, country: string): Promise<string | null> {
+    if (!this.#socket() || !this.ctx.storage.kv.get("oauth")) return null;
+    const id = await this.#grants.begin(request, browser, country);
+    this.#ask();
+    return id;
+  }
+
+  poll(id: string, browser: string): Promise<Poll> {
+    return this.#grants.poll(id, browser);
+  }
+
+  async token(form: Record<string, string>): Promise<Tokens | null> {
+    if (tier(this.env, this.#device) === "denied") return null;
+    const before = this.#grants.ids();
+    const reply = await (form["grant_type"] === "refresh_token" ? this.#grants.refresh(form) : this.#grants.exchange(form));
+    this.#changed(before);
+    return reply;
+  }
+
+  async revokeToken(token: string): Promise<void> {
+    const id = await this.#grants.owner(token);
+    if (id) this.#revoke([id]);
+  }
+
+  #revoke(ids: string[]): void {
+    const before = this.#grants.ids();
+    this.#grants.revoke(ids);
+    this.#changed(before);
+  }
+
+  /** Зниклий дозвіл обриває й ті виклики, що саме тривають. */
+  #changed(before: string[]): void {
+    const now = this.#grants.ids();
+    const gone = before.filter((id) => !now.includes(id));
+    for (const [id, call] of this.#calls) {
+      if (call.grant === undefined || !gone.includes(call.grant)) continue;
+      call.lost = true;
+      call.ack.resolve("lost");
+      call.head.resolve("lost");
+      call.finish(REVOKED);
+      this.#send(call.link, { t: "cancel", id });
+    }
+    if (gone.length > 0 || now.length !== before.length) this.#tell({ t: "grants", ids: now });
+  }
+
+  #tell(frame: ToApp): void {
+    const socket = this.#socket();
+    if (socket) this.#send(socket.link, frame);
+  }
+
+  #ask(): void {
+    const question = this.#grants.question();
+    if (question) this.#tell(question);
+  }
+
+  async #onShared(frame: FromApp): Promise<void> {
+    switch (frame.t) {
+      case "hello":
+        this.#tell({ t: "grants", ids: this.#grants.ids() });
+        return this.#ask();
+      case "code": {
+        const { hash } = frame;
+        if (hash === null) return this.#hub().dropCode(this.#device);
+        if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return;
+        const put = this.#codes.hit() && (await this.#hub().putCode(hash, this.#device));
+        return this.#tell({ t: "code", hash, expires_in: put ? CODE_MS / 1000 : null });
+      }
+      case "auth_reply": {
+        const { id, grant } = frame;
+        if (grant !== null && !/^[0-9a-f]{32}$/.test(String(grant))) return;
+        if (!this.#grants.decide(String(id), grant)) this.#tell({ t: "auth_gone", id: String(id) });
+        return;
+      }
+      case "revoke":
+        if (Array.isArray(frame.ids)) this.#revoke(frame.ids.map(String));
+    }
   }
 
   // ---------- застосунок ----------
@@ -81,7 +266,10 @@ export class Device extends DurableObject<Env> {
     if (!client) return fail(400, "bad client hash");
 
     const { kv } = this.ctx.storage;
-    if (!kv.get("device")) kv.put("device", device);
+    const pinned = kv.get<Uint8Array>("device");
+    // Двоє нових водночас: закріпить лише перший.
+    if (pinned && !sameHash(pinned, device)) return fail(401, "unauthorized");
+    if (!pinned) kv.put("device", device);
     const previous = kv.get<Uint8Array>("client");
     // Новий токен клієнта діє одразу, старий із цієї миті недійсний.
     if (!previous || !sameHash(previous, client)) kv.put("client", client);
@@ -113,12 +301,13 @@ export class Device extends DurableObject<Env> {
     }
   }
 
-  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const { link } = ws.deserializeAttachment() as { link: string };
     let frame: FromApp;
     try {
       if (typeof message !== "string") throw new Error();
       frame = JSON.parse(message) as FromApp;
+      if (typeof frame !== "object" || frame === null) throw new Error();
     } catch {
       this.#hangUp(ws, link);
       return;
@@ -128,6 +317,9 @@ export class Device extends DurableObject<Env> {
       if (text.length < 1_000_000 && this.ctx.storage.kv.get("offline") !== text) {
         this.ctx.storage.kv.put("offline", text);
       }
+    }
+    if (!("id" in frame) || typeof frame.id !== "number") {
+      if (this.ctx.storage.kv.get("oauth") && this.#socket()?.link === link) await this.#onShared(frame);
       return;
     }
     const call = this.#calls.get(frame.id);
@@ -173,7 +365,7 @@ export class Device extends DurableObject<Env> {
 
   // ---------- MCP ----------
 
-  async #mcp(request: Request): Promise<Response> {
+  async #mcp(request: Request, grant?: string): Promise<Response> {
     // Потоку без запиту й сесій на сервері немає: стан живе в застосунку.
     if (request.method !== "POST") return fail(405, "use POST", { allow: "POST" });
     if (!this.#requests.hit()) return fail(429, "too many requests");
@@ -187,6 +379,7 @@ export class Device extends DurableObject<Env> {
         { status: 400 },
       );
     }
+    const refusal = await this.#spend({ requests: 1 });
     const notification = rpc.id === undefined;
     const busy = [...this.#calls.values()].filter((c) => c.notification === notification).length;
     if (busy >= (notification ? LIMITS.notifications : LIMITS.requests)) return fail(429, "too many concurrent requests");
@@ -205,11 +398,14 @@ export class Device extends DurableObject<Env> {
       return Response.json(offlineReply(rpc, version, offline, why), { headers });
     };
 
+    if (refusal) return unavailable(REFUSED[refusal]);
     const socket = this.#socket();
     if (!socket) return unavailable(OFFLINE);
     const id = this.#id();
+    const started = Date.now();
     const call: Call = {
       link: socket.link,
+      grant,
       notification,
       ack: new Signal(),
       head: new Signal(),
@@ -220,7 +416,9 @@ export class Device extends DurableObject<Env> {
       finish: () => {},
     };
     let cancelled = false;
-    const release = () => this.#calls.delete(id);
+    const release = () => {
+      if (this.#calls.delete(id)) this.#took(started);
+    };
     const cancel = () => {
       if (cancelled || call.ended) return;
       cancelled = true;
@@ -234,7 +432,7 @@ export class Device extends DurableObject<Env> {
       cancel();
     });
     const forwarded = [...request.headers].filter(([k]) => k.startsWith("mcp-") && k !== "mcp-session-id");
-    if (!this.#send(call.link, { t: "req", id, session, headers: Object.fromEntries(forwarded), body })) {
+    if (!this.#send(call.link, { t: "req", id, session, headers: Object.fromEntries(forwarded), body, ...(grant && { grant }) })) {
       release();
       return unavailable(OFFLINE);
     }
@@ -363,11 +561,13 @@ export class Device extends DurableObject<Env> {
     const size = declaredLength(request);
     if (size === undefined) return fail(400, "bad content-length");
     if (!this.#uploadRate.hit()) return fail(429, "too many uploads");
-    if (this.#uploads.size >= LIMITS.uploads) return fail(429, "another upload is running");
     const tooLarge = () => fail(413, `file is larger than ${LIMITS.uploadBytes / 1024 / 1024} MB`);
     if (size !== null && size > LIMITS.uploadBytes) return tooLarge();
     if (!request.body || size === 0) return fail(400, "empty body");
 
+    const refusal = await this.#spend({ uploads: 1, mb: Math.ceil((size ?? LIMITS.uploadBytes) / MB) });
+    if (refusal) return refuse(refusal);
+    if (this.#uploads.size >= LIMITS.uploads) return fail(429, "another upload is running");
     const socket = this.#socket();
     if (!socket) return fail(OFFLINE_UPLOAD.status, OFFLINE_UPLOAD.error);
     const { link } = socket;

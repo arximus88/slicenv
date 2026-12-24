@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "types": "wrangler types",
-    "check": "wrangler types && tsc --noEmit",
+    "types": "wrangler types --strict-vars false",
+    "check": "wrangler types --strict-vars false && tsc --noEmit",
     "test": "bun test"
   },
   "devDependencies": {

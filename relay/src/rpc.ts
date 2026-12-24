@@ -19,6 +19,19 @@ export const LOST =
   "The connection to Slicenv dropped during the call. Check project_summary, then retry.";
 export const TIMEOUT =
   "Slicenv не встиг відповісти, виклик зупинено. / Slicenv did not answer in time, the call was stopped.";
+export const REVOKED = "Людина відключила Claude у Slicenv. / The user disconnected Claude in Slicenv.";
+/** Відмови спільного сервера: що сталося й коли минеться. */
+export const REFUSED = {
+  paused:
+    "Спільний сервер Slicenv призупинив той, хто ним керує. Спробуйте пізніше; Slicenv на комп’ютері працює й без нього. / " +
+    "The shared Slicenv server is paused by its operator. Try again later; Slicenv on the computer works without it.",
+  busy:
+    "Спільний сервер Slicenv вичерпав денну межу. Він запрацює після 00:00 UTC. / " +
+    "The shared Slicenv server has used up its limit for today. It works again after 00:00 UTC.",
+  "device-limit":
+    "Цей Slicenv вичерпав свою денну межу на спільному сервері. Вона оновиться о 00:00 UTC. / " +
+    "This Slicenv has used up its daily limit on the shared server. It resets at 00:00 UTC.",
+} as const;
 
 export function parseRpc(text: string): Rpc | null {
   try {
