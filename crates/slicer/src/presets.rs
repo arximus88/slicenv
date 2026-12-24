@@ -1634,7 +1634,7 @@ impl<'de> serde::Deserialize<'de> for PresetHead {
         impl<'de> serde::de::Visitor<'de> for V {
             type Value = PresetHead;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("об’єкт профілю")
+                f.write_str("a preset object")
             }
             fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<PresetHead, A::Error> {
                 const KEYS: [&str; 7] =

@@ -349,11 +349,14 @@ fn simplify_part(
             *flag = true;
         }
     }
+    let photo_lod = std::env::var_os("SLICENV_PHOTO_LOD").is_some();
     let compatible = |a: &ToolpathInstance, b: &ToolpathInstance| {
         Vec3::from(a.to).distance_squared(Vec3::from(b.from)) < 1e-6
             && (a.width - b.width).abs() < 0.02
             && (a.height - b.height).abs() < 0.02
-            && a.color == b.color
+            // «Фото» кладе в B і A довжину нитки (`photo::bead::encode`) — вона різна в кожної
+            // лінії, тож повне порівняння кольору вимикало там LOD. Прототип: `SLICENV_PHOTO_LOD=1`.
+            && (a.color == b.color || (photo_lod && a.color[..2] == b.color[..2]))
             && (a.caps & ToolpathInstance::WALL) == (b.caps & ToolpathInstance::WALL)
             && (a.caps | b.caps) & ToolpathInstance::DOT == 0
     };

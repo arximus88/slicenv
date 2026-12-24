@@ -88,8 +88,8 @@ fn hash_gpu(r: &viewer::Renderer, b: &viewer::BuiltToolpath) -> u64 {
         r.queue().submit([e.finish()]);
         dst.slice(..).map_async(wgpu::MapMode::Read, |m| m.unwrap());
         r.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        for w in dst.slice(..).get_mapped_range().unwrap().chunks_exact(4) {
-            h.add(u64::from(u32::from_le_bytes([w[0], w[1], w[2], w[3]])));
+        for w in dst.slice(..).get_mapped_range().unwrap().as_chunks::<4>().0 {
+            h.add(u64::from(u32::from_le_bytes(*w)));
         }
     }
     h.0
@@ -105,8 +105,16 @@ fn cpu() -> f64 {
 /// Кадри орбіти загального плану 1920×1200 після 25 мс простою (як між подіями миші).
 fn frames(mut r: viewer::Renderer, path: &str) {
     let t = gcode::parse_file(path).unwrap();
-    let b = t.build(r.device(), &gcode::ViewOptions::default());
+    // `slider` — рух повзунка шарів замість орбіти: у «Фото» це перемальовує тіньові карти.
+    let slider = std::env::args().any(|v| v == "slider");
+    let photo = std::env::args().any(|v| v == "photo");
+    let b = if photo { t.build_photo(r.device()) } else { t.build(r.device(), &gcode::ViewOptions::default()) };
     r.set_toolpath(&b.gpu);
+    if photo {
+        let table = viewer::MaterialTable::builtin();
+        let material = table.resolve(table.default, [0.85; 3]);
+        r.set_photo(Some(viewer::PhotoSettings { materials: vec![material], ..Default::default() }));
+    }
     r.set_all_layers_visible();
     r.set_show_bed(true);
     let (lo, hi) = t.bounds().unwrap();
@@ -116,7 +124,11 @@ fn frames(mut r: viewer::Renderer, path: &str) {
     let mut ms = Vec::new();
     for k in 0..45 {
         std::thread::sleep(std::time::Duration::from_millis(25));
-        camera.orbit(4., 1.);
+        if slider {
+            r.set_visible_layers(0..t.layer_count() - 1 - k * 3);
+        } else {
+            camera.orbit(4., 1.);
+        }
         let s = Instant::now();
         r.submit_frame(w, h, &camera).unwrap();
         while r.has_pending_frame() {
@@ -159,7 +171,7 @@ fn main() {
         let c3 = cpu();
         // Окремо від GPU: лише CPU-частина інстансів «Фото».
         let t3 = Instant::now();
-        let pi = viewer::photo::bead::instances(&t);
+        let pi = if hash { viewer::photo::bead::instances(&t) } else { Default::default() };
         let photo_cpu = t3.elapsed();
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
         println!("{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0}", ms(parse), ms(build), ms(photo_cpu), ms(photo), ms(total), c1 - c0, c2 - c1, c3 - c2);
