@@ -396,7 +396,10 @@ impl Workspace {
             return;
         }
         let options = ViewOptions { scheme: ColorScheme::ALL[self.preview_scheme()], ..Default::default() };
-        self.spawn_job(
+        // Замінене чи скасоване читання не займає ядер: розбір великого файлу — кілька потоків.
+        let cancel = gcode::Cancel::default();
+        let stop = cancel.clone();
+        let job = self.spawn_job(
             JobKind::GcodePreview,
             target,
             move || {
@@ -405,12 +408,16 @@ impl Workspace {
                 let stamp = file_stamp(&gcode);
                 let toolpath = {
                     let _s = paths::profile::Span::new("preview::parse_gcode");
-                    gcode::parse_file(&gcode)?
+                    gcode::parse_file_cancellable(&gcode, &cancel)?
                 };
+                cancel.check()?;
                 let (built, shares) = {
                     let _s = paths::profile::Span::new("preview::build_gpu");
                     build_view(&toolpath, &device, &options)
                 };
+                cancel.check()?;
+                // Після звичайних шарів, а не разом із ними: «Фото» й так займає всі відведені
+                // потоки, а пам’ять на великій пластині зростала б на чверть (docs/research/v020-perf.md).
                 let photo = photo.then(|| {
                     let _s = paths::profile::Span::new("preview::build_photo");
                     toolpath.build_photo(&device)
@@ -443,6 +450,9 @@ impl Workspace {
             },
             cx,
         );
+        if let Some(job) = job {
+            self.jobs.on_cancel(job, move || stop.cancel());
+        }
     }
 
     /// Номер схеми кольорів, з якої починає «Перегляд».
