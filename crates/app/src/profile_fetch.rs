@@ -289,7 +289,7 @@ fn reachable(url: &str, extra: &[&str]) -> bool {
     if paths::offline::active() {
         return false;
     }
-    paths::host::command("curl")
+    paths::host::curl()
         .args(CURL_BASE)
         .args(extra)
         .args(["--connect-timeout", "8", "--max-time", "20", "--output"])
@@ -342,7 +342,7 @@ fn download(
     );
     let mode = network_mode(&probe)?;
     ensure!(!cancel.load(Ordering::Acquire), "завантаження профілів скасовано");
-    let mut child = paths::host::command("curl")
+    let mut child = paths::host::curl()
         .args(CURL_BASE)
         .args(mode)
         .args([

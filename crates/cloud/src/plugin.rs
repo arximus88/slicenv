@@ -17,12 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::{Read as _, Write as _},
+    io::Read as _,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::{SystemTime, UNIX_EPOCH},
 };
-use paths::fs_mode::ModeExt as _;
+use paths::{atomic, fs_mode::ModeExt as _};
 
 /// Імена бібліотек плагіна за ОС — як їх шукає OrcaSlicer (`BBLNetworkPlugin.cpp`):
 /// `bambu_networking.dll` / `libbambu_networking.dylib` / `libbambu_networking.so`.
@@ -132,6 +132,11 @@ fn managed_in(root: &Path) -> Vec<InstalledPlugin> {
     list
 }
 
+/// Найновіший плагін, завантажений Slicenv (чужі й відкритий сюди не входять).
+pub fn managed() -> Option<InstalledPlugin> {
+    managed_in(&managed_root()).into_iter().next()
+}
+
 fn is_regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
@@ -235,7 +240,7 @@ impl Consent {
             revision: CONSENT_REVISION,
             accepted_at: now(),
         };
-        write_private(&root.join(CONSENT), &serde_json::to_vec(&record)?)?;
+        atomic::write_private(&root.join(CONSENT), &serde_json::to_vec(&record)?)?;
         Ok(Self { _private: () })
     }
     /// Збережена раніше згода поточної редакції (для оновлень без повторного питання).
@@ -247,8 +252,8 @@ impl Consent {
             serde_json::from_slice(&fs::read(root.join(CONSENT)).ok()?).ok()?;
         (record.revision == CONSENT_REVISION).then_some(Self { _private: () })
     }
-    pub fn revoke() -> Result<()> {
-        match fs::remove_file(managed_root().join(CONSENT)) {
+    fn revoke_in(root: &Path) -> Result<()> {
+        match fs::remove_file(root.join(CONSENT)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
@@ -390,20 +395,6 @@ fn create_private_dir(dir: &Path) -> Result<()> {
         .unix_mode(0o700)
         .create(dir)
         .with_context(|| format!("не вдалося створити {}", dir.display()))
-}
-
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .unix_mode(0o600)
-        .open(&tmp)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 fn plain_name(name: &str) -> bool {
@@ -552,7 +543,7 @@ pub(crate) fn install_in(
         archive_size: received,
         files,
     };
-    write_private(&dir.join(MANIFEST), &serde_json::to_vec_pretty(&manifest)?)?;
+    atomic::write_private(&dir.join(MANIFEST), &serde_json::to_vec_pretty(&manifest)?)?;
     let target = root.join(&remote.version);
     let old = root.join(format!(".old-{}-{}", remote.version, std::process::id()));
     let had_old = fs::symlink_metadata(&target).is_ok();
@@ -586,21 +577,38 @@ fn remove_in(root: &Path, version: &str) -> Result<()> {
     ensure!(abi::is_version(version), "некоректна версія");
     let dir = root.join(version);
     match fs::symlink_metadata(&dir) {
-        Ok(m) if m.is_dir() => Ok(fs::remove_dir_all(dir)?),
+        Ok(m) if m.is_dir() => {
+            // Спершу перейменувати: завантажену в процес бібліотеку Windows стерти не дасть, але під
+            // цим іменем плагіна вже не буде. Залишок прибере наступне видалення.
+            let old = root.join(format!(".old-{version}-{}", crate::os::random_uuid().context("немає випадкових чисел")?));
+            fs::rename(&dir, &old)?;
+            let _ = fs::remove_dir_all(&old);
+            Ok(())
+        }
         Ok(_) => bail!("не тека плагіна"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
     }
 }
 
-/// Видаляє всі керовані версії та згоду. Bambu Studio й Orca не чіпає.
+/// Відкликає згоду й видаляє все, що Slicenv завантажив за нею. Сесію акаунта, відкритий плагін
+/// і плагіни в теках Bambu Studio й OrcaSlicer не чіпає: далі [`plugin_state`] може взяти їх.
 pub fn remove_all() -> Result<()> {
-    for p in managed_in(&managed_root()) {
-        if let Some(v) = &p.version {
-            remove(v)?;
+    remove_all_in(&managed_root())
+}
+
+fn remove_all_in(root: &Path) -> Result<()> {
+    // Згода першою: якщо файли видалити не вдасться, її вже немає.
+    Consent::revoke_in(root)?;
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if abi::is_version(&name) {
+            remove_in(root, &name)?;
+        } else if name.starts_with(".old-") {
+            let _ = fs::remove_dir_all(entry.path());
         }
     }
-    Consent::revoke()
+    Ok(())
 }
 
 // Синтетичні архіви з магією й іменами бібліотек цієї ОС (ELF/`.so` на Linux, MZ/`.dll` на
@@ -610,6 +618,7 @@ mod tests {
     use super::*;
     use crate::http::Response;
     use std::sync::Mutex;
+    use std::io::Write as _;
     use zip::write::SimpleFileOptions;
 
     struct Mock {
@@ -803,5 +812,22 @@ mod tests {
         )
         .unwrap();
         assert!(Consent::recorded_in(root.path()).is_none());
+    }
+
+    #[test]
+    fn revoking_consent_removes_every_managed_version_and_nothing_else() {
+        let root = tempfile::tempdir().unwrap();
+        remove_all_in(&root.path().join("missing")).unwrap();
+        Consent::accept_in(root.path()).unwrap();
+        // Ціла версія, версія без маніфесту, залишок минулого видалення й стороння тека.
+        for dir in ["02.08.04.60", "02.06.00.50", ".old-02.08.04.57-1", "notes"] {
+            fs::create_dir(root.path().join(dir)).unwrap();
+            fs::write(root.path().join(dir).join(LIBRARY), ELF).unwrap();
+        }
+        remove_all_in(root.path()).unwrap();
+        assert!(Consent::recorded_in(root.path()).is_none());
+        assert!(managed_in(root.path()).is_empty());
+        let left: Vec<_> = fs::read_dir(root.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["notes"]);
     }
 }

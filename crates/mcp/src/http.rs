@@ -194,11 +194,7 @@ pub fn token(path: &Path, regenerate: bool) -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("генерація токена: {e}"))?;
     let value: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    paths::fs_mode::set_file_mode(file.as_file(), 0o600)?;
-    use std::io::Write;
-    file.write_all(value.as_bytes())?;
-    file.persist(path)?;
+    paths::atomic::write_private(path, value.as_bytes())?;
     Ok(value)
 }
 #[cfg(test)]

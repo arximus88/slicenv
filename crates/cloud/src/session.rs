@@ -209,7 +209,7 @@ fn own_device_id() -> Option<String> {
     }
     let id = crate::os::random_uuid()?;
     fs::create_dir_all(path.parent()?).ok()?;
-    fs::write(&path, &id).ok()?;
+    paths::atomic::write(&path, id.as_bytes()).ok()?;
     Some(id)
 }
 
@@ -235,9 +235,7 @@ fn bundled_certificate() -> Option<PathBuf> {
     let path = paths::cache_dir().join("cert/slicer_base64.cer");
     if std::fs::read(&path).ok().as_deref() != Some(BUNDLED_CERTIFICATE) {
         std::fs::create_dir_all(path.parent()?).ok()?;
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        std::fs::write(&tmp, BUNDLED_CERTIFICATE).ok()?;
-        std::fs::rename(&tmp, &path).ok()?;
+        paths::atomic::write(&path, BUNDLED_CERTIFICATE).ok()?;
     }
     Some(path)
 }

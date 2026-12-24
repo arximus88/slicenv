@@ -2946,5 +2946,14 @@
   "Клацни, щоб переглянути й надрукувати.": "Click to preview and print.",
   "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повтори slice_plate": "the Slicenv window opened while slicing: the plate is not sliced there yet. Call slice_plate again",
   "пластина {plate} порожня: спершу add_model": "plate {plate} is empty: call add_model first",
-  "Відкриваю шари пластини {plate}…": "Opening layers of plate {plate}…"
+  "Відкриваю шари пластини {plate}…": "Opening layers of plate {plate}…",
+  "Плагін Bambu Lab {version}": "Bambu Lab plugin {version}",
+  "Плагін Bambu Lab не встановлено": "Bambu Lab plugin is not installed",
+  "Завантажується за вашою згодою. Без нього не працює хмара Bambu; принтери в локальній мережі працюють.": "Downloaded with your consent. Bambu cloud does not work without it; printers on the local network do.",
+  "Відкликати згоду": "Withdraw consent",
+  "Згоду відкликано, плагін видалено": "Consent withdrawn, plugin removed",
+  "Згоду відкликано, плагін видалено. Хмара працює далі через плагін із {name}.": "Consent withdrawn, plugin removed. The cloud keeps working through the plugin from {name}.",
+  "Не вдалося видалити плагін Bambu Lab: {e}": "Could not remove the Bambu Lab plugin: {e}",
+  "Не вдалося зберегти налаштування": "Could not save settings",
+  "немає випадкових чисел": "no random numbers available"
 }

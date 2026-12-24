@@ -4,12 +4,11 @@
 //! API-ключ — секрет: `ApiKey` не має `Display`, `Debug` друкує зірочки, файл пишеться
 //! атомарно (тимчасовий 0600 у тому ж каталозі → rename).
 use std::{
-    fmt, fs,
-    io::{self, Write as _},
+    fmt, fs, io,
     path::{Path, PathBuf},
 };
 
-use paths::fs_mode::{self, ModeExt as _};
+use paths::{atomic, fs_mode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -108,7 +107,8 @@ pub fn default_path() -> PathBuf {
     paths::config_dir().join("klipper-printers.json")
 }
 
-/// Відсутній чи пошкоджений файл — порожній список.
+/// Відсутній чи пошкоджений файл — порожній список; пошкоджений `save_to` лишає копією
+/// `*.broken` ([`atomic::keep_unreadable`]).
 pub fn load_from(path: &Path) -> Vec<SavedPrinter> {
     fs::read(path)
         .ok()
@@ -123,31 +123,12 @@ pub fn save_to(path: &Path, printers: &[SavedPrinter]) -> io::Result<()> {
         fs::create_dir_all(dir)?;
         fs_mode::set_mode(dir, 0o700)?;
     }
-    let tmp = dir.join(format!(
-        ".{}.tmp{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("klipper"),
-        std::process::id()
-    ));
-    let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .unix_mode(0o600)
-            .open(&tmp)?;
-        fs_mode::set_file_mode(&file, 0o600)?;
-        let body = serde_json::to_vec_pretty(&File {
-            printers: printers.to_vec(),
-        })
-        .map_err(io::Error::other)?;
-        file.write_all(&body)?;
-        file.sync_all()?;
-        fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    atomic::keep_unreadable(path, |bytes| serde_json::from_slice::<File>(bytes).is_ok())?;
+    let body = serde_json::to_vec_pretty(&File {
+        printers: printers.to_vec(),
+    })
+    .map_err(io::Error::other)?;
+    atomic::write_private(path, &body)
 }
 
 /// Додає або оновлює (за `id`) і зберігає. Повертає новий список.
@@ -199,6 +180,28 @@ mod tests {
     }
 
     #[test]
+    fn a_file_from_0_1_8_loads_without_losses() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klipper-printers.json");
+        let old = r#"{
+  "printers": [
+    {
+      "id": "klipper:10.0.0.2:7125",
+      "name": "Voron",
+      "address": "10.0.0.2:7125",
+      "api_key": "secretkey123"
+    }
+  ]
+}"#;
+        fs::write(&path, old).unwrap();
+        let list = load_from(&path);
+        assert_eq!((list.len(), list[0].name.as_str()), (1, "Voron"));
+        save_to(&path, &list).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        assert!(!atomic::broken_path(&path).exists());
+    }
+
+    #[test]
     fn file_is_private_atomic_and_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cfg/klipper-printers.json");
@@ -215,9 +218,14 @@ mod tests {
             assert_eq!(mode(&path), Some(0o600));
             assert_eq!(mode(path.parent().unwrap()), Some(0o700));
         }
-        assert_eq!(remove_in(&path, &b.id).unwrap(), vec![a]);
+        assert_eq!(remove_in(&path, &b.id).unwrap(), vec![a.clone()]);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
         fs::write(&path, b"{broken").unwrap();
         assert!(load_from(&path).is_empty());
+        // Перша зміна поверх пошкодженого файлу лишає його копію, наступні її не чіпають.
+        upsert_in(&path, a.clone()).unwrap();
+        upsert_in(&path, a.clone()).unwrap();
+        assert_eq!(load_from(&path), vec![a]);
+        assert_eq!(fs::read(atomic::broken_path(&path)).unwrap(), b"{broken");
     }
 }

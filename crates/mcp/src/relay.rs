@@ -138,14 +138,18 @@ pub struct Credentials {
 
 impl Credentials {
     pub fn load_or_create(path: &Path, address: &Address) -> Result<Self> {
-        let saved = std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
-            .filter(|c| c.relay == address.origin() && c.is_valid());
-        if let Some(saved) = saved {
+        let read = |bytes: &[u8]| serde_json::from_slice::<Self>(bytes).ok().filter(Self::is_valid);
+        let saved = match std::fs::read(path) {
+            Ok(bytes) => read(&bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // Файл є, але зараз не читається: нові секрети мовчки від’єднали б чат.
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(saved) = saved.filter(|c| c.relay == address.origin()) {
             paths::fs_mode::set_mode(path, 0o600)?;
             return Ok(saved);
         }
+        paths::atomic::keep_unreadable(path, |bytes| read(bytes).is_some())?;
         let new = Self {
             relay: address.origin(),
             device_id: random_hex::<16>()?,
@@ -168,14 +172,9 @@ impl Credentials {
     }
 
     fn save(&self, path: &Path) -> Result<()> {
-        use std::io::Write as _;
         let parent = path.parent().context("немає каталогу конфігурації")?;
         std::fs::create_dir_all(parent)?;
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        paths::fs_mode::set_file_mode(file.as_file(), 0o600)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.persist(path)?;
-        Ok(())
+        Ok(paths::atomic::write_private(path, &serde_json::to_vec_pretty(self)?)?)
     }
 
     /// Ідентифікатор в адресі конектора; не секрет.
@@ -727,6 +726,16 @@ mod tests {
         let other = Credentials::load_or_create(&path, &Address::parse("wss://b.example").unwrap()).unwrap();
         assert_ne!(other.device_secret, first.device_secret);
         assert_ne!(other.device_id, first.device_id);
+        // Інший воркер — не пошкодження: копії немає. Пошкоджений файл лишає копію.
+        let broken = paths::atomic::broken_path(&path);
+        assert!(!broken.exists());
+        std::fs::write(&path, "{\"relay\":").unwrap();
+        Credentials::load_or_create(&path, &a).unwrap();
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{\"relay\":");
+        // Файл є, але не читається: нових секретів не вигадуємо.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(Credentials::load_or_create(&path, &a).is_err());
     }
 
     /// Мережа зникла без FIN: воркер не читає, запис стоїть. Застосунок мусить помітити це сам.

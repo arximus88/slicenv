@@ -17,25 +17,16 @@ use std::{
 fn config_path() -> PathBuf {
     paths::config_dir().join("engines.json")
 }
+/// Лише для показу: пошкоджений файл — порожній список. Перед записом читати строго
+/// ([`crate::engine_manager::read_config`]).
 fn read_config() -> serde_json::Value {
-    std::fs::read(config_path())
-        .ok()
-        .and_then(|v| serde_json::from_slice(&v).ok())
-        .unwrap_or_default()
+    crate::engine_manager::read_config(&config_path()).unwrap_or_default()
 }
 fn decode(value: &serde_json::Value) -> Option<Engine> {
     Engine::decode(value)
 }
 fn encode(engine: &Engine) -> serde_json::Value {
     serde_json::json!({"kind":engine.kind.name(), "path":engine.path})
-}
-fn write_config(config: &serde_json::Value) -> anyhow::Result<()> {
-    let path = config_path();
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    serde_json::to_writer_pretty(&mut file, config)?;
-    file.persist(path)?;
-    Ok(())
 }
 /// Оновлює або додає запис у `installed`; ручна позначка й версія не губляться.
 fn upsert(
@@ -61,22 +52,20 @@ fn upsert(
     value
 }
 fn remember(engine: &Engine, version: &str) -> anyhow::Result<()> {
-    let mut config = read_config();
-    if !config.is_object() {
-        config = serde_json::json!({});
-    }
+    remember_in(&config_path(), engine, version)
+}
+fn remember_in(path: &std::path::Path, engine: &Engine, version: &str) -> anyhow::Result<()> {
+    let mut config = crate::engine_manager::read_config(path)?;
     let value = upsert(&mut config, engine, Some(version), false);
     config["active"] = value;
-    write_config(&config)
+    crate::engine_manager::write_config(path, &config)
 }
 /// Додає рушій у список одразу після вибору, незалежно від того, чи вдасться активація.
 pub(crate) fn add_installed(engine: &Engine, version: Option<&str>, manual: bool) -> anyhow::Result<()> {
-    let mut config = read_config();
-    if !config.is_object() {
-        config = serde_json::json!({});
-    }
+    let path = config_path();
+    let mut config = crate::engine_manager::read_config(&path)?;
     upsert(&mut config, engine, version, manual);
-    write_config(&config)
+    crate::engine_manager::write_config(&path, &config)
 }
 /// Рушій вказано вручну (через «Вказати виконуваний файл…»).
 pub(crate) fn is_manual(engine: &Engine) -> bool {
@@ -1245,6 +1234,40 @@ mod list_tests {
         assert_eq!(installed[0]["manual"], true);
         upsert(&mut config, &engine, None, false);
         assert_eq!(config["installed"][0]["version"], "OrcaSlicer 2.5.0");
+    }
+
+    #[test]
+    fn a_damaged_engine_list_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engines.json");
+        for text in ["{\"installed\":[", "[]"] {
+            std::fs::write(&path, text).unwrap();
+            let error = remember_in(&path, &orca("/m/orca"), "2.5.0").unwrap_err();
+            assert!(error.to_string().contains("engines.json"), "{error:#}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        std::fs::remove_file(&path).unwrap();
+        remember_in(&path, &orca("/m/orca"), "2.5.0").unwrap();
+        assert_eq!(crate::engine_manager::read_config(&path).unwrap()["active"]["path"], "/m/orca");
+    }
+
+    /// `engines.json` версії 0.1.8: активний рушій, ручна позначка й версії читаються, а новий
+    /// запис не губить старих полів.
+    #[test]
+    fn an_engine_list_from_0_1_8_loads_without_losses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, path) = (dir.path().join("orca-slicer"), dir.path().join("engines.json"));
+        std::fs::write(&exe, b"").unwrap();
+        let old = include_str!("../tests/fixtures/config-0.1.8/engines.json")
+            .replace("/engines/orca-slicer", &exe.display().to_string().replace('\\', "\\\\"));
+        std::fs::write(&path, old).unwrap();
+        let engine = Engine { kind: EngineKind::Orca, path: exe };
+        assert_eq!(Engine::startup_in(&path, dir.path()).unwrap().path, engine.path);
+        remember_in(&path, &engine, "OrcaSlicer 2.5.0").unwrap();
+        let config = crate::engine_manager::read_config(&path).unwrap();
+        assert_eq!(config["installed"].as_array().unwrap().len(), 1);
+        assert_eq!(config["installed"][0]["manual"], true);
+        assert_eq!(config["active"]["version"], "OrcaSlicer 2.5.0");
     }
 
     fn orca(path: &str) -> Engine {

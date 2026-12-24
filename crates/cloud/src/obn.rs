@@ -21,7 +21,7 @@ use crate::{
     http::{Request, Transport},
 };
 use anyhow::{Context as _, Result, bail, ensure};
-use paths::fs_mode::{ModeExt as _, NoFollowExt as _};
+use paths::{atomic, fs_mode::{ModeExt as _, NoFollowExt as _}};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -274,7 +274,7 @@ pub fn seed_log_dir(config_dir: &Path, log_dir: &Path) -> Result<bool> {
     for (k, v) in QUIET_KEYS {
         conf.set(k, v);
     }
-    write_private(&log_dir.join(CONF_FILE), conf.render().as_bytes())?;
+    atomic::write_private(&log_dir.join(CONF_FILE), conf.render().as_bytes())?;
     Ok(true)
 }
 
@@ -300,22 +300,7 @@ pub fn write_conf(dir: &Path, cloud: bool) -> Result<()> {
     if existing.as_deref() == Some(rendered.as_bytes()) {
         return Ok(());
     }
-    write_private(&path, rendered.as_bytes())
-}
-
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let _ = fs::remove_file(&tmp);
-    let mut f = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .unix_mode(0o600)
-        .open(&tmp)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(atomic::write_private(&path, rendered.as_bytes())?)
 }
 
 fn private_dir(dir: &Path) -> Result<()> {
@@ -438,7 +423,7 @@ pub fn choice() -> Option<Choice> {
 
 fn save_choice(places: &Places, choice: &Choice) -> Result<()> {
     private_dir(places.choice.parent().context("no parent")?)?;
-    write_private(&places.choice, &serde_json::to_vec_pretty(choice)?)
+    Ok(atomic::write_private(&places.choice, &serde_json::to_vec_pretty(choice)?)?)
 }
 
 fn plain_dir_name(name: &str) -> bool {
@@ -721,7 +706,7 @@ fn finalize(
             f.sync_all()?;
             manifest.files.push(((*name).into(), sha256_hex(bytes)));
         }
-        write_private(&staging.join(MANIFEST), &serde_json::to_vec_pretty(&manifest)?)?;
+        atomic::write_private(&staging.join(MANIFEST), &serde_json::to_vec_pretty(&manifest)?)?;
         let target = root.join(&dir_name);
         match fs::remove_dir_all(&target) {
             Ok(()) => {}

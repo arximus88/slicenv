@@ -609,7 +609,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             ui::ghost_button("lib-reveal", Some(IconName::Folder), "Показати в теці").on_click(
                 cx.listener(move |ws, _, _, cx| {
                     if let Err(err) = crate::file_menu::reveal(&reveal) {
-                        ws.toast(ToastKind::Error, format!("{err:#}"), cx);
+                        ws.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
                     }
                 }),
             ),

@@ -1021,7 +1021,8 @@ fn profile_dirs(root: &Path) -> Vec<PathBuf> {
 
 // ---- engines.json ----
 
-fn read_config(path: &Path) -> Result<Value> {
+/// Пошкоджений файл — помилка, а не порожній список: інакше перший же запис стер би решту.
+pub(crate) fn read_config(path: &Path) -> Result<Value> {
     if !path.is_file() {
         return Ok(json!({}));
     }
@@ -1031,14 +1032,12 @@ fn read_config(path: &Path) -> Result<Value> {
     Ok(value)
 }
 
-fn write_config(path: &Path, config: &Value) -> Result<()> {
+pub(crate) fn write_config(path: &Path, config: &Value) -> Result<()> {
     let parent = path.parent().context("шлях engines.json без теки")?;
     std::fs::create_dir_all(parent)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut file, config)?;
-    file.write_all(b"\n")?;
-    file.persist(path)?;
-    Ok(())
+    let mut bytes = serde_json::to_vec_pretty(config)?;
+    bytes.push(b'\n');
+    Ok(paths::atomic::write_private(path, &bytes)?)
 }
 
 /// Додає версію в `installed`; активний рушій не змінюється.
@@ -1131,10 +1130,7 @@ fn relocate(entry: &Path, family: &str, data: Value) -> Value {
         healed["profile_paths"] = paths.iter().map(|p| Value::from(rebase(p.as_str().unwrap_or("")))).collect();
     }
     if let Ok(bytes) = serde_json::to_vec_pretty(&healed) {
-        let temp = entry.join(format!(".manifest.json.tmp.{}", std::process::id()));
-        if std::fs::write(&temp, bytes).is_ok() {
-            std::fs::rename(&temp, entry.join("manifest.json")).ok();
-        }
+        paths::atomic::write(&entry.join("manifest.json"), &bytes).ok();
     }
     healed
 }

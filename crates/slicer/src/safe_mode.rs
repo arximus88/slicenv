@@ -127,12 +127,7 @@ impl Memory {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = self
-            .path
-            .with_extension(format!("tmp{}", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec_pretty(&all)?)?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+        Ok(paths::atomic::write(&self.path, &serde_json::to_vec_pretty(&all)?)?)
     }
 }
 

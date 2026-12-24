@@ -207,6 +207,7 @@ mod tests {
 
 /// Product directory name shared by all runtime crates.
 pub const PRODUCT: &str = "slicenv";
+pub mod atomic;
 pub mod fs_mode;
 pub mod host;
 pub mod offline;

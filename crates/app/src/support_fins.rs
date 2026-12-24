@@ -74,7 +74,7 @@ pub fn install() -> Result<()> {
     std::fs::create_dir_all(parent)?;
     let stage = tempfile::tempdir_in(parent)?;
     let archive = stage.path().join("source.tar.gz");
-    let mut download = paths::host::command("curl");
+    let mut download = paths::host::curl();
     download
         .args([
             "--fail",

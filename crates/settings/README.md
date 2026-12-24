@@ -271,6 +271,5 @@ All **773 values** (732 settings + 41 metadata occurrences) still round-trip.
 Frozen fixtures make tests portable; the live test also checks all five installed
 presets if available (`SLICENV_PRESET_ROOT` overrides the root).
 
-See [`VERIFICATION.md`](VERIFICATION.md) for check outputs. No new dependency was
-needed. The root Cargo.lock is left unchanged under the requested file-scope rule;
+No new dependency was needed. The root Cargo.lock is left unchanged under the requested file-scope rule;
 Cargo recreates the missing settings package entry during local builds.

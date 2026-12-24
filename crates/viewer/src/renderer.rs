@@ -824,17 +824,6 @@ impl Renderer {
             .retain(|number, _| *number == DRAG_MESH || numbers.contains(number));
     }
 
-    /// Повна матриця сітки сцени без перезавантаження вершин (живе перетягування).
-    pub fn set_scene_transform(&mut self, number: u32, transform: glam::Mat4) {
-        if let Some(mesh) = self.scene_meshes.get(&number) {
-            self.queue.write_buffer(
-                &mesh.offset,
-                0,
-                bytemuck::cast_slice(&transform.to_cols_array()),
-            );
-        }
-    }
-
     pub fn remove_scene_mesh(&mut self, number: u32) {
         self.scene_meshes.remove(&number);
     }

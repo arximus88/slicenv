@@ -115,6 +115,39 @@ impl Default for Preferences {
         }
     }
 }
+/// Частина `value`, яку приймає `accepts`: із списку чи об’єкта викидається лише те, що не
+/// підходить. Список або об’єкт, від якого нічого не лишилося, — теж не значення: порожні
+/// `library_roots` означали б «людина прибрала всі теки».
+fn salvage(
+    value: serde_json::Value,
+    accepts: &dyn Fn(serde_json::Value) -> bool,
+) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    if accepts(value.clone()) {
+        return Some(value);
+    }
+    let kept = match value {
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .filter_map(|item| salvage(item, &|item| accepts(Value::Array(vec![item]))))
+                .collect::<Vec<_>>(),
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter_map(|(key, field)| {
+                    let field = salvage(field, &|field| accepts(Value::Object([(key.clone(), field)].into_iter().collect())))?;
+                    Some((key, field))
+                })
+                .collect(),
+        ),
+        _ => return None,
+    };
+    let empty = kept.as_array().is_some_and(Vec::is_empty) || kept.as_object().is_some_and(serde_json::Map::is_empty);
+    (!empty && accepts(kept.clone())).then_some(kept)
+}
+
 impl Preferences {
     /// Галочки діалогу друку для принтера; ще не вибирали — типові.
     pub fn print_options_for(&self, dev: &str) -> crate::device::PrintOptions {
@@ -123,14 +156,29 @@ impl Preferences {
     pub(crate) fn path() -> PathBuf {
         paths::config_dir().join("preferences.json")
     }
+    /// Розбирає файл; значення, яких ця версія не розуміє (інша версія, ручна правка), стають
+    /// типовими, решта лишається. Помилка — лише коли файл не є об’єктом JSON. Другий елемент —
+    /// те, що вдалося прочитати.
+    fn read(bytes: &[u8]) -> anyhow::Result<(Self, serde_json::Value)> {
+        let raw: serde_json::Value = serde_json::from_slice(bytes)?;
+        anyhow::ensure!(raw.is_object(), "preferences.json is not an object");
+        let parse = |value: serde_json::Value| serde_json::from_value::<Self>(value);
+        let known = salvage(raw, &|value| parse(value).is_ok())
+            .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
+        Ok((parse(known.clone())?, known))
+    }
+    /// Чи прочитано файл без жодної втрати.
+    fn intact(bytes: &[u8]) -> bool {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .is_ok_and(|raw| raw.is_object() && serde_json::from_value::<Self>(raw).is_ok())
+    }
     fn load_from(path: &Path) -> anyhow::Result<Self> {
         let bytes = match std::fs::read(path) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e.into()),
         };
-        let mut prefs: Self = serde_json::from_slice(&bytes)?;
-        let raw = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
+        let (mut prefs, raw) = Self::read(&bytes)?;
         // Файл без поля створила старіша версія: це не перший запуск.
         if raw.get("wizard_done").is_none() {
             prefs.wizard_done = true;
@@ -156,10 +204,8 @@ impl Preferences {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("invalid preferences path"))?;
         std::fs::create_dir_all(parent)?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer_pretty(&mut temp, self)?;
-        temp.persist(path)?;
-        Ok(())
+        paths::atomic::keep_unreadable(path, Self::intact)?;
+        Ok(paths::atomic::write_private(path, &serde_json::to_vec_pretty(self)?)?)
     }
     pub fn save(&self) -> anyhow::Result<()> {
         self.save_to(&Self::path())
@@ -286,7 +332,59 @@ fn section_gap() -> gpui::Div {
 /// Що робить «Повністю офлайн» — однаково в налаштуваннях і в майстрі.
 pub(crate) const OFFLINE_HINT: &str = "Жодних звернень в інтернет: Bambu Cloud, завантаження плагіна, рушіїв і профілів вимкнено. Принтери в локальній мережі (LAN, Klipper) працюють — це не інтернет.";
 
+/// Плагін Bambu Lab, завантажений за згодою, і кнопка, що її відкликає. `None` — нема чого.
+fn bambu_plugin_row(cx: &mut Context<Workspace>) -> Option<gpui::Div> {
+    let version = cloud::plugin::managed().and_then(|p| p.version);
+    let label = match version {
+        Some(version) => crate::tr_format!("Плагін Bambu Lab {version}"),
+        None => cloud::plugin::Consent::recorded().map(|_| crate::i18n::tr("Плагін Bambu Lab не встановлено"))?,
+    };
+    Some(row_owned(
+        label,
+        Some("Завантажується за вашою згодою. Без нього не працює хмара Bambu; принтери в локальній мережі працюють."),
+        ui::ghost_button("prefs-revoke-plugin", None, "Відкликати згоду")
+            .on_click(cx.listener(|this, _, _, cx| this.revoke_bambu_plugin(cx))),
+    ))
+}
+
 impl Workspace {
+    /// Відкликати згоду на плагін Bambu Lab: завантажене видаляється, хмара перепідключається вже
+    /// без нього. Вхід в акаунт, відкритий плагін і плагіни інших слайсерів лишаються.
+    fn revoke_bambu_plugin(&mut self, cx: &mut Context<Self>) {
+        use cloud::{PluginOrigin, PluginState};
+        let in_use = matches!(cloud::plugin::plugin_state(), PluginState::Ready(p) if p.origin == PluginOrigin::Managed);
+        let result = cloud::plugin::remove_all();
+        // Навіть після помилки: згоди вже немає, тож і сесія має закінчитися.
+        if in_use {
+            if self.cloud.source != crate::device::source::Phase::Disabled && !self.preferences.offline {
+                self.cloud.source = crate::device::source::Phase::Connecting;
+            }
+            self.cloud.send(crate::device::CloudCmd::Reconnect);
+        }
+        if let Some(w) = &mut self.wizard {
+            w.reset_cloud_check();
+        }
+        let next = match cloud::plugin::plugin_state() {
+            PluginState::Ready(p) if p.origin == PluginOrigin::BambuStudio => Some("Bambu Studio"),
+            PluginState::Ready(p) if p.origin == PluginOrigin::OrcaSlicer => Some("OrcaSlicer"),
+            _ => None,
+        };
+        match (result, next) {
+            (Err(e), _) => {
+                let e = crate::i18n::tr_error(&e);
+                self.toast(ToastKind::Error, crate::tr_format!("Не вдалося видалити плагін Bambu Lab: {e}"), cx)
+            }
+            (Ok(()), Some(name)) => self.toast(
+                ToastKind::Info,
+                crate::tr_format!("Згоду відкликано, плагін видалено. Хмара працює далі через плагін із {name}."),
+                cx,
+            ),
+            (Ok(()), None) => {
+                self.toast(ToastKind::Success, crate::i18n::tr("Згоду відкликано, плагін видалено"), cx)
+            }
+        }
+        cx.notify();
+    }
     /// Увімкнути чи вимкнути «Повністю офлайн»: зберегти, перемкнути мережевий шар і
     /// перепідключити хмару (у режимі офлайн сесія закінчується й плагін більше не стартує).
     pub(crate) fn set_offline(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -343,6 +441,7 @@ impl Workspace {
 
     pub fn save_preferences(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = self.preferences.save() {
+            let e = crate::i18n::tr_error(&e);
             self.toast(
                 ToastKind::Error,
                 crate::tr_format!("Не вдалося зберегти налаштування: {e:#}"),
@@ -646,7 +745,8 @@ impl Workspace {
                             .child(hint("Вимкнено в режимі офлайн: плагін Bambu не завантажується, вхід і друк через хмару недоступні.").flex_1().min_w_0().whitespace_normal())
                     } else {
                         hint("Вхід в обліковий запис Bambu і друк через хмару — на сторінці «Пристрій». Мережевий плагін Bambu завантажується під час першого входу.")
-                    });
+                    })
+                    .children(bambu_plugin_row(cx));
                 if cloud::obn::SUPPORTED {
                     let status = match cloud::obn::choice() {
                         Some(c) if cloud::obn::active().is_some() => crate::tr_format!(
@@ -744,6 +844,83 @@ mod tests {
         assert_eq!(Preferences::default().language, crate::i18n::system_language());
         std::fs::write(&path, br#"{"wizard_done":false}"#).unwrap();
         assert!(!Preferences::load_from(&path).unwrap().wizard_done);
+    }
+
+    #[test]
+    fn an_unknown_value_resets_only_itself_and_the_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let broken = paths::atomic::broken_path(&path);
+        let text = serde_json::json!({
+            "theme": "sepia", "light": true, "mcp_port": 99999, "wizard_done": "so", "language": "uk",
+            "mcp_relay_url": "wss://relay.example", "my_filaments": ["Bambu PLA Basic", 7, "Bambu PETG HF"],
+            "my_printers": [{"vendor": "BBL"}, {"vendor": "BBL", "model": "Bambu Lab A1"}],
+            "library_roots": ["/models", {"cloud": true}], "library_recent": [1, 2],
+            "print_options": {"A": {"timelapse": true, "flow_cali": "auto"}, "B": {"bed_leveling": false}},
+            "future": {"x": 2},
+        })
+        .to_string();
+        std::fs::write(&path, &text).unwrap();
+        let mut prefs = Preferences::load_from(&path).unwrap();
+        // Нечитабельна тема не заважає давньому `light`, а файл — не від першого запуску.
+        assert_eq!(prefs.theme, theme::ThemeChoice::Light);
+        assert!(prefs.wizard_done);
+        assert_eq!(prefs.mcp_port, Preferences::default().mcp_port);
+        assert_eq!(prefs.language, "uk");
+        assert_eq!(prefs.mcp_relay_url, "wss://relay.example");
+        assert_eq!(prefs.my_filaments, ["Bambu PLA Basic", "Bambu PETG HF"]);
+        assert_eq!(prefs.my_printers.len(), 1);
+        assert_eq!(prefs.my_printers[0].model, "Bambu Lab A1");
+        assert_eq!(prefs.library_roots, Some(vec![PathBuf::from("/models")]));
+        assert!(prefs.library_recent.is_empty());
+        let a = prefs.print_options_for("A");
+        assert!(a.timelapse && a.flow_cali == crate::device::PrintOptions::default().flow_cali);
+        assert!(!prefs.print_options_for("B").bed_leveling);
+        assert_eq!(prefs.extra["future"]["x"], 2);
+        // Читання нічого не пише; перше збереження лишає копію, наступні її не чіпають.
+        assert!(!broken.exists());
+        prefs.reverse_zoom = true;
+        prefs.save_to(&path).unwrap();
+        prefs.save_to(&path).unwrap();
+        assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), text);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_damaged_file_is_an_error_and_survives_the_next_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        for text in ["{\"theme\":\"dark\",", "[1]"] {
+            std::fs::write(&path, text).unwrap();
+            assert!(Preferences::load_from(&path).is_err());
+            Preferences::default().save_to(&path).unwrap();
+            assert_eq!(std::fs::read_to_string(paths::atomic::broken_path(&path)).unwrap(), text);
+        }
+        // Усі теки бібліотеки нечитабельні — це не «людина прибрала всі».
+        std::fs::write(&path, br#"{"library_roots":[1]}"#).unwrap();
+        assert_eq!(Preferences::load_from(&path).unwrap().library_roots, None);
+        std::fs::write(&path, br#"{"library_roots":[]}"#).unwrap();
+        assert_eq!(Preferences::load_from(&path).unwrap().library_roots, Some(vec![]));
+    }
+
+    /// Файл версії 0.1.8 з усіма її полями: 0.2.0 читає його без втрат.
+    #[test]
+    fn a_file_from_0_1_8_loads_without_losses() {
+        let old = include_bytes!("../tests/fixtures/config-0.1.8/preferences.json");
+        assert!(Preferences::intact(old));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        std::fs::write(&path, old).unwrap();
+        let prefs = Preferences::load_from(&path).unwrap();
+        assert!(prefs.extra.is_empty());
+        prefs.save_to(&path).unwrap();
+        assert!(!paths::atomic::broken_path(&path).exists());
+        let raw: serde_json::Value = serde_json::from_slice(old).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for (key, value) in raw.as_object().unwrap() {
+            assert_eq!(&saved[key], value, "{key}");
+        }
     }
 
     #[test]

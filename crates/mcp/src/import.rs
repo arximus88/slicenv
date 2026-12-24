@@ -218,10 +218,10 @@ fn download(mut url: url::Url) -> Result<Vec<u8>> {
     let file = dir.path().join("model");
     for _ in 0..=MAX_REDIRECTS {
         let address = check_url(&url)?;
-        let mut command = paths::host::command("curl");
+        let mut command = paths::host::curl();
         command
-            // `-q` першим: без ~/.curlrc. URL — через stdin: у ньому буває підпис доступу.
-            .args(["-q", "--silent", "--show-error", "--globoff", "--proto", "=https"])
+            // URL — через stdin: у ньому буває підпис доступу.
+            .args(["--silent", "--show-error", "--globoff", "--proto", "=https"])
             .args(["--connect-timeout", "15", "--max-time", TIMEOUT_S])
             .args(["--max-filesize", &MAX_BYTES.to_string()])
             .args(["--user-agent", "slicenv", "--config", "-"])

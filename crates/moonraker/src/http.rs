@@ -9,7 +9,10 @@ use std::{
     net::{TcpStream, ToSocketAddrs},
     path::Path,
     process::Stdio,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -455,7 +458,7 @@ mod curl {
 
     pub(super) fn open_stream(endpoint: &Endpoint, request: &Request<'_>) -> Result<RawStream> {
         let cfg = config(endpoint, request, None)?;
-        let mut child = paths::host::command("curl")
+        let mut child = paths::host::curl()
             .args([
                 "--silent",
                 "--include",
@@ -502,12 +505,40 @@ mod curl {
         progress: &mut dyn FnMut(u64, u64),
         cancel: &AtomicBool,
     ) -> Result<Response> {
+        run(paths::host::curl(), endpoint, request, upload, progress, cancel)
+    }
+
+    /// Процес, який не переживе запит: будь-який вихід з [`run`] його зупиняє.
+    struct Running(std::process::Child);
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            self.0.kill().ok();
+            self.0.wait().ok();
+        }
+    }
+
+    /// Як часто перевіряється скасування, поки сервер мовчить.
+    const POLL: Duration = Duration::from_millis(100);
+
+    /// `curl` — програма, яку запускати (у тестах — підставна).
+    pub(super) fn run(
+        mut curl: std::process::Command,
+        endpoint: &Endpoint,
+        request: &Request<'_>,
+        upload: Option<&Upload<'_>>,
+        progress: &mut dyn FnMut(u64, u64),
+        cancel: &AtomicBool,
+    ) -> Result<Response> {
         let cfg = config(endpoint, request, upload)?;
         let size = upload
             .and_then(|u| std::fs::metadata(u.path).ok())
             .map_or(0, |m| m.len());
         let timeout = if upload.is_some() { 3600 } else { request.timeout.as_secs().max(1) };
-        let mut child = paths::host::command("curl")
+        if cancel.load(Ordering::Relaxed) {
+            return Err(MoonrakerError::Cancelled);
+        }
+        let child = curl
             .args([
                 "--silent",
                 "--show-error",
@@ -532,7 +563,8 @@ mod curl {
                     MoonrakerError::Io(e.to_string())
                 }
             })?;
-        if let Some(mut stdin) = child.stdin.take() {
+        let mut child = Running(child);
+        if let Some(mut stdin) = child.0.stdin.take() {
             stdin
                 .write_all(cfg.as_bytes())
                 .map_err(|e| MoonrakerError::Io(e.to_string()))?;
@@ -540,26 +572,41 @@ mod curl {
         if upload.is_some() {
             progress(0, size);
         }
-        let mut out = child.stdout.take().ok_or(MoonrakerError::Io("curl stdout".into()))?;
+        // Поки файл іде до принтера, curl мовчить, і `read` не повертається: читає окремий потік,
+        // а цей стежить за скасуванням. Потік закінчиться сам, щойно `curl` закриє stdout.
+        let mut out = child.0.stdout.take().ok_or(MoonrakerError::Io("curl stdout".into()))?;
+        let (sender, chunks) = mpsc::sync_channel(4);
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 16 * 1024];
+            loop {
+                let chunk = match out.read(&mut buf) {
+                    Ok(0) => return,
+                    Ok(n) => Ok(buf[..n].to_vec()),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => Err(e),
+                };
+                let failed = chunk.is_err();
+                if sender.send(chunk).is_err() || failed {
+                    return;
+                }
+            }
+        });
         let mut raw = Vec::new();
-        let mut buf = [0u8; 16 * 1024];
         loop {
             if cancel.load(Ordering::Relaxed) {
-                child.kill().ok();
-                child.wait().ok();
                 return Err(MoonrakerError::Cancelled);
             }
-            match out.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => raw.extend_from_slice(&buf[..n]),
-                Err(e) => return Err(MoonrakerError::Io(e.to_string())),
+            match chunks.recv_timeout(POLL) {
+                Ok(Ok(chunk)) => raw.extend_from_slice(&chunk),
+                Ok(Err(e)) => return Err(MoonrakerError::Io(e.to_string())),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
             if raw.len() > MAX_BODY {
-                child.kill().ok();
                 return Err(MoonrakerError::Protocol("response too large".into()));
             }
         }
-        let status = child.wait().map_err(|e| MoonrakerError::Io(e.to_string()))?;
+        let status = child.0.wait().map_err(|e| MoonrakerError::Io(e.to_string()))?;
         match status.code() {
             Some(0) => {}
             // 6 — DNS, 7 — не з’єднався; 28 — таймаут; 35/51/60 — TLS/сертифікат.
@@ -617,5 +664,63 @@ mod tests {
         assert!(cfg.contains("header = \"X-Api-Key: abc123\""));
         let bad = Request::get("/server/info", Some("a\nb"));
         assert!(send(&endpoint, &bad, None, &mut |_, _| {}, &AtomicBool::new(false)).is_err());
+    }
+
+    /// Підставний `curl`: читає конфіг, `body` вирішує, що далі.
+    #[cfg(unix)]
+    fn fake_curl(dir: &Path, body: &str) -> std::process::Command {
+        let script = dir.join("curl.sh");
+        std::fs::write(&script, format!("cat >/dev/null\n{body}\n")).unwrap();
+        let mut command = std::process::Command::new("sh");
+        command.arg(script);
+        command
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cancelling_an_https_upload_stops_curl_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (started, done) = (dir.path().join("started"), dir.path().join("done"));
+        let curl = fake_curl(
+            dir.path(),
+            &format!("echo $$ >'{0}.tmp'; mv '{0}.tmp' '{0}'\nsleep 3\ntouch '{1}'", started.display(), done.display()),
+        );
+        let file = dir.path().join("a.gcode");
+        std::fs::write(&file, "G1").unwrap();
+        let upload = Upload { fields: &[("print", "true")], file_field: "file", file_name: "a.gcode", path: &file };
+        let endpoint = Endpoint::parse("https://printer.example").unwrap();
+        let cancel = AtomicBool::new(false);
+        let begin = std::time::Instant::now();
+        let result = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !started.exists() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let request = Request::post("/server/files/upload", None);
+            curl::run(curl, &endpoint, &request, Some(&upload), &mut |_, _| {}, &cancel)
+        });
+        assert!(matches!(result, Err(MoonrakerError::Cancelled)), "{result:?}");
+        assert!(begin.elapsed() < Duration::from_secs(2), "{:?}", begin.elapsed());
+        // Процесу вже немає, тож і надіслати решту файлу нікому.
+        let pid = std::fs::read_to_string(&started).unwrap();
+        assert!(!std::process::Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success());
+        assert!(!done.exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn https_answers_and_exit_codes_still_arrive() {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::parse("https://printer.example").unwrap();
+        let run = |body: &str| {
+            let request = Request::get("/server/info", None);
+            curl::run(fake_curl(dir.path(), body), &endpoint, &request, None, &mut |_, _| {}, &AtomicBool::new(false))
+        };
+        let slow = run("printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 4\\r\\n\\r\\nab'; sleep 0.3; printf cd").unwrap();
+        assert_eq!((slow.status, slow.body.as_slice()), (200, b"abcd".as_slice()));
+        assert!(matches!(run("exit 28"), Err(MoonrakerError::Timeout)));
+        assert!(matches!(run("exit 7"), Err(MoonrakerError::Unreachable(_))));
     }
 }
