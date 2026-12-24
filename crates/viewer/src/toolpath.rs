@@ -108,8 +108,7 @@ impl ToolpathInstance {
     /// з тим самим перерізом і поворотом до 60°, стик стає спільним косим перерізом;
     /// різкіші повороти й обриви отримують заокруглені торці.
     pub fn join(instances: &mut [Self]) {
-        // Стик читає `side_to` першої лінії й `side_from` другої — сусідні стики їх не
-        // змінюють, тож пари незалежні.
+        // Стик змінює `side_to` першої лінії й `side_from` другої; сусідні стики їх не читають.
         crate::par::pairs(instances, Self::join_pair);
     }
 
@@ -148,33 +147,25 @@ impl ToolpathInstance {
         let wrap_start: std::collections::HashMap<usize, usize> =
             wraps.iter().map(|&(last, first)| (first, last)).collect();
         let wrap_end: std::collections::HashMap<usize, usize> = wraps.iter().copied().collect();
+        // Ріжемо лише там, де стику немає (обидва торці вільні) і де межу не перетинає петля:
+        // крізь таку межу зняття стиків не переходить.
+        let mut loops: Vec<(usize, usize)> = wraps.iter().map(|&(l, f)| (f.min(l), f.max(l))).collect();
+        loops.sort_unstable();
+        let ends = crate::par::even_where(instances.len(), |e| {
+            let (a, b) = (&instances[e - 1], &instances[e]);
+            a.caps & Self::CAP_END != 0
+                && b.caps & Self::CAP_START != 0
+                && loops[..loops.partition_point(|l| l.0 < e)].last().is_none_or(|l| l.1 < e)
+        });
+        crate::par::map(crate::par::split(instances, &ends), |(base, part)| {
+            Self::unjoin_part(part, |i| wrap_start.get(&(base + i)).map(|l| l - base), |i| wrap_end.get(&(base + i)).map(|f| f - base));
+        });
+    }
+
+    fn unjoin_part(instances: &mut [Self], wrap_start: impl Fn(usize) -> Option<usize>, wrap_end: impl Fn(usize) -> Option<usize>) {
         // tg половини повороту зі стикового вектора: |m| = 1/cos (як `tan_a` у bead.wgsl);
         // на торці бік — власний, |m| = 1.
         let tan = |m: [f32; 2]| (m[0] * m[0] + m[1] * m[1] - 1.0).max(0.0).sqrt();
-        // Частини ріжемо лише там, де стику немає (обидва торці вільні): крізь таку межу
-        // зняття стиків не переходить. Петлі (`wraps`) лежать у межах шару, тож межа ще й
-        // не може розрізати пару — перевіряємо відсортованими парами.
-        let mut inner: Vec<(usize, usize)> = wraps.iter().map(|&(l, f)| (f.min(l), f.max(l))).collect();
-        inner.sort_unstable();
-        let len = instances.len();
-        let mut ends = Vec::new();
-        for want in crate::par::even(len) {
-            let mut e = want;
-            while e < len {
-                let w = inner.partition_point(|w| w.0 < e);
-                if let Some(&(_, last)) = w.checked_sub(1).and_then(|w| inner.get(w)).filter(|w| w.1 >= e) {
-                    e = last + 1;
-                } else if instances[e - 1].caps & Self::CAP_END == 0 || instances[e].caps & Self::CAP_START == 0 {
-                    e += 1;
-                } else {
-                    break;
-                }
-            }
-            if ends.last().is_none_or(|&l| l < e) {
-                ends.push(e.min(len));
-            }
-        }
-        crate::par::map(crate::par::split(instances, &ends), |(base, instances)| {
         // Один прохід досить: зняття стику лише зменшує потребу обох його сегментів.
         for i in 0..instances.len() {
             let inst = instances[i];
@@ -187,17 +178,21 @@ impl ToolpathInstance {
                 continue;
             }
             let (a, b) = if ta >= tb {
-                (wrap_start.get(&(base + i)).map_or(i.wrapping_sub(1), |w| w - base), i)
+                (wrap_start(i).unwrap_or(i.wrapping_sub(1)), i)
             } else {
-                (i, wrap_end.get(&(base + i)).map_or(i + 1, |w| w - base))
+                (i, wrap_end(i).unwrap_or(i + 1))
             };
             let own = |s: &Self| side_of(Vec3::from(s.from), Vec3::from(s.to));
-            instances[a].caps |= Self::CAP_END;
-            instances[a].side_to = own(&instances[a]);
-            instances[b].caps |= Self::CAP_START;
-            instances[b].side_from = own(&instances[b]);
+            // Сусіда за межею частини немає лише там, де торець і так вільний.
+            if let Some(a) = instances.get_mut(a) {
+                a.caps |= Self::CAP_END;
+                a.side_to = own(a);
+            }
+            if let Some(b) = instances.get_mut(b) {
+                b.caps |= Self::CAP_START;
+                b.side_from = own(b);
+            }
         }
-        });
     }
 }
 
@@ -323,11 +318,15 @@ pub fn simplify(
     // Злиття не переходить межу шару, тож групи шарів незалежні.
     let whole = layer_ranges.first().is_some_and(|r| r.start == 0)
         && layer_ranges.last().is_some_and(|r| r.end as usize == instances.len());
-    let groups = if whole { par::groups(layer_ranges.len(), |k| layer_ranges[k].end as usize) } else { vec![0..layer_ranges.len()] };
-    let parts = par::map(groups, |g| {
-        let range = if whole { layer_ranges[g.start].start as usize..layer_ranges[g.end - 1].end as usize } else { 0..instances.len() };
-        simplify_part(&instances[range.clone()], range.start, &layer_ranges[g], tolerance)
-    });
+    let jobs = if whole {
+        par::groups(layer_ranges.len(), |k| layer_ranges[k].end as usize)
+            .into_iter()
+            .map(|g| (layer_ranges[g.start].start as usize..layer_ranges[g.end - 1].end as usize, &layer_ranges[g]))
+            .collect()
+    } else {
+        vec![(0..instances.len(), layer_ranges)]
+    };
+    let parts = par::map(jobs, |(range, layers)| simplify_part(&instances[range.clone()], range.start, layers, tolerance));
     let (lines, covers): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
     let mut out = par::concat(lines);
     let mut cover = par::concat(covers);
@@ -349,14 +348,11 @@ fn simplify_part(
             *flag = true;
         }
     }
-    let photo_lod = std::env::var_os("SLICENV_PHOTO_LOD").is_some();
     let compatible = |a: &ToolpathInstance, b: &ToolpathInstance| {
         Vec3::from(a.to).distance_squared(Vec3::from(b.from)) < 1e-6
             && (a.width - b.width).abs() < 0.02
             && (a.height - b.height).abs() < 0.02
-            // «Фото» кладе в B і A довжину нитки (`photo::bead::encode`) — вона різна в кожної
-            // лінії, тож повне порівняння кольору вимикало там LOD. Прототип: `SLICENV_PHOTO_LOD=1`.
-            && (a.color == b.color || (photo_lod && a.color[..2] == b.color[..2]))
+            && a.color == b.color
             && (a.caps & ToolpathInstance::WALL) == (b.caps & ToolpathInstance::WALL)
             && (a.caps | b.caps) & ToolpathInstance::DOT == 0
     };
@@ -429,6 +425,8 @@ pub struct ToolpathGpuData {
 }
 
 impl ToolpathGpuData {
+    /// `lod` — чи будувати спрощену копію для загального плану. «Фото» її не має: злиті лінії там
+    /// дають видимі щілини в поверхні (docs/PHOTO-MODE.md, «Спрощена копія»).
     pub fn new(
         device: &wgpu::Device,
         instances: &[ToolpathInstance],
@@ -436,32 +434,26 @@ impl ToolpathGpuData {
         travel_vertices: Option<&[FlatVertex]>,
         travel_layer_ranges: Vec<std::ops::Range<u32>>,
         bounds: Option<(Vec3, Vec3)>,
+        lod: bool,
     ) -> Self {
         let storage = |label, data: &[ToolpathInstance]| {
-            let mut packed = vec![GpuInstance::zeroed(); data.len()];
-            let ends = crate::par::even(data.len());
-            crate::par::map(crate::par::split(&mut packed, &ends), |(at, part)| {
-                for (dst, src) in part.iter_mut().zip(&data[at..]) {
-                    *dst = GpuInstance::pack(src);
-                }
-            });
+            let mut packed: Vec<GpuInstance> = bytemuck::zeroed_vec(data.len());
+            crate::par::each(&mut packed, |i, dst| *dst = GpuInstance::pack(&data[i]));
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents: bytemuck::cast_slice(&packed),
                 // Читається шейдером за vertex_index (див. `Renderer::set_toolpath`).
-                // COPY_SRC — лише для звірки вмісту в examples/load_bench.rs.
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                usage: wgpu::BufferUsages::STORAGE,
             })
         };
         let instance_buffer = storage("toolpath_instances", instances);
-        // Прототип: `SLICENV_LOD_TOL` — інший допуск, щоб заміряти другий, грубіший рівень.
-        let tolerance = std::env::var("SLICENV_LOD_TOL").ok().and_then(|v| v.parse().ok()).unwrap_or(LOD_TOLERANCE);
-        let (simple, cover) = simplify(instances, &layer_ranges, tolerance);
-        let lod = (simple.len() * 5 < instances.len() * 4).then(|| ToolpathLod {
-            buffer: storage("toolpath_lod", &simple),
-            count: simple.len() as u32,
-            cover: cover.into(),
-            tolerance,
+        let lod = lod.then(|| simplify(instances, &layer_ranges, LOD_TOLERANCE)).and_then(|(simple, cover)| {
+            (simple.len() * 5 < instances.len() * 4).then(|| ToolpathLod {
+                buffer: storage("toolpath_lod", &simple),
+                count: simple.len() as u32,
+                cover: cover.into(),
+                tolerance: LOD_TOLERANCE,
+            })
         });
 
         let (travel_buffer, travel_count) = match travel_vertices {

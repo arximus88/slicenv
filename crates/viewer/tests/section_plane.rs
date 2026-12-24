@@ -74,6 +74,7 @@ fn ghost_is_opt_in_visible_on_all_axes_and_both_sides_and_independent_of_clippin
         None,
         vec![],
         Some(bounds),
+        true,
     );
     renderer.set_toolpath(&toolpath);
     renderer.set_clip_plane(None);

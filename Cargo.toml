@@ -20,7 +20,7 @@ license = "AGPL-3.0-or-later"
 [workspace.dependencies]
 paths = { path = "crates/paths" }
 anyhow = "1"
-bytemuck = { version = "1", features = ["derive"] }
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
 glam = "0.30"
 # Віджети (Select, Input, Tabs, Dialog, TitleBar…) під ту саму gpui-pre 0.3.10.
 gpui-component = "=0.8.1"
