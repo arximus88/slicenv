@@ -294,9 +294,14 @@ mod tests {
     /// помітна під білою, і не ширша за нависання.
     #[test]
     fn opaque_vase_stands_on_its_shadow() {
-        // Число в шейдері — радіус дна вази.
-        let foot = format!("const PAPER_FOOT: f32 = {:.1};", RADIUS * RIM);
-        assert!(include_str!("photo/photo.wgsl").contains(&foot), "{foot}");
+        // Контур у шейдері — кути дна вази.
+        for corner in 0..CORNERS as usize {
+            for side in [-BAND, BAND] {
+                let (s, c) = (PHASE - TWIST + corner as f32 * TAU / CORNERS + side).sin_cos();
+                let foot = format!("vec2<f32>({:.2}, {:.2}),", RADIUS * RIM * c, RADIUS * RIM * s);
+                assert!(include_str!("photo/photo.wgsl").contains(&foot), "{foot}");
+            }
+        }
         let Some(mut r) = crate::test_renderer("specimen_shadow") else { return };
         let table = crate::MaterialTable::builtin();
         let specimen = Specimen::new(&r);

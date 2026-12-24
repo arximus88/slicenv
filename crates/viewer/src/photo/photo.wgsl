@@ -1299,7 +1299,7 @@ fn fs_bead(in: BeadOut) -> BeadFrag {
     var out: BeadFrag;
     out.color = vec4<f32>(tonemap(color), b.alpha);
     if globals.view.w == STAGE_CATALOG {
-        out.color = vec4<f32>(white_room_bounce(out.color.rgb, b.s), b.alpha);
+        out.color = vec4<f32>(white_room_bounce(out.color.rgb, b.s, b.pos.z), b.alpha);
     }
     out.depth = b.depth;
     return out;
@@ -1317,11 +1317,18 @@ fn matte_look(roughness: f32) -> f32 {
     return smoothstep(0.6, 0.95, roughness);
 }
 
-fn white_room_bounce(color: vec3<f32>, s: Surface) -> vec3<f32> {
+// Біля паперу світлий виріб темніє сам: там сходяться дві тіні. Частка sRGB на лінії дотику й
+// висота спаду, мм.
+const FOOT_SHADE: f32 = 0.12;
+const FOOT_SHADE_MATTE: f32 = 0.25;
+const FOOT_SHADE_MM: f32 = 3.0;
+
+fn white_room_bounce(color: vec3<f32>, s: Surface, z: f32) -> vec3<f32> {
     let light = smoothstep(0.35, 0.7, min(s.base.r, min(s.base.g, s.base.b)));
     let matte = matte_look(s.roughness);
     let even = s.base * mix(BOUNCE_LEVEL, BOUNCE_LEVEL_MATTE, matte);
-    return mix(color, even, light * mix(BOUNCE_GLOSS, BOUNCE_MATTE, matte));
+    let foot = light * mix(FOOT_SHADE, FOOT_SHADE_MATTE, matte) * exp(-max(z, 0.0) / FOOT_SHADE_MM);
+    return mix(color, even, light * mix(BOUNCE_GLOSS, BOUNCE_MATTE, matte)) * pow(1.0 - foot, 2.2);
 }
 
 // ---- стіл і підлога ----
@@ -1373,27 +1380,52 @@ const CLEAR_PAPER_PATH: f32 = 0.7;
 const CLEAR_PAPER_SHADE: f32 = 0.86;
 
 // Тінь непрозорої вази на папері — від дна, а не від найширшого місця: під нависання світить
-// папір. Числа — з 6 фото каталогу Bambu (PHOTO-MODE.md, «Тінь на папері»).
-// Радіус дна вази, мм (specimen.rs, `RADIUS * RIM`).
-const PAPER_FOOT: f32 = 12.9;
-// Спад убік від дна, мм, і в скільки разів тінь довша до камери: фото зняті трохи згори,
-// а наша камера дивиться майже вздовж паперу.
-const PAPER_SHADE_MM: f32 = 4.2;
-const PAPER_SHADE_STRETCH: f32 = 4.2;
-// Частка світла, яку забирає чорний пластик на лінії дотику, і скільки з неї повертає білий.
-const PAPER_SHADE: f32 = 0.52;
-// (матовий розсіює на папір менше: тінь білого Matte на фото — 60, білого Basic — 18).
+// папір. Форма й числа підігнані за всією площею тіні на 4 фото каталогу Bambu (PHOTO-MODE.md,
+// «Тінь на папері»). Камера каталогу дивиться з −Y.
+// Контур дна вази, мм (specimen.rs: кути зі зрізаними стрічками; звіряє тест).
+const PAPER_FOOT: array<vec2<f32>, 8> = array<vec2<f32>, 8>(
+    vec2<f32>(-10.97, 6.82), vec2<f32>(-12.57, 2.97),
+    vec2<f32>(-6.82, -10.97), vec2<f32>(-2.97, -12.57),
+    vec2<f32>(10.97, -6.82), vec2<f32>(12.57, -2.97),
+    vec2<f32>(6.82, 10.97), vec2<f32>(2.97, 12.57),
+);
+// Спад від контуру, мм, його крутість і в скільки разів тінь довша до камери: фото зняті трохи
+// згори, а наша камера дивиться майже вздовж паперу.
+const PAPER_SHADE_MM: f32 = 4.98;
+const PAPER_SHADE_POWER: f32 = 1.38;
+const PAPER_SHADE_STRETCH: f32 = 4.13;
+// Слабкий розсів праворуч від дна: головне світло студії — ліворуч.
+const PAPER_SPILL: f32 = 0.39;
+const PAPER_SPILL_X: f32 = 14.5;
+const PAPER_SPILL_MM: f32 = 4.0;
+// Частка світла, яку забирає чорний пластик на лінії дотику, і скільки з неї повертає білий
+// (матовий розсіює на папір менше: тінь білого Matte на фото — 84, чорного — 125).
+const PAPER_SHADE: f32 = 0.5;
 const PAPER_BOUNCE: f32 = 0.9;
-const PAPER_BOUNCE_MATTE: f32 = 0.6;
+const PAPER_BOUNCE_MATTE: f32 = 0.35;
+
+// Відстань від точки паперу до контуру дна; уздовж погляду стиснута в `PAPER_SHADE_STRETCH` разів.
+fn paper_foot_distance(p: vec2<f32>) -> f32 {
+    var foot = PAPER_FOOT;
+    let squeeze = vec2<f32>(1.0, 1.0 / PAPER_SHADE_STRETCH);
+    let q = p * squeeze;
+    var nearest = 1e9;
+    var inside = true;
+    for (var i = 0; i < 8; i++) {
+        let a = foot[i] * squeeze;
+        let e = foot[(i + 1) % 8] * squeeze - a;
+        let r = q - a;
+        nearest = min(nearest, length(r - e * clamp(dot(r, e) / dot(e, e), 0.0, 1.0)));
+        // Контур опуклий, обхід проти годинникової стрілки: зовні — праворуч від ребра.
+        inside = inside && e.x * r.y - e.y * r.x >= 0.0;
+    }
+    return select(nearest, 0.0, inside);
+}
 
 fn paper_shade(world: vec3<f32>, base: vec3<f32>, roughness: f32) -> vec3<f32> {
     let p = world.xy - globals.floor.xy;
-    let to_eye = normalize(globals.eye.xy - globals.floor.xy);
-    // Відстань до дна впоперек погляду й уздовж нього; дно — квадрат, тож спереду тінь рівна.
-    let along = max(abs(dot(p, to_eye)) - PAPER_FOOT, 0.0);
-    let side = max(abs(dot(p, vec2<f32>(-to_eye.y, to_eye.x))) - PAPER_FOOT, 0.0);
-    let d = length(vec2<f32>(side, along / PAPER_SHADE_STRETCH));
-    let k = exp(-pow(d / PAPER_SHADE_MM, 1.5));
+    let spill = length(vec2<f32>(p.x - PAPER_SPILL_X, p.y / PAPER_SHADE_STRETCH)) / PAPER_SPILL_MM;
+    let k = min(exp(-pow(paper_foot_distance(p) / PAPER_SHADE_MM, PAPER_SHADE_POWER)) + PAPER_SPILL * exp(-spill), 1.0);
     let bounce = mix(PAPER_BOUNCE, PAPER_BOUNCE_MATTE, matte_look(roughness));
     // Колір вази відбивається на папір: під помаранчевою тінь помаранчева, під білою — ледь видна.
     return pow(1.0 - PAPER_SHADE * k * (1.0 - bounce * min(base, vec3<f32>(1.0))), vec3<f32>(2.2));
