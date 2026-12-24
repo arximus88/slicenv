@@ -11,6 +11,7 @@
 | Переклади | `python3 -I crates/app/tools/check_translations.py` | python3 | <1 с |
 | Clippy, як у CI | див. [CI](#ci) | | |
 | Бюджети без вікна | `cargo run --release -p perf` | для GPU-частини — адаптер | ~10 с |
+| Стенди завантаження | [нижче](#стенди-завантаження) | свій G-code чи 3MF; `load_bench` — адаптер | секунди |
 | GUI-бенч | `tools/bench/gui-bench.sh` | Xvfb, xdotool, release-збірка | ~1 хв |
 | Порівняння з Bambu Studio / OrcaSlicer | `tools/bench/compare.sh` ([BENCHMARK.md](BENCHMARK.md)) | mutter, xdotool, xprop, рушії в `~/.local/share/slicenv/engines` | ~30–40 хв |
 | Приймальні сценарії UI | `crates/app/verification/*.py` | Xvfb, xdotool, фікстури з docstring | різний |
@@ -125,6 +126,28 @@ Ryzen 7 7840HS / Radeon 780M (RADV), 2026-11-04, `bench/baselines.json`:
 | `Project::plate_bounds` (hit-test) | 0.78 | 1.56 | mouse-move над сценою |
 | правка + undo-знімок (клон, translate, `History::record`) | 0.57 | 1.14 | кожна правка (переважно `Project ==`) |
 | `History::undo` | <0.0001 | 0.05 | Ctrl+Z |
+
+## Стенди завантаження
+
+Порівнюють дві збірки на справжніх файлах, без порогів і baseline. Потоків менше — `taskset -c 0-3 …`
+(кількість ядер програма бере з дозволених процесу). «До» й «після» запускати поперемінно й брати
+медіану: чуже навантаження псує паралельні варіанти сильніше.
+
+```bash
+cargo build --release -p gcode --example parse_bench -p viewer --example load_bench \
+  -p project --example load_3mf -p slicer --example store_bench
+B=target/release/examples
+$B/parse_bench plate.gcode 7            # читання й розбір, мс
+$B/parse_bench hash a.gcode b.gcode     # контрольні суми траєкторій: дві збірки мають збігтися
+$B/load_bench plate.gcode 7             # розбір, звичайні шари, «Фото», обидва буфери разом, мс
+$B/load_bench plate.gcode peak both     # найбільша пам’ять (або peak one — буфери по черзі)
+$B/load_bench plate.gcode frames photo slider   # час кадру: повзунок шарів у «Фото»
+$B/load_3mf model.3mf 7                 # відкриття 3MF, мс, і контрольна сума сіток
+# лише з тимчасовими HOME/XDG_* (skill real-engine-test):
+$B/store_bench orca=/шлях/AppRun 7 hash # каталог профілів: reload у фоні, rescan_own у вікні
+```
+
+Останні числа — [research/v020-perf.md](research/v020-perf.md).
 
 ## GUI-бенч: `tools/bench/gui-bench.sh`
 
