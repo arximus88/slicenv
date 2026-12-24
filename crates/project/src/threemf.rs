@@ -346,6 +346,7 @@ impl Project {
                 .archive
                 .get(ROOT)
                 .context("немає 3D/3dmodel.model")?,
+            &limits,
         )?;
         ensure!(
             root.tree.attr("unit").is_none_or(|u| u == "millimeter"),
@@ -713,38 +714,55 @@ fn mesh_fingerprint(mesh: &IndexedMesh) -> u64 {
     h.finish()
 }
 
-fn read_model(bytes: &[u8]) -> Result<ModelFile> {
-    let source: Arc<str> = std::str::from_utf8(bytes)?.into();
-    // Дерево й сітки — два незалежні проходи тим самим текстом: малі файли по черзі.
-    if source.len() < 1 << 20 {
-        let tree = XmlNode::parse(source.clone())?;
-        return Ok(ModelFile { tree, meshes: read_meshes(&source)?, objects: OnceLock::new() });
-    }
-    let (tree, meshes) = std::thread::scope(|scope| {
-        let tree = scope.spawn(|| XmlNode::parse(source.clone()));
-        let meshes = read_meshes(&source);
-        (tree.join().expect("дерево 3MF"), meshes)
-    });
-    Ok(ModelFile { tree: tree?, meshes: meshes?, objects: OnceLock::new() })
-}
-
 type Meshes = HashMap<u32, (Arc<IndexedMesh>, OnceLock<u64>)>;
 
-/// Три перші атрибути елемента з іменами `keys` саме в цьому порядку, без сутностей (`&`)
-/// і чогось після них; інакше `None` — тоді повний розбір із перевірками quick-xml.
-fn three<'a>(tag: &'a str, keys: [&str; 3]) -> Option<[&'a str; 3]> {
-    let mut rest = tag.split_once(|c: char| c.is_ascii_whitespace())?.1;
-    let mut out = [""; 3];
-    for (slot, key) in out.iter_mut().zip(keys) {
-        rest = rest.trim_ascii_start().strip_prefix(key)?.strip_prefix("=\"")?;
-        let end = memchr::memchr(b'"', rest.as_bytes())?;
-        *slot = &rest[..end];
-        rest = &rest[end + 1..];
-    }
-    (rest.trim_ascii().is_empty() && !out.iter().any(|v| v.contains(['&', '<']))).then_some(out)
+/// Менші файли розбираються одним потоком.
+const PARALLEL_MODEL: usize = 1 << 20;
+
+fn read_model(bytes: &[u8], limits: &LoadLimits) -> Result<ModelFile> {
+    let source: Arc<str> = std::str::from_utf8(bytes)?.into();
+    // Дерево й сітки — два незалежні проходи тим самим текстом. Помилка дерева важливіша:
+    // так було, коли проходи йшли один за одним.
+    let (tree, meshes) = if source.len() < PARALLEL_MODEL {
+        (XmlNode::parse(source.clone())?, read_meshes(&source, limits)?)
+    } else {
+        let (tree, meshes) = std::thread::scope(|scope| {
+            let tree = scope.spawn(|| XmlNode::parse(source.clone()));
+            let meshes = read_meshes(&source, limits);
+            (tree.join(), meshes)
+        });
+        (tree.map_err(|_| anyhow::anyhow!("не вдалося прочитати XML моделі"))??, meshes?)
+    };
+    Ok(ModelFile { tree, meshes, objects: OnceLock::new() })
 }
 
-fn read_meshes(source: &str) -> Result<Meshes> {
+/// Значення атрибутів `keys`, якщо їх рівно три, саме в цьому порядку, у подвійних лапках і
+/// без сутностей. Так пишуть вершини й грані всі слайсери; решта (`None`) іде повним розбором
+/// quick-xml, тож ця функція має відмовлятись від усього, у чому не певна.
+fn three_attributes<'a>(tag: &'a str, keys: [&str; 3]) -> Option<[&'a str; 3]> {
+    let is_space = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    let mut rest = &tag[tag.find(is_space)?..];
+    let mut out = [""; 3];
+    for (value, key) in out.iter_mut().zip(keys) {
+        // Між атрибутами обов’язково пробіл.
+        rest = rest.strip_prefix(is_space)?.trim_start_matches(is_space);
+        rest = rest.strip_prefix(key)?.strip_prefix("=\"")?;
+        let end = memchr::memchr(b'"', rest.as_bytes())?;
+        *value = &rest[..end];
+        if value.contains(['&', '<']) {
+            return None;
+        }
+        rest = &rest[end + 1..];
+    }
+    rest.trim_start_matches(is_space).is_empty().then_some(out)
+}
+
+/// Сітки всіх об’єктів файлу. Межа `limits.triangles` діє тут, під час читання, а не лише на
+/// використані сітки: інакше файл спершу зайняв би пам’ять, а відмова прийшла б потім. Вершин
+/// справжня сітка має щонайбільше три на трикутник.
+fn read_meshes(source: &str, limits: &LoadLimits) -> Result<Meshes> {
+    let mut left = (limits.triangles.saturating_mul(3), limits.triangles);
+    let too_many = || anyhow::anyhow!("3MF розгортається в надто багато частин або трикутників — файл пошкоджений або зловмисний");
     let mut reader = Reader::from_str(source);
     let mut current = None;
     let mut meshes = HashMap::new();
@@ -762,30 +780,35 @@ fn read_meshes(source: &str) -> Result<Meshes> {
                     mesh = IndexedMesh::default();
                 }
                 "vertex" => {
-                    if let Some(v) = three(&e, ["x", "y", "z"]) {
-                        let p = [v[0].parse::<f64>()?, v[1].parse()?, v[2].parse()?];
-                        ensure!(p.iter().all(|n| n.is_finite()), "нескінченна вершина");
-                        mesh.positions.push(p);
-                        continue;
-                    }
-                    let a = attrs(&e)?;
+                    left.0 = left.0.checked_sub(1).ok_or_else(too_many)?;
                     let mut p = [0.; 3];
-                    for (i, key) in ["x", "y", "z"].iter().enumerate() {
-                        p[i] = a
-                            .get(*key)
-                            .context("вершина без координат")?
-                            .parse::<f64>()?;
+                    if let Some(values) = three_attributes(&e, ["x", "y", "z"]) {
+                        for (p, value) in p.iter_mut().zip(values) {
+                            *p = value.parse::<f64>()?;
+                        }
+                    } else {
+                        let a = attrs(&e)?;
+                        for (i, key) in ["x", "y", "z"].iter().enumerate() {
+                            p[i] = a
+                                .get(*key)
+                                .context("вершина без координат")?
+                                .parse::<f64>()?;
+                        }
                     }
                     ensure!(p.iter().all(|n| n.is_finite()), "нескінченна вершина");
                     mesh.positions.push(p);
                 }
                 "triangle" => {
-                    if let Some(v) = three(&e, ["v1", "v2", "v3"]) {
-                        mesh.triangles.push([v[0].parse()?, v[1].parse()?, v[2].parse()?]);
+                    left.1 = left.1.checked_sub(1).ok_or_else(too_many)?;
+                    let mut t = [0; 3];
+                    if let Some(values) = three_attributes(&e, ["v1", "v2", "v3"]) {
+                        for (t, value) in t.iter_mut().zip(values) {
+                            *t = value.parse()?;
+                        }
+                        mesh.triangles.push(t);
                         continue;
                     }
                     let mut a = attrs(&e)?;
-                    let mut t = [0; 3];
                     for (i, key) in ["v1", "v2", "v3"].iter().enumerate() {
                         t[i] = a.remove(*key).context("грань без індексів")?.parse()?;
                     }
@@ -851,7 +874,7 @@ fn collect_volumes(
     if !files.contains_key(path) {
         files.insert(
             path.into(),
-            read_model(archive.get(path).with_context(|| format!("немає {path}"))?)?,
+            read_model(archive.get(path).with_context(|| format!("немає {path}"))?, limits)?,
         );
     }
     let file = &files[path];
@@ -1701,5 +1724,226 @@ fn hash_xml(n: &XmlNode, h: &mut impl Hasher) {
                 source[*start..*end].hash(h);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod mesh_reader_tests {
+    use super::*;
+
+    /// Розбір сіток до прямого читання вершин і граней: кожен елемент — через quick-xml.
+    fn reference(source: &str) -> Result<HashMap<u32, IndexedMesh>> {
+        let mut reader = Reader::from_str(source);
+        let (mut current, mut meshes, mut mesh) = (None, HashMap::new(), IndexedMesh::default());
+        loop {
+            match reader.read_event()? {
+                Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
+                    "object" => {
+                        current = Some(attrs(&e)?.get("id").context("обʼєкт без id")?.parse::<u32>()?);
+                        mesh = IndexedMesh::default();
+                    }
+                    "vertex" => {
+                        let a = attrs(&e)?;
+                        let mut p = [0.; 3];
+                        for (i, key) in ["x", "y", "z"].iter().enumerate() {
+                            p[i] = a.get(*key).context("вершина без координат")?.parse::<f64>()?;
+                        }
+                        ensure!(p.iter().all(|n| n.is_finite()), "нескінченна вершина");
+                        mesh.positions.push(p);
+                    }
+                    "triangle" => {
+                        let mut a = attrs(&e)?;
+                        let mut t = [0; 3];
+                        for (i, key) in ["v1", "v2", "v3"].iter().enumerate() {
+                            t[i] = a.remove(*key).context("грань без індексів")?.parse()?;
+                        }
+                        if !a.is_empty() {
+                            mesh.triangle_attributes.insert(mesh.triangles.len(), a);
+                        }
+                        mesh.triangles.push(t);
+                    }
+                    _ => {}
+                },
+                Event::End(e) if e.local_name().as_ref() == "object" => {
+                    if let Some(id) = current.take() {
+                        ensure!(
+                            mesh.triangles.iter().flatten().all(|&i| (i as usize) < mesh.positions.len()),
+                            "індекс вершини поза сіткою"
+                        );
+                        ensure!(!meshes.contains_key(&id), "повторений ID обʼєкта");
+                        meshes.insert(id, std::mem::take(&mut mesh));
+                    }
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        Ok(meshes)
+    }
+
+    /// Обидва розбори дають ті самі сітки (числа — побітово) або ту саму помилку.
+    fn same(source: &str) -> Result<HashMap<u32, IndexedMesh>, String> {
+        let old = reference(source).map_err(|e| format!("{e:#}"));
+        let new = read_meshes(source, &LoadLimits::LOCAL)
+            .map(|m| m.into_iter().map(|(id, (mesh, _))| (id, (*mesh).clone())).collect::<HashMap<_, _>>())
+            .map_err(|e| format!("{e:#}"));
+        let bits = |m: &IndexedMesh| m.positions.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!(old, new, "{source}");
+        if let (Ok(old), Ok(new)) = (&old, &new) {
+            assert!(old.iter().all(|(id, m)| bits(m) == bits(&new[id])), "{source}");
+        }
+        new
+    }
+
+    fn model(vertices: &str, triangles: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?><model><resources><object id="7"><mesh><vertices>{vertices}</vertices><triangles>{triangles}</triangles></mesh></object></resources></model>"#
+        )
+    }
+
+    const V: &str = r#"<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>"#;
+    const T: &str = r#"<triangle v1="0" v2="1" v3="2"/>"#;
+
+    #[test]
+    fn fast_path_reads_every_form_like_quick_xml() {
+        // Вершини, що мають прочитатись, — у будь-якому допустимому записі.
+        for one in [
+            r#"<vertex x="1.5" y="-2" z="3"/>"#,
+            r#"<vertex z="3" x="1.5" y="-2"/>"#,
+            r#"<vertex x='1.5' y='-2' z='3'/>"#,
+            r#"<vertex x="1.5" y='-2' z="3"/>"#,
+            "<vertex\n\tx=\"1.5\"\r\n  y=\"-2\"\t z=\"3\" />",
+            r#"<vertex x = "1.5" y= "-2" z ="3"/>"#,
+            r#"<vertex x="15e-1" y="-0.2E+1" z="+3.0"/>"#,
+            r#"<vertex x="1.5" y="-2" z="3" w="9"/>"#,
+            r#"<vertex x="1&#46;5" y="&#45;2" z="3"/>"#,
+            r#"<m:vertex xmlns:m="u" x="1.5" y="-2" z="3"/>"#,
+            r#"<m:vertex x="1.5" y="-2" z="3"/>"#,
+            r#"<vertex x="1.5" y="-2" z="3"></vertex>"#,
+            r#"<!-- <vertex x="8" y="8" z="8"/> --><vertex x="1.5" y="-2" z="3"/><!---->"#,
+            r#"<![CDATA[<vertex x="8" y="8" z="8"/>]]><vertex x="1.5" y="-2" z="3"/>"#,
+        ] {
+            let meshes = same(&model(&format!("{V}{one}"), T)).unwrap();
+            assert_eq!(meshes[&7].positions[3], [1.5, -2.0, 3.0], "{one}");
+        }
+        // Зламане чи дивне: головне — та сама відповідь.
+        for one in [
+            r#"<vertex x="1"y="2"z="3"/>"#,
+            r#"<vertex x="1" y="2"/>"#,
+            r#"<vertex x="1" y="2" z=""/>"#,
+            r#"<vertex x=" 1" y="2" z="3"/>"#,
+            r#"<vertex x="1" y="2" z="3" z="4"/>"#,
+            r#"<vertex x="1" x="1" y="2" z="3"/>"#,
+            r#"<vertex x="nan" y="2" z="3"/>"#,
+            r#"<vertex x="1e999" y="2" z="3"/>"#,
+            r#"<vertex x="-0" y="1e-400" z="4.9e-324"/>"#,
+            r#"<vertex x="1,5" y="2" z="3"/>"#,
+            r#"<vertex x="1&bad;" y="2" z="3"/>"#,
+            r#"<vertex x="<" y="2" z="3"/>"#,
+            r#"<vertex x="1" y="2" z="3/>"#,
+            r#"<vertex x=1 y=2 z=3/>"#,
+            r#"<vertex X="1" Y="2" Z="3"/>"#,
+            r#"<vertex m:x="1" y="2" z="3"/>"#,
+            "<vertex\u{a0}x=\"1\" y=\"2\" z=\"3\"/>",
+            "<vertex x=\"1\"\u{2003}y=\"2\" z=\"3\"/>",
+            "<vertex\u{b}x=\"1\" y=\"2\" z=\"3\"/>",
+            "<vertex/>",
+            "<vertex >",
+            "<vertex",
+        ] {
+            let _ = same(&model(&format!("{V}{one}"), T));
+        }
+        for one in [
+            r#"<triangle v3="2" v1="0" v2="1"/>"#,
+            r#"<triangle v1="0" v2="1" v3="2" pid="1" p1="0"/>"#,
+            r#"<triangle paint_color="8" v1="0" v2="1" v3="2"/>"#,
+            r#"<triangle v1="+0" v2="01" v3="2"/>"#,
+            r#"<triangle v1="0" v2="1" v3="3"/>"#,
+            r#"<triangle v1="0" v2="1" v3="-1"/>"#,
+            r#"<triangle v1="0" v2="1" v3="4294967296"/>"#,
+            r#"<triangle v1="0" v2="1" v3="2.0"/>"#,
+            r#"<triangle v1="0" v2="1"/>"#,
+            r#"<p:triangle v1="0" v2="1" v3="2"/>"#,
+        ] {
+            let _ = same(&model(V, &format!("{T}{one}{T}")));
+        }
+        let object = &model(V, T);
+        for odd in ["".into(), object.replace("id=\"7\"", ""), object.replace("</model>", ""), object.replace("</object>", "</objekt>"), object.replace("</resources>", &format!("{}</resources>", &object[object.find("<object").unwrap()..object.find("</resources").unwrap()]))] {
+            let _ = same(&odd);
+        }
+    }
+
+    #[test]
+    fn mutated_xml_never_panics_and_matches_quick_xml() {
+        let source = model(&V.repeat(3), &format!("{T}<triangle v1=\"0\" v2=\"1\" v3=\"2\" pid=\"4\"/>{T}"));
+        let chars = br#"<>/"'=&;! x1zv.-e"#;
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 20) as usize % n
+        };
+        let mut read = 0;
+        for _ in 0..20_000 {
+            let mut bytes = source.clone().into_bytes();
+            for _ in 0..1 + below(3) {
+                let at = below(bytes.len());
+                match below(4) {
+                    0 => bytes[at] = chars[below(chars.len())],
+                    1 => bytes.insert(at, chars[below(chars.len())]),
+                    2 => drop(bytes.remove(at)),
+                    _ => bytes.truncate(at.max(1)),
+                }
+            }
+            read += usize::from(same(&String::from_utf8(bytes).unwrap()).is_ok());
+        }
+        assert!(read > 100, "мутації лишили читабельними лише {read}");
+    }
+
+    #[test]
+    fn every_repository_sample_reads_the_same() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut found = 0;
+        for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "3mf")) {
+            let mut zip = ZipArchive::new(File::open(file.path()).unwrap()).unwrap();
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).unwrap();
+                if entry.name().unwrap().ends_with(".model") {
+                    let text = std::io::read_to_string(&mut entry).unwrap();
+                    found += same(&text).unwrap().values().filter(|m| !m.triangles.is_empty()).count();
+                }
+            }
+        }
+        assert!(found > 0);
+    }
+
+    /// Межа діє під час читання: сітка, на яку ніхто не посилається, теж не займає пам’ять.
+    #[test]
+    fn limits_stop_reading_before_the_mesh_is_stored() {
+        let limits = |triangles| LoadLimits { triangles, ..LoadLimits::UPLOAD };
+        let read = |source: &str, max| read_meshes(source, &limits(max)).map(|_| ()).map_err(|e| e.to_string());
+        let source = model(V, &T.repeat(10));
+        assert_eq!(read(&source, 10), Ok(()));
+        assert!(read(&source, 9).unwrap_err().contains("надто багато"));
+        assert!(read(&source.replace(" v3", " paint_color=\"4\" v3"), 9).unwrap_err().contains("надто багато"));
+        // Самі вершини: щонайбільше три на дозволений трикутник. Хвіст файлу зламаний, але до
+        // нього не доходить — читання зупинилось раніше.
+        assert!(read(&format!("{}<", model(&V.repeat(5), T)), 4).unwrap_err().contains("надто багато"));
+        // Об’єкти рахуються разом.
+        let two = format!("{}{}", model(V, &T.repeat(6)), model(V, &T.repeat(6)).replace("id=\"7\"", "id=\"8\""));
+        assert!(read(&two, 11).unwrap_err().contains("надто багато"));
+    }
+
+    /// Великий файл читають два потоки: помилка дерева чи сітки — помилка, а не паніка.
+    #[test]
+    fn large_models_report_errors_from_both_passes() {
+        let good = model(&V.repeat(15_000), &T.repeat(10_000));
+        assert!(good.len() > PARALLEL_MODEL);
+        let read = |s: &str| read_model(s.as_bytes(), &LoadLimits::LOCAL).map(|m| m.meshes[&7].0.triangles.len());
+        assert_eq!(read(&good).unwrap(), 10_000);
+        assert!(read(&good[..good.len() - 8]).is_err(), "незакритий корінь");
+        assert!(read(&good.replacen("v3=\"2\"", "v3=\"x\"", 1)).is_err(), "зламана грань");
+        assert!(read(&format!("{good}<model/>")).is_err(), "два корені");
     }
 }
