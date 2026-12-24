@@ -1165,7 +1165,7 @@ impl Session {
 
     /// Готує нарізку під блокуванням сесії; сам запуск (`SliceJob::run`) можна робити поза нею.
     pub fn prepare_slice(&mut self, args: SliceArgs) -> Result<SliceJob> {
-        self.loaded()?;
+        crate::plate_fit::check_plate(&self.loaded()?.project, args.plate)?;
         let base = self.base_selection()?;
         let overrides = self.overrides.clone();
         let presets = self.presets()?;
@@ -1209,6 +1209,7 @@ impl Session {
             .into_temp_path();
         let project = &self.loaded()?.project;
         project.save_3mf_for_engine(&input)?;
+        let volume = crate::plate_fit::build_volume(&store, &sel.machine, &overrides.machine);
         // Як у GUI (Workspace::start_slice): 3MF з Bambu Studio в Orca інакше падає з −24.
         let allow_newer_file =
             engine.kind == slicer::EngineKind::Orca && project.from_bambu_studio();
@@ -1220,6 +1221,8 @@ impl Session {
             selection: sel,
             overrides,
             allow_newer_file,
+            project: project.clone(),
+            volume,
         })
     }
 
@@ -1676,7 +1679,7 @@ impl Session {
                 if created {
                     self.loaded = None;
                 }
-                return Err(err);
+                return Err(crate::plate_fit::explain_no_room(err, &model, (lo, hi)));
             }
         };
         let p = &self.loaded()?.project;
@@ -2407,6 +2410,9 @@ pub struct SliceJob {
     selection: slicer::Selection,
     overrides: Overrides,
     allow_newer_file: bool,
+    /// Той самий стан, що у `input`: причина відмови й попередження — за ним.
+    project: Project,
+    volume: Option<project::BuildVolume>,
 }
 
 impl SliceJob {
@@ -2416,7 +2422,8 @@ impl SliceJob {
     }
 
     pub fn run_cancellable(self, cancellation: &slicer::SliceCancellation) -> Result<Value> {
-        let out = slicer::slice_with_engine_cancellable(
+        let volume = self.volume.as_ref();
+        let mut out = slicer::slice_with_engine_cancellable(
             &self.engine,
             &self.store,
             &SliceRequest {
@@ -2427,7 +2434,9 @@ impl SliceJob {
                 overrides: self.overrides.clone(),
             },
             cancellation,
-        )?;
+        )
+        .map_err(|err| crate::plate_fit::explain_error(err, &self.project, self.plate, volume))?;
+        crate::plate_fit::add_warnings(&mut out, &self.project, self.plate, volume);
         Ok(slice_value(self.plate, self.engine.kind, &self.selection, &out))
     }
 }

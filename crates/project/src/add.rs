@@ -4,6 +4,7 @@
 
 use crate::{
     DAffine3, DMat3, DVec3, IndexedMesh, Instance, InstanceRef, Object, Project, Volume, VolumeKind, clean_name,
+    fit::BRIM,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -20,9 +21,6 @@ pub const SOURCE_VOLUME_ID: &str = "source_volume_id";
 pub const IMPORT_EXTENSIONS: &[&str] = &["stl", "3mf", "obj"];
 /// Розширення з однією сіткою — для «Перезавантажити» й «Замінити».
 pub const MESH_EXTENSIONS: &[&str] = &["stl", "obj"];
-
-/// Відступ від краю столу для доданої моделі, мм: стільки займає типовий brim із запасом.
-const BRIM: f64 = 6.0;
 
 impl Volume {
     /// Шлях до вихідного файлу сітки, якщо відомий.

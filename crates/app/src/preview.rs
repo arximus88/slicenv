@@ -2177,7 +2177,7 @@ fn failure_card(
         Some(f) => (
             f.kind,
             tr(f.title),
-            tr(f.hint),
+            crate::i18n::tr_rendered(&f.hint),
             f.reason.clone(),
             f.code.map(|c| crate::tr_format!("код {}", c)).or(f.signal.map(|s| {
                 // Windows: NTSTATUS аварії (0xC0000005), а не «сигнал −1073741819».

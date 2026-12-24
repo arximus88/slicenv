@@ -106,12 +106,24 @@ impl SliceWork {
         };
         cancellation.check()?;
         request.input = path;
+        let volume = mcp::plate_fit::build_volume(&store, &request.selection.machine, &request.overrides.machine);
         let mut output = {
             let _s = paths::profile::Span::new("slice::engine");
-            slicer::slice_with_engine_cancellable(&engine, &store, &request, cancellation)?
+            match slicer::slice_with_engine_cancellable(&engine, &store, &request, cancellation) {
+                Ok(output) => output,
+                Err(err) => {
+                    return Err(match &snapshot.project {
+                        Some(project) => mcp::plate_fit::explain_error(err, project, plate, volume.as_ref()),
+                        None => err,
+                    });
+                }
+            }
         };
         crate::slice_cache::discard_input_copies(&output.gcode_3mf, &request.input);
         output.warnings.extend(substitutions);
+        if let Some(project) = &snapshot.project {
+            mcp::plate_fit::add_warnings(&mut output, project, plate, volume.as_ref());
+        }
         cancellation.check()?;
         // Сумісний режим: архів зібрав Slicenv без мініатюр рушія. Принтер і Bambu
         // Connect показують plate_N.png, тож малюємо їх своїм рендерером.

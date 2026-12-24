@@ -44,8 +44,8 @@ pub(crate) fn message_text(warning: &SliceWarning) -> String {
         return crate::i18n::tr(text);
     }
     match warning {
-        // Власні тексти `slicer` (конфлікт траєкторій) мають переклад; англійські — як є.
-        SliceWarning::Engine(text) => crate::i18n::tr(text.trim()),
+        // Власні тексти `slicer` і `mcp::plate_fit` мають переклад; англійські — як є.
+        SliceWarning::Engine(text) => crate::i18n::tr_rendered(text.trim()),
         other => other.to_string(),
     }
 }

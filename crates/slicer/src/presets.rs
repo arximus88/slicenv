@@ -1367,6 +1367,14 @@ impl PresetStore {
         (hi[0] > lo[0] && hi[1] > lo[1]).then_some((lo, hi))
     }
 
+    /// Висота робочої зони принтера, мм.
+    pub fn printable_height(&self, machine: &str) -> Option<f64> {
+        let config = self.flatten(Kind::Machine, machine).ok()?;
+        let value = config.get("printable_height")?;
+        let height = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())?;
+        (height.is_finite() && height > 0.0).then_some(height)
+    }
+
     /// Повний профіль: батьки → шаблони з `include` → власні ключі.
     pub fn flatten(&self, kind: Kind, name: &str) -> Result<Map<String, Value>> {
         let info = self
