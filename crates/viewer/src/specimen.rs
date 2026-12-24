@@ -97,6 +97,26 @@ fn radius(t: f32) -> f32 {
     RADIUS * (RIM + (1.0 - RIM) * (PI * t).sin().powf(BARREL))
 }
 
+/// Та сама форма для трасування тіні (photo/trace.wgsl): шейдер бере числа звідси, а не свої.
+pub(crate) fn shape_wgsl() -> String {
+    [
+        ("HEIGHT", HEIGHT),
+        ("RADIUS", RADIUS),
+        ("RIM", RIM),
+        ("BARREL", BARREL),
+        ("CORNERS", CORNERS),
+        ("BAND", BAND),
+        ("BULGE", BULGE),
+        ("BULGE_EDGE", BULGE_EDGE),
+        ("BAND_BULGE", BAND_BULGE),
+        ("TWIST", TWIST),
+        ("PHASE", PHASE),
+    ]
+    .iter()
+    .map(|(name, value)| format!("const VASE_{name}: f32 = {value:?};\n"))
+    .collect()
+}
+
 /// Траєкторія вази навколо (0, 0), низ на z = 0; `rough` — нерівність шарів, мм ([`WOBBLE`]).
 pub fn vase(rough: f32) -> Toolpath {
     let count = (HEIGHT / LAYER) as usize;
@@ -288,6 +308,26 @@ mod tests {
         // Найтемніший зелений канал паперу під вазою: рожева тінь, не сірий папір.
         let shade = (140..165).map(|y| red.get_pixel(60, y).0).min_by_key(|p| p[1]).unwrap();
         assert!(shade[1] < 234 && shade[0] > shade[1] + 5, "{shade:?}");
+    }
+
+    /// Папір під непрозорою вазою трасується (photo/trace.wgsl): найтемніший у шві під дном,
+    /// світлішає далі, забарвлений пластиком, під білою світліший; тло поза тінню не змінене.
+    #[test]
+    fn opaque_vase_casts_a_traced_shadow() {
+        let Some(mut r) = crate::test_renderer("specimen_shadow") else { return };
+        let table = crate::MaterialTable::builtin();
+        let specimen = Specimen::new(&r);
+        let mut shot = |color| specimen.shot(&mut r, table.resolve(table.index_of("petg").unwrap(), color), 192).unwrap();
+        // Дно — на 0.76 висоти кадру.
+        let column = |img: &image::RgbaImage| [147, 150, 156, 175].map(|y| img.get_pixel(96, y).0[0]);
+        let black = shot([0.05, 0.05, 0.05]);
+        let dark = column(&black);
+        assert!(dark.is_sorted() && dark[0] < 190 && dark[3] >= 234, "{dark:?}");
+        assert!(black.get_pixel(5, 60).0[0].abs_diff(240) <= 1);
+        let orange = shot([1.0, 0.4, 0.12]).get_pixel(96, 147).0;
+        assert!(orange[0] > orange[1] + 20, "{orange:?}");
+        let white = column(&shot([1.0, 1.0, 1.0]));
+        assert!(white[0] > dark[0] + 20 && white[0] < 236, "{white:?} {dark:?}");
     }
 
     /// Тло — рівно `#F0F0F0`, виріб — кольору філаменту, і після каталогу звичайне «Фото»

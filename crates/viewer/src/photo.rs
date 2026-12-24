@@ -1050,7 +1050,21 @@ impl Photo {
         let bead_pipeline = pipeline(Spec { layout: &bead_layout, label: "photo_bead", vs: "vs_bead", fs: "fs_bead", buffer: None, topology: tri, depth: true, coverage: true });
         let bead_opaque_pipeline = pipeline(Spec { layout: &bead_layout, label: "photo_bead_opaque", vs: "vs_bead_opaque", fs: "fs_bead", buffer: None, topology: tri, depth: true, coverage: true });
         let bed_pipeline = pipeline(Spec { layout: &scene_layout, label: "photo_bed", vs: "vs_mesh", fs: "fs_bed", buffer: Some(mesh_layout()), topology: tri, depth: true, coverage: false });
-        let floor_pipeline = pipeline(Spec { layout: &scene_layout, label: "photo_floor", vs: "vs_mesh", fs: "fs_floor", buffer: Some(mesh_layout()), topology: tri, depth: true, coverage: false });
+        let floor = |shader, vs, fs| {
+            render_pipeline(device, shader, Spec { layout: &scene_layout, label: "photo_floor", vs, fs, buffer: Some(mesh_layout()), topology: tri, depth: true, coverage: false })
+        };
+        // Папір каталогу трасує шляхи до вази (trace.wgsl); окремий модуль, щоб «Фото» його не збирало.
+        let floor_pipeline = if settings.stage == Stage::Catalog {
+            let shape = crate::specimen::shape_wgsl();
+            let trace = module(
+                device,
+                "photo_paper",
+                &[include_str!("photo/env.wgsl"), include_str!("photo/bead.wgsl"), include_str!("photo/photo.wgsl"), &shape, include_str!("photo/trace.wgsl")],
+            );
+            floor(&trace, "vs_paper", "fs_paper")
+        } else {
+            floor(&shader, "vs_mesh", "fs_floor")
+        };
         let background_pipeline = pipeline(Spec { layout: &scene_layout, label: "photo_background", vs: "vs_screen", fs: "fs_background", buffer: None, topology: tri, depth: false, coverage: false });
         let line_pipeline = pipeline(Spec {
             layout: &scene_layout,
