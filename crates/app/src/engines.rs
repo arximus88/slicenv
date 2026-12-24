@@ -799,6 +799,8 @@ impl Workspace {
         };
         // Зміни, які були на момент старту: якщо під час завантаження додалися нові — скасовуємо.
         let edits_at_start = self.pending_edits().len();
+        // І лише для того самого документа: перенесені зміни — його.
+        let document = self.project_epoch;
         // Нарізка іде старим рушієм — її результат усе одно застаріє. Раніше кнопки
         // були неактивні під час нарізки, і клік мовчки нічого не робив.
         if self.slicing() {
@@ -826,7 +828,9 @@ impl Workspace {
                 this.engine_loading = false;
                 match result {
                     Ok((engine, info, schema, store)) => {
-                        if this.pending_edits().len() != edits_at_start {
+                        let moved = !carried.is_empty() && this.project_epoch != document;
+                        if moved || this.pending_edits().len() != edits_at_start {
+                            this.slice_after_engine_switch = None;
                             this.toast(
                                 ToastKind::Warning,
                                 "Зміну рушія скасовано: під час завантаження змінено пресет",
@@ -1123,7 +1127,7 @@ impl Workspace {
     }
 
     pub fn open_engines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_modal(Rc::new(move |ws,_,cx| {
+        self.open_app_modal(Rc::new(move |ws,_,cx| {
             let z = zed();
             let tr = crate::i18n::tr;
             let engines = installed_with_versions();

@@ -126,6 +126,22 @@ impl ToolPanel {
         };
         (panel, subs)
     }
+
+    fn fields(&self) -> impl Iterator<Item = &Entity<InputState>> {
+        [&self.position, &self.rotate, &self.percent, &self.size].into_iter().flatten()
+    }
+
+    /// Порожнє поле нічого не змінює (`commit_field`): число з іншого проєкту не лишається.
+    pub(crate) fn clear_fields(&self, window: &mut Window, cx: &mut Context<Workspace>) {
+        for input in self.fields() {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+    }
+
+    /// Див. `Workspace::after_field`.
+    pub(crate) fn leave_field(&self, window: &Window, cx: &mut Context<Workspace>) -> bool {
+        self.fields().any(|input| crate::objects::leave_input(input, window, cx))
+    }
 }
 
 fn unit(i: usize) -> DVec3 {

@@ -110,8 +110,9 @@ pub struct PlateSlicing {
 }
 
 impl PlateSlicing {
-    /// Задачі закритого вікна вже не завершаться; нове запустить свої.
-    pub(crate) fn leave_window(&mut self) {
+    /// Фонові задачі пластин належать показаному документу у відкритому вікні. Пішли з нього —
+    /// результат нікуди класти: скасовуємо, а повернення запустить їх знову.
+    pub(crate) fn drop_tasks(&mut self) {
         self.thumbs_task = None;
         self.stats_tasks.clear();
         self.recolour_tasks.clear();
@@ -206,9 +207,9 @@ fn recoloured(
 }
 
 impl PlateSlicing {
-    /// Незавершений запис кольору припаркованого документа починається заново.
-    pub(crate) fn drop_recolours(&mut self) {
-        self.recolour_tasks.clear();
+    /// Скільки пластин мають готову мініатюру (`ui_state`).
+    pub(crate) fn thumbs_ready(&self) -> usize {
+        self.thumbs.values().filter(|(_, image)| image.is_some()).count()
     }
 }
 
@@ -414,7 +415,7 @@ impl Workspace {
                     .spawn(async move { recoloured(&source, number, &changes, snapshot, &bed_type) })
                     .await;
                 this.update(cx, |this, cx| {
-                    // Інша вкладка: її стан не чіпаємо, а свій документ почне заново (`unpark`).
+                    // Інша вкладка: її стан не чіпаємо, а свій документ почне заново (`drop_tasks`).
                     if this.project_epoch != stamp.epoch {
                         return;
                     }
@@ -535,6 +536,9 @@ impl Workspace {
                     })
                     .await;
                 this.update(cx, |this, cx| {
+                    if this.project_epoch != stamp.epoch {
+                        return;
+                    }
                     this.plate_slicing.stats_tasks.remove(&number);
                     // Лише та сама нарізка: перенарізка чи нова епоха вже замінили результат.
                     if let Some(result) = this.plate_slicing.results.get_mut(&number)
@@ -685,6 +689,7 @@ impl Workspace {
             return;
         }
         let project = project.clone();
+        let document = self.project_epoch;
         let task = cx.spawn(async move |this, cx| {
             let images = cx
                 .background_executor()
@@ -709,6 +714,9 @@ impl Workspace {
                 })
                 .await;
             this.update(cx, |this, cx| {
+                if this.project_epoch != document {
+                    return;
+                }
                 for (number, key, image) in images {
                     this.plate_slicing.thumbs.insert(number, (key, image));
                 }

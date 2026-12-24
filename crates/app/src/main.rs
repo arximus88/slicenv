@@ -194,50 +194,61 @@ fn main() {
             theme::apply(cx);
             let prefs = preferences::Preferences::load().unwrap_or_default();
             theme::refresh(prefs.theme, prefs.omarchy_font, cx);
-            // Як у Bambu Studio: Ctrl+R — нарізати, Ctrl+S — зберегти, Del — видалити.
-            cx.bind_keys([
-                gpui::KeyBinding::new("ctrl-,", OpenPreferences, None),
-                gpui::KeyBinding::new("ctrl-s", SaveProject, None),
-                gpui::KeyBinding::new("ctrl-shift-s", SaveProjectAs, None),
-                gpui::KeyBinding::new("ctrl-z", UndoProject, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-shift-z", RedoProject, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-y", RedoProject, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-o", OpenFile, None),
-                gpui::KeyBinding::new("ctrl-n", NewProject, None),
-                gpui::KeyBinding::new("ctrl-w", CloseFile, Some("Workspace")),
-                gpui::KeyBinding::new("ctrl-tab", NextTab, Some("Workspace")),
-                gpui::KeyBinding::new("ctrl-shift-tab", PreviousTab, Some("Workspace")),
-                gpui::KeyBinding::new("ctrl-pagedown", NextTab, Some("Workspace")),
-                gpui::KeyBinding::new("ctrl-pageup", PreviousTab, Some("Workspace")),
-                gpui::KeyBinding::new("ctrl-q", QuitApplication, None),
-                gpui::KeyBinding::new("ctrl-1", GoHome, None),
-                gpui::KeyBinding::new("ctrl-2", GoPrepare, None),
-                gpui::KeyBinding::new("ctrl-3", GoPreview, None),
-                gpui::KeyBinding::new("ctrl-4", GoProject, None),
-                gpui::KeyBinding::new("ctrl-5", GoDevices, None),
-                // Не в текстових полях: Delete там стирає символи, а не вибраний об’єкт.
-                gpui::KeyBinding::new("delete", DeleteSelected, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-d", DuplicateSelected, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-a", SelectAll, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-shift-d", DeleteAll, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-g", MergeAssembly, Some("Workspace")),
-                gpui::KeyBinding::new("ctrl-shift-g", SplitAssembly, Some("Workspace")),
-                gpui::KeyBinding::new("ctrl-r", SliceNow, None),
-                gpui::KeyBinding::new("f5", RefreshLibrary, Some("Workspace")),
-                gpui::KeyBinding::new("q", AutoOrient, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("alt-l", ToggleCollapseAll, Some("Workspace && !Input")),
-                gpui::KeyBinding::new("ctrl-b", ToggleLeftDock, None),
-                gpui::KeyBinding::new("ctrl-alt-b", ToggleRightDock, None),
-                gpui::KeyBinding::new("escape", CloseModal, Some("Workspace")),
-                gpui::KeyBinding::new("enter", WizardNext, Some("Wizard && !Input")),
-                gpui::KeyBinding::new("alt-left", WizardBack, Some("Wizard")),
-                gpui::KeyBinding::new("alt-right", WizardNext, Some("Wizard")),
-            ]);
+            cx.bind_keys(key_bindings());
 
             background::start(launch, requests, cloud, cx);
         });
     // Плагін хмари зупиняється поза GPUI, до загального прибирання бібліотек і TLS.
     drop(shutdown.take());
+}
+
+/// Клавіші проєкту, вкладок і сторінок. Поки відкрито діалог чи майстер, корінь вікна має
+/// ще й контекст `Dialog` (`Workspace::key_context`), і вони не діють: людина бачить діалог, а не
+/// те, що за ним. Нова клавіша без цього правила не пройде тест `dialog_keys`.
+const PROJECT: Option<&str> = Some("Workspace && !Dialog");
+/// Те саме, але не в текстових полях: там ці клавіші правлять текст.
+const FIELD_SAFE: Option<&str> = Some("Workspace && !Dialog && !Input");
+
+/// Як у Bambu Studio: Ctrl+R — нарізати, Ctrl+S — зберегти, Del — видалити.
+fn key_bindings() -> Vec<gpui::KeyBinding> {
+    vec![
+        gpui::KeyBinding::new("ctrl-,", OpenPreferences, PROJECT),
+        gpui::KeyBinding::new("ctrl-s", SaveProject, PROJECT),
+        gpui::KeyBinding::new("ctrl-shift-s", SaveProjectAs, PROJECT),
+        gpui::KeyBinding::new("ctrl-z", UndoProject, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-shift-z", RedoProject, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-y", RedoProject, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-o", OpenFile, PROJECT),
+        gpui::KeyBinding::new("ctrl-n", NewProject, PROJECT),
+        gpui::KeyBinding::new("ctrl-w", CloseFile, PROJECT),
+        gpui::KeyBinding::new("ctrl-tab", NextTab, PROJECT),
+        gpui::KeyBinding::new("ctrl-shift-tab", PreviousTab, PROJECT),
+        gpui::KeyBinding::new("ctrl-pagedown", NextTab, PROJECT),
+        gpui::KeyBinding::new("ctrl-pageup", PreviousTab, PROJECT),
+        gpui::KeyBinding::new("ctrl-q", QuitApplication, None),
+        gpui::KeyBinding::new("ctrl-1", GoHome, PROJECT),
+        gpui::KeyBinding::new("ctrl-2", GoPrepare, PROJECT),
+        gpui::KeyBinding::new("ctrl-3", GoPreview, PROJECT),
+        gpui::KeyBinding::new("ctrl-4", GoProject, PROJECT),
+        gpui::KeyBinding::new("ctrl-5", GoDevices, PROJECT),
+        // Не в текстових полях: Delete там стирає символи, а не вибраний об’єкт.
+        gpui::KeyBinding::new("delete", DeleteSelected, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-d", DuplicateSelected, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-a", SelectAll, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-shift-d", DeleteAll, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-g", MergeAssembly, PROJECT),
+        gpui::KeyBinding::new("ctrl-shift-g", SplitAssembly, PROJECT),
+        gpui::KeyBinding::new("ctrl-r", SliceNow, PROJECT),
+        gpui::KeyBinding::new("f5", RefreshLibrary, PROJECT),
+        gpui::KeyBinding::new("q", AutoOrient, FIELD_SAFE),
+        gpui::KeyBinding::new("alt-l", ToggleCollapseAll, FIELD_SAFE),
+        gpui::KeyBinding::new("ctrl-b", ToggleLeftDock, PROJECT),
+        gpui::KeyBinding::new("ctrl-alt-b", ToggleRightDock, PROJECT),
+        gpui::KeyBinding::new("escape", CloseModal, Some("Workspace")),
+        gpui::KeyBinding::new("enter", WizardNext, Some("Wizard && !Input")),
+        gpui::KeyBinding::new("alt-left", WizardBack, Some("Wizard")),
+        gpui::KeyBinding::new("alt-right", WizardNext, Some("Wizard")),
+    ]
 }
 
 /// Без вікна (`hidden`) на Linux дисплей не потрібен: до нього під’єднуються разом із вікном.
@@ -277,4 +288,39 @@ pub fn group_digits(n: usize) -> String {
         out.push(c);
     }
     out
+}
+
+#[cfg(test)]
+mod dialog_keys {
+    use gpui::{Action as _, KeyContext};
+
+    fn active(contexts: &[&str]) -> Vec<&'static str> {
+        let stack: Vec<KeyContext> = contexts.iter().map(|c| KeyContext::parse(c).unwrap()).collect();
+        super::key_bindings()
+            .iter()
+            .filter(|b| b.predicate().is_none_or(|p| p.depth_of(&stack).is_some()))
+            .map(|b| b.action().name())
+            .collect()
+    }
+
+    /// Під діалогом живі лише вихід і Escape, під майстром — ще його власні кроки.
+    #[test]
+    fn a_dialog_leaves_only_its_own_keys() {
+        let (quit, close) = (crate::QuitApplication.name(), crate::CloseModal.name());
+        assert_eq!(active(&["Workspace Dialog"]), [quit, close]);
+        assert_eq!(active(&["Workspace Dialog", "Input"]), [quit, close]);
+        let (next, back) = (crate::WizardNext.name(), crate::WizardBack.name());
+        assert_eq!(active(&["Workspace Dialog", "Wizard"]), [quit, close, next, back, next]);
+    }
+
+    #[test]
+    fn without_a_dialog_the_scene_keys_work() {
+        let scene = active(&["Workspace"]);
+        for name in [crate::DeleteSelected.name(), crate::SelectAll.name(), crate::NextTab.name(), crate::SaveProject.name()] {
+            assert!(scene.contains(&name), "{name}");
+        }
+        let field = active(&["Workspace", "Input"]);
+        assert!(!field.contains(&crate::DeleteSelected.name()));
+        assert!(field.contains(&crate::NextTab.name()));
+    }
 }

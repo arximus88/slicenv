@@ -292,7 +292,7 @@ use std::rc::Rc;
 impl Workspace {
     pub(crate) fn open_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let runtime = runtime().unwrap_or_else(|| crate::i18n::tr("Не знайдено"));
-        self.open_modal(
+        self.open_app_modal(
             Rc::new(move |ws, _, cx| {
                 let body = div()
                     .p(px(16.))

@@ -97,6 +97,12 @@ impl Workspace {
             "can_print": self.can_send_print(),
             "sliced": matches!(self.slice_state, crate::workspace::SliceState::Done(_)),
             "modal": self.modal.is_some(),
+            // Інструмент сцени й чи є в нього панель параметрів.
+            "tool": self.tool.map(|t| t.key()),
+            "tool_panel": self.tool.is_some() && self.tool_panel.is_some(),
+            "bed_type": self.selection.bed_type,
+            // Скільки пластин мають готову мініатюру.
+            "plate_thumbs": self.plate_slicing.thumbs_ready(),
         });
         state
     }

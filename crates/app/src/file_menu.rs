@@ -15,9 +15,6 @@ use crate::{
     workspace::Workspace,
 };
 
-/// Що зробити після вдалого збереження (наприклад, закрити файл).
-pub type AfterSave = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
-
 impl Workspace {
     /// «Закрити файл» (Ctrl+W): з незбереженими змінами — «Зберегти / Не зберігати /
     /// Скасувати»; після закриття — «Головна».
@@ -60,11 +57,7 @@ impl Workspace {
                                 ui::accent_button("close-file-save", IconName::Save, "Зберегти", true).on_click(
                                     cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
-                                        ws.prompt_save_then(
-                                            Some(Box::new(|ws, _, cx| ws.reset_document(cx))),
-                                            window,
-                                            cx,
-                                        );
+                                        ws.prompt_save_and_close(window, cx);
                                     }),
                                 ),
                             )
@@ -84,19 +77,13 @@ impl Workspace {
         self.origin = Default::default();
         self.waiting_settings = None;
         self.history.clear();
-        self.history_pending = None;
+        self.clear_document_ui();
         self.cancel_slice();
         self.jobs.cancel(crate::jobs::JobKind::Open);
         self.fresh_epoch();
         self.project = None;
         self.rebuild_instance_bounds();
         self.sync_model_color();
-        self.selected = None;
-        self.selected_volume = None;
-        self.selected_instances.clear();
-        self.collapsed_objects.clear();
-        self.cut_enabled = false;
-        self.renderer.set_highlight(None);
         self.model_name = crate::i18n::tr("кубик 20 мм").into();
         self.path = None;
         self.untitled = false;
@@ -107,7 +94,6 @@ impl Workspace {
             mesh: viewer::Mesh::calibration_cube(),
         }];
         self.invalidate_plate_bounds();
-        self.error = None;
         self.active_plate = usize::MAX;
         self.show_plate(0);
         self.preview = None;

@@ -168,6 +168,18 @@ impl PresetEditor {
         self._subscriptions.clear();
     }
 
+    /// Поле цього редактора у фокусі віддає своє значення (`Workspace::after_field`).
+    pub(crate) fn leave_field(&self, window: &Window, cx: &mut Context<Workspace>) -> bool {
+        if self.inputs.values().any(|input| crate::objects::leave_input(input, window, cx)) {
+            return true;
+        }
+        let area = self.areas.values().find(|area| area.focus_handle(cx).is_focused(window));
+        if let Some(area) = area {
+            area.update(cx, |_, cx| cx.emit(InputEvent::Blur));
+        }
+        area.is_some()
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.preset.dirty_keys().next().is_some()
     }
@@ -599,6 +611,10 @@ impl Workspace {
             &input,
             window,
             move |this, input, event: &InputEvent, window, cx| {
+                // Поле іншої вкладки: у цьому редакторі його немає, і значення не сюди.
+                if this.editor(kind).and_then(|e| e.inputs.get(&owned_key)) != Some(input) {
+                    return;
+                }
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                     let text = input.read(cx).value().to_string();
                     let current = this
@@ -654,6 +670,10 @@ impl Workspace {
                 let Some(editor) = this.editor(kind) else {
                     return;
                 };
+                // Поле іншої вкладки — див. `input_for`.
+                if editor.areas.get(&owned_key) != Some(area) {
+                    return;
+                }
                 let kind_of_text = text_kind(this.settings_schema, &owned_key);
                 let old = editor.preset.shown_value(&owned_key);
                 if field_text(kind_of_text, old) != text {

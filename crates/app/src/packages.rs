@@ -522,7 +522,7 @@ impl Workspace {
         if self.packages.busy || active(self, &manifest) {
             return;
         }
-        self.open_modal(
+        self.open_app_modal(
             Rc::new(move |_, _, cx| {
                 let manifest = manifest.clone();
                 let family = manifest["family"].as_str().unwrap_or("").to_owned();
@@ -565,7 +565,7 @@ impl Workspace {
         );
     }
     fn show_packages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_modal(Rc::new(|ws,window,cx|{
+        self.open_app_modal(Rc::new(|ws,window,cx|{
             let z=zed();
             let mut rows=div().id("package-list").max_h(px((f32::from(window.viewport_size().height)-300.).clamp(140.,460.))).overflow_y_scroll().flex().flex_col().gap(px(10.));
             // Кожна родина: найновіша версія відкрито, старші — під «Старші версії (N)».

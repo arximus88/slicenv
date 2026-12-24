@@ -35,6 +35,15 @@ enum Field {
     Scale,
 }
 
+/// Поле `input` у фокусі: повідомляє, що з нього йдуть, — підписник запише значення.
+pub(crate) fn leave_input(input: &Entity<InputState>, window: &Window, cx: &mut Context<Workspace>) -> bool {
+    let focused = gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window);
+    if focused {
+        input.update(cx, |_, cx| cx.emit(InputEvent::Blur));
+    }
+    focused
+}
+
 /// Пластини й GPU-сітки частин будуються у `viewer` — там їх міряють бенчмарки без вікна.
 pub use viewer::{local_mesh, plates_of};
 
@@ -49,6 +58,11 @@ fn plate_key(number: u32) -> Option<u32> {
 }
 
 impl TransformInputs {
+    /// Див. `Workspace::after_field`.
+    pub(crate) fn leave_field(&self, window: &Window, cx: &mut Context<Workspace>) -> bool {
+        [&self.x, &self.y, &self.z_rot, &self.scale].into_iter().any(|input| leave_input(input, window, cx))
+    }
+
     pub fn new(
         window: &mut Window,
         cx: &mut Context<Workspace>,
@@ -516,34 +530,30 @@ impl Workspace {
 
     /// «Зберегти проєкт» (Ctrl+S): перший раз — діалог, після підтвердження — мовчки туди ж.
     pub fn prompt_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_with(false, None, window, cx);
+        self.save_with(false, false, window, cx);
     }
 
     /// «Зберегти як…» (Ctrl+Shift+S): завжди діалог; новий шлях стає підтвердженим.
     pub fn prompt_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_with(true, None, window, cx);
+        self.save_with(true, false, window, cx);
     }
 
-    /// Зберегти (діалог чи мовчки — `save_flow::save_action`) і, якщо збережено, виконати `then`.
-    pub fn prompt_save_then(
-        &mut self,
-        then: Option<crate::file_menu::AfterSave>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.save_with(false, then, window, cx);
+    /// Зберегти (діалог чи мовчки — `save_flow::save_action`) і, якщо збережено, закрити.
+    pub fn prompt_save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_with(false, true, window, cx);
     }
 
     fn save_with(
         &mut self,
         force_dialog: bool,
-        then: Option<crate::file_menu::AfterSave>,
+        close: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.project.is_none() {
             return;
         }
+        let document = self.project_epoch;
         let action = crate::save_flow::save_action(
             self.path.as_deref(),
             self.save_target.as_deref(),
@@ -553,7 +563,7 @@ impl Workspace {
         let (dir, name) = match action {
             None => return,
             Some(crate::save_flow::SaveAction::Silent(target)) => {
-                self.write_project(target, then, window, cx);
+                self.save_document(document, target, close, cx);
                 return;
             }
             Some(crate::save_flow::SaveAction::Dialog { dir, name }) => (dir, name),
@@ -564,26 +574,23 @@ impl Workspace {
                 return;
             };
             let target = crate::save_flow::normalize_target(target);
-            this.update_in(cx, |this, window, cx| this.write_project(target, then, window, cx))
+            // Поки діалог був відкритий, могли показати інший проєкт.
+            this.update(cx, |this, cx| this.save_document(document, target, close, cx))
                 .ok();
         })
         .detach();
     }
 
     /// Записати проєкт у `target`. Успіх — шлях підтверджено, крапка змін знімається;
-    /// помилка — повідомлення, і наступний Ctrl+S знову спитає шлях.
-    fn write_project(
-        &mut self,
-        target: PathBuf,
-        then: Option<crate::file_menu::AfterSave>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// помилка — повідомлення, і наступний Ctrl+S знову спитає шлях. `true` — записано.
+    pub(crate) fn write_project(&mut self, target: PathBuf, cx: &mut Context<Self>) -> bool {
         let Some(mut project) = self.project.clone() else {
-            return;
+            return false;
         };
         project.config = self.effective_project_config();
-        match project.save_3mf(&target) {
+        let result = project.save_3mf(&target);
+        let saved = result.is_ok();
+        match &result {
             Ok(()) => {
                 self.model_name = target
                     .file_name()
@@ -597,26 +604,28 @@ impl Workspace {
                 self.edited = false;
                 self.untitled = false;
                 self.drop_draft();
-                self.toast(
-                    ToastKind::Success,
-                    crate::tr_format!("Збережено {}", crate::shorten_home(&target)),
-                    cx,
-                );
-                if let Some(then) = then {
-                    then(self, window, cx);
-                }
             }
-            Err(err) => {
-                self.save_target = None;
-                self.toast(
-                    ToastKind::Error,
-                    crate::tr_format!(
-                        "Не вдалося зберегти {path}: {err:#}",
-                        path = crate::shorten_home(&target)
-                    ),
-                    cx,
-                );
-            }
+            Err(_) => self.save_target = None,
+        }
+        self.report_saved(&target, result, cx);
+        saved
+    }
+
+    pub(crate) fn report_saved(&mut self, target: &Path, result: anyhow::Result<()>, cx: &mut Context<Self>) {
+        match result {
+            Ok(()) => self.toast(
+                ToastKind::Success,
+                crate::tr_format!("Збережено {}", crate::shorten_home(target)),
+                cx,
+            ),
+            Err(err) => self.toast(
+                ToastKind::Error,
+                crate::tr_format!(
+                    "Не вдалося зберегти {path}: {err:#}",
+                    path = crate::shorten_home(target)
+                ),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -1689,10 +1698,7 @@ pub fn confirm_discard(
         "Незбережені зміни",
         "Незбережені зміни проєкту буде втрачено.",
         "Відкинути",
-        move |ws, window, cx| {
-            ws.edited = false;
-            then(ws, window, cx)
-        },
+        then,
         window,
         cx,
     );
@@ -1746,40 +1752,48 @@ impl Workspace {
     }
 
     pub(crate) fn effective_project_config(&self) -> serde_json::Map<String, serde_json::Value> {
-        let mut config = self.effective_project_config_inner();
-        if let Some(area) = self.machine_printable_area() {
-            config.insert("printable_area".into(), area);
-        }
-        // Що змінено свідомо, як у Bambu Studio: `[процес, філамент, принтер]`. Без цього
-        // наступне відкриття не відрізнило б правки від різниці профілів між рушіями.
-        if let (Some(process), Some(filament), Some(machine)) =
-            (&self.process_editor, &self.filament_editor, &self.machine_editor)
-        {
-            config.insert(
-                "different_settings_to_system".into(),
-                serde_json::json!([process.marked_keys(), filament.marked_keys(), machine.marked_keys()]),
-            );
-        }
-        config
-    }
-
-    fn effective_project_config_inner(&self) -> serde_json::Map<String, serde_json::Value> {
-        effective_project_config(
+        file_config(
+            self.presets.as_deref(),
             self.project
                 .as_ref()
                 .map(|p| p.config.clone())
                 .unwrap_or_default(),
             &self.selection,
             [
-                &self.machine_editor,
-                &self.process_editor,
-                &self.filament_editor,
-            ]
-            .into_iter()
-            .flatten()
-            .map(|editor| (&editor.preset, editor.overrides())),
+                self.machine_editor.as_ref(),
+                self.process_editor.as_ref(),
+                self.filament_editor.as_ref(),
+            ],
         )
     }
+}
+
+/// Конфіг 3MF документа: його власний, вибрані профілі й правки в редакторах
+/// `[принтер, процес, філамент]`. Однаково для активного й припаркованого документа.
+pub(crate) fn file_config(
+    store: Option<&slicer::PresetStore>,
+    config: serde_json::Map<String, serde_json::Value>,
+    selection: &slicer::Selection,
+    editors: [Option<&crate::preset_editor::PresetEditor>; 3],
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut config = effective_project_config(
+        config,
+        selection,
+        editors.into_iter().flatten().map(|editor| (&editor.preset, editor.overrides())),
+    );
+    let machine_edits = editors[0].map(|e| e.overrides()).unwrap_or_default();
+    if let Some(area) = printable_area(store, &selection.machine, &machine_edits) {
+        config.insert("printable_area".into(), area);
+    }
+    // Що змінено свідомо, як у Bambu Studio: `[процес, філамент, принтер]`. Без цього
+    // наступне відкриття не відрізнило б правки від різниці профілів між рушіями.
+    if let [Some(machine), Some(process), Some(filament)] = editors {
+        config.insert(
+            "different_settings_to_system".into(),
+            serde_json::json!([process.marked_keys(), filament.marked_keys(), machine.marked_keys()]),
+        );
+    }
+    config
 }
 
 fn effective_project_config<'a>(
