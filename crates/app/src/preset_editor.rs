@@ -1598,15 +1598,20 @@ impl Workspace {
             ..Default::default()
         };
         editor.preset.save_user(&dir, name, &info)?;
-        // Перечитуємо профілі й одразу вибираємо новий.
-        let store = std::sync::Arc::new(store.reload()?);
+        // Файл записав редактор, тож сховище підхоплює його з диска; новий пресет одразу вибираємо.
+        self.with_store(
+            |store| {
+                store.rescan_own(kind.into());
+                Ok(())
+            },
+            cx,
+        )?;
         let mut selection = self.selection.clone();
         match kind {
             PresetType::Process => selection.process = name.to_owned(),
             PresetType::Filament => selection.filament = name.to_owned(),
             PresetType::Machine => selection.machine = name.to_owned(),
         }
-        self.presets = Some(store);
         self.set_selection(selection, cx);
         Ok(())
     }

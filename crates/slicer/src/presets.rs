@@ -8,6 +8,10 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -54,7 +58,7 @@ fn validate_user_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PresetInfo {
     pub name: String,
     path: PathBuf,
@@ -270,11 +274,12 @@ pub struct PresetStore {
     /// `fdm_process_common`, `fdm_filament_pla`…) мають однакові імена в усіх вендорів, а
     /// значення різні (Anker: абсолютний E, 3 стінки, cubic). Рушій шукає батька в межах
     /// вендора, тож і ми: інакше чужий батько тихо підміняє ключі.
-    vendor_presets: HashMap<(String, Kind, String), PresetInfo>,
+    /// Після відкриття не змінюється, тож копії сховища ділять одну мапу.
+    vendor_presets: Arc<HashMap<(String, Kind, String), PresetInfo>>,
     /// Системні профілі так, як їх зводив Slicenv до виправлення: одна мапа за іменем, де
     /// спільне ім’я займав останній вендор у порядку `read_dir`. Лише щоб упізнати в старих
     /// проєктах значення, які туди потрапили від чужого батька ([`Self::stale_values`]).
-    legacy_presets: HashMap<(Kind, String), PresetInfo>,
+    legacy_presets: Arc<HashMap<(Kind, String), PresetInfo>>,
     engine_kind: Option<crate::EngineKind>,
     /// Теки `resources` рушія, з яким відкрито каталог (`…/resources` з `profiles` та
     /// `images`). Каталог може бути з бібліотеки Slicenv (лише JSON) чи з конфігу рушія —
@@ -553,6 +558,22 @@ impl PresetStore {
         Ok(store)
     }
 
+    /// Перечитує власні пресети типу `kind` після запису чи видалення їхніх файлів. На відміну від
+    /// [`Self::reload`] не чіпає каталогу рушія, тож достатньо швидке для потоку інтерфейсу.
+    pub fn rescan_own(&mut self, kind: Kind) {
+        self.presets.retain(|(k, _), p| *k != kind || !p.own || p.path.is_file());
+        scan(&self.own_root.join(kind.dir()), kind, None, &mut self.presets);
+        for info in self.presets.values_mut() {
+            info.own = info.path.starts_with(&self.own_root);
+        }
+        self.resolve_compatibility();
+    }
+
+    /// Ті самі профілі з тими самими описами (значення з файлів не порівнюються — їх читають щоразу).
+    pub fn same_presets(&self, other: &Self) -> bool {
+        self.presets == other.presets && self.vendor_presets == other.vendor_presets
+    }
+
     /// `data_dir` Bambu Studio на цій ОС (див. [`paths::vendor_config_dir`]).
     pub fn default_root() -> PathBuf {
         paths::vendor_config_dir("BambuStudio")
@@ -675,8 +696,8 @@ impl PresetStore {
             root: root.to_owned(),
             own_root: own_root.to_owned(),
             presets: HashMap::new(),
-            vendor_presets: HashMap::new(),
-            legacy_presets: HashMap::new(),
+            vendor_presets: Arc::default(),
+            legacy_presets: Arc::default(),
             engine_kind: None,
             resources: Vec::new(),
         };
@@ -844,39 +865,42 @@ impl PresetStore {
         let mut vendors: Vec<String> = listed.iter().filter(|v| *v != "BBL").cloned().collect();
         vendors.sort_by_key(|v| (v != LIBRARY_VENDOR, v.clone()));
         vendors.insert(0, "BBL".into());
-        // Читання й розбір — паралельно (в Orca 12 тисяч файлів), вставка — у тому самому порядку.
+        // Читання — паралельно (в Orca 12 тисяч файлів), вставка — у тому самому порядку, що й
+        // по одному: у межах теки вендора виграє останній файл, між вендорами — перший вендор.
         let mut files = Vec::new();
         for vendor in &vendors {
             for kind in Kind::ALL {
-                list_json(&base.join(vendor).join(kind.dir()), &mut |path| files.push((vendor.as_str(), kind, path)));
+                let mut paths = Vec::new();
+                list_json(&base.join(vendor).join(kind.dir()), &mut paths);
+                files.extend(paths.into_iter().map(|path| (vendor.as_str(), kind, path)));
             }
         }
-        let mut infos = read_presets(&files).into_iter().peekable();
-        let mut at = 0;
-        while at < files.len() {
-            let (vendor, kind, _) = files[at];
+        let mut infos = read_presets(&files).into_iter();
+        let mut by_vendor = HashMap::with_capacity(files.len());
+        for group in files.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+            let (vendor, kind, _) = group[0];
             let mut own = HashMap::new();
-            while at < files.len() && files[at].0 == vendor && files[at].1 == kind {
-                if let Some(info) = infos.next().flatten() {
-                    own.insert((kind, info.name.clone()), info);
-                }
-                at += 1;
+            for info in infos.by_ref().take(group.len()).flatten() {
+                own.insert(info.name.clone(), info);
             }
-            for ((kind, name), info) in own {
+            for (name, info) in own {
                 self.presets
                     .entry((kind, name.clone()))
                     .or_insert_with(|| info.clone());
-                self.vendor_presets.insert((vendor.to_owned(), kind, name), info);
+                by_vendor.insert((vendor.to_owned(), kind, name), info);
             }
         }
         // Старий порядок: BBL, далі вендори як віддав `read_dir`, кожен перезаписує попередніх.
+        let mut legacy = HashMap::new();
         for vendor in std::iter::once("BBL").chain(listed.iter().map(String::as_str).filter(|v| *v != "BBL")) {
-            for (key, info) in &self.vendor_presets {
+            for (key, info) in &by_vendor {
                 if key.0 == vendor {
-                    self.legacy_presets.insert((key.1, key.2.clone()), info.clone());
+                    legacy.insert((key.1, key.2.clone()), info.clone());
                 }
             }
         }
+        self.vendor_presets = Arc::new(by_vendor);
+        self.legacy_presets = Arc::new(legacy);
         // User presets override system presets with the same name.
         if let Ok(users) = fs::read_dir(root.join("user")) {
             for user in users.flatten() {
@@ -1569,20 +1593,18 @@ fn scan(
     out: &mut HashMap<(Kind, String), PresetInfo>,
 ) {
     let mut files = Vec::new();
-    list_json(dir, &mut |path| files.push((vendor.unwrap_or(""), kind, path)));
-    for (_, kind, path) in files {
-        if let Some(info) = read_preset(vendor, path) {
-            out.insert((kind, info.name.clone()), info);
-        }
+    list_json(dir, &mut files);
+    for info in files.into_iter().filter_map(|path| read_preset(vendor, path)) {
+        out.insert((kind, info.name.clone()), info);
     }
 }
 
 /// Файли `.json` теки й підтек у порядку `read_dir`, без прихованих тек.
-fn list_json(dir: &Path, out: &mut impl FnMut(PathBuf)) {
+fn list_json(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let path = entry.path();
-        // Тип із `read_dir` — без окремого `stat` на кожен файл; посилання — через `stat`.
+        // Тип із `read_dir` — без окремого `stat` на кожен із тисяч файлів; посилання — через `stat`.
         let is_dir = match entry.file_type() {
             Ok(t) if !t.is_symlink() => t.is_dir(),
             _ => path.is_dir(),
@@ -1592,118 +1614,63 @@ fn list_json(dir: &Path, out: &mut impl FnMut(PathBuf)) {
                 list_json(&path, out);
             }
         } else if path.extension().is_some_and(|e| e == "json") {
-            out(path);
+            out.push(path);
         }
     }
 }
 
-/// Описи профілів у порядку `files`; `None` — файл не профіль або зламаний.
+/// [`read_preset`] для кожного файлу в кількох потоках; результати — у порядку `files`.
 fn read_presets(files: &[(&str, Kind, PathBuf)]) -> Vec<Option<PresetInfo>> {
-    let threads = std::env::var("SLICENV_THREADS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(8));
-    let next = std::sync::atomic::AtomicUsize::new(0);
     const STEP: usize = 32;
-    let mut parts: Vec<(usize, Vec<Option<PresetInfo>>)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads.max(1))
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut out = Vec::new();
-                    loop {
-                        let from = next.fetch_add(STEP, std::sync::atomic::Ordering::Relaxed);
-                        let Some(part) = files.get(from..(from + STEP).min(files.len())).filter(|p| !p.is_empty()) else { break out };
-                        out.push((from, part.iter().map(|(v, _, path)| read_preset(Some(v), path.clone())).collect()));
-                    }
-                })
-            })
-            .collect();
-        workers.into_iter().flat_map(|w| w.join().expect("читання профілів")).collect()
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut own = Vec::new();
+        loop {
+            let step = next.fetch_add(1, Ordering::Relaxed);
+            let Some(part) = files.chunks(STEP).nth(step) else { break own };
+            let infos: Vec<_> = part.iter().map(|(vendor, _, path)| read_preset(Some(vendor), path.clone())).collect();
+            own.push((step, infos));
+        }
+    };
+    let threads = paths::workers().min(files.len().div_ceil(STEP));
+    let mut parts = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let mut parts = Vec::new();
+        for worker in workers {
+            parts.extend(worker.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        }
+        parts
     });
-    parts.sort_by_key(|p| p.0);
+    parts.sort_unstable_by_key(|p| p.0);
     parts.into_iter().flat_map(|p| p.1).collect()
 }
 
-/// Лише поля, з яких складається опис профілю; решта JSON перевіряється й пропускається.
-#[derive(Default)]
-struct PresetHead(Map<String, Value>);
-
-impl<'de> serde::Deserialize<'de> for PresetHead {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl<'de> serde::de::Visitor<'de> for V {
-            type Value = PresetHead;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a preset object")
-            }
-            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<PresetHead, A::Error> {
-                const KEYS: [&str; 7] =
-                    ["name", "type", "instantiation", "compatible_printers", "compatible_printers_condition", "inherits", "include"];
-                let mut head = PresetHead::default();
-                while let Some(key) = map.next_key::<std::borrow::Cow<str>>()? {
-                    if KEYS.contains(&key.as_ref()) {
-                        head.0.insert(key.into_owned(), map.next_value()?);
-                    } else {
-                        map.next_value::<serde::de::IgnoredAny>()?;
-                    }
-                }
-                Ok(head)
-            }
-        }
-        d.deserialize_map(V)
-    }
-}
-
+/// Опис профілю з файлу; `None` — зламаний JSON або не профіль.
 fn read_preset(vendor: Option<&str>, path: PathBuf) -> Option<PresetInfo> {
-    let json = serde_json::from_str::<PresetHead>(&fs::read_to_string(&path).ok()?).ok()?.0;
+    let json = read_json(&path).ok()?;
     let name = json.get("name").and_then(Value::as_str)?;
     if json.get("type").and_then(Value::as_str) == Some("machine_model") {
         return None;
     }
-        let instantiable = json.get("instantiation").and_then(Value::as_str) != Some("false")
-            && json.get("instantiation").and_then(Value::as_bool) != Some(false);
-        let compatible_printers = json
-            .get("compatible_printers")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let condition_defined = json.contains_key("compatible_printers_condition");
-        let compatible_printers_condition = json
-            .get("compatible_printers_condition")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let inherits = json
-            .get("inherits")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let includes = json
-            .get("include")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        Some(
-            PresetInfo {
-                name: name.to_owned(),
-                path,
-                instantiable,
-                compatible_printers,
-                compatible_printers_condition,
-                condition_defined,
-                inherits,
-                includes,
-                vendor: vendor.map(str::to_owned),
-                own: false,
-            },
-        )
+    let instantiable = json.get("instantiation").and_then(Value::as_str) != Some("false")
+        && json.get("instantiation").and_then(Value::as_bool) != Some(false);
+    let strings = |key: &str| -> Vec<String> {
+        let list = json.get(key).and_then(Value::as_array).into_iter().flatten();
+        list.filter_map(|v| v.as_str().map(str::to_owned)).collect()
+    };
+    let condition = json.get("compatible_printers_condition");
+    Some(PresetInfo {
+        name: name.to_owned(),
+        path,
+        instantiable,
+        compatible_printers: strings("compatible_printers"),
+        compatible_printers_condition: condition.and_then(Value::as_str).unwrap_or("").to_owned(),
+        condition_defined: condition.is_some(),
+        inherits: json.get("inherits").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned),
+        includes: strings("include"),
+        vendor: vendor.map(str::to_owned),
+        own: false,
+    })
 }
 
 fn read_json(path: &Path) -> Result<Map<String, Value>> {
@@ -1715,7 +1682,6 @@ fn read_json(path: &Path) -> Result<Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -2426,6 +2392,59 @@ mod tests {
         );
     }
 
+
+    /// Перечитані власні пресети дають те саме, що й повне перечитування каталогу.
+    #[test]
+    fn rescan_of_own_presets_equals_full_reload() {
+        let f = Fixture::new();
+        f.put(Kind::Process, "Base", serde_json::json!({"name": "Base", "version": "1", "compatible_printers": ["A1"], "wall_loops": "2"}));
+        f.put(Kind::Process, "Other", serde_json::json!({"name": "Other", "version": "1", "compatible_printers": ["P1"]}));
+        let mut store = f.open();
+        let same = |store: &PresetStore| store.same_presets(&store.reload().unwrap());
+        assert!(same(&store));
+        store.duplicate(Kind::Process, "Base", "Mine").unwrap();
+        assert!(store.is_own(Kind::Process, "Mine") && same(&store));
+        assert_eq!(store.get(Kind::Process, "Mine").unwrap().compatible_printers, ["A1"]);
+        // Файл, записаний повз сховище (редактор пресета пише сам).
+        let write = |name: &str, value: Value| fs::write(f.0.join("own/process").join(format!("{name}.json")), value.to_string()).unwrap();
+        write("Saved", serde_json::json!({"name": "Saved", "inherits": "Mine"}));
+        assert!(!same(&store));
+        store.rescan_own(Kind::Process);
+        assert_eq!(store.get(Kind::Process, "Saved").unwrap().compatible_printers, ["A1"]);
+        assert!(same(&store));
+        // Правка, що змінює сумісність, видно одразу, а не лише після перезапуску.
+        let edits = serde_json::json!({"compatible_printers": ["P1"]});
+        store.update_user(Kind::Process, "Mine", edits.as_object().unwrap()).unwrap();
+        assert_eq!(store.get(Kind::Process, "Mine").unwrap().compatible_printers, ["P1"]);
+        // Видалений поза програмою файл зникає.
+        fs::remove_file(f.0.join("own/process/Saved.json")).unwrap();
+        store.rescan_own(Kind::Process);
+        assert!(store.get(Kind::Process, "Saved").is_none() && same(&store));
+    }
+
+    /// Паралельне читання: той самий порядок описів, зламані файли — `None` на своєму місці.
+    #[test]
+    fn presets_read_in_parallel_keep_file_order() {
+        let f = Fixture::new();
+        let dir = f.0.join("system/BBL/process");
+        let files: Vec<_> = (0..500)
+            .map(|i| {
+                let path = dir.join(format!("{i}.json"));
+                let text = match i % 7 {
+                    0 => "{ зламаний".to_owned(),
+                    1 => serde_json::json!({"type": "machine_model", "name": "модель"}).to_string(),
+                    // Те саме ім’я в багатьох файлах: виграє останній за порядком.
+                    _ => serde_json::json!({"name": format!("P{}", i % 50), "inherits": i.to_string()}).to_string(),
+                };
+                fs::write(&path, text).unwrap();
+                ("BBL", Kind::Process, path)
+            })
+            .collect();
+        let one_by_one: Vec<_> = files.iter().map(|(vendor, _, path)| read_preset(Some(vendor), path.clone())).collect();
+        assert_eq!(read_presets(&files), one_by_one);
+        assert!(one_by_one[0].is_none() && one_by_one[1].is_none() && one_by_one[2].is_some());
+        assert!(read_presets(&[]).is_empty());
+    }
 }
 
 #[cfg(test)]

@@ -659,14 +659,18 @@ impl Workspace {
 
     /// Після запису: перечитати профілі, показати модель у «Моїх принтерах» і вибрати принтер.
     fn created_printer(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let added = self.with_store(
+            |store| {
+                store.rescan_own(Kind::Machine);
+                Ok(())
+            },
+            cx,
+        );
+        if let Err(e) = added {
+            self.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx);
+            return;
+        }
         let Some(store) = self.presets.clone() else { return };
-        let store = match store.reload() {
-            Ok(store) => Arc::new(store),
-            Err(e) => {
-                self.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx);
-                return;
-            }
-        };
         // «Мої принтери» фільтрують за моделлю: модель бази має бути серед вибраних, інакше
         // новий принтер зникне зі списку, щойно виберуть інший.
         if !self.preferences.my_printers.is_empty() {
@@ -682,7 +686,6 @@ impl Workspace {
                 }
             }
         }
-        self.presets = Some(store);
         self.on_preset_picked(Kind::Machine, &DropdownEvent::Confirm(name.to_owned().into()), window, cx);
         self.refresh_machine_list(cx);
         self.toast(ToastKind::Success, crate::tr_format!("Створено принтер «{name}»"), cx);
