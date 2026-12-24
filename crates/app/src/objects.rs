@@ -162,6 +162,7 @@ impl Workspace {
             }
         }
         self.renderer.set_highlights(boxes);
+        self.sync_warning_boxes();
         // Наведення перерахується з наступним рухом миші.
         self.hovered = None;
         self.renderer.set_hover(None);
@@ -942,6 +943,7 @@ impl Workspace {
             bounds,
             object_bounds,
         });
+        self.sync_warning_boxes();
     }
 
     /// Після зміни трансформації під час перетягування: лише матриця й рамка.
@@ -1405,6 +1407,16 @@ pub fn panel(
                 .when(!printable, |d| {
                     d.child(ui::icon(IconName::EyeOff).text_color(z.warning))
                         .tooltip(|window, cx| Tooltip::new("Не друкується").build(window, cx))
+                })
+                .when_some(ws.instance_problem(key, plate.number), |d, why| {
+                    let why = SharedString::from(why);
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("obj-problem-{}-{}", key.object, key.instance)))
+                            .flex_none()
+                            .child(ui::icon(IconName::TriangleAlert).text_color(z.warning))
+                            .tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx)),
+                    )
                 })
                 .child(
                     div()

@@ -213,7 +213,7 @@ impl PlateSlicing {
 }
 
 impl Workspace {
-    fn plate_content_of(&self, number: u32) -> u64 {
+    pub(crate) fn plate_content_of(&self, number: u32) -> u64 {
         let Some(project) = &self.project else { return 0 };
         let key = (self.project_epoch, self.geometry_revision);
         let mut memo = self.plate_slicing.content.borrow_mut();
@@ -255,6 +255,10 @@ impl Workspace {
         }
         if self.plate_slicing.queue.contains(&number) {
             return PlateStatus::Queued;
+        }
+        // Різати нічого — нічого й застарівати.
+        if self.plate_no_work(number).is_some() {
+            return PlateStatus::Unsliced;
         }
         let Some(result) = self.plate_result(number) else {
             return PlateStatus::Unsliced;
@@ -563,6 +567,9 @@ impl Workspace {
         let mut sliced = Vec::new();
         let mut unsliced = Vec::new();
         for plate in self.plates.iter().filter(|p| p.number > 0) {
+            if self.plate_no_work(plate.number).is_some() {
+                continue;
+            }
             let entry = self
                 .plate_result(plate.number)
                 .filter(|_| self.plate_status(plate.number) == PlateStatus::Sliced)
@@ -582,16 +589,16 @@ impl Workspace {
         gcode::summarize(&sliced, &unsliced)
     }
 
-    /// «Нарізати всі»: черга з пластин без чинної нарізки, показана — першою.
+    /// «Нарізати всі»: черга з непорожніх пластин без чинної нарізки, показана — першою.
     pub(crate) fn slice_all(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        if self.slicing() || !self.can_slice() {
+        if self.slicing() || !self.slicing_ready() {
             return;
         }
         let mut queue: VecDeque<u32> = self
             .plates
             .iter()
             .map(|p| p.number)
-            .filter(|n| *n > 0 && self.plate_status(*n) != PlateStatus::Sliced)
+            .filter(|n| *n > 0 && self.plate_no_work(*n).is_none() && self.plate_status(*n) != PlateStatus::Sliced)
             .collect();
         if let Some(active) = self.plate_to_slice()
             && let Some(i) = queue.iter().position(|n| *n == active)
@@ -785,19 +792,20 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
         .filter(|(_, p)| p.number > 0)
         .map(|(i, p)| (i, p.number, p.name.clone()))
         .collect();
-    let total = plates.len();
-    let size = thumb_size(total);
+    let size = thumb_size(plates.len());
+    // Порожні пластини в лік «нарізано N з M» не входять: різати на них нічого.
+    let total = plates.iter().filter(|(_, n, _)| ws.plate_no_work(*n).is_none()).count();
     let statuses: Vec<PlateStatus> = plates.iter().map(|(_, n, _)| ws.plate_status(*n)).collect();
     let sliced = statuses.iter().filter(|s| **s == PlateStatus::Sliced).count();
     let batch = ws.slice_batch_running();
-    let can = ws.can_slice() || batch;
+    let can = (ws.slicing_ready() && total > 0) || batch;
 
     // «Нарізати всі»: N/M нарізаних, під час черги — загальний прогрес і скасування.
     let current = statuses.iter().find_map(|s| match s {
         PlateStatus::Slicing(p) => Some(f32::from(p.unwrap_or(0)) / 100.),
         _ => None,
     });
-    let overall = (sliced as f32 + current.unwrap_or(0.)) / total as f32 * 100.;
+    let overall = (sliced as f32 + current.unwrap_or(0.)) / total.max(1) as f32 * 100.;
     let tip: SharedString = crate::i18n::tr(if batch {
         "Скасувати нарізку всіх пластин"
     } else {
@@ -868,7 +876,8 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
             Some(name) => crate::tr_format!("Пластина {}: {}", number, name),
             None => crate::tr_format!("Пластина {}", number),
         };
-        let tip: SharedString = format!("{title}\n{}", status_text(status)).into();
+        let state = ws.plate_no_work(number).map_or_else(|| status_text(status), crate::plate_checks::no_work_text);
+        let tip: SharedString = format!("{title}\n{state}").into();
         div()
             .id(SharedString::from(format!("plate-strip-{number}")))
             .relative()

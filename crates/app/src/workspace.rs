@@ -206,6 +206,7 @@ pub struct Workspace {
     pub slice_revision: u64,
     /// Нарізки кожної пластини, черга «Нарізати всі», мініатюри (`plate_strip`).
     pub(crate) plate_slicing: crate::plate_strip::PlateSlicing,
+    pub(crate) checks: crate::plate_checks::PlateChecks,
 
     pub preview: Option<Preview>,
     /// Прочитані «Перегляди» пластин, з яких щойно пішли.
@@ -564,6 +565,7 @@ impl Workspace {
             early_preview: None,
             slice_revision: 0,
             plate_slicing: Default::default(),
+            checks: Default::default(),
             preview: None,
             preview_shelf: Default::default(),
             photo_memory: None,
@@ -1326,7 +1328,13 @@ impl Workspace {
         self.engine.is_none() && self.pending_engine.is_none() && !self.engine_loading
     }
 
+    /// Показану пластину можна нарізати просто зараз.
     pub fn can_slice(&self) -> bool {
+        self.slicing_ready() && self.slice_blocker().is_none()
+    }
+
+    /// Є рушій і профілі, і рушій вільний; чи є що різати на самій пластині — `slice_blocker`.
+    pub(crate) fn slicing_ready(&self) -> bool {
         self.plate_to_slice().is_some()
             && !self.selection.process.is_empty()
             && !self.selection.filament.is_empty()
@@ -1657,6 +1665,7 @@ impl Render for Workspace {
         self.sync_source_watch(cx);
         self.sync_window_title(window);
         self.sync_slot_colours(cx);
+        self.ensure_plate_checks(cx);
         let content = match self.page {
             Page::Home => crate::home::render(self, window, cx).into_any_element(),
             Page::Prepare => crate::prepare::render(self, window, cx).into_any_element(),
@@ -1827,6 +1836,8 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &crate::SliceNow, window, cx| {
                     if this.can_slice() || this.agent_slicing_other_plate() {
                         this.start_slice(window, cx)
+                    } else if let Some(why) = this.slice_blocker().filter(|_| !this.slicing()) {
+                        this.toast(crate::widgets::ToastKind::Info, why, cx)
                     } else {
                         this.reveal_agent_slice(cx)
                     }

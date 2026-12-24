@@ -418,6 +418,8 @@ impl Workspace {
             self.packages.progress_label()
         } else if no_engine {
             crate::i18n::tr("Рушія нарізки немає — встановити OrcaSlicer або Bambu Studio")
+        } else if let Some(why) = self.slice_blocker() {
+            why
         } else {
             let tip = crate::tr_format!(
                 "Нарізати активну пластину рушієм нарізки {} (Ctrl+R)",

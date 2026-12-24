@@ -143,6 +143,12 @@ impl Camera {
         proj * view
     }
 
+    /// Точка світу в кадрі: `ndc` у [-1, 1], Y догори; `None` — позаду камери.
+    pub fn project_point(&self, point: Vec3, aspect: f32) -> Option<glam::Vec2> {
+        let clip = self.view_proj(aspect) * point.extend(1.0);
+        (clip.w > 0.0).then(|| glam::Vec2::new(clip.x, clip.y) / clip.w)
+    }
+
     /// Промінь зі світу камери через точку кадру: `ndc` у [-1, 1], Y догори.
     pub fn ray(&self, ndc: glam::Vec2, aspect: f32) -> (Vec3, Vec3) {
         let inv = self.view_proj(aspect).inverse();

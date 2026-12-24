@@ -922,7 +922,7 @@ pub fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoEleme
     if ws.preview.is_none() {
         // Невдала нарізка — картка: що сталось, хто виправляє, що зробити, деталі.
         if let crate::workspace::SliceState::Failed(err, failure) = &ws.slice_state {
-            let card = failure_card(err.clone(), failure.clone(), ws.can_slice(), ws.slice_exhausted, ws.slice_fallback.clone(), cx);
+            let card = failure_card(err.clone(), failure.clone(), ws.can_slice(), ws.slice_exhausted, ws.slice_fallback.clone(), ws.plate_problem(), cx);
             let page = div()
                 .relative()
                 .flex()
@@ -1057,6 +1057,7 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
     let can_slice = ws.can_slice();
     let stale = ws.active_slice_stale();
     let no_engine = ws.engine_missing();
+    let nothing = ws.slice_blocker().filter(|_| !no_engine);
     let hint = match slice_progress(ws, cx) {
         Some(progress) => progress,
         None if ws.preview_loading() => div()
@@ -1085,6 +1086,8 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(crate::i18n::tr(if no_engine {
                                 "Немає рушія нарізки"
+                            } else if nothing.is_some() {
+                                "Нарізати нічого"
                             } else if stale {
                                 "Нарізка застаріла"
                             } else {
@@ -1096,13 +1099,13 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
                             .text_xs()
                             .text_color(z.text_muted)
                             .whitespace_normal()
-                            .child(crate::i18n::tr(if no_engine {
+                            .child(nothing.unwrap_or_else(|| crate::i18n::tr(if no_engine {
                                 "Slicenv нарізає через OrcaSlicer або Bambu Studio. Встанови один із них кнопкою «Встановити рушій» угорі."
                             } else if stale {
                                 "Пластину або параметри змінено після нарізки — наріж її знову."
                             } else {
                                 "Нарізай пластину — тут з’являться траєкторії по шарах, час і витрата філаменту."
-                            })),
+                            }))),
                     ),
             )
             // Без рушія дія одна — на панелі вгорі; другої кнопки тут немає.
@@ -2168,6 +2171,7 @@ fn failure_card(
     can_slice: bool,
     exhausted: bool,
     fallback: Option<crate::engines::SliceFallback>,
+    problem: Option<crate::plate_checks::Problem>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     use slicer::FailureKind;
@@ -2227,6 +2231,8 @@ fn failure_card(
         code_of.is_some_and(|c| matches!(c, -15 | -16 | -17 | -18 | -25 | -51));
     // Новіша версія 3MF: допомагає лише дозвіл рушію відкривати такі файли.
     let newer_file = code_of == Some(-24);
+    // «Немає чого різати»: виправляє дія з моделлю, а не повтор нарізки.
+    let problem = problem.filter(|_| code_of.is_some_and(|c| slicer::NOTHING_TO_SLICE.contains(&c)));
     div()
         .flex()
         .size_full()
@@ -2351,6 +2357,9 @@ fn failure_card(
                                 .on_click(cx.listener(|this, _, window, cx| this.open_packages(window, cx))),
                             ),
                         })
+                        .when_some(problem, |d, problem| {
+                            d.child(crate::plate_checks::fix_button("failed-slice-fix", problem, cx))
+                        })
                         .when(newer_file, |d| {
                             d.child(
                                 ui::accent_button("failed-slice-newer", IconName::Scissors, "Дозволити новіші 3MF і нарізати", true)
@@ -2377,7 +2386,7 @@ fn failure_card(
                             )
                         })
                         .child(
-                            (if settings_problem || newer_file || exhausted {
+                            (if settings_problem || newer_file || exhausted || problem.is_some() {
                                 ui::ghost_button("failed-slice-retry", Some(IconName::Scissors), "Нарізати знову").when(!can_slice, |d| ui::Toggle::inert(d, true))
                             } else {
                                 ui::accent_button("failed-slice-retry", IconName::Scissors, "Нарізати знову", can_slice)
