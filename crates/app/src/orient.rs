@@ -65,7 +65,10 @@ impl Workspace {
             .instances(&result, &keys);
         let targets = keys.clone();
         let (lo, hi) = self.bed_bounds();
-        let options = project::ArrangeOptions::new(self.preferences.arrange_preset);
+        let options = project::ArrangeOptions {
+            zones: self.build_volume().zones,
+            ..project::ArrangeOptions::new(self.preferences.arrange_preset)
+        };
         self.spawn_job(
             JobKind::Orient,
             target,

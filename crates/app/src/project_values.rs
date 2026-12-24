@@ -115,6 +115,38 @@ pub(crate) fn intended_keys(config: &Map<String, Value>, kind: PresetType) -> Op
     )
 }
 
+/// Конфіг проєкту — один список на три профілі, тож ключ, який є в кількох, несе значення
+/// останнього з них. У профілях Bambu Lab `pre_start_fan_time` є і в процесі, і у філаменті, у
+/// профілях OrcaSlicer таких ключів більше. Значення, що дорівнює значенню іншого профілю
+/// проєкту, прийшло звідти й не є правкою профілю `kind`.
+fn values_of_other_profiles(
+    store: Option<&PresetStore>,
+    kind: slicer::Kind,
+    config: &Map<String, Value>,
+    intended: &HashSet<String>,
+) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(store) = store else { return out };
+    for (other, id) in [
+        (slicer::Kind::Machine, "printer_settings_id"),
+        (slicer::Kind::Process, "print_settings_id"),
+        (slicer::Kind::Filament, "filament_settings_id"),
+    ] {
+        if other == kind {
+            continue;
+        }
+        let name = match config.get(id) {
+            Some(Value::Array(slots)) => slots.first(),
+            name => name,
+        };
+        let Some(base) = name.and_then(Value::as_str).and_then(|name| store.flatten(other, name).ok()) else {
+            continue;
+        };
+        out.extend(base.into_iter().filter(|(key, value)| config.get(key) == Some(value) && !intended.contains(key)));
+    }
+    out
+}
+
 /// Накладає значення з конфігу проєкту на редактор профілю, для якого проєкт збережено
 /// (`saved_for`). Значення з 3MF — лише в «свій» профіль: інакше проєкт для A1 mini 0.2
 /// переписав би поточному «A1 0.4 nozzle» сопло й стіл, а нарізка й Support Fins узяли б
@@ -140,7 +172,10 @@ pub(crate) fn apply_saved_project(
             .unwrap_or_default()
     };
     if editor.preset.parent() == saved_for {
-        editor.apply_project(config, &stale(slicer::Kind::from(editor.preset.kind())), intended);
+        let kind = slicer::Kind::from(editor.preset.kind());
+        let mut skip = stale(kind);
+        skip.extend(values_of_other_profiles(store, kind, config, intended));
+        editor.apply_project(config, &skip, intended);
         return;
     }
     if editor.preset.kind() == PresetType::Filament
@@ -167,6 +202,10 @@ impl PresetEditor {
         }
         for key in keys {
             let Some(value) = config.get(&key) else { continue };
+            // Параметр іншого профілю, який рушій повторює в цьому: правлять його там.
+            if self.preset.schema().owner(&key).is_some_and(|owner| owner != self.preset.kind()) {
+                continue;
+            }
             let slot = crate::filament_color::editor_value(&key, value);
             let value = slot.as_ref().unwrap_or(value);
             if skip.get(&key) == Some(value) || self.preset.set(&key, value.clone()).is_err() {
@@ -952,6 +991,48 @@ mod tests {
             }));
         }
         slicer::PresetStore::open_with_own_root(dir, &dir.join("own")).unwrap()
+    }
+
+    /// Регресія: щойно збережений проєкт показував «Власні налаштування». `pre_start_fan_time` є і
+    /// в процесі, і у філаменті, у файл іде значення філаменту, і процес бачив у ньому правку.
+    /// Те саме з ключами OrcaSlicer, яких немає у вікні (тут їх заміняють параметри процесу).
+    #[test]
+    fn a_key_of_two_profiles_is_not_an_edit_of_the_other_one() {
+        let dir = tempfile::tempdir().unwrap();
+        fixture_store(dir.path());
+        std::fs::create_dir_all(dir.path().join("system/BBL/process")).unwrap();
+        for (path, value) in [
+            ("process/0.20mm.json", json!({"name": "0.20mm", "instantiation": "true", "wall_loops": "2", "pre_start_fan_time": "0", "enable_support": "0", "print_flow_ratio": "1"})),
+            ("filament/Tough @BBL A1.json", json!({"name": "Tough @BBL A1", "instantiation": "true", "pre_start_fan_time": ["2"], "enable_support": "1", "print_flow_ratio": "0.9"})),
+        ] {
+            std::fs::write(dir.path().join("system/BBL").join(path), value.to_string()).unwrap();
+        }
+        let store = slicer::PresetStore::open_with_own_root(dir.path(), &dir.path().join("own")).unwrap();
+        // Збережено так, як пише Slicenv: профілі один поверх одного, філамент останній.
+        let config = |edits: Value| -> Map<String, Value> {
+            let mut config = store.flatten(slicer::Kind::Process, "0.20mm").unwrap();
+            config.extend(store.flatten(slicer::Kind::Filament, "Tough @BBL A1").unwrap());
+            config.insert("print_settings_id".into(), json!("0.20mm"));
+            config.insert("filament_settings_id".into(), json!(["Tough @BBL A1"]));
+            config.extend(edits.as_object().unwrap().clone());
+            config
+        };
+        let dirty = |kind, name: &str, config: &Map<String, Value>| {
+            let mut editor = PresetEditor::new(crate::preset_editor::schema(), &store, kind, name).unwrap();
+            let intended = intended_keys(config, kind).unwrap_or_default();
+            apply_saved_project(&mut editor, Some(&store), name, config, &intended);
+            editor.preset.dirty_keys().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let saved = config(json!({}));
+        assert!(dirty(PresetType::Process, "0.20mm", &saved).is_empty());
+        assert!(dirty(PresetType::Filament, "Tough @BBL A1", &saved).is_empty());
+        // Справжні правки лишаються, кожна у своєму профілі.
+        let edited = config(json!({"wall_loops": "4", "pre_start_fan_time": ["5"]}));
+        assert_eq!(dirty(PresetType::Process, "0.20mm", &edited), ["wall_loops"]);
+        assert_eq!(dirty(PresetType::Filament, "Tough @BBL A1", &edited), ["pre_start_fan_time"]);
+        // Свідома правка лишається, навіть коли збіглася зі значенням іншого профілю.
+        let marked = config(json!({"different_settings_to_system": ["print_flow_ratio", "", ""]}));
+        assert_eq!(dirty(PresetType::Process, "0.20mm", &marked), ["print_flow_ratio"]);
     }
 
     /// Чинний колір слота — те саме, що показує зразок («Фото» включно):

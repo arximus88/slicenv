@@ -163,6 +163,11 @@ pub(crate) fn step(i: &Inputs) -> Step {
     }
 }
 
+/// На друк однією ниткою піде більше, ніж є на звичайній котушці.
+fn over_spool(grams: f64, tools: usize) -> bool {
+    grams > 1000.0 && tools <= 1
+}
+
 type Action = Arc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 
 fn act(f: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static) -> Action {
@@ -334,6 +339,11 @@ impl Workspace {
     fn sliced_facts(&self) -> String {
         let SliceState::Done(out) = &self.slice_state else { return String::new() };
         let tools = self.plate_to_slice().and_then(|n| self.plate_tools(n)).unwrap_or_default();
+        // Кілька філаментів — кілька котушок: сума грамів ще нічого не каже.
+        let grams = match over_spool(out.filament_grams, tools.len()) {
+            true => crate::tr_format!("{grams:.0} г — більше за котушку 1 кг", grams = out.filament_grams),
+            false => crate::tr_format!("{grams:.1} г", grams = out.filament_grams),
+        };
         let filament = match tools.as_slice() {
             [] | [0] => filament_name(&self.selection.filament).to_owned(),
             [one] => crate::tr_format!("Філамент {}", one + 1),
@@ -346,9 +356,9 @@ impl Workspace {
             }
         };
         crate::tr_format!(
-            "{time} · {grams:.1} г · {filament}",
+            "{time} · {grams} · {filament}",
             time = crate::preview::short_time(out.print_time.as_secs_f32()),
-            grams = out.filament_grams,
+            grams = grams,
             filament = filament
         )
     }
@@ -892,6 +902,13 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_spool_is_not_enough_only_for_a_single_filament() {
+        assert!(over_spool(1000.1, 1) && over_spool(1200., 0));
+        assert!(!over_spool(1000., 1));
+        assert!(!over_spool(1200., 2));
+    }
     use project::InstanceRef;
 
     fn key(object: u32) -> InstanceRef {

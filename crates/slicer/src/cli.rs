@@ -322,7 +322,7 @@ pub fn explain_failure(code: Option<i32>, signal: Option<i32>) -> (FailureKind, 
         Some(-25) => (Model, "Функція, якої немає в цьому рушії", "Оновіть рушій до новішої версії."),
         Some(-50 | -60) => (Model, "На пластині немає що друкувати", "Додайте об’єкти або увімкніть друк для наявних."),
         Some(-51) => (Model, "Рушій забракував параметри", "Причина — у тексті рушія вище. Змініть указаний параметр."),
-        Some(-52 | -102 | -104) => (Model, "Об’єкт за межами столу", "Об’єкт виходить за стіл або в заборонену зону. Пересуньте його всередину."),
+        Some(-52 | -102 | -104) => (Model, "Друк виходить за межі принтера", "За стіл, у заборонену зону або вище за принтер виходить модель, підтримка, кайма чи очисна вежа. Пересуньте або зменште модель."),
         Some(-58 | -59) => (Model, "Модель надто складна", "Забагато трикутників або нарізка триває задовго. Спростіть модель."),
         Some(-61) => (Model, "Філамент не для цього столу", "Змініть тип столу або філамент."),
         Some(-62) => (Model, "Філаменти з різною температурою", "Гарячий і холодний пластик разом можуть забити сопло. Виберіть один тип пластику для всіх слотів."),
@@ -995,6 +995,10 @@ fn finite_nonnegative(value: Option<f64>) -> Option<f64> {
     value.filter(|number| number.is_finite() && *number >= 0.0)
 }
 
+/// Рушій дає той самий `not_generate_timelapse` і режиму вази, і друку по об’єктах; різнить їх
+/// лише цей код (`GCodeProcessor::update_slice_warnings`).
+const NO_TIMELAPSE_BY_OBJECT: &str = "10014002";
+
 pub(crate) fn read_slice_info(
     path: &std::path::Path,
     requested_plate: u32,
@@ -1062,15 +1066,20 @@ pub(crate) fn read_slice_info(
                 }
             }
             Ok(Event::Empty(ref event)) if in_plate && event.name().as_ref() == "warning" => {
+                let (mut message, mut by_object) = (String::new(), false);
                 for attr in event.attributes().with_checks(false).flatten() {
-                    if attr.key.as_ref() == "msg" {
-                        let message = attr
-                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)?
-                            .into_owned();
-                        if !message.trim().is_empty() {
-                            plate_warnings.push(message);
-                        }
+                    let value = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)?;
+                    match attr.key.as_ref() {
+                        "msg" => message = value.into_owned(),
+                        "error_code" => by_object = value == NO_TIMELAPSE_BY_OBJECT,
+                        _ => {}
                     }
+                }
+                if by_object && message.trim() == "not_generate_timelapse" {
+                    message.push_str("_by_object");
+                }
+                if !message.trim().is_empty() {
+                    plate_warnings.push(message);
                 }
             }
             Ok(Event::Eof) => break,
@@ -1535,13 +1544,15 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
             zip::write::SimpleFileOptions::default(),
         )
         .unwrap();
-        zip.write_all(br#"<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="99"/><metadata key="weight" value="8"/></plate><plate><metadata key="index" value="2"/><metadata key="prediction" value="1212"/><metadata key="weight" value="3.67"/><warning msg="bed temperature warning" level="3"/></plate></config>"#).unwrap();
+        zip.write_all(br#"<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="99"/><metadata key="weight" value="8"/></plate><plate><metadata key="index" value="2"/><metadata key="prediction" value="1212"/><metadata key="weight" value="3.67"/><warning msg="bed temperature warning" level="3"/></plate><plate><metadata key="index" value="4"/><warning msg="not_generate_timelapse" level="1" error_code="10014002"/><warning msg="not_generate_timelapse" level="1" error_code="10014001"/></plate></config>"#).unwrap();
         zip.finish().unwrap();
         let (time, weight, warnings) = read_slice_info(&path, 2).unwrap();
         assert_eq!(time, Some(1212.0));
         assert_eq!(weight, Some(3.67));
         assert_eq!(warnings, ["bed temperature warning"]);
         assert_eq!(read_slice_info(&path, 3).unwrap().0, None);
+        // «По об’єктах» і режим вази рушій різнить лише кодом.
+        assert_eq!(read_slice_info(&path, 4).unwrap().2, ["not_generate_timelapse_by_object", "not_generate_timelapse"]);
     }
 
     #[test]

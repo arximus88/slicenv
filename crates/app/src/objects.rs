@@ -124,7 +124,7 @@ impl Workspace {
                         .and_then(|n| self.plates.iter().position(|p| p.number == n))
                         .unwrap_or(0)
                         .min(self.plates.len().saturating_sub(1));
-                    self.forget_gone_plates();
+                    self.forget_gone_plates(before.as_ref());
                     self.restore_slice_state();
                     self.sync_plate_scene();
                 }
@@ -420,20 +420,13 @@ impl Workspace {
             return;
         };
         let (lo, hi) = self.bed_bounds();
+        let volume = self.build_volume();
         let options = project::ArrangeOptions::new(self.preferences.arrange_preset);
         let Some(project) = self.project.as_ref() else {
             return;
         };
         let mut arranged = project.clone();
-        let mut report = arranged.arrange_contours(number, keys.as_deref(), lo, hi, options, true);
-        // Деталь на весь стіл не лишає місця для відступу від краю.
-        if options.margin > 0.0
-            && report.as_ref().is_err_and(|e| e.downcast_ref::<project::ArrangeCapacity>().is_some_and(|c| c.fitted == 0))
-        {
-            let to_the_edge = project::ArrangeOptions { margin: 0.0, ..options };
-            arranged = project.clone();
-            report = arranged.arrange_contours(number, keys.as_deref(), lo, hi, to_the_edge, true);
-        }
+        let report = arranged.arrange_in(number, keys.as_deref(), &volume, options, true);
         let report = match report {
             Ok(report) => report,
             Err(err) => {
@@ -1206,6 +1199,15 @@ fn visibility_toggles(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::
     out
 }
 
+/// Назва об’єкта для людини. У чужих 3MF об’єкти бувають без назви — тоді «Об’єкт 1» за порядком.
+pub(crate) fn object_name(project: &Project, object: &project::Object) -> String {
+    if !object.name.trim().is_empty() {
+        return object.name.clone();
+    }
+    let n = project.objects.iter().position(|o| o.id == object.id).map_or(1, |i| i + 1);
+    crate::tr_format!("Об’єкт {n}", n = n)
+}
+
 /// Секція «Об’єкти» лівої панелі.
 /// Лівий док «Об’єкти»: дерево пластин і об’єктів (як панель проєкту Zed) і трансформація вибраного.
 pub fn panel(
@@ -1231,8 +1233,17 @@ pub fn panel(
             .into_any_element(),
         );
     }
+    let target = ws.active_plate_number().filter(|_| ws.project.is_some());
     trailing.push(
-            ui::icon_button("plate-add", IconName::Plus, "Додати пластину")
+        ui::icon_button("object-add", IconName::Plus, "Додати модель")
+            .inert(target.is_none())
+            .when_some(target, |d, plate| {
+                d.on_click(cx.listener(move |this, _, window, cx| this.prompt_add_models(plate, None, window, cx)))
+            })
+            .into_any_element(),
+    );
+    trailing.push(
+            ui::icon_button("plate-add", IconName::LayersPlus, "Додати пластину")
             .inert(ws.project.is_none())
             .when(ws.project.is_some(), |d| {
                 d.on_click(cx.listener(|this, _, window, cx| this.add_plate(window, cx)))
@@ -1272,9 +1283,9 @@ pub fn panel(
                     .filter(move |(_, instance)| instance.plate.unwrap_or(0) == plate.number)
                     .map(move |(index, instance)| {
                         let name = if object.instances.len() > 1 {
-                            format!("{} #{}", object.name, index + 1)
+                            format!("{} #{}", object_name(project, object), index + 1)
                         } else {
-                            object.name.clone()
+                            object_name(project, object)
                         };
                         (
                             InstanceRef {
@@ -1924,6 +1935,18 @@ mod slice_input_tests {
 #[cfg(test)]
 mod settings_save_tests {
     use super::*;
+
+    #[test]
+    fn an_object_without_a_name_is_shown_by_its_number() {
+        let mut p = Project::default();
+        p.add_plate("1").unwrap();
+        for name in ["Ваза", "ні"] {
+            p.add_mesh_object(name, project::IndexedMesh::cylinder(5., 5., 8), 1, [100., 100.], [0.; 2], [256.; 2]).unwrap();
+        }
+        p.objects[1].name = " ".into();
+        let names: Vec<_> = p.objects.iter().map(|o| object_name(&p, o)).collect();
+        assert_eq!(names, ["Ваза", "Об’єкт 2"]);
+    }
     #[test]
     fn effective_editor_value_survives_save_reload_and_changes_slice_snapshot() {
         let schema = crate::preset_editor::schema();

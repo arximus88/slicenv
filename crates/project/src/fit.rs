@@ -1,10 +1,12 @@
 //! Чи надрукується пластина такою, як стоїть: місце для доданих моделей, об’єкти, що
 //! перетинаються, і завеликі. Усе тут — підказки до нарізки, нарізку вони не забороняють.
 use crate::{
-    ArrangeOptions, ArrangePreset, Bounds, DVec3, Instance, InstanceRef, Project, VolumeKind,
+    ArrangeCapacity, ArrangeOptions, ArrangePreset, ArrangeReport, Bounds, DVec3, Instance, InstanceRef, Project, VolumeKind, Zones,
     arrange::{Rest, Span, union},
+    hull::convex_hull_2d,
 };
 use anyhow::{Context, Result, ensure};
+use glam::DVec2;
 use std::collections::BTreeSet;
 
 /// Відступ доданої моделі від краю столу, мм: стільки займає типовий brim із запасом.
@@ -19,12 +21,45 @@ const CELL: f64 = 0.4;
 type Rect = ([f64; 2], [f64; 2]);
 
 /// Робоча зона принтера в координатах пластини.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BuildVolume {
     pub lo: [f64; 2],
     pub hi: [f64; 2],
     /// `None` — висота невідома, її не перевіряємо.
     pub height: Option<f64>,
+    /// Шари вибраного процесу: рушій обмежує висотою верх останнього шару, а не саму модель.
+    pub layers: Option<Layers>,
+    /// Місце навколо моделі під спідницю, мм.
+    pub margin: f64,
+    /// Виключені зони столу (`bed_exclude_area`).
+    pub zones: Zones,
+    /// Що дістає кожен екструдер, коли їхні зони менші за стіл: одним пластиком модель друкує
+    /// лише один із них.
+    pub reach: [Option<Rect>; 2],
+}
+
+/// Товщини шарів процесу, мм.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layers {
+    pub first: f64,
+    pub height: f64,
+    /// Підложка під моделлю.
+    pub raft: f64,
+}
+
+impl Layers {
+    /// Верх останнього шару моделі заввишки `size`. Рушій додає шар, коли його середина ще в
+    /// моделі; рівно посередині вирішує похибка, тож рахуємо, що додасть.
+    fn top(&self, size: f64) -> f64 {
+        let steps = ((size - self.first) / self.height - 0.5 + 1e-3).ceil().max(0.0);
+        self.raft + self.first + steps * self.height
+    }
+
+    /// Найбільша висота моделі, з якою останній шар напевно не вищий за `height`.
+    fn usable(&self, height: f64) -> f64 {
+        let steps = ((height - self.raft - self.first) / self.height + 1e-6).floor().max(0.0);
+        self.first + steps * self.height
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,25 +67,88 @@ pub enum Fit {
     Inside,
     /// На столі вмістився б, але стоїть за його краєм.
     Outside,
+    /// Стоїть у виключеній зоні столу, хоча поза нею місце є.
+    Excluded,
     /// Більший за робочу зону; множник, з яким вміститься в цьому положенні.
     TooBig(f64),
 }
 
+/// Скільки за край столу рушій дозволяє вийти спідниці, мм.
+const SKIRT_SLACK: f64 = 2.0;
+
 impl BuildVolume {
+    /// Лише за габаритами: без виключених зон, їм потрібен контур ([`Project::fit`]).
     pub fn fit(&self, bounds: Bounds) -> Fit {
         let size = bounds.size();
-        let bed = [self.hi[0] - self.lo[0], self.hi[1] - self.lo[1]];
-        let height = self.height.unwrap_or(f64::INFINITY);
-        let fits = |x: f64, y: f64| x <= bed[0] + EPS && y <= bed[1] + EPS;
+        let margin = (self.margin - SKIRT_SLACK).max(0.0);
+        let fits = |x: f64, y: f64| {
+            self.areas(margin).any(|(lo, hi)| x <= hi[0] - lo[0] + EPS && y <= hi[1] - lo[1] + EPS)
+        };
+        let tall = self.height.is_some_and(|height| {
+            size.z > height + EPS || self.layers.is_some_and(|l| l.top(size.z) > height + EPS)
+        });
         // Боком вміщується — «Розкласти» поверне сама.
-        if size.z > height + EPS || !(fits(size.x, size.y) || fits(size.y, size.x)) {
-            return Fit::TooBig((bed[0] / size.x).min(bed[1] / size.y).min(height / size.z));
+        if tall || !(fits(size.x, size.y) || fits(size.y, size.x)) {
+            let height = self.height.map_or(f64::INFINITY, |h| self.layers.map_or(h, |l| l.usable(h)));
+            let flat = self
+                .areas(self.margin)
+                .map(|(lo, hi)| ((hi[0] - lo[0]) / size.x).min((hi[1] - lo[1]) / size.y))
+                .fold(0.0, f64::max);
+            return Fit::TooBig(flat.min(height / size.z));
         }
-        let inside = bounds.min.x >= self.lo[0] - EPS
-            && bounds.min.y >= self.lo[1] - EPS
-            && bounds.max.x <= self.hi[0] + EPS
-            && bounds.max.y <= self.hi[1] + EPS;
+        let inside = self.areas(margin).any(|(lo, hi)| {
+            bounds.min.x >= lo[0] - EPS
+                && bounds.min.y >= lo[1] - EPS
+                && bounds.max.x <= hi[0] + EPS
+                && bounds.max.y <= hi[1] + EPS
+        });
         if inside { Fit::Inside } else { Fit::Outside }
+    }
+
+    /// Де може стояти модель: увесь стіл або зона одного екструдера, без місця під спідницю.
+    pub fn areas(&self, margin: f64) -> impl Iterator<Item = Rect> + use<> {
+        let bed = (self.lo, self.hi);
+        let whole = self.reach.iter().all(Option::is_none).then_some(bed);
+        self.reach.into_iter().flatten().chain(whole).map(move |(lo, hi)| {
+            let inset = |v: f64, edge: f64| if v == edge { margin } else { 0.0 };
+            (
+                [0, 1].map(|i| lo[i] + inset(lo[i], bed.0[i])),
+                [0, 1].map(|i| hi[i] - inset(hi[i], bed.1[i])),
+            )
+        })
+    }
+
+    /// Куди зсунути контур `hull`, щоб він став на стіл поза виключеними зонами: якнайближче до
+    /// середини. `None` — нема куди.
+    fn spot(&self, hull: &[DVec2], margin: f64) -> Option<DVec2> {
+        /// Поділок на сторону; для однієї зони вистачило б самих кутів.
+        const STEPS: i32 = 8;
+        let (min, max) = hull
+            .iter()
+            .fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let middle = (DVec2::from(self.lo) + DVec2::from(self.hi)) / 2.0;
+        let mut best: Option<(f64, DVec2)> = None;
+        for (lo, hi) in self.areas(margin) {
+            let (from, room) = (DVec2::from(lo) - min, DVec2::from(hi) - DVec2::from(lo) - (max - min));
+            if room.min_element() < -EPS {
+                continue;
+            }
+            let room = room.max(DVec2::ZERO);
+            let free = |shift: DVec2| {
+                let moved: Vec<DVec2> = hull.iter().map(|p| *p + shift).collect();
+                !self.zones.hit(&moved)
+            };
+            for y in 0..=STEPS {
+                for x in 0..=STEPS {
+                    let shift = from + room * DVec2::new(f64::from(x), f64::from(y)) / f64::from(STEPS);
+                    let away = ((min + max) / 2.0 + shift - middle).length();
+                    if best.is_none_or(|(d, _)| away < d - EPS) && free(shift) {
+                        best = Some((away, shift));
+                    }
+                }
+            }
+        }
+        best.map(|(_, shift)| shift)
     }
 }
 
@@ -88,6 +186,71 @@ impl Project {
         })
     }
 
+    /// Чи стоїть інстанс там, де рушій його надрукує. На відміну від [`BuildVolume::fit`], зважає на
+    /// виключені зони й власні шари об’єкта.
+    pub fn fit(&self, key: InstanceRef, volume: &BuildVolume) -> Result<Option<Fit>> {
+        let Some(bounds) = self.instance_bounds(key)? else { return Ok(None) };
+        let volume = self.volume_for(key, volume)?;
+        let fit = volume.fit(bounds);
+        if volume.zones.is_empty() {
+            return Ok(Some(fit));
+        }
+        let hull = self.contour(key)?;
+        let turned: Vec<DVec2> = hull.iter().map(|p| p.perp()).collect();
+        Ok(Some(match fit {
+            Fit::Inside if !volume.zones.hit(&hull) => Fit::Inside,
+            Fit::Inside | Fit::Outside
+                if volume.spot(&hull, 0.0).is_some() || volume.spot(&turned, 0.0).is_some() =>
+            {
+                if fit == Fit::Inside { Fit::Excluded } else { Fit::Outside }
+            }
+            other => {
+                let mut high = if let Fit::TooBig(factor) = other { factor } else { 1.0 };
+                let fits = |factor: f64| {
+                    let scaled: Vec<DVec2> = hull.iter().map(|p| *p * factor).collect();
+                    volume.spot(&scaled, volume.margin).is_some()
+                };
+                if !fits(high) {
+                    let mut low = 0.0;
+                    for _ in 0..24 {
+                        let middle = (low + high) / 2.0;
+                        if fits(middle) { low = middle } else { high = middle }
+                    }
+                    high = low;
+                }
+                Fit::TooBig(high)
+            }
+        }))
+    }
+
+    /// Робоча зона з поправкою на шари, задані самому об’єктові чи його діапазонам висот.
+    fn volume_for(&self, key: InstanceRef, volume: &BuildVolume) -> Result<BuildVolume> {
+        let mut volume = *volume;
+        if let Some(layers) = &mut volume.layers {
+            let height = |config: &crate::Config| {
+                config.get("layer_height")?.trim().parse::<f64>().ok().filter(|h| h.is_finite() && *h > 0.0)
+            };
+            let own = height(&self.object(key.object)?.config);
+            let ranges = self.object_layer_ranges(key.object).unwrap_or_default();
+            // Де саме в моделі закінчиться останній діапазон, залежить від масштабу: беремо найтовщий.
+            layers.height = ranges.iter().filter_map(|r| height(&r.config)).fold(own.unwrap_or(layers.height), f64::max);
+        }
+        Ok(volume)
+    }
+
+    /// Опуклий контур друкованого тіла, як його бачить стіл.
+    pub(crate) fn contour(&self, key: InstanceRef) -> Result<Vec<DVec2>> {
+        let object = self.object(key.object)?;
+        let placement = self.instance(key)?.transform;
+        let mut points = Vec::new();
+        for volume in object.volumes.iter().filter(|v| v.kind == VolumeKind::Part) {
+            let transform = placement * volume.transform;
+            let part = volume.mesh.positions.iter().map(|p| transform.transform_point3(DVec3::from(*p)).truncate());
+            points.extend(convex_hull_2d(part.collect()));
+        }
+        Ok(convex_hull_2d(points))
+    }
+
     /// Чи нема на пластині чого різати й чому. Рамки рахуються по вершинах: не щокадру.
     pub fn nothing_to_print(&self, plate: u32, volume: &BuildVolume) -> Result<Option<NothingToPrint>> {
         let mut any = false;
@@ -99,10 +262,10 @@ impl Project {
                 continue;
             }
             printable = true;
-            let Some(bounds) = self.instance_bounds(key)? else { continue };
-            match volume.fit(bounds) {
+            let Some(fit) = self.fit(key, volume)? else { continue };
+            match fit {
                 Fit::Inside => return Ok(None),
-                Fit::Outside => {}
+                Fit::Outside | Fit::Excluded => {}
                 Fit::TooBig(factor) if too_big.is_none() => {
                     too_big = Some(NothingToPrint::TooBig {
                         key,
@@ -125,21 +288,58 @@ impl Project {
     pub fn left_out(&self, plate: u32, volume: &BuildVolume) -> Result<Vec<(InstanceRef, Fit)>> {
         let mut out = Vec::new();
         for (key, _) in self.on_plate(plate).filter(|(_, i)| i.printable) {
-            if let Some(bounds) = self.instance_bounds(key)? {
-                let fit = volume.fit(bounds);
-                if fit != Fit::Inside {
-                    out.push((key, fit));
-                }
+            if let Some(fit) = self.fit(key, volume)?.filter(|fit| *fit != Fit::Inside) {
+                out.push((key, fit));
             }
         }
         Ok(out)
     }
 
+    /// Розкладає пластину (або `keys`) так, як приймає рушій: поза виключеними зонами, з місцем
+    /// під спідницю, а широку деталь — у межах одного екструдера. Де з відступом від краю не
+    /// вміщується нічого, пробує без нього.
+    pub fn arrange_in(
+        &mut self,
+        plate: u32,
+        keys: Option<&[InstanceRef]>,
+        volume: &BuildVolume,
+        options: ArrangeOptions,
+        overflow: bool,
+    ) -> Result<ArrangeReport> {
+        let edge = (volume.margin - SKIRT_SLACK).max(0.0);
+        let roomy = options.margin.max(volume.margin);
+        let attempt = |(lo, hi): Rect| -> Result<(Project, ArrangeReport)> {
+            let run = |margin: f64| {
+                let options = ArrangeOptions { margin, zones: volume.zones, ..options };
+                let mut staged = self.clone();
+                staged.arrange_contours(plate, keys, lo, hi, options, overflow).map(|report| (staged, report))
+            };
+            match run(roomy) {
+                Err(err) if roomy > edge && err.downcast_ref::<ArrangeCapacity>().is_some_and(|c| c.fitted == 0) => {
+                    run(edge)
+                }
+                other => other,
+            }
+        };
+        let mut done = attempt((volume.lo, volume.hi))?;
+        for area in volume.reach.into_iter().flatten() {
+            if !done.0.left_out(plate, volume)?.iter().any(|(_, fit)| !matches!(fit, Fit::TooBig(_))) {
+                break;
+            }
+            if let Ok(narrow) = attempt(area)
+                && narrow.0.left_out(plate, volume)?.is_empty()
+            {
+                done = narrow;
+            }
+        }
+        *self = done.0;
+        Ok(done.1)
+    }
+
     /// Зменшує завеликий інстанс до найбільшого масштабу, що вміщується, і ставить його на
     /// стіл. Повертає масштаб у відсотках.
     pub fn shrink_to_fit(&mut self, key: InstanceRef, volume: &BuildVolume, spacing: f64) -> Result<f64> {
-        let bounds = self.instance_bounds(key)?.context("порожня сітка")?;
-        let Fit::TooBig(factor) = volume.fit(bounds) else {
+        let Fit::TooBig(factor) = self.fit(key, volume)?.context("порожня сітка")? else {
             return Ok(scale_percent(self.instance(key)?));
         };
         let plate = self.instance(key)?.plate.context("інстанс поза пластиною")?;
@@ -149,8 +349,20 @@ impl Project {
         let now = scale_percent(self.instance(key)?);
         staged.scale(key, DVec3::splat(percent / now))?;
         staged.drop_to_bed(key)?;
-        staged.center_on_bed(key, volume.lo, volume.hi)?;
-        staged.place_beside(&[vec![key]], plate, (volume.lo, volume.hi), spacing, &[])?;
+        // Впритул до межі растрове розкладання місця не знайде: спершу точне місце.
+        if let Some(shift) = volume.spot(&staged.contour(key)?, volume.margin) {
+            staged.translate(key, shift.extend(0.0))?;
+        } else {
+            staged.center_on_bed(key, volume.lo, volume.hi)?;
+        }
+        let own = staged.instance_bounds(key)?.context("порожня сітка")?;
+        let crowded = staged.plate_bounds(Some(plate))?.into_iter().any(|(other, b)| {
+            other != key
+                && (0..2).all(|i| own.min[i] < b.max[i] + spacing && own.max[i] > b.min[i] - spacing)
+        });
+        if crowded {
+            staged.place_beside(&[vec![key]], plate, (volume.lo, volume.hi), spacing, &[], volume.zones)?;
+        }
         *self = staged;
         Ok(percent)
     }
@@ -158,7 +370,7 @@ impl Project {
     /// Знаходить місце щойно доданим інстансам пластини `plate`: кожна група лишається, де
     /// стоїть, якщо там вільно, інакше переїжджає цілою в найближче вільне місце. Наявні деталі
     /// не рухаються. `false` — комусь місця не вистачило: така група стоїть поруч зі столом,
-    /// оминаючи `avoid` (сусідні пластини в координатах цієї).
+    /// оминаючи `avoid` (сусідні пластини в координатах цієї). У виключені зони `zones` не стають.
     pub fn place_beside(
         &mut self,
         groups: &[Vec<InstanceRef>],
@@ -166,6 +378,7 @@ impl Project {
         (lo, hi): Rect,
         spacing: f64,
         avoid: &[Rect],
+        zones: Zones,
     ) -> Result<bool> {
         let mut staged = self.clone();
         // Групи, до яких черга ще не дійшла, — не перешкода попереднім.
@@ -178,7 +391,7 @@ impl Project {
                 staged.instance_mut(*key)?.plate = Some(plate);
             }
             staged.sync_plates();
-            all &= staged.place_one_beside(keys, plate, (lo, hi), spacing, avoid)?;
+            all &= staged.place_one_beside(keys, plate, (lo, hi), spacing, avoid, zones)?;
         }
         staged.sync_plates();
         *self = staged;
@@ -192,8 +405,9 @@ impl Project {
         (lo, hi): Rect,
         spacing: f64,
         avoid: &[Rect],
+        zones: Zones,
     ) -> Result<bool> {
-        let options = ArrangeOptions { spacing, ..ArrangeOptions::new(ArrangePreset::LessMovement) };
+        let options = ArrangeOptions { spacing, zones, ..ArrangeOptions::new(ArrangePreset::LessMovement) };
         let room = (hi[0] - lo[0]).min(hi[1] - lo[1]) / 4.0;
         for margin in [BRIM.min(room), 0.0] {
             if self.move_group(plate, keys, (lo, hi), ArrangeOptions { margin, ..options })? {

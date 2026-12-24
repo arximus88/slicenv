@@ -819,7 +819,7 @@ pub(crate) fn open_error(path: &Path, err: &anyhow::Error) -> String {
         Some(kind) if !matches!(kind, ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::UnexpectedEof) => {
             crate::tr_format!("Не вдалося прочитати «{name}» з диска. Спробуйте ще раз.")
         }
-        _ if !is_supported(path) => {
+        _ if !is_supported(path) && !is_library_file(path) => {
             crate::tr_format!("Slicenv не відкриває файли такого типу: «{name}». Підходять 3MF і STL.")
         }
         _ => crate::tr_format!("«{name}» пошкоджено або збережено в незнайомому форматі."),

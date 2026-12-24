@@ -1,6 +1,6 @@
 //! Стіл, як у Bambu Studio: модель і написи беремо з профілів встановленого рушія під час
 //! роботи (у репозиторії їх немає — ліцензія), назви й номери пластин — з проєкту.
-use std::{cell::RefCell, path::Path};
+use std::path::Path;
 
 use glam::Vec2;
 use viewer::{BedAssets, BedDecal, BedImage, LabelColors, PlateLabel};
@@ -112,11 +112,6 @@ pub(crate) fn assets(
     out
 }
 
-thread_local! {
-    /// Останній ключ (принтер, тип пластини, рушій): файли читаємо лише при зміні.
-    static LAST: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
 fn linear(c: gpui::Hsla) -> [f32; 4] {
     let c = c.to_rgb();
     let l = |v: f32| {
@@ -155,11 +150,8 @@ impl Workspace {
                 .as_ref()
                 .map_or_else(String::new, |p| p.root().display().to_string())
         );
-        let changed = LAST.with(|last| {
-            let mut last = last.borrow_mut();
-            (*last != key).then(|| *last = key)
-        });
-        if changed.is_some() {
+        if self.bed_look != key {
+            self.bed_look = key;
             let resources = self
                 .presets
                 .as_ref()

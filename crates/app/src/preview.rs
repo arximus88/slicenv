@@ -372,7 +372,10 @@ impl Workspace {
         let photo = !contours && self.photo_memory.as_ref().is_some_and(|m| m.resume);
         let shelved = if early || foreign { None } else { self.preview_shelf.take(&gcode) };
         // Прев’ю належить цій нарізці: тій самій пластині й тому самому входу нарізки.
-        let target = self.job_target().settings().active_plate();
+        let target = if foreign { self.job_target() } else { self.job_target().settings().active_plate() };
+        let subject = foreign.then(|| gcode.clone());
+        let foreign_name =
+            subject.as_deref().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned());
         if let Some(mut loaded) = shelved {
             if !photo || loaded.photo.is_some() {
                 // Усе готове: показуємо до наступного кадру, без екрана завантаження.
@@ -419,6 +422,8 @@ impl Workspace {
                     let _s = paths::profile::Span::new("preview::parse_gcode");
                     gcode::parse_file_cancellable(&gcode, &cancel)?
                 };
+                // Будь-який текст «розбирається»: у ньому просто немає рухів.
+                anyhow::ensure!(!foreign || toolpath.segments.iter().any(|s| s.is_extrusion), "немає рухів друку");
                 cancel.check()?;
                 let (built, shares) = {
                     let _s = paths::profile::Span::new("preview::build_gpu");
@@ -457,6 +462,10 @@ impl Workspace {
                 Err(err) if early => eprintln!("[preview] ранній G-code: {err:#}"),
                 Err(err) => {
                     eprintln!("[preview] G-code: {err:#}");
+                    if let Some(name) = foreign_name {
+                        this.error = Some(crate::tr_format!("«{name}» — не G-code або файл пошкоджено: рухів друку в ньому немає.").into());
+                        return;
+                    }
                     this.error = Some(crate::i18n::tr("G-code не прочитано: файл зник або пошкоджений. Наріжте модель ще раз.").into());
                 }
             },
@@ -464,7 +473,15 @@ impl Workspace {
         );
         if let Some(job) = job {
             self.jobs.on_cancel(job, move || stop.cancel());
+            if let Some(path) = subject {
+                self.jobs.set_subject(job, path);
+            }
         }
+    }
+
+    /// Чи читається зараз готовий G-code з файлу: лише в такої задачі є файл.
+    pub(crate) fn reading_foreign_preview(&self) -> bool {
+        self.jobs.subject(JobKind::GcodePreview).is_some()
     }
 
     /// Номер схеми кольорів, з якої починає «Перегляд».
@@ -940,7 +957,23 @@ fn slice_stage_name(stage: &str, engine: Option<&str>) -> String {
         .unwrap_or_else(|| trimmed.to_owned())
 }
 
-pub fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
+/// Сторінка разом із прийомом файлів: кинуте сюди відкривається чи додається, як і деінде.
+pub fn page(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
+    let content = render(ws, cx).into_any_element();
+    div()
+        .id("preview-drop")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(content)
+        .on_drop(cx.listener(|ws, files: &gpui::ExternalPaths, window, cx| {
+            ws.drop_model_files(files.paths().to_vec(), None, window, cx)
+        }))
+}
+
+fn render(ws: &mut Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
     let z = zed();
     if ws.preview.is_none() {
         // Невдала нарізка — картка: що сталось, хто виправляє, що зробити, деталі.
@@ -1699,7 +1732,15 @@ fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
         rows.push(stat_row("Підготовка", short_time(p)).into_any_element());
     }
     if let Some(t) = r.timelapse {
-        rows.push(stat_row("Таймлапс", short_time(t)).into_any_element());
+        // Принтер виконує ці рухи лише з увімкненим таймлапсом, а рушій завжди рахує їх у загальний час.
+        let tip: SharedString =
+            crate::i18n::tr("Рушій завжди додає цей час. Без таймлапсу друк закінчиться на стільки ж раніше.").into();
+        rows.push(
+            stat_row("Запас на таймлапс", short_time(t))
+                .id("timelapse-reserve")
+                .tooltip(move |window, cx| crate::ui::Tooltip::new(tip.clone()).build(window, cx))
+                .into_any_element(),
+        );
     }
     rows.push(stat_row("Друк моделі", short_time(r.model_time)).into_any_element());
     // Підсумок, заради якого дивляться на оцінку: жирним і основним кольором.

@@ -744,7 +744,7 @@ impl Workspace {
                                 .border_1().border_color(z.border_variant).on_click(discard))
                             .child(ui::ghost_button("engine-switch-save", Some(IconName::Save), "Зберегти як пресет…")
                                 .border_1().border_color(z.border_variant).on_click(save))
-                            .child(ui::accent_button("engine-switch-carry", IconName::ArrowRight, "Перенести на новий рушій", true)
+                            .child(ui::accent_button("engine-switch-carry", IconName::ArrowRight, "Перенести", true)
                                 .on_primary(carry))
                             .into_any_element(),
                     ),

@@ -574,6 +574,7 @@ impl Workspace {
             Ok(Some(vec![key]))
         }) {
             self.show_plate_number(plate);
+            self.bring_selection_into_view();
             if !placed {
                 self.tell_no_room(plate, cx);
             }
@@ -701,11 +702,7 @@ impl Workspace {
         for (path, model) in models {
             match model {
                 Ok(model) => ready.push(model),
-                Err(err) => self.toast(
-                    ToastKind::Error,
-                    crate::tr_format!("{}: {err:#}", path.display()),
-                    cx,
-                ),
+                Err(err) => self.toast(ToastKind::Error, crate::library::open_error(&path, &err), cx),
             }
         }
         if ready.is_empty() {
@@ -725,28 +722,70 @@ impl Workspace {
             Ok(Some(groups.concat()))
         }) {
             self.show_plate_number(plate);
+            self.bring_selection_into_view();
             if !placed {
                 self.tell_no_room(plate, cx);
             }
         }
     }
 
-    /// Файли моделей, кинуті на стіл із файлового менеджера.
+    /// Щойно додане, що не вміщується в кадр, показує цілком разом зі столом. Кут огляду
+    /// лишається; модель, яку й так видно, камеру не рухає.
+    fn bring_selection_into_view(&mut self) {
+        let Some(aspect) = self.viewport_bounds.map(|b| f32::from(b.size.width) / f32::from(b.size.height).max(1.)) else {
+            return;
+        };
+        let (Some(project), Some(plate)) = (&self.project, self.plates.get(self.active_plate)) else { return };
+        let offset = self.scene_offset(plate.number);
+        let hidden = self
+            .selection_keys()
+            .into_iter()
+            .filter_map(|key| project.instance_bounds(key).ok().flatten())
+            .any(|b| !self.camera.sees(b.min.as_vec3() + offset, b.max.as_vec3() + offset, aspect));
+        if !hidden {
+            return;
+        }
+        let (lo, hi) = self.bed_bounds();
+        let (lo, hi) = (
+            glam::Vec3::new(lo[0] as f32, lo[1] as f32, 0.),
+            glam::Vec3::new(hi[0] as f32, hi[1] as f32, 0.),
+        );
+        let (lo, hi) = self.plate_mesh_bounds(self.active_plate).map_or((lo, hi), |(a, b)| (lo.min(a), hi.max(b)));
+        self.camera.frame_scene(lo + offset, hi + offset, aspect);
+        self.dirty = true;
+    }
+
+    /// Файли, кинуті з файлового менеджера на «Підготовку» (`position` — де саме) чи «Перегляд»:
+    /// моделі стають на пластину, G-code відкривається.
     pub(crate) fn drop_model_files(
         &mut self,
         paths: Vec<PathBuf>,
-        position: gpui::Point<gpui::Pixels>,
+        position: Option<gpui::Point<gpui::Pixels>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let gcode = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gcode"));
-        if self.project.is_none() || paths.iter().any(gcode) {
-            if let Some(path) = paths.into_iter().next() {
-                self.open(path, window, cx);
-            }
+        let known: Vec<_> = paths.into_iter().filter(|p| crate::library::is_library_file(p)).collect();
+        let (gcode, paths): (Vec<_>, Vec<_>) =
+            known.iter().cloned().partition(|p| crate::workspace::is_gcode(p));
+        if known.is_empty() {
+            self.toast(ToastKind::Warning, crate::i18n::tr("Slicenv відкриває STL, OBJ, 3MF і G-code"), cx);
             return;
         }
-        let Some((plate, at)) = self.drop_target(position) else {
+        if self.project.is_none() || paths.is_empty() {
+            self.open_many(known, window, cx);
+            return;
+        }
+        if !gcode.is_empty() {
+            self.toast(ToastKind::Info, crate::i18n::tr("G-code не додається до проєкту. Перетягніть його окремо, щоб переглянути"), cx);
+        }
+        if self.page != Page::Prepare {
+            self.enter_page(Page::Prepare, cx);
+        }
+        let target = match position {
+            Some(position) => self.drop_target(position),
+            None => self.target_plate().map(|plate| (plate, None)),
+        };
+        let Some((plate, at)) = target else {
             self.toast(ToastKind::Error, crate::i18n::tr("У проєкті немає пластини"), cx);
             return;
         };
@@ -765,6 +804,7 @@ impl Workspace {
     pub(crate) fn sites(&self) -> Sites {
         Sites {
             bed: self.bed_bounds(),
+            zones: self.build_volume().zones,
             offsets: self
                 .plates
                 .iter()
@@ -779,7 +819,7 @@ impl Workspace {
         let volume = self.build_volume();
         let too_big = self.project.as_ref().is_some_and(|p| {
             self.selection_keys().iter().any(|k| {
-                matches!(p.instance_bounds(*k), Ok(Some(b)) if matches!(volume.fit(b), project::Fit::TooBig(_)))
+                matches!(p.fit(*k, &volume), Ok(Some(project::Fit::TooBig(_))))
             })
         });
         if !too_big {
@@ -1588,6 +1628,7 @@ fn object_file_menu(s: &ObjectMenuState, one: impl Fn(Item) -> Entry, guard: imp
 /// Де стоять пластини сцени: новий об’єкт, якому на столі немає місця, не має лягти на сусідню.
 pub(crate) struct Sites {
     bed: ([f64; 2], [f64; 2]),
+    zones: project::Zones,
     offsets: Vec<(u32, glam::Vec3)>,
 }
 
@@ -1606,7 +1647,7 @@ impl Sites {
                 ([lo[0] + d[0], lo[1] + d[1]], [hi[0] + d[0], hi[1] + d[1]])
             })
             .collect();
-        p.place_beside(groups, plate, self.bed, SPACING, &avoid)
+        p.place_beside(groups, plate, self.bed, SPACING, &avoid, self.zones)
     }
 }
 
@@ -1859,11 +1900,7 @@ impl Workspace {
                                 skipped: 0,
                             })
                         }),
-                        Err(err) => this.toast(
-                            ToastKind::Error,
-                            crate::tr_format!("{}: {err:#}", path.display()),
-                            cx,
-                        ),
+                        Err(err) => this.toast(ToastKind::Error, crate::library::open_error(&path, &err), cx),
                     },
                     cx,
                 );

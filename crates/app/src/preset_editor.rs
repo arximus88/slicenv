@@ -243,6 +243,21 @@ impl TextKind {
     }
 }
 
+/// Чому введене не прийнято — словами; поле тим часом повернулося до попереднього значення.
+fn refused_value(schema: &Schema, key: &str, entered: &str) -> String {
+    let def = schema.options.get(key);
+    let label = def.map_or_else(|| key.to_owned(), |d| d.label(crate::i18n::locale()).to_owned());
+    let expected = match def.map(|d| d.kind.scalar()) {
+        Some(OptionType::Int) => "потрібне ціле число",
+        Some(OptionType::Float | OptionType::Percent) => "потрібне число",
+        Some(OptionType::FloatOrPercent) => "потрібне число або відсоток",
+        _ => "таке значення не підходить",
+    };
+    let expected = crate::i18n::tr(expected);
+    let entered: String = entered.chars().take(24).collect();
+    crate::tr_format!("«{label}»: {expected}, а введено «{entered}». Лишилося попереднє значення.")
+}
+
 fn text_kind(schema: &Schema, key: &str) -> TextKind {
     if schema.is_list_option(key) {
         TextKind::List
@@ -478,9 +493,11 @@ impl Workspace {
         if editor.preset.shown_value(key) == Some(&value) && !editor.preset.is_dirty(key) {
             return;
         }
+        let entered = display_value(Some(&value));
         if let Err(err) = editor.preset.set(key, value) {
             self.sync_controls(kind, key, window, cx);
-            self.toast(crate::widgets::ToastKind::Error, crate::i18n::tr_rendered(&err.to_string()), cx);
+            eprintln!("[settings] {err}");
+            self.toast(crate::widgets::ToastKind::Error, refused_value(self.settings_schema, key, &entered), cx);
             return;
         }
         // Людина змінила ключ сама: далі це її правка, а не значення проєкту.
@@ -1830,6 +1847,14 @@ impl Workspace {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_refused_value_is_explained_in_plain_words() {
+        let text = refused_value(schema(), "layer_height", "abc");
+        assert_eq!(text, "«Висота шару»: потрібне число, а введено «abc». Лишилося попереднє значення.");
+        assert!(refused_value(schema(), "wall_loops", "2.5").contains("ціле число"));
+        assert!(!refused_value(schema(), "layer_height", &"x".repeat(500)).contains(&"x".repeat(25)));
+    }
 
     #[test]
     fn multiline_text_keeps_whitespace_and_line_endings() {

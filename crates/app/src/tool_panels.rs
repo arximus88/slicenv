@@ -876,13 +876,13 @@ pub fn panel(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) -> Op
                 )
             };
             let hint = match state.lay_mode {
-                LayMode::Hull => "Наведіть на плоску грань опуклого корпусу й клацніть.",
-                LayMode::Facet => "Наведіть на грань моделі й клацніть.",
+                LayMode::Hull => "Наведіть на бік, яким модель має лягти на стіл, і клацніть.",
+                LayMode::Facet => "Наведіть на окрему грань моделі й клацніть.",
             };
             body = body
                 .child(row(tr("Режим")).child(div().flex_1().child(segmented(vec![
-                    choice(LayMode::Hull, "lay-hull", "Опуклий корпус"),
-                    choice(LayMode::Facet, "lay-facet", "Грань"),
+                    choice(LayMode::Hull, "lay-hull", "Бік моделі"),
+                    choice(LayMode::Facet, "lay-facet", "Окрема грань"),
                 ]))))
                 .child(div().text_xs().text_color(z.text_muted).child(tr(hint)));
         }

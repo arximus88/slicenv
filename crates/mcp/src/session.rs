@@ -1209,7 +1209,7 @@ impl Session {
             .into_temp_path();
         let project = &self.loaded()?.project;
         project.save_3mf_for_engine(&input)?;
-        let volume = crate::plate_fit::build_volume(&store, &sel.machine, &overrides.machine);
+        let volume = crate::plate_fit::build_volume(&store, &sel, &overrides);
         // Як у GUI (Workspace::start_slice): 3MF з Bambu Studio в Orca інакше падає з −24.
         let allow_newer_file =
             engine.kind == slicer::EngineKind::Orca && project.from_bambu_studio();
@@ -2101,11 +2101,10 @@ impl Session {
     }
 
     pub fn arrange_plate(&mut self, args: ArrangeArgs) -> Result<Value> {
-        let bed = self.bed_for_project();
+        let volume = self.volume_for_project();
         let options = args.options();
         self.edit("Розкладання пластини (MCP)", |p| {
-            let (lo, hi) = bed.unwrap_or(([0.0; 2], [project::BED_SIZE; 2]));
-            p.arrange_contours(args.plate, None, lo, hi, options, false)?;
+            p.arrange_in(args.plate, None, &volume, options, false)?;
             Ok(())
         })?;
         let p = &self.loaded()?.project;
@@ -2204,6 +2203,19 @@ impl Session {
             None => Some(slicer::project_selection(&self.loaded.as_ref()?.path)?.machine),
         }
         .filter(|m| !m.is_empty())
+    }
+
+    /// Робоча зона принтера й процесу; без профілів — стіл 256 мм.
+    fn volume_for_project(&mut self) -> project::BuildVolume {
+        let selection = self.base_selection().ok().flatten();
+        let overrides = self.overrides.clone();
+        let bed = self.bed_for_project();
+        selection
+            .and_then(|sel| crate::plate_fit::build_volume(&self.presets().ok()?.store, &sel, &overrides))
+            .unwrap_or_else(|| {
+                let (lo, hi) = bed.unwrap_or(([0.0; 2], [project::BED_SIZE; 2]));
+                project::BuildVolume { lo, hi, ..Default::default() }
+            })
     }
 
     /// Стіл принтера, якщо каталог профілів уже доступний.

@@ -2,6 +2,7 @@
 //! інструмента «покласти на грань», як у Bambu Studio).
 
 use anyhow::Result;
+use glam::DVec2;
 
 use crate::{DVec3, InstanceRef, Project, VolumeKind};
 
@@ -51,6 +52,31 @@ impl Face {
     fn edge(&self, from: usize, to: usize) -> Option<usize> {
         (0..3).find(|&e| self.v[e] == from && self.v[(e + 1) % 3] == to)
     }
+}
+
+/// Опуклий контур точок на площині, проти годинникової, без повтору першої точки.
+pub(crate) fn convex_hull_2d(mut points: Vec<DVec2>) -> Vec<DVec2> {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    let half = |points: &mut dyn Iterator<Item = DVec2>| {
+        let mut out: Vec<DVec2> = Vec::new();
+        for p in points {
+            while let [.., a, b] = out[..]
+                && (b - a).perp_dot(p - a) <= 0.0
+            {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+        out
+    };
+    let mut ring = half(&mut points.iter().copied());
+    ring.extend(half(&mut points.iter().rev().copied()));
+    ring
 }
 
 /// Quickhull із суміжністю граней: трикутники корпусу зовнішньою орієнтацією (проти годинникової,
