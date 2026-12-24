@@ -91,10 +91,19 @@ fn white_room(d: vec3<f32>) -> vec3<f32> {
 const KEY_TINT: vec3<f32> = vec3<f32>(1.0, 0.985, 0.96);
 
 fn key_box(d: vec3<f32>) -> vec3<f32> {
-    let dir = select(KEY_DIR, ROOM_KEY_DIR, WHITE_ROOM);
+    return key_panel(d, WHITE_ROOM);
+}
+
+fn key_panel(d: vec3<f32>, room: bool) -> vec3<f32> {
+    let dir = select(KEY_DIR, ROOM_KEY_DIR, room);
     let kt = basis_t(dir);
     let kb = cross(dir, kt);
-    return KEY_TINT * KEY_RADIANCE * select(1.0, ROOM_KEY * (0.36 * 0.3) / (ROOM_BOX.x * ROOM_BOX.y), WHITE_ROOM) * softbox(d, dir, kt, kb, select(vec2<f32>(0.36, 0.3), ROOM_BOX, WHITE_ROOM), 0.25);
+    return KEY_TINT * KEY_RADIANCE * select(1.0, ROOM_KEY * (0.36 * 0.3) / (ROOM_BOX.x * ROOM_BOX.y), room) * softbox(d, dir, kt, kb, select(vec2<f32>(0.36, 0.3), ROOM_BOX, room), 0.25);
+}
+
+// Уся студія каталогу — те, що бачить і ваза (кубічна карта), і папір під нею (trace.wgsl).
+fn catalog_light(d: vec3<f32>) -> vec3<f32> {
+    return white_room(d) + key_panel(d, true);
 }
 
 // Решта студії лише підсвічує тіні: разом із заповнювальним від камери (`cam_fill`,
@@ -103,7 +112,7 @@ fn key_box(d: vec3<f32>) -> vec3<f32> {
 // деталі (`backdrop`).
 fn environment(d: vec3<f32>) -> vec3<f32> {
     if WHITE_ROOM {
-        return white_room(d) + key_box(d);
+        return catalog_light(d);
     }
     var color = backdrop(d) * 0.7 + key_box(d);
     // Заповнювальний праворуч: висока вузька смуга, холодніша й слабша.

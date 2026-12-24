@@ -97,6 +97,26 @@ fn radius(t: f32) -> f32 {
     RADIUS * (RIM + (1.0 - RIM) * (PI * t).sin().powf(BARREL))
 }
 
+/// Та сама форма для трасування тіні (photo/trace.wgsl): шейдер бере числа звідси, а не свої.
+pub(crate) fn shape_wgsl() -> String {
+    [
+        ("HEIGHT", HEIGHT),
+        ("RADIUS", RADIUS),
+        ("RIM", RIM),
+        ("BARREL", BARREL),
+        ("CORNERS", CORNERS),
+        ("BAND", BAND),
+        ("BULGE", BULGE),
+        ("BULGE_EDGE", BULGE_EDGE),
+        ("BAND_BULGE", BAND_BULGE),
+        ("TWIST", TWIST),
+        ("PHASE", PHASE),
+    ]
+    .iter()
+    .map(|(name, value)| format!("const VASE_{name}: f32 = {value:?};\n"))
+    .collect()
+}
+
 /// Траєкторія вази навколо (0, 0), низ на z = 0; `rough` — нерівність шарів, мм ([`WOBBLE`]).
 pub fn vase(rough: f32) -> Toolpath {
     let count = (HEIGHT / LAYER) as usize;
@@ -290,34 +310,24 @@ mod tests {
         assert!(shade[1] < 234 && shade[0] > shade[1] + 5, "{shade:?}");
     }
 
-    /// Тінь непрозорої вази — від дна: темна під чорною, помаранчева під помаранчевою, ледь
-    /// помітна під білою, не ширша за нависання й притиснута до паперу.
+    /// Папір під непрозорою вазою трасується (photo/trace.wgsl): найтемніший у шві під дном,
+    /// світлішає далі, забарвлений пластиком, під білою світліший; тло поза тінню не змінене.
     #[test]
-    fn opaque_vase_stands_on_its_shadow() {
-        // Контур у шейдері — кути дна вази.
-        for corner in 0..CORNERS as usize {
-            for side in [-BAND, BAND] {
-                let (s, c) = (PHASE - TWIST + corner as f32 * TAU / CORNERS + side).sin_cos();
-                let foot = format!("vec2<f32>({:.2}, {:.2}),", RADIUS * RIM * c, RADIUS * RIM * s);
-                assert!(include_str!("photo/photo.wgsl").contains(&foot), "{foot}");
-            }
-        }
+    fn opaque_vase_casts_a_traced_shadow() {
         let Some(mut r) = crate::test_renderer("specimen_shadow") else { return };
         let table = crate::MaterialTable::builtin();
         let specimen = Specimen::new(&r);
         let mut shot = |color| specimen.shot(&mut r, table.resolve(table.index_of("petg").unwrap(), color), 192).unwrap();
-        // Дно — на 0.76 висоти кадру; рядок одразу під ним.
-        let under = |img: &image::RgbaImage| img.get_pixel(96, 147).0;
+        // Дно — на 0.76 висоти кадру.
+        let column = |img: &image::RgbaImage| [147, 150, 156, 175].map(|y| img.get_pixel(96, y).0[0]);
         let black = shot([0.05, 0.05, 0.05]);
-        assert!(under(&black)[0] < 185, "{:?}", under(&black));
-        assert!(black.get_pixel(40, 148).0[0] >= 236 && black.get_pixel(96, 165).0[0] >= 232);
-        // Притиснута до паперу: ні ореолу над кутом дна, ні довгого хвоста до камери.
-        assert!(black.get_pixel(64, 139).0[0] >= 236, "{:?}", black.get_pixel(64, 139));
-        assert!(black.get_pixel(96, 151).0[0] >= 222, "{:?}", black.get_pixel(96, 151));
-        let orange = under(&shot([1.0, 0.4, 0.12]));
-        assert!(orange[0] > 215 && orange[0] > orange[1] + 30, "{orange:?}");
-        let white = under(&shot([1.0, 1.0, 1.0]));
-        assert!((200..239).contains(&white[0]), "{white:?}");
+        let dark = column(&black);
+        assert!(dark.is_sorted() && dark[0] < 190 && dark[3] >= 234, "{dark:?}");
+        assert!(black.get_pixel(5, 60).0[0].abs_diff(240) <= 1);
+        let orange = shot([1.0, 0.4, 0.12]).get_pixel(96, 147).0;
+        assert!(orange[0] > orange[1] + 20, "{orange:?}");
+        let white = column(&shot([1.0, 1.0, 1.0]));
+        assert!(white[0] > dark[0] + 20 && white[0] < 236, "{white:?} {dark:?}");
     }
 
     /// Тло — рівно `#F0F0F0`, виріб — кольору філаменту, і після каталогу звичайне «Фото»
