@@ -451,12 +451,14 @@ impl ToolpathGpuData {
             })
         };
         let instance_buffer = storage("toolpath_instances", instances);
-        let (simple, cover) = simplify(instances, &layer_ranges, LOD_TOLERANCE);
+        // Прототип: `SLICENV_LOD_TOL` — інший допуск, щоб заміряти другий, грубіший рівень.
+        let tolerance = std::env::var("SLICENV_LOD_TOL").ok().and_then(|v| v.parse().ok()).unwrap_or(LOD_TOLERANCE);
+        let (simple, cover) = simplify(instances, &layer_ranges, tolerance);
         let lod = (simple.len() * 5 < instances.len() * 4).then(|| ToolpathLod {
             buffer: storage("toolpath_lod", &simple),
             count: simple.len() as u32,
             cover: cover.into(),
-            tolerance: LOD_TOLERANCE,
+            tolerance,
         });
 
         let (travel_buffer, travel_count) = match travel_vertices {

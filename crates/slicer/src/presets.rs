@@ -844,16 +844,29 @@ impl PresetStore {
         let mut vendors: Vec<String> = listed.iter().filter(|v| *v != "BBL").cloned().collect();
         vendors.sort_by_key(|v| (v != LIBRARY_VENDOR, v.clone()));
         vendors.insert(0, "BBL".into());
+        // Читання й розбір — паралельно (в Orca 12 тисяч файлів), вставка — у тому самому порядку.
+        let mut files = Vec::new();
         for vendor in &vendors {
             for kind in Kind::ALL {
-                let mut own = HashMap::new();
-                scan(&base.join(vendor).join(kind.dir()), kind, Some(vendor), &mut own);
-                for ((kind, name), info) in own {
-                    self.presets
-                        .entry((kind, name.clone()))
-                        .or_insert_with(|| info.clone());
-                    self.vendor_presets.insert((vendor.clone(), kind, name), info);
+                list_json(&base.join(vendor).join(kind.dir()), &mut |path| files.push((vendor.as_str(), kind, path)));
+            }
+        }
+        let mut infos = read_presets(&files).into_iter().peekable();
+        let mut at = 0;
+        while at < files.len() {
+            let (vendor, kind, _) = files[at];
+            let mut own = HashMap::new();
+            while at < files.len() && files[at].0 == vendor && files[at].1 == kind {
+                if let Some(info) = infos.next().flatten() {
+                    own.insert((kind, info.name.clone()), info);
                 }
+                at += 1;
+            }
+            for ((kind, name), info) in own {
+                self.presets
+                    .entry((kind, name.clone()))
+                    .or_insert_with(|| info.clone());
+                self.vendor_presets.insert((vendor.to_owned(), kind, name), info);
             }
         }
         // Старий порядок: BBL, далі вендори як віддав `read_dir`, кожен перезаписує попередніх.
@@ -1555,29 +1568,98 @@ fn scan(
     vendor: Option<&str>,
     out: &mut HashMap<(Kind, String), PresetInfo>,
 ) {
+    let mut files = Vec::new();
+    list_json(dir, &mut |path| files.push((vendor.unwrap_or(""), kind, path)));
+    for (_, kind, path) in files {
+        if let Some(info) = read_preset(vendor, path) {
+            out.insert((kind, info.name.clone()), info);
+        }
+    }
+}
+
+/// Файли `.json` теки й підтек у порядку `read_dir`, без прихованих тек.
+fn list_json(dir: &Path, out: &mut impl FnMut(PathBuf)) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            if path
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
-            scan(&path, kind, vendor, out);
-            continue;
-        }
-        if path.extension().is_none_or(|e| e != "json") {
-            continue;
-        }
-        let Ok(json) = read_json(&path) else { continue };
-        let Some(name) = json.get("name").and_then(Value::as_str) else {
-            continue;
+        // Тип із `read_dir` — без окремого `stat` на кожен файл; посилання — через `stat`.
+        let is_dir = match entry.file_type() {
+            Ok(t) if !t.is_symlink() => t.is_dir(),
+            _ => path.is_dir(),
         };
-        if json.get("type").and_then(Value::as_str) == Some("machine_model") {
-            continue;
+        if is_dir {
+            if !entry.file_name().to_string_lossy().starts_with('.') {
+                list_json(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "json") {
+            out(path);
         }
+    }
+}
+
+/// Описи профілів у порядку `files`; `None` — файл не профіль або зламаний.
+fn read_presets(files: &[(&str, Kind, PathBuf)]) -> Vec<Option<PresetInfo>> {
+    let threads = std::env::var("SLICENV_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()).min(8));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    const STEP: usize = 32;
+    let mut parts: Vec<(usize, Vec<Option<PresetInfo>>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.max(1))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let from = next.fetch_add(STEP, std::sync::atomic::Ordering::Relaxed);
+                        let Some(part) = files.get(from..(from + STEP).min(files.len())).filter(|p| !p.is_empty()) else { break out };
+                        out.push((from, part.iter().map(|(v, _, path)| read_preset(Some(v), path.clone())).collect()));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("читання профілів")).collect()
+    });
+    parts.sort_by_key(|p| p.0);
+    parts.into_iter().flat_map(|p| p.1).collect()
+}
+
+/// Лише поля, з яких складається опис профілю; решта JSON перевіряється й пропускається.
+#[derive(Default)]
+struct PresetHead(Map<String, Value>);
+
+impl<'de> serde::Deserialize<'de> for PresetHead {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = PresetHead;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("об’єкт профілю")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<PresetHead, A::Error> {
+                const KEYS: [&str; 7] =
+                    ["name", "type", "instantiation", "compatible_printers", "compatible_printers_condition", "inherits", "include"];
+                let mut head = PresetHead::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<str>>()? {
+                    if KEYS.contains(&key.as_ref()) {
+                        head.0.insert(key.into_owned(), map.next_value()?);
+                    } else {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(head)
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+fn read_preset(vendor: Option<&str>, path: PathBuf) -> Option<PresetInfo> {
+    let json = serde_json::from_str::<PresetHead>(&fs::read_to_string(&path).ok()?).ok()?.0;
+    let name = json.get("name").and_then(Value::as_str)?;
+    if json.get("type").and_then(Value::as_str) == Some("machine_model") {
+        return None;
+    }
         let instantiable = json.get("instantiation").and_then(Value::as_str) != Some("false")
             && json.get("instantiation").and_then(Value::as_bool) != Some(false);
         let compatible_printers = json
@@ -1608,8 +1690,7 @@ fn scan(
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        out.insert(
-            (kind, name.to_owned()),
+        Some(
             PresetInfo {
                 name: name.to_owned(),
                 path,
@@ -1622,8 +1703,7 @@ fn scan(
                 vendor: vendor.map(str::to_owned),
                 own: false,
             },
-        );
-    }
+        )
 }
 
 fn read_json(path: &Path) -> Result<Map<String, Value>> {

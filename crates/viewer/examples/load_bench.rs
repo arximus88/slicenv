@@ -102,11 +102,45 @@ fn cpu() -> f64 {
     f.get(11..13).map_or(0.0, |v| v.iter().filter_map(|x| x.parse::<f64>().ok()).sum::<f64>() * 10.0)
 }
 
+/// Кадри орбіти загального плану 1920×1200 після 25 мс простою (як між подіями миші).
+fn frames(mut r: viewer::Renderer, path: &str) {
+    let t = gcode::parse_file(path).unwrap();
+    let b = t.build(r.device(), &gcode::ViewOptions::default());
+    r.set_toolpath(&b.gpu);
+    r.set_all_layers_visible();
+    r.set_show_bed(true);
+    let (lo, hi) = t.bounds().unwrap();
+    let mut camera = viewer::Camera::default();
+    let (w, h) = (1920, 1200);
+    camera.frame_scene(lo, hi, w as f32 / h as f32);
+    let mut ms = Vec::new();
+    for k in 0..45 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        camera.orbit(4., 1.);
+        let s = Instant::now();
+        r.submit_frame(w, h, &camera).unwrap();
+        while r.has_pending_frame() {
+            r.wait_frame(std::time::Duration::from_secs(1)).unwrap();
+        }
+        if k >= 5 {
+            ms.push(s.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    ms.sort_by(f64::total_cmp);
+    println!(
+        "кадр мс: min {:.1} p50 {:.1} p90 {:.1}; LOD {:?} з {}; розмір лінії перельотів {} шт",
+        ms[0], ms[20], ms[36], b.gpu.lod.as_ref().map(|l| l.count), b.gpu.total_instances, b.gpu.travel_count / 2
+    );
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let n: usize = a.get(2).and_then(|v| v.parse().ok()).unwrap_or(1);
     let hash = a.iter().any(|v| v == "hash");
     let r = viewer::Renderer::new().expect("GPU");
+    if a.iter().any(|v| v == "frames") {
+        return frames(r, &a[1]);
+    }
     println!("parse,build,photo_cpu,photo_all,total_photo_path,cpu_parse,cpu_build,cpu_photo");
     for _ in 0..n {
         let c0 = cpu();
