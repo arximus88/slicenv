@@ -11,6 +11,7 @@
 //! що найпомітніше на ланцюжках коротких сегментів дуг G2/G3.
 
 use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, SyncSender};
 
 use glam::Vec3;
 
@@ -273,7 +274,7 @@ pub(crate) struct Motion {
     pub feedrate: f32,
 }
 
-/// Команда планувальнику, коли він рахує в окремому потоці.
+/// Команда планувальнику, що рахує в окремому потоці.
 pub(crate) enum TimeOp {
     Push(Motion, MoveMeta),
     Sync(f32),
@@ -285,92 +286,124 @@ pub(crate) enum TimeOp {
 
 const OP_BATCH: usize = 4096;
 
-/// Прототип (docs/research/v020-perf.md): оцінка часу лише приймає рухи, тож може йти
-/// конвеєром поруч із розбором. `local` тут тримає чинні прискорення (їх читає розбір) або,
-/// без каналу, рахує все сам. Порядок команд той самий — числа побітово ті самі.
-pub(crate) struct TimeSink {
-    local: TimeMachine,
-    batch: Vec<TimeOp>,
-    to: Option<std::sync::mpsc::SyncSender<Vec<TimeOp>>>,
+/// Пауза, на якій потік оцінки падає: перевірка конвеєра в parser.rs.
+#[cfg(test)]
+pub(crate) const PANIC_IN_CLOCK: f32 = 987_654.0;
+
+/// Куди розбір віддає рухи для оцінки часу. Оцінка нічого не повертає розбору, крім чинних
+/// прискорень після M204, тож може йти поруч в окремому потоці; порядок команд той самий, і
+/// числа побітово ті самі.
+pub(crate) enum TimeSink {
+    Local(TimeMachine),
+    Remote {
+        /// Лише для чинних прискорень: рухів не отримує.
+        mirror: TimeMachine,
+        batch: Vec<TimeOp>,
+        /// `None` — потік оцінки зупинився; про це скаже його `join`.
+        to: Option<SyncSender<Vec<TimeOp>>>,
+    },
 }
 
 impl TimeSink {
-    pub(crate) fn new(local: TimeMachine, to: Option<std::sync::mpsc::SyncSender<Vec<TimeOp>>>) -> Self {
-        Self { local, batch: Vec::with_capacity(if to.is_some() { OP_BATCH } else { 0 }), to }
+    /// Команди йдуть у канал до планувальника, що починає з того ж стану, що й `machine`.
+    pub(crate) fn remote(machine: &TimeMachine, to: SyncSender<Vec<TimeOp>>) -> Self {
+        let mirror = TimeMachine::new(machine.limits.clone(), machine.junction_orca);
+        Self::Remote { mirror, batch: Vec::with_capacity(OP_BATCH), to: Some(to) }
     }
 
+    /// Виконує команду тут або ставить у чергу.
     #[inline(always)]
     fn send(&mut self, op: TimeOp) {
-        self.batch.push(op);
-        if self.batch.len() == OP_BATCH {
-            self.flush();
+        match self {
+            Self::Local(machine) => machine.apply(op),
+            Self::Remote { batch, to, .. } => {
+                batch.push(op);
+                if batch.len() == OP_BATCH {
+                    Self::flush(batch, to);
+                }
+            }
         }
     }
 
-    fn flush(&mut self) {
-        let batch = std::mem::replace(&mut self.batch, Vec::with_capacity(OP_BATCH));
-        if let Some(to) = &self.to {
-            to.send(batch).expect("потік оцінки часу");
+    fn flush(batch: &mut Vec<TimeOp>, to: &mut Option<SyncSender<Vec<TimeOp>>>) {
+        let full = std::mem::replace(batch, Vec::with_capacity(OP_BATCH));
+        if to.as_ref().is_some_and(|to| to.send(full).is_err()) {
+            *to = None;
         }
     }
 
     #[inline(always)]
     pub(crate) fn push(&mut self, motion: Motion, meta: MoveMeta) {
-        if self.to.is_some() { self.send(TimeOp::Push(motion, meta)) } else { self.local.push(&motion, meta) }
+        // Без проміжної команди: це найчастіший виклик послідовного розбору.
+        if let Self::Local(machine) = self {
+            machine.push(&motion, meta);
+        } else {
+            self.send(TimeOp::Push(motion, meta));
+        }
     }
 
     pub(crate) fn synchronize(&mut self, additional: f32) {
-        if self.to.is_some() { self.send(TimeOp::Sync(additional)) } else { self.local.synchronize(additional, None) }
+        self.send(TimeOp::Sync(additional));
     }
 
     pub(crate) fn set_m204(&mut self, s: Option<f32>, p: Option<f32>, r: Option<f32>, t: Option<f32>) {
-        self.local.set_m204(s, p, r, t);
-        if self.to.is_some() {
-            self.send(TimeOp::M204([s, p, r, t]));
+        if let Self::Remote { mirror, .. } = self {
+            mirror.set_m204(s, p, r, t);
         }
+        self.send(TimeOp::M204([s, p, r, t]));
     }
 
     pub(crate) fn set_axes(&mut self, code: u16, values: [Option<f32>; 4]) {
-        if self.to.is_some() { self.send(TimeOp::Axes(code, values)) } else { self.local.set_axes(code, values) }
+        self.send(TimeOp::Axes(code, values));
     }
 
     pub(crate) fn set_min_rates(&mut self, s: Option<f32>, t: Option<f32>) {
-        if self.to.is_some() { self.send(TimeOp::MinRates(s, t)) } else { self.local.set_min_rates(s, t) }
+        self.send(TimeOp::MinRates(s, t));
     }
 
     pub(crate) fn set_extrude_factor(&mut self, factor: f32) {
-        if self.to.is_some() { self.send(TimeOp::ExtrudeFactor(factor)) } else { self.local.set_extrude_factor(factor) }
+        self.send(TimeOp::ExtrudeFactor(factor));
     }
 
     pub(crate) fn profile_accelerations(&self) -> (f32, f32) {
-        self.local.profile_accelerations()
+        let (Self::Local(machine) | Self::Remote { mirror: machine, .. }) = self;
+        machine.profile_accelerations()
     }
 
-    /// Дослані всі команди; без каналу — сам планувальник.
-    pub(crate) fn done(mut self) -> TimeMachine {
-        if self.to.is_some() {
-            self.flush();
+    /// Досилає решту команд і закриває канал: потік оцінки завершується.
+    pub(crate) fn close(mut self) {
+        if let Self::Remote { batch, to, .. } = &mut self {
+            Self::flush(batch, to);
         }
-        self.local
+    }
+
+    /// Планувальник із порахованим часом (для [`Self::Remote`] він у потоці оцінки).
+    pub(crate) fn into_machine(self) -> TimeMachine {
+        let (Self::Local(machine) | Self::Remote { mirror: machine, .. }) = self;
+        machine
     }
 }
 
 impl TimeMachine {
     /// Потік оцінки: виконує команди, доки розбір не закриє канал.
-    pub(crate) fn run(mut self, from: std::sync::mpsc::Receiver<Vec<TimeOp>>) -> Self {
-        for batch in from {
-            for op in batch {
-                match op {
-                    TimeOp::Push(motion, meta) => self.push(&motion, meta),
-                    TimeOp::Sync(t) => self.synchronize(t, None),
-                    TimeOp::M204([s, p, r, t]) => self.set_m204(s, p, r, t),
-                    TimeOp::Axes(code, v) => self.set_axes(code, v),
-                    TimeOp::MinRates(s, t) => self.set_min_rates(s, t),
-                    TimeOp::ExtrudeFactor(f) => self.set_extrude_factor(f),
-                }
-            }
-        }
+    pub(crate) fn run(mut self, from: Receiver<Vec<TimeOp>>) -> Self {
+        from.into_iter().flatten().for_each(|op| self.apply(op));
         self
+    }
+
+    fn apply(&mut self, op: TimeOp) {
+        match op {
+            TimeOp::Push(motion, meta) => self.push(&motion, meta),
+            TimeOp::Sync(t) => {
+                #[cfg(test)]
+                assert!(t != PANIC_IN_CLOCK);
+                self.synchronize(t, None);
+            }
+            TimeOp::M204([s, p, r, t]) => self.set_m204(s, p, r, t),
+            TimeOp::Axes(code, v) => self.set_axes(code, v),
+            TimeOp::MinRates(s, t) => self.set_min_rates(s, t),
+            TimeOp::ExtrudeFactor(f) => self.set_extrude_factor(f),
+        }
     }
 
     pub(crate) fn new(limits: Limits, junction_orca: bool) -> Self {
