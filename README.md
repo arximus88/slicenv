@@ -15,6 +15,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
 | | |
 |---|---|
 | ![Layers preview](packaging/screenshots/03-preview-layers.png) **Preview:** layers, line types, time and filament | ![Photo mode](packaging/screenshots/04-preview-photo.png) **Photo mode:** the sliced plate rendered in your filament |
+| ![Filament catalog](packaging/screenshots/05-filament-catalog.png) **Filament catalog:** Bambu Lab materials with every color and their properties | ![Home page](packaging/screenshots/01-home.png) **Home:** recent files and your model library |
 | ![Engine manager](packaging/screenshots/06-engines.png) **Engines:** several OrcaSlicer and Bambu Studio versions side by side | ![Device page](packaging/screenshots/07-device.png) **Printer:** status, temperatures and controls |
 
 ## Features

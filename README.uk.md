@@ -15,6 +15,7 @@ Slicenv — незалежний проєкт, не пов’язаний з Bam
 | | |
 |---|---|
 | ![Шари](packaging/screenshots/03-preview-layers.png) **Перегляд:** шари, типи ліній, час і філамент | ![Фото](packaging/screenshots/04-preview-photo.png) **«Фото»:** нарізана пластина у вашому філаменті |
+| ![Каталог філаментів](packaging/screenshots/05-filament-catalog.png) **Каталог філаментів:** матеріали Bambu Lab з усіма кольорами й властивостями | ![Головна](packaging/screenshots/01-home.png) **Головна:** нещодавні файли й бібліотека моделей |
 | ![Рушії](packaging/screenshots/06-engines.png) **Рушії:** кілька версій OrcaSlicer і Bambu Studio поруч | ![Пристрій](packaging/screenshots/07-device.png) **Принтер:** стан, температури, керування |
 
 ## Можливості

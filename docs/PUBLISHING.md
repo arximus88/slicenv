@@ -202,7 +202,7 @@ AUR вимагає, щоб у репозиторії пакета були ли�
 
 1. `Cargo.toml` → нова версія; у metainfo новий `<release version="X.Y.Z" date="…">`
    **першим** у `<releases>` з коротким описом змін (англійською й українською).
-2. Нові скриншоти, якщо інтерфейс помітно змінився: `tools/screenshots/capture.py`
+2. Нові скриншоти, якщо інтерфейс помітно змінився: `tools/screenshots/store.sh`
    (див. `packaging/screenshots/README.md`); URL у metainfo — на новий тег.
 3. Тег `vX.Y.Z` → CI → реліз (крок 2). `ci.yml` на push не запускається (ліміт хвилин Actions):
    раз на реліз запустити вручну `gh workflow run ci.yml --ref vX.Y.Z` і дочекатись зеленого.
