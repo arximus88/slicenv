@@ -1,13 +1,13 @@
 //! Readable setting descriptions and a persistent, clickable documentation view.
 use crate::{
     theme::{self, zed},
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets,
     workspace::Workspace,
 };
 use gpui::{App, Context, SharedString, Window, div, img, prelude::*, px};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::tooltip::Tooltip;
+use crate::ui::Tooltip;
 use std::rc::Rc;
 
 /// Return the embedded illustration asset path for a setting, using the active theme.
@@ -147,16 +147,18 @@ impl Workspace {
                 content = content
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(zed().text_muted)
-                            .child(key.clone()),
-                    )
-                    .child(
-                        div()
                             .id("setting-description")
                             .text_sm()
                             .whitespace_normal()
                             .child(description.clone()),
+                    )
+                    // Назва в G-code й файлах профілів — для тих, хто її шукає.
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::MONO_FONT)
+                            .text_color(zed().text_muted)
+                            .child(key.clone()),
                     );
                 let mut body = div().flex().flex_col().p(px(16.)).gap(px(12.)).child(
                     div()
@@ -176,7 +178,7 @@ impl Workspace {
                     );
                 }
                 let footer = ui::ghost_button("setting-help-close", None, "Готово")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
+                    .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx)));
                 widgets::modal(title.clone(), 580., body, Some(footer.into_any_element()))
                     .into_any_element()
             }),
