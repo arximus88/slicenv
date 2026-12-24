@@ -1661,7 +1661,6 @@ fn legend_section(
         ColorScheme::LineType => out.extend(line_type_table(ws, cx)),
         ColorScheme::Filament => {
             let colors = &preview.options.filaments;
-            let with_cost = preview.report.tools.iter().any(|t| t.cost.is_some());
             let m: Vec<String> = preview
                 .report
                 .tools
@@ -1678,22 +1677,10 @@ fn legend_section(
                 col_width(m.iter().map(String::as_str), ""),
                 col_width(g.iter().map(String::as_str), ""),
             );
-            let cost_h = crate::i18n::tr("Вартість");
-            let w_cost = col_width(["0.00"], &cost_h);
-            let mut columns = vec![(w_m + w_g + 12., "Філамент")];
-            if with_cost {
-                columns.push((w_cost, "Вартість"));
-            }
-            out.push(table_header("", &columns, false).into_any_element());
+            out.push(table_header("", &[(w_m + w_g + 12., "Філамент")], false).into_any_element());
             for (i, tool) in preview.report.tools.iter().enumerate() {
                 let color = colors.get(usize::from(tool.tool)).copied().map(srgb_hsla);
-                let mut cells = vec![cell(w_m, m[i].clone()), cell(w_g, g[i].clone())];
-                if with_cost {
-                    cells.push(cell(
-                        w_cost,
-                        tool.cost.map(|c| format!("{c:.2}")).unwrap_or_default(),
-                    ));
-                }
+                let cells = vec![cell(w_m, m[i].clone()), cell(w_g, g[i].clone())];
                 out.push(
                     table_row(
                         ("filament-row", usize::from(tool.tool)),
@@ -1804,20 +1791,21 @@ fn stat_row(label: &str, value: String) -> gpui::Div {
         )
 }
 
-/// «Загальна оцінка» Bambu: філамент, вартість і час; рядки без даних не показуються.
+/// «Загальна оцінка» Bambu: філамент і час; рядки без даних не показуються. Вартості немає:
+/// профілі не кажуть, у якій вона валюті, а голе число нічого не означає.
 fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
     let z = zed();
     let r = &preview.report;
     let mut rows = vec![ui::group_title("Загальна оцінка").into_any_element()];
     let filament = |(m, g): (f64, f64)| crate::tr_format!("{m:.2} м  {g:.2} г");
-    if let Some(total) = r.total_filament {
-        rows.push(stat_row("Увесь філамент", filament(total)).into_any_element());
+    let total = r.total_filament.map(filament);
+    // Без підтримок і башти модель і є весь філамент: однакове двічі не показуємо.
+    let model = r.model_filament.map(filament).filter(|m| Some(m) != total.as_ref());
+    if let Some(total) = total {
+        rows.push(stat_row("Увесь філамент", total).into_any_element());
     }
-    if let Some(model) = r.model_filament {
-        rows.push(stat_row("Філамент моделі", filament(model)).into_any_element());
-    }
-    if let Some(cost) = r.cost {
-        rows.push(stat_row("Вартість", format!("{cost:.2}")).into_any_element());
+    if let Some(model) = model {
+        rows.push(stat_row("Філамент моделі", model).into_any_element());
     }
     if let Some(p) = r.prepare {
         rows.push(stat_row("Підготовка", short_time(p)).into_any_element());
@@ -1884,9 +1872,6 @@ fn all_plates_section(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Vec<gp
             );
         }
     }
-    if let Some(cost) = summary.cost() {
-        rows.push(stat_row("Вартість", format!("{cost:.2}")).into_any_element());
-    }
     // Головне число розділу — сумарний час: виділено, як «Загальний час» оцінки.
     rows.push(
         stat_row("Час друку", short_time(summary.time_s))
@@ -1936,7 +1921,7 @@ fn note(text: String) -> gpui::Div {
 }
 
 /// Текст «Копіювати»: рядок на пластину (час і вага), разом, філамент по слотах,
-/// вартість і явна примітка про ненарізані.
+/// і явна примітка про ненарізані.
 fn project_summary_text(summary: &gcode::ProjectSummary) -> String {
     let mut lines = Vec::new();
     for plate in &summary.plates {
@@ -1970,9 +1955,6 @@ fn project_summary_text(summary: &gcode::ProjectSummary) -> String {
                 None => crate::tr_format!("Філамент {n}: {m:.2} м", n = tool.tool + 1, m = tool.m),
             });
         }
-    }
-    if let Some(cost) = summary.cost() {
-        lines.push(crate::tr_format!("Вартість: {cost:.2}", cost = cost));
     }
     if !summary.unsliced.is_empty() {
         let list = summary.unsliced.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
