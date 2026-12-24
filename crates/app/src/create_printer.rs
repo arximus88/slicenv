@@ -363,7 +363,7 @@ pub(crate) fn validate(store: &PresetStore, spec: &PrinterSpec) -> Result<()> {
         bail!("{}", tr("Назва не може містити / чи \\"));
     }
     if store.get(Kind::Machine, name).is_some() {
-        bail!("{}", crate::tr_format!("Принтер «{name}» уже є — оберіть іншу назву"));
+        bail!("{}", crate::tr_format!("Принтер «{name}» уже є — виберіть іншу назву"));
     }
     if !store.get(Kind::Machine, &spec.base).is_some_and(|p| p.is_system() && p.instantiable) {
         bail!("{}", tr("Виберіть системний принтер, на основі якого створити власний"));
@@ -374,7 +374,7 @@ pub(crate) fn validate(store: &PresetStore, spec: &PrinterSpec) -> Result<()> {
         }
     }
     if !(0.1..=2.0).contains(&spec.nozzle) {
-        bail!("{}", tr("Діаметр сопла — від 0.1 до 2 мм"));
+        bail!("{}", tr("Діаметр сопла — від 0,1 до 2 мм"));
     }
     Ok(())
 }
@@ -499,7 +499,7 @@ impl Form {
     fn spec(&self, cx: &gpui::App) -> Result<PrinterSpec> {
         let text = |e: &Entity<InputState>| e.read(cx).value().trim().replace(',', ".");
         let parse = |e: &Entity<InputState>| -> Result<f64> {
-            text(e).parse::<f64>().map_err(|_| anyhow::anyhow!("{}", tr("Розміри й сопло — числа в мм, напр. 256 чи 0.4")))
+            text(e).parse::<f64>().map_err(|_| anyhow::anyhow!("{}", tr("Розміри й сопло — числа в мм, напр. 256 чи 0,4")))
         };
         let base = self
             .base

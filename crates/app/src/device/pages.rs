@@ -448,7 +448,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
                                     .flex_none()
                                     .font_family(crate::theme::MONO_FONT)
                                     .text_sm()
-                                    .child(format!("{percent:.0}%")),
+                                    .child(crate::i18n::percent(format!("{percent:.0}"))),
                             ),
                     )
                     .child(div().flex().gap(px(16.)).children(stats))
@@ -458,7 +458,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
 }
 
 fn fan_percent(value: Option<u8>) -> String {
-    value.map_or_else(|| "—".into(), |v| format!("{v}%"))
+    value.map_or_else(|| "—".into(), crate::i18n::percent)
 }
 
 /// Єдина панель «Стан і керування»: температури, вентилятори, швидкість, світло, рух.
@@ -527,7 +527,7 @@ fn control_panel(
             .into_any_element()
     };
     let inputs = cloud.inputs.as_ref();
-    let cur = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |t| format!("{t:.1}"));
+    let cur = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |t| crate::i18n::decimal(&format!("{t:.1}")));
 
     let speeds = [
         ("Тихо", SpeedLevel::Silent),
@@ -585,7 +585,7 @@ fn control_panel(
         ))
         .children(
             s.chamber_temper
-                .map(|c| row(IconName::Box, "Темп. камери", text(format!("{c:.1} °C")))),
+                .map(|c| row(IconName::Box, "Темп. камери", text(crate::tr_format!("{c:.1} °C")))),
         );
 
     // Вентилятори: лише ті, що є в моделі; без відомої моделі показуємо тільки значення.
@@ -906,7 +906,7 @@ fn storage_tab(cloud: &CloudState, s: &PrinterStatus) -> AnyElement {
                     value(s.gcode_file.clone().unwrap_or_else(|| "—".into())),
                 ))
                 .child(note(
-                    "Перегляд, завантаження й видалення файлів на SD недоступні: Bambu Studio читає карту по FTP у локальній мережі, а хмарний агент цього каналу не дає. Тут показано лише стан карти з телеметрії.",
+                    "Тут видно лише стан SD-карти. Файли на ній відкривайте на екрані принтера або в Bambu Studio.",
                 )),
         )
         .child(
@@ -1005,7 +1005,7 @@ fn update_tab(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context<Workspace>
             u.progress
                 .clone()
                 .filter(|p| !p.is_empty() && p != "0")
-                .map(|p| ui::prop_row("Прогрес", mono(format!("{p}%"))))
+                .map(|p| ui::prop_row("Прогрес", mono(crate::i18n::percent(p))))
         }))
         .children(upgrade.and_then(|u| {
             u.message
@@ -1026,7 +1026,7 @@ fn update_tab(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context<Workspace>
             })
         }))
         .child(note(
-            "Встановлення прошивки тут не підтримується: використайте екран принтера або Bambu Studio. Ця вкладка лише показує версії та стан, які повідомив принтер.",
+            "Тут видно лише версії прошивки. Оновлюйте її з екрана принтера або з Bambu Studio.",
         ));
 
     div()

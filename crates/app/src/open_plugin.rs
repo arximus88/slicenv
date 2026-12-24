@@ -205,7 +205,7 @@ impl Workspace {
                 if enabled {
                     tr("Друк і стан через хмару увімкнено")
                 } else {
-                    tr("Хмару вимкнено: друк лише по локальній мережі")
+                    tr("Хмару вимкнено: друк лише через локальну мережу")
                 }
             })
             .map_err(|e| format!("{e:#}"));
@@ -226,7 +226,7 @@ impl Workspace {
         let choice = cloud::obn::choice();
         let installed = cloud::obn::active().is_some();
         let small = |text: String| div().text_xs().text_color(z.text_muted).child(text);
-        let mut body = div().flex().flex_col().gap(px(10.)).p(px(14.)).text_sm().max_w(px(600.));
+        let mut body = div().flex().flex_col().gap(px(10.)).p(px(14.)).text_sm();
 
         // Попередження — завжди першим.
         body = body.child(
@@ -241,7 +241,7 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().whitespace_normal().child(tr(cloud::obn::WARNING_TEXT))),
         );
         body = body.child(small(tr(
-            "Що він робить: сам отримує ключ слайсера з сервера Bambu, ставить сертифікат на принтер і підписує команду друку. Код — github.com/persano/open-bamboo-networking. У Slicenv плагін не вбудований: ви вибираєте джерело самі.",
+            "Плагін отримує ключ слайсера із сервера Bambu, ставить сертифікат на принтер і підписує команду друку. До Slicenv його не вбудовано: джерело вибираєте ви. Код — github.com/persano/open-bamboo-networking.",
         )));
 
         // Поточний стан.
@@ -272,7 +272,7 @@ impl Workspace {
                             .min_w_0()
                             .child(tr("Друк і стан через хмару"))
                             .child(small(tr(
-                                "Вимкнено — друк лише в локальній мережі (принтер додається за IP і кодом доступу), до Bambu Cloud плагін не ходить. Увімкнено — ще й друк не з дому; потрібен вхід в акаунт Bambu, і модель вивантажується в хмару Bambu.",
+                                "Вимкнено — друк лише в локальній мережі, без звернень до Bambu Cloud. Увімкнено — друк звідусіль: потрібен вхід в акаунт Bambu, а модель вивантажується в хмару Bambu.",
                             ))),
                     )
                     .child(widgets::switch("obn-cloud", c.cloud).on_click(cx.listener(|ws, _, window, cx| ws.obn_toggle_cloud(window, cx)))),
@@ -403,7 +403,7 @@ impl Workspace {
                 }
             }
         }
-        body = body.child(small(tr("Розмір і SHA-256 звіряються з опублікованими в релізі, а кожна бібліотека — з RECORD архіву. Нічого з архіву не запускається.")));
+        body = body.child(small(tr("Slicenv звіряє розмір і контрольну суму з опублікованими в релізі. З архіву нічого не запускається.")));
 
         if let Some(e) = &s.error {
             body = body.child(div().text_color(z.error).whitespace_normal().child(e.clone()));

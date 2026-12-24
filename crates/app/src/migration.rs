@@ -268,7 +268,7 @@ impl Workspace {
         let Some(project) = &self.project else {
             self.toast(
                 ToastKind::Info,
-                "Відкрий 3MF-проєкт для перевірки сумісності",
+                "Відкрийте проєкт 3MF, щоб перевірити сумісність",
                 cx,
             );
             return;
@@ -298,9 +298,9 @@ impl Workspace {
             } else {
                 (ui::IconName::TriangleAlert, z.warning, { let n = issues.len(); match plural(n, "one", "few", "many") { "one" => crate::tr_format!("Знайдено {} проблему, що завадить нарізці", n), "few" => crate::tr_format!("Знайдено {} проблеми, що завадять нарізці", n), _ => crate::tr_format!("Знайдено {} проблем, що завадять нарізці", n) } },
                  if without_fix > 0 {
-                     crate::tr_format!("Для {} з них автоматичної заміни немає — зміни значення вручну або імпортуй лише геометрію.", without_fix)
+                     crate::tr_format!("Для {} з них автоматичної заміни немає — змініть значення вручну або імпортуйте лише геометрію.", without_fix)
                  } else {
-                     crate::i18n::tr("Для кожної є безпечне значення з профілю рушія нарізки. Натисни «Виправити й нарізати».")
+                     crate::i18n::tr("Для кожної є безпечне значення з профілю рушія. Натисніть «Виправити й нарізати».")
                  })
             };
             let verdict = div().flex().gap(px(10.)).p(px(12.)).rounded(px(6.)).border_1()

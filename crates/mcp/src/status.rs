@@ -16,11 +16,11 @@ pub fn printer_status(wanted: Option<&str>) -> Result<Value> {
         None => Options::from_bambu_studio(),
     }
     .map_err(|e| {
-        anyhow::anyhow!("немає конфігурації Bambu Studio ({e:#}); увійди в акаунт у Bambu Studio")
+        anyhow::anyhow!("немає конфігурації Bambu Studio ({e:#}); увійдіть в акаунт у Bambu Studio")
     })?;
     ensure!(
         options.plugin_path.is_file(),
-        "немає мережевого плагіна Bambu ({}); запусти Bambu Studio й увійди в акаунт",
+        "немає мережевого плагіна Bambu ({}); запустіть Bambu Studio й увійдіть в акаунт",
         options.plugin_path.display()
     );
     let (client, mut events) = Client::load(options)?;
@@ -31,7 +31,7 @@ pub fn printer_status(wanted: Option<&str>) -> Result<Value> {
     }
     ensure!(
         client.is_user_login()?,
-        "немає збереженої сесії: увійди в акаунт у Bambu Studio на цій машині"
+        "немає збереженої сесії: увійдіть в акаунт у Bambu Studio на цій машині"
     );
     client.connect_server()?;
     let deadline = Instant::now() + Duration::from_secs(15);

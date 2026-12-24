@@ -309,7 +309,7 @@ impl Workspace {
                             "—"
                         }
                     ))
-                    .child(format!("Runtime: {runtime}"))
+                    .child(crate::tr_format!("Середовище: {runtime}"))
                     .child(crate::i18n::tr("Потрібен bun, Node.js 20.10+ або Deno 2"))
                     .child(
                         div()

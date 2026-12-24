@@ -56,7 +56,7 @@ impl MoonrakerError {
             Self::InvalidApiKey => "API-ключ Moonraker — латинські літери й цифри без пробілів",
             Self::InvalidFileName => "Недопустима назва файлу для принтера",
             Self::Unreachable(_) => {
-                "Принтер Klipper недоступний: перевір адресу й порт (Moonraker зазвичай на 7125) і що принтер увімкнений"
+                "Принтер Klipper недоступний: перевірте, що він увімкнений, адресу й порт (зазвичай 7125)"
             }
             Self::Timeout => "Moonraker не відповів вчасно",
             Self::Unauthorized => {
@@ -64,7 +64,7 @@ impl MoonrakerError {
             }
             Self::KlippyNotReady { .. } => "Klipper не готовий до друку",
             Self::FileExists(_) => "Файл з такою назвою вже є на принтері",
-            Self::Busy => "Принтер уже друкує: дочекайся кінця або скасуй поточне завдання",
+            Self::Busy => "Принтер уже друкує: дочекайтеся кінця або скасуйте поточне завдання",
             Self::Http { .. } => "Moonraker повернув помилку",
             Self::Interrupted(_) => "З’єднання обірвалося під час передачі файлу",
             Self::Protocol(_) => "Неочікувана відповідь Moonraker",

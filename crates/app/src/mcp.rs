@@ -97,7 +97,7 @@ impl Bridge {
     fn send(&self, job: Job) -> Result<()> {
         self.0
             .send_blocking((self.1, job))
-            .map_err(|_| anyhow::anyhow!("MCP зупинено"))
+            .map_err(|_| anyhow::anyhow!("сервер для AI зупинено"))
     }
 }
 impl Host for Bridge {
@@ -147,7 +147,7 @@ impl Host for Bridge {
         args.size_px()?;
         let (tx, rx) = mpsc::channel();
         self.send(Job::Render(tx))?;
-        let input = rx.recv().map_err(|_| anyhow::anyhow!("MCP зупинено"))??;
+        let input = rx.recv().map_err(|_| anyhow::anyhow!("сервер для AI зупинено"))??;
         render_image(input, args)
     }
     fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
@@ -365,7 +365,7 @@ impl Workspace {
                     && self.scrub.is_none()
                     && self.gizmo_drag.is_none()
                     && self.live_drag.is_none()),
-            "заверши поточну дію перед редагуванням MCP"
+            "завершіть поточну дію у вікні Slicenv і повторіть виклик"
         );
         Ok(edit)
     }
@@ -438,7 +438,7 @@ impl Workspace {
         if name == "undo" || name == "redo" {
             ensure!(
                 self.modal.is_none() && self.page == crate::workspace::Page::Prepare,
-                "закрий діалог і відкрий Підготовку"
+                "закрийте діалог і відкрийте «Підготовку»"
             );
             let redo = name == "redo";
             let label = if redo {
@@ -475,7 +475,7 @@ impl Workspace {
         if name == "set_overrides" || name == "select_profiles" {
             ensure!(
                 self.presets.is_some() && !self.engine_loading,
-                "профілі ще завантажуються: повтори за кілька секунд"
+                "профілі ще завантажуються: повторіть за кілька секунд"
             );
         }
         let mut result = op(&mut session)?;
@@ -537,7 +537,7 @@ impl Workspace {
     fn mcp_new_project(&mut self, access: Access, cx: &mut Context<Self>) -> Result<Value> {
         let empty = self.untitled && self.project.as_ref().is_some_and(|p| p.objects.is_empty());
         if !empty {
-            ensure!(self.can_leave_document(cx), "іде нарізка відкритого проєкту: дочекайся її");
+            ensure!(self.can_leave_document(cx), "іде нарізка відкритого проєкту: дочекайтеся її");
             let mut project = project::Project::default();
             project.add_plate("")?;
             self.install_untitled(project, cx)?;
@@ -587,7 +587,7 @@ mod tests {
         // Дозволений — доходить (і чекає вікна, якого тут немає).
         rx.close();
         let err = remote(false).call("pick", Box::new(|_| Ok(Value::Null))).unwrap_err();
-        assert_eq!(err.to_string(), "MCP зупинено");
+        assert_eq!(err.to_string(), "сервер для AI зупинено");
         assert!(Access { edit: false, remote: false }.allows("printer_status"));
     }
 }

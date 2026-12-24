@@ -118,7 +118,7 @@ impl Uploads {
     pub fn begin(&self, key: &str, size: Option<u64>) -> Result<Incoming> {
         ensure!(
             self.inner().keys.remove(&hash(key)).is_some(),
-            "адреса завантаження недійсна або вже використана: виклич create_upload ще раз"
+            "адреса завантаження недійсна або вже використана: викличте create_upload ще раз"
         );
         ensure!(size.is_none_or(|s| s <= MAX_BYTES), "файл більший за {} МБ", MAX_BYTES >> 20);
         let file = tempfile::NamedTempFile::new_in(self.dir.path())?;
@@ -149,7 +149,7 @@ impl Uploads {
     pub fn model(&self, upload_id: &str, name: Option<&str>) -> Result<(ImportedModel, Vec<String>)> {
         let path: PathBuf = match self.inner().files.get(upload_id) {
             Some(stored) => stored.path.to_path_buf(),
-            None => bail!("немає завантаженого файлу з таким upload_id (файли зберігаються до години й до 300 МБ разом, найстаріші видаляються першими): виклич create_upload і надішли файл ще раз"),
+            None => bail!("немає завантаженого файлу з таким upload_id (файли зберігаються до години й до 300 МБ разом, найстаріші видаляються першими): викличте create_upload і надішліть файл ще раз"),
         };
         let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("model");
         let mut model = crate::import::read_bytes(&std::fs::read(path)?, name, LoadLimits::UPLOAD)?;

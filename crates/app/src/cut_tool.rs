@@ -519,7 +519,7 @@ impl Workspace {
             return;
         };
         let (plane, options) = (cut.plane.cut_plane(), cut.choices.options());
-        self.checkpoint("Різання");
+        self.checkpoint("Розрізання");
         let Some(project) = self.project.as_mut() else {
             return;
         };
@@ -721,7 +721,7 @@ pub fn panel_body(
             cx.notify();
         }));
 
-    let perform = ui::accent_button("cut-perform", IconName::Check, "Виконати різання", can_cut)
+    let perform = ui::accent_button("cut-perform", IconName::Check, "Розрізати", can_cut)
         .when(can_cut, |d| {
             d.on_click(cx.listener(|this, _, window, cx| this.perform_cut(window, cx)))
         });
@@ -755,7 +755,7 @@ pub fn panel_body(
                 div()
                     .text_xs()
                     .text_color(z.text_muted)
-                    .child(tr("Після різання")),
+                    .child(tr("Після розрізання")),
             )
             .child(part_block(0, cut, cx))
             .child(part_block(1, cut, cx))

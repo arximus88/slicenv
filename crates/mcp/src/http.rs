@@ -54,8 +54,8 @@ impl std::fmt::Display for PortError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let port = self.port;
         match self.problem {
-            PortProblem::Busy => write!(f, "Порт {port} уже зайняла інша програма. Закрий її або візьми вільний порт."),
-            PortProblem::Forbidden => write!(f, "Система не дозволяє порт {port}: він зарезервований. У Windows так робить Hyper-V, і після перезавантаження резервування змінюються. Візьми вільний порт."),
+            PortProblem::Busy => write!(f, "Порт {port} уже зайняла інша програма. Закрийте її або візьміть вільний порт."),
+            PortProblem::Forbidden => write!(f, "Система не дозволяє порт {port}: він зарезервований. Візьміть вільний порт."),
         }
     }
 }

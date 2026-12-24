@@ -97,7 +97,7 @@ impl std::fmt::Display for ImportProblem {
             Self::MachineNotSupported => write!(f, "Пресети принтера поки не імпортуються — лише процес і філамент"),
             Self::NoParent => write!(f, "У файлі повний профіль без батьківського (inherits) — такий імпорт поки не підтримується"),
             Self::ParentMissing(parent) => write!(f, "Батьківського профілю «{parent}» немає серед профілів активного рушія"),
-            Self::NameTaken(name) => write!(f, "Пресет «{name}» уже є — введи іншу назву"),
+            Self::NameTaken(name) => write!(f, "Пресет «{name}» уже є — введіть іншу назву"),
             Self::BadName => write!(f, "Недопустима назва пресета"),
         }
     }
@@ -211,7 +211,7 @@ impl PresetStore {
     pub fn duplicate(&mut self, kind: Kind, source: &str, new: &str) -> Result<()> {
         validate_user_name(new)?;
         if self.get(kind, new).is_some() {
-            bail!("Пресет «{name}» уже є — введи іншу назву", name = new);
+            bail!("Пресет «{name}» уже є — введіть іншу назву", name = new);
         }
         let info = self.get(kind, source).with_context(|| format!("Немає пресета «{name}» серед профілів", name = source))?;
         let json = if info.own {
@@ -248,7 +248,7 @@ impl PresetStore {
         let path = directory.join(format!("{name}.json"));
         let info_path = directory.join(format!("{name}.info"));
         if path.exists() || info_path.exists() {
-            bail!("Пресет «{name}» уже є — введи іншу назву");
+            bail!("Пресет «{name}» уже є — введіть іншу назву");
         }
         let mut bytes = serde_json::to_vec_pretty(json)?;
         bytes.push(b'\n');

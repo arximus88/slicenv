@@ -61,7 +61,7 @@ use std::{
 /// Чи є на цій ОС перевірений шим до плагіна Bambu (Linux x86_64, Windows x64 MSVC; `cfg(bambu_plugin)`).
 pub const OS_SUPPORTED: bool = cfg!(bambu_plugin);
 /// Повідомлення для UI й MCP, коли хмара недоступна на цій ОС.
-pub const UNSUPPORTED_OS: &str = "Bambu Cloud не підтримується на цій ОС: мережевий плагін Bambu Lab поки підключається лише на Linux x86_64 і Windows x64. LAN-підключення до принтера працює.";
+pub const UNSUPPORTED_OS: &str = "Bambu Cloud на цій системі недоступна: плагін Bambu Lab працює лише на Linux x86_64 і Windows x64. Друкуйте через локальну мережу.";
 
 /// Повний ідентифікатор доступний явно; Debug/Display показують лише суфікс.
 #[derive(Clone, Eq, PartialEq, Hash, Deserialize)]
@@ -787,7 +787,7 @@ impl Client {
             // Відкритий плагін з block_cloud = 1 хмари не з’єднує взагалі: друк — лише LAN.
             ensure!(
                 !self.open_plugin || obn::cloud_enabled(),
-                "Хмару для відкритого плагіна вимкнено: друкуйте по локальній мережі або увімкніть «Друк і стан через хмару» в налаштуваннях відкритого плагіна"
+                "Хмару для відкритого плагіна вимкнено: друкуйте через локальну мережу або увімкніть «Друк і стан через хмару» в налаштуваннях плагіна"
             );
             anyhow::bail!("cloud server is not connected");
         }

@@ -336,14 +336,15 @@ impl Pen<'_, '_> {
 }
 
 fn fmt_mm(v: f64) -> String {
-    format!("{v:.3} mm")
+    crate::tr_format!("{v:.3} мм")
 }
 
 fn describe(feature: &SurfaceFeature) -> String {
     let tr = crate::i18n::tr;
     match feature.describe() {
-        SingleInfo::Point { position } => format!(
-            "{} ({:.2}, {:.2}, {:.2})",
+        // Координати через крапку з комою: українська десяткова кома злилася б із роздільником.
+        SingleInfo::Point { position } => crate::tr_format!(
+            "{} ({:.2}; {:.2}; {:.2})",
             tr("Точка"),
             position.x,
             position.y,
@@ -355,7 +356,7 @@ fn describe(feature: &SurfaceFeature) -> String {
         SingleInfo::Circle { diameter, .. } => {
             crate::tr_format!("Коло (діаметр: {})", fmt_mm(diameter))
         }
-        SingleInfo::Plane { area, .. } => crate::tr_format!("Площина (площа: {} мм²)", format!("{area:.2}")),
+        SingleInfo::Plane { area, .. } => crate::tr_format!("Площина (площа: {} мм²)", crate::i18n::decimal(&format!("{area:.2}"))),
     }
 }
 
@@ -412,7 +413,7 @@ pub fn panel_body(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) 
                         .truncate()
                         .text_xs()
                         .text_color(if text.is_some() { z.text } else { z.text_muted })
-                        .child(text.clone().unwrap_or_else(|| tr("клацніть ознаку").to_string())),
+                        .child(text.clone().unwrap_or_else(|| tr("виберіть елемент").to_string())),
                 )
                 .when(text.is_some(), |d| {
                     d.child(
@@ -430,7 +431,7 @@ pub fn panel_body(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) 
         let hint = if state.selection.is_empty() {
             "Наведіть на точку, ребро, коло чи площину й клацніть."
         } else {
-            "Виберіть другу ознаку, щоб виміряти відстань і кут."
+            "Виберіть другий елемент, щоб виміряти відстань і кут."
         };
         return body.child(div().text_xs().text_color(z.text_muted).child(tr(hint)));
     };
@@ -458,9 +459,10 @@ pub fn panel_body(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) 
     };
     body = body.child(div().h(px(1.)).bg(z.border_variant));
     if let Some(angle) = result.angle {
-        let text = format!("{:.3}°", angle.radians.to_degrees());
+        let degrees = format!("{:.3}", angle.radians.to_degrees());
         body = body.child(
-            value_row(tr("Кут").into(), text.clone()).child(copy_button("measure-copy-angle", text)),
+            value_row(tr("Кут").into(), format!("{}°", crate::i18n::decimal(&degrees)))
+                .child(copy_button("measure-copy-angle", format!("{degrees}°"))),
         );
     }
     if let Some(d) = result.primary_distance() {
@@ -507,7 +509,7 @@ pub fn panel_body(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) 
         }
     }
     if let Some(xyz) = result.distance_xyz {
-        let text = format!("{:.3}  {:.3}  {:.3}", xyz.x.abs(), xyz.y.abs(), xyz.z.abs());
+        let text = crate::tr_format!("{:.3}  {:.3}  {:.3}", xyz.x.abs(), xyz.y.abs(), xyz.z.abs());
         body = body.child(value_row("X  Y  Z".into(), text));
     }
     body

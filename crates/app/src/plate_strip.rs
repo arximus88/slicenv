@@ -479,7 +479,7 @@ impl Workspace {
                 }
                 self.toast(
                     ToastKind::Warning,
-                    crate::i18n::tr("Новий колір не вдалося записати в нарізаний файл — наріж пластину ще раз"),
+                    crate::i18n::tr("Новий колір не вдалося записати в нарізаний файл — наріжте пластину ще раз"),
                     cx,
                 );
             }
@@ -813,7 +813,7 @@ fn status_badge(status: PlateStatus, id: SharedString) -> gpui::AnyElement {
             .font_family(MONO_FONT)
             .text_size(px(10.))
             .text_color(z.accent)
-            .child(format!("{p}%")),
+            .child(crate::i18n::percent(p)),
         PlateStatus::Slicing(None) => badge.child(ui::spinner(id)),
         PlateStatus::Sliced => badge.child(icon(IconName::CircleCheck, z.success)),
         PlateStatus::Stale => badge.child(div().size(px(8.)).rounded_full().bg(z.warning)),

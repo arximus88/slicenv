@@ -228,11 +228,11 @@ pub fn short_time(secs: f32) -> String {
 /// Частка як у Bambu: «0%», «<0.1%», інакше одна десяткова.
 fn percent(share: f32) -> String {
     if share <= 0.0 {
-        "0%".into()
+        crate::i18n::percent(0)
     } else if share <= 0.001 {
-        "<0.1%".into()
+        format!("<{}", crate::i18n::percent(0.1))
     } else {
-        format!("{:.1}%", share * 100.0)
+        crate::i18n::percent(format!("{:.1}", share * 100.0))
     }
 }
 
@@ -546,9 +546,9 @@ impl Workspace {
         let quality = cx.new(|cx| {
             Dropdown::new(
                 [
-                    "Швидко · 65%",
-                    "Стандарт · 100%",
-                    "Висока · 150%",
+                    "Швидко · 65 %",
+                    "Стандарт · 100 %",
+                    "Висока · 150 %",
                 ]
                 .into_iter()
                 .map(SharedString::from)
@@ -814,7 +814,7 @@ impl Workspace {
         let crate::workspace::SliceState::Done(out) = &self.slice_state else {
             self.toast(
                 crate::widgets::ToastKind::Warning,
-                "Спочатку нарізай пластину",
+                "Спершу наріжте пластину",
                 cx,
             );
             return;
@@ -911,9 +911,9 @@ pub(crate) fn slice_stage(token: slicer::SliceCancellation, engine: Option<Strin
 
 fn slice_stage_name(stage: &str, engine: Option<&str>) -> String {
     let known = [
-        ("Slicing mesh", "Нарізаю сітку на шари"),
+        ("Slicing mesh", "Нарізаю модель на шари"),
         ("Generating perimeters", "Будую периметри"),
-        ("Generating walls", "Будую стінки"),
+        ("Generating walls", "Будую периметри"),
         ("Preparing infill", "Готую заповнення"),
         ("Generating infill regions", "Розмічаю області заповнення"),
         ("Generating infill toolpath", "Будую траєкторії заповнення"),
@@ -1182,7 +1182,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                 d.child(crate::tr_format!("{:.2}×{:.2} мм", s.width, s.height))
                     .child(crate::tr_format!("{:.1} мм³/с", s.volumetric_flow()))
             })
-            .child(crate::tr_format!("вент. {}%", s.fan))
+            .child(crate::tr_format!("вент. {} %", s.fan))
             .child(format!("{} °C", s.temp))
     });
     let moves_bar = ui::scene_control("preview-move-card")
@@ -1478,7 +1478,7 @@ fn line_type_table(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::Any
     );
     // Позначки, як опції Bambu: скільки їх у G-code.
     for (role, label, count) in [
-        (Role::Retract, "Ретракція", report.retracts),
+        (Role::Retract, "Відкат", report.retracts),
         (Role::Unretract, "Повернення філаменту", report.unretracts),
         (Role::Wipe, "Витирання сопла", report.wipes),
         (Role::Seam, "Шви", report.seams),
@@ -2065,9 +2065,9 @@ fn failure_card(
         ),
     };
     let (verdict, verdict_color, icon) = match kind {
-        FailureKind::Model => (tr("Виправ модель або налаштування"), z.warning, IconName::TriangleAlert),
+        FailureKind::Model => (tr("Виправте модель або налаштування"), z.warning, IconName::TriangleAlert),
         FailureKind::System => (tr("Проблема рушія або системи"), z.error, IconName::CircleAlert),
-        FailureKind::App => (tr("Помилка Slicenv — не твоя"), z.error, IconName::Bug),
+        FailureKind::App => (tr("Помилка Slicenv, а не ваша"), z.error, IconName::Bug),
     };
     // Без `error_string` рушій нічого не повідомив: для аварії так і кажемо, інакше рядок ховаємо.
     let reason = if !reason.is_empty() {

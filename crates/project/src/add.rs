@@ -510,7 +510,7 @@ impl Project {
         }
         let Some(err) = last else { bail!("пластина заблокована") };
         if !overflow {
-            return Err(err.context("немає місця: передай overflow: true, іншу plate або менший count"));
+            return Err(err.context("немає місця: передайте overflow: true, іншу plate або менший count"));
         }
         // Жодна наявна не вмістила всього: заповнюємо останню, решту — на нові.
         let (next, keys) = place(targets[targets.len() - 1], true)?;
@@ -590,7 +590,7 @@ impl Project {
         self.objects
             .iter_mut()
             .find(|o| o.id == id)
-            .ok_or_else(|| anyhow::anyhow!("немає обʼєкта {id}"))
+            .ok_or_else(|| anyhow::anyhow!("немає об’єкта {id}"))
     }
 
     /// Частини об’єкта з відомим існуючим файлом STL/OBJ: (індекс частини, шлях). Мережевий шлях

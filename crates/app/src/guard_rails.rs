@@ -218,7 +218,8 @@ fn labels(ws: &Workspace, keys: &[String]) -> String {
 
 /// Причина людською мовою з числами.
 pub(crate) fn reason(ws: &Workspace, issue: &Issue) -> String {
-    let (value, limit, nozzle, high) = (num(issue.value), num(issue.limit), num(issue.nozzle), num(issue.high));
+    let shown = |v| crate::i18n::decimal(&num(v));
+    let (value, limit, nozzle, high) = (shown(issue.value), shown(issue.limit), shown(issue.nozzle), shown(issue.high));
     let keys = labels(ws, &issue.related);
     match issue.rule {
         Rule::LayerZero => crate::i18n::tr("Висота шару 0 мм: рушій не наріже."),
@@ -251,7 +252,7 @@ pub(crate) fn reason(ws: &Workspace, issue: &Issue) -> String {
             "Ширина лінії {value} мм — більше двох діаметрів сопла {nozzle} мм: рівно її не покласти. Стосується: {keys}.",
             value = value, nozzle = nozzle, keys = keys
         ),
-        Rule::NoWalls => crate::i18n::tr("0 стінок: у деталі не буде зовнішньої поверхні, лише заповнення."),
+        Rule::NoWalls => crate::i18n::tr("0 периметрів: у деталі не буде зовнішньої поверхні, лише заповнення."),
         Rule::NoTopLayers => crate::tr_format!(
             "0 верхніх шарів при заповненні {value} %: верх лишиться дірявим.",
             value = value
@@ -269,12 +270,12 @@ pub(crate) fn reason(ws: &Workspace, issue: &Issue) -> String {
             value = value, limit = limit, high = high
         ),
         Rule::BedNotSupported => crate::tr_format!(
-            "Філамент не розрахований на пластину «{bed}» (температура столу 0 °C): рушій не наріже. Обери іншу пластину.",
-            // Як у списку «Пластина» (назва рушія без перекладу), а не ключ `curr_bed_type`.
+            "Філамент не розрахований на стіл «{bed}» (температура столу 0 °C): рушій не наріже. Виберіть інший тип столу.",
+            // Як у списку «Тип столу» (назва рушія без перекладу), а не ключ `curr_bed_type`.
             bed = ws.selection.bed_type.clone()
         ),
         Rule::SpiralConflicts => crate::tr_format!(
-            "Режим вази потребує 1 стінки, 0 верхніх шарів, 0 % заповнення, без підтримок і звичайного таймлапсу. Зараз інакше: {keys}.",
+            "Режим вази потребує 1 периметра, 0 верхніх шарів, 0 % заповнення, без підтримок і звичайного таймлапсу. Зараз інакше: {keys}.",
             keys = keys
         ),
     }
@@ -289,7 +290,7 @@ pub(crate) fn fix_text(ws: &Workspace, fix: &[Change]) -> String {
             let value = if settings::guard::LINE_WIDTH_KEYS.contains(&c.key.as_str()) {
                 crate::i18n::tr("авто")
             } else {
-                crate::project_values::shown_value(ws, &c.key, Some(&c.value))
+                crate::i18n::decimal(&crate::project_values::shown_value(ws, &c.key, Some(&c.value)))
             };
             format!("{label}: {value}")
         })

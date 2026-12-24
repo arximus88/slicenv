@@ -616,7 +616,7 @@ fn printer_row(ws: &Workspace) -> AnyElement {
 fn engine_button(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement {
     let z = zed();
     let tip: gpui::SharedString = crate::tr_format!(
-        "Рушій нарізки: {} — натисни, щоб змінити або перевірити сумісність проєкту",
+        "Рушій нарізки: {} — змінити",
         ws.engine_label
     )
     .into();

@@ -128,7 +128,7 @@ impl Project {
                 .context("не вдалося додати нові деталі")?;
             if !out.missing.is_empty() {
                 out.warnings.push(
-                    "є і нові, і відсутні у файлі деталі: якщо це перейменування, зроби undo й передай mapping"
+                    "є і нові, і відсутні у файлі деталі: якщо це перейменування, зробіть undo й передайте mapping"
                         .into(),
                 );
             }
@@ -143,7 +143,7 @@ impl Project {
         let selected: Vec<ObjectId> = match &options.objects {
             None => self.objects.iter().map(|o| o.id).collect(),
             Some(ids) => {
-                ensure!(!ids.is_empty(), "objects порожній: передай id об’єктів або не передавай його");
+                ensure!(!ids.is_empty(), "objects порожній: передайте id об’єктів або не передавайте його");
                 for id in ids {
                     self.object(*id)?;
                 }
@@ -151,7 +151,7 @@ impl Project {
                 ids.into_iter().collect()
             }
         };
-        ensure!(!selected.is_empty(), "у проєкті немає об’єктів для заміни: додай модель через add_model");
+        ensure!(!selected.is_empty(), "у проєкті немає об’єктів для заміни: додайте модель через add_model");
         let mut out = Matches::default();
         let mut used = BTreeSet::new();
         let mut mapped = BTreeSet::new();
@@ -178,7 +178,7 @@ impl Project {
             let twins = rest.iter().filter(|&&i| model.objects[i].name == *name).count();
             ensure!(
                 !name.trim().is_empty() && twins == 1,
-                "назви деталей у файлі порожні або повторюються: передай mapping {{назва або #номер: id об’єкта}}. {}",
+                "назви деталей у файлі порожні або повторюються: передайте mapping {{назва або #номер: id об’єкта}}. {}",
                 self.candidates(model, &selected)
             );
             let same: Vec<_> =
@@ -189,7 +189,7 @@ impl Project {
                 [] if same.is_empty() => out.new.push(detail),
                 [] => out.warnings.push(format!("деталь «{name}» пропущено: її об’єкта немає в objects")),
                 _ => bail!(
-                    "назва «{name}» є в кількох об’єктів проєкту: передай mapping {{назва: id або [id, …]}} чи objects. {}",
+                    "назва «{name}» є в кількох об’єктів проєкту: передайте mapping {{назва: id або [id, …]}} чи objects. {}",
                     self.candidates(model, &selected)
                 ),
             }
@@ -197,14 +197,14 @@ impl Project {
         used.extend(out.pairs.iter().map(|(_, id)| *id));
         ensure!(
             !out.pairs.is_empty(),
-            "жодна деталь файлу не збіглася за назвою з об’єктом проєкту: передай mapping {{назва: id об’єкта}} або додай модель через add_model. {}",
+            "жодна деталь файлу не збіглася за назвою з об’єктом проєкту: передайте mapping {{назва: id об’єкта}} або додайте модель через add_model. {}",
             self.candidates(model, &selected)
         );
         for id in selected.iter().filter(|id| !used.contains(id)) {
             let name = &self.object(*id)?.name;
             ensure!(
                 out.new.is_empty() || !name.trim().is_empty(),
-                "об’єкт {id} без назви, а у файлі є деталі без пари: передай mapping {{назва: id об’єкта}}. {}",
+                "об’єкт {id} без назви, а у файлі є деталі без пари: передайте mapping {{назва: id об’єкта}}. {}",
                 self.candidates(model, &selected)
             );
             if !name.trim().is_empty() && model.objects.iter().any(|o| o.name == *name) {
@@ -233,7 +233,7 @@ impl Project {
             _ => {}
         }
         bail!(
-            "mapping: у файлі немає єдиної деталі «{name}»; для однакових назв передай #номер. {}",
+            "mapping: у файлі немає єдиної деталі «{name}»; для однакових назв передайте #номер. {}",
             self.candidates(model, selected)
         )
     }
@@ -265,7 +265,7 @@ impl Project {
         let parts = match_parts(&old, detail).with_context(|| format!("об’єкт {label}"))?;
         if parts.by_order {
             warnings.push(format!(
-                "{label}: назви частин порожні або повторюються, їх зіставлено за порядком — перевір"
+                "{label}: назви частин порожні або повторюються, їх зіставлено за порядком — перевірте"
             ));
         }
         let part_name = |volume: &Volume, index: usize| match volume.name.trim() {
@@ -359,7 +359,7 @@ impl Project {
         }
         if self.has_shape_bound_files(id) {
             warnings.push(format!(
-                "{label}: змінна висота шару чи вушка країв задані для старої форми — перевір їх"
+                "{label}: змінна висота шару чи вушка країв задані для старої форми — перевірте їх"
             ));
         }
         Ok(out)
@@ -462,7 +462,7 @@ impl Project {
         }
         if !lost.is_empty() {
             warnings.push(format!(
-                "{label}: фарбування старої сітки втрачено ({}), нанеси його знову",
+                "{label}: фарбування старої сітки втрачено ({}), нанесіть його знову",
                 lost.into_iter().collect::<Vec<_>>().join(", ")
             ));
         }
@@ -514,7 +514,7 @@ impl Project {
                         && self.footprints_overlap((*key, *own), (*other, *theirs))?
                     {
                         warnings.push(format!(
-                            "{} перетинається з {} на пластині {}: розсунь їх",
+                            "{} перетинається з {} на пластині {}: розсуньте їх",
                             label(*key)?,
                             label(*other)?,
                             plate.index
@@ -563,7 +563,7 @@ fn match_parts(old: &Object, new: &Object) -> Result<PartMatches> {
     }
     ensure!(
         !out.pairs.is_empty(),
-        "частини не зіставити за назвами: у файлі [{}], у проєкті [{}]. Дай частинам однакові унікальні назви",
+        "частини не зіставити за назвами: у файлі [{}], у проєкті [{}]. Дайте частинам однакові унікальні назви",
         file_names.join(", "),
         own_names.join(", ")
     );

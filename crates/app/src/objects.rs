@@ -383,7 +383,7 @@ impl Workspace {
                 Field::Scale => {
                     anyhow::ensure!(
                         value > 0.1 && value < 10_000.0,
-                        "масштаб має бути від 0.1 до 10000 %"
+                        "масштаб має бути від 0,1 до 10000 %"
                     );
                     let current = project.instance(key)?.transform.matrix3.x_axis.length();
                     let factor = value / 100.0 / current;
@@ -1244,7 +1244,7 @@ pub fn panel(
         let hint = if ws.path.is_some() {
             "Цей файл відкрито лише для перегляду — редагування розміщення недоступне."
         } else {
-            "Відкрий STL або 3MF — тут з’являться пластини й об’єкти."
+            "Відкрийте STL або 3MF — тут з’являться пластини й об’єкти."
         };
         return crate::theme::bottom_corners(ui::dock(), true, false)
             .child(header)

@@ -287,7 +287,7 @@ impl Section {
             Section::Engines => "Програма, що нарізає модель, і як відкривати чужі 3MF.",
             Section::Plugins => "Додаткові інструменти й хмарні сервіси.",
             Section::Printers => "Вибраний принтер і зв’язок з ним.",
-            Section::Mcp => "Claude та інші AI-агенти бачать відкритий проєкт і допомагають з ним.",
+            Section::Mcp => "Claude й інші AI бачать відкритий проєкт і допомагають з ним.",
             Section::About => "Версія, ліцензія й де лежать файли.",
         }
     }
@@ -326,7 +326,7 @@ pub(crate) fn fast_preview_row(ws: &Workspace, cx: &mut Context<Workspace>) -> g
         Some(if ws.fast_preview_installing {
             "Завантажую рушій швидкого перегляду…"
         } else {
-            "Показує контури шарів одразу, поки рушій ще ріже. Друк і статистика — після справжньої нарізки. Рушій (~100 КБ) завантажується з GitHub."
+            "Показує контури шарів, поки рушій ще нарізає. Друк і статистика — після повної нарізки. Потрібне завантаження з GitHub (~100 КБ)."
         }),
         widgets::switch("fast-preview", ws.fast_preview_on())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))),
@@ -337,7 +337,7 @@ fn section_gap() -> gpui::Div {
 }
 
 /// Що робить «Повністю офлайн»: рядок у налаштуваннях, підказка в майстрі.
-pub(crate) const OFFLINE_HINT: &str = "Жодних звернень в інтернет: Bambu Cloud, завантаження плагіна, рушіїв і профілів вимкнено. Принтери в локальній мережі (LAN, Klipper) працюють — це не інтернет.";
+pub(crate) const OFFLINE_HINT: &str = "Slicenv не звертається в інтернет: ні Bambu Cloud, ні завантажень. Принтери в локальній мережі працюють.";
 
 /// Плагін Bambu Lab, завантажений за згодою, і кнопка, що її відкликає. `None` — нема чого.
 fn bambu_plugin_row(cx: &mut Context<Workspace>) -> Option<gpui::Div> {
@@ -640,7 +640,7 @@ impl Workspace {
                     .child(hint("Назви параметрів рушія нарізки теж перекладаються, якщо рушій має переклад."))
                     .child(section_gap())
                     .child(pref_title("Вигляд"))
-                    .child(row("Тема", Some("«Наслідувати системну» бере тему Omarchy, якщо вона є, інакше світлу чи темну тему ОС. Вибір «Світла» чи «Темна» тема ОС не змінює."),
+                    .child(row("Тема", Some("«Наслідувати системну» — як у системі, зокрема тема Omarchy."),
                         div().flex().gap(px(4.)).children(theme_choices().into_iter().enumerate().map(|(i,(choice,label))|{
                             ui::ghost_button(("preferences-theme",i),None,label).toggled(self.preferences.theme==choice)
                                 .on_click(cx.listener(move|this,_,window,cx|{this.preferences.theme=choice;this.update_preferences(window,cx);} ))
@@ -668,7 +668,7 @@ impl Workspace {
                 ];
                 let edit = vec![
                     ("left-drag","Переміщувати об’єкти лівою кнопкою","Вимкнено — ліва кнопка обертає камеру; гізмо доступне завжди.",self.preferences.left_drag_moves,Flag::LeftDrag),
-                    ("section-plane","Показувати площину перерізу","Напівпрозора площина, коли ріжеш або переглядаєш переріз моделі.",self.preferences.section_plane,Flag::Plane),
+                    ("section-plane","Показувати площину перерізу","Напівпрозора площина під час розрізання й перегляду перерізу.",self.preferences.section_plane,Flag::Plane),
                     ("remember-scheme","Запам’ятовувати схему кольорів перегляду","«Перегляд» відкривається з останньою вибраною схемою.",self.preferences.remember_scheme,Flag::Scheme),
                 ];
                 let push = |body: gpui::Stateful<gpui::Div>, list: Vec<(&'static str,&'static str,&'static str,bool,Flag)>| {
@@ -714,7 +714,7 @@ impl Workspace {
                 }
                 body = body.child(section_gap())
                     .child(pref_title("Змінені файли моделей"))
-                    .child(hint("Коли STL, OBJ чи 3MF, з якого додано об’єкт, змінено на диску (наприклад, експорт із CAD). Положення, поворот, масштаб, налаштування й модифікатори лишаються; Ctrl+Z повертає стару сітку."));
+                    .child(hint("Що робити, коли файл доданого об’єкта змінився на диску, наприклад після CAD. Положення й налаштування лишаються; Ctrl+Z повертає стару модель."));
                 for (i, (mode, label, description)) in [
                     (crate::source_watch::ReloadMode::Ask, "Питати", "Сповіщення з кнопкою «Перезавантажити»."),
                     (crate::source_watch::ReloadMode::Always, "Перезавантажувати одразу", "Сітка оновлюється сама, пластина стає ненарізаною."),
@@ -727,7 +727,7 @@ impl Workspace {
                         .on_click(cx.listener(move |this,_,window,cx| { this.preferences.reload_sources = mode; this.update_preferences(window, cx); })));
                 }
                 body = body.child(section_gap())
-                    .child(row("Дозволити новіші 3MF", Some("Експериментально: рушій нарізки відкриє файл новішої версії, ніж він сам. Діє до перезапуску."),
+                    .child(row("Дозволити новіші 3MF", Some("Експериментально: рушій відкриє файл, створений новішою версією. Діє до перезапуску."),
                         widgets::switch("prefs-allow-newer", self.allow_newer_file).on_click(cx.listener(|this,_,_,cx| {
                             if this.engine_loading || this.slicing() { return; }
                             this.allow_newer_file = !this.allow_newer_file; this.cancel_slice(); this.preview = None; cx.notify();
@@ -753,7 +753,7 @@ impl Workspace {
                             .child(ui::icon(IconName::CloudOff).size(px(14.)).text_color(z.text_muted))
                             .child(hint("Вимкнено в режимі офлайн: плагін Bambu не завантажується, вхід і друк через хмару недоступні.").flex_1().min_w_0().whitespace_normal())
                     } else {
-                        hint("Вхід в обліковий запис Bambu і друк через хмару — на сторінці «Пристрій». Мережевий плагін Bambu завантажується під час першого входу.")
+                        hint("Вхід в акаунт Bambu — на сторінці «Пристрій». Плагін Bambu завантажується під час першого входу.")
                     })
                     .children(bambu_plugin_row(cx));
                 if cloud::obn::SUPPORTED {
@@ -779,7 +779,7 @@ impl Workspace {
                     .child(row_owned(
                         match self.preferences.my_printers.len() {
                             0 => crate::i18n::tr("Мої принтери: усі профілі рушія"),
-                            count => crate::tr_format!("Мої принтери: {count} моделей"),
+                            count => crate::tr_format!("Мої принтери — моделей: {count}"),
                         },
                         Some("У списку принтера — лише профілі вибраних моделей."),
                         ui::ghost_button("prefs-my-printers", Some(IconName::ListChecks), "Вибрати принтери…").border_1().border_color(z.border_variant)
@@ -806,7 +806,7 @@ impl Workspace {
                     .child(div().flex().items_center().gap(px(10.)).py(px(4.))
                         .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Slicenv"))
                         .child(div().text_sm().text_color(z.text_muted).child(env!("CARGO_PKG_VERSION"))))
-                    .child(hint("Слайсер для принтерів Bambu Lab: власний інтерфейс поверх рушіїв нарізки Bambu Studio й OrcaSlicer."))
+                    .child(hint("Слайсер для принтерів Bambu Lab і Klipper. Нарізає рушієм Bambu Studio або OrcaSlicer."))
                     .child(section_gap())
                     .child(row("Ліцензія", None, div().text_sm().child(env!("CARGO_PKG_LICENSE"))))
                     .child(row_owned(crate::i18n::tr("Налаштування"), None, div().text_xs().font_family(theme::MONO_FONT).text_color(z.text_muted).child(Preferences::path().display().to_string())))

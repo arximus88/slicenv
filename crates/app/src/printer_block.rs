@@ -88,9 +88,9 @@ pub fn nozzle_choice<'a>(model: &'a PrinterModel, keep: Option<&str>) -> Option<
         .map(|n| n.machine.as_str())
 }
 
-/// Напис діаметра в компактному списку сопел: «Ø 0.4», «Ø 0.8HF».
+/// Напис діаметра в компактному списку сопел: «Ø 0,4», «Ø 0.8HF».
 pub fn nozzle_label(variant: &str) -> String {
-    format!("Ø {variant}")
+    format!("Ø {}", crate::i18n::decimal(variant))
 }
 
 fn cover_thumb(model: Option<&PrinterModel>) -> Thumb {

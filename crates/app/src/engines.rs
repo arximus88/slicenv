@@ -410,7 +410,7 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
         ProfileFetch::Failed(_) | ProfileFetch::Ask if ui::offline() => body
             .child(ws.offline_note(
                 "fetch-profiles-leave-offline",
-                "Цей рушій не має власного каталогу профілів, а завантаження профілів з інтернету вимкнено в режимі офлайн. Виберіть інший рушій або вимкніть режим офлайн.",
+                "Профілі цього рушія треба завантажити з інтернету, а режим офлайн це забороняє. Вимкніть його або виберіть інший рушій.",
                 cx,
             ))
             .into_any_element(),
@@ -908,7 +908,7 @@ impl Workspace {
                         this.slice_after_engine_switch = None;
                         this.toast(
                             ToastKind::Error,
-                            crate::tr_format!("Рушій не активовано: {e:#}"),
+                            crate::tr_format!("Рушій не вдалося вибрати: {e:#}"),
                             cx,
                         );
                     }
@@ -1154,7 +1154,7 @@ impl Workspace {
             let better = active.as_ref().filter(|_| active_crashes)
                 .and_then(|current| alternative_engine(current, &active_version, &engines));
             let mut body = div().flex().flex_col().p(px(12.)).gap(px(8.))
-                .child(div().text_xs().text_color(z.text_muted).child(tr("Кожен рушій використовує власні профілі. Нові варіанти параметрів потребують перевірки; повна сумісність версій ще тестується.")));
+                .child(div().text_xs().text_color(z.text_muted).child(tr("Кожен рушій має власні профілі. Після зміни рушія перевірте налаштування проєкту.")));
             let mut list = div().flex().flex_col().gap(px(4.));
             for (i, (engine, version)) in engines.iter().enumerate() {
                 let selected = active.as_ref().is_some_and(|e| same_engine(e, engine));
@@ -1214,7 +1214,7 @@ impl Workspace {
                 div().flex().items_center().gap(px(12.))
                     .child(div().flex().flex_col().flex_1()
                         .child(div().text_sm().child(tr("Дозволити новіші 3MF")))
-                        .child(div().text_xs().text_color(z.text_muted).child(tr("Експериментально: рушій нарізки відкриє файл новішої версії, ніж він сам. Діє до перезапуску."))))
+                        .child(div().text_xs().text_color(z.text_muted).child(tr("Експериментально: рушій відкриє файл, створений новішою версією. Діє до перезапуску."))))
                     .child(widgets::switch("allow-newer-project", ws.allow_newer_file)
                         .when(busy, |d| d.opacity(0.5))
                         .when(!busy, |d| d.on_click(cx.listener(|this,_,_,cx| { this.allow_newer_file = !this.allow_newer_file; this.cancel_slice(); this.preview = None; cx.notify(); })))),

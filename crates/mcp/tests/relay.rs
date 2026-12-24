@@ -289,7 +289,7 @@ async fn profiles_change_only_without_unsaved_edits() {
     let edit = serde_json::from_value(json!({"scope": "process", "values": {"wall_loops": 7}})).unwrap();
     shared.call("set_overrides", Box::new(|s| s.set_overrides(edit))).unwrap();
     let err = worker.tool("select_profiles", json!({"process": "Secret"})).await.unwrap_err();
-    assert!(err.contains("process.wall_loops") && err.contains("попроси людину") && !err.contains("discard_edits"), "{err}");
+    assert!(err.contains("process.wall_loops") && err.contains("попросіть людину") && !err.contains("discard_edits"), "{err}");
     let kept = shared.call("get_overrides", Box::new(|s| s.get_overrides(Default::default()))).unwrap();
     assert_eq!(kept["process"]["wall_loops"], "7");
 }

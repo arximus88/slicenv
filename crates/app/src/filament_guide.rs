@@ -141,7 +141,7 @@ fn range(v: [u16; 2], unit: &str) -> String {
 }
 
 fn number(v: f32) -> String {
-    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") }
+    crate::i18n::decimal(&v.to_string())
 }
 
 impl FilamentGuide {

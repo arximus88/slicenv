@@ -11,11 +11,11 @@ const STATELESS = "2026-07-28";
 const HANDSHAKE = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
 export const OFFLINE =
-  "Slicenv не підключено. Попроси людину запустити Slicenv на комп’ютері й увімкнути Налаштування (Ctrl+,) → MCP → " +
-  "«Зв’язок із claude.ai», потім повтори виклик. / Slicenv is not connected. Ask the user to start Slicenv on their " +
-  "computer and turn on Settings (Ctrl+,) → MCP → “Connection to claude.ai”, then call the tool again.";
+  "Slicenv не підключено. Попросіть людину запустити Slicenv на комп’ютері й увімкнути Налаштування (Ctrl+,) → «Claude й інші AI» → " +
+  "«Зв’язок із claude.ai», потім повторіть виклик. / Slicenv is not connected. Ask the user to start Slicenv on their " +
+  "computer and turn on Settings (Ctrl+,) → “Claude and other AI” → “Connection to claude.ai”, then call the tool again.";
 export const LOST =
-  "Зв’язок зі Slicenv обірвався під час виклику, результат невідомий. Перевір стан через project_summary і повтори. / " +
+  "Зв’язок зі Slicenv обірвався під час виклику, результат невідомий. Перевірте стан через project_summary і повторіть. / " +
   "The connection to Slicenv dropped during the call. Check project_summary, then retry.";
 export const TIMEOUT =
   "Slicenv не встиг відповісти, виклик зупинено. / Slicenv did not answer in time, the call was stopped.";

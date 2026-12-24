@@ -30,7 +30,7 @@ pub(crate) fn wait(rx: mpsc::Receiver<Result<Value>>, cancellation: &slicer::Sli
             Err(mpsc::RecvTimeoutError::Timeout) if cancellation.is_cancelled() => bail!("нарізку скасовано"),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                bail!("нарізку зупинено в Slicenv: людина скасувала її або почала свою. Повтори slice_plate, якщо результат ще потрібен")
+                bail!("нарізку зупинено в Slicenv: людина скасувала її або почала свою. Повторіть slice_plate, якщо результат ще потрібен")
             }
         }
     }
@@ -104,7 +104,7 @@ impl Workspace {
             Plan::Reuse => self.reuse_plate_slice(plate, waiter, cx),
             Plan::Join => self.join_slice_run(waiter, cx),
             Plan::Busy(other) => {
-                let text = format!("у Slicenv уже йде нарізка пластини {other}: дочекайся її та повтори slice_plate");
+                let text = format!("у Slicenv уже йде нарізка пластини {other}: дочекайтеся її та повторіть slice_plate");
                 let _ = waiter.reply.send(Err(anyhow::anyhow!(text)));
             }
             Plan::Window => {
@@ -126,7 +126,7 @@ impl Workspace {
     }
 
     fn mcp_slice_check(&self, plate: u32) -> Result<()> {
-        ensure!(!self.engine_loading, "профілі ще завантажуються: повтори за кілька секунд");
+        ensure!(!self.engine_loading, "профілі ще завантажуються: повторіть за кілька секунд");
         if let Some(project) = &self.project {
             check_plate(project, plate)?;
         }

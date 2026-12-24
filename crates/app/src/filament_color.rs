@@ -521,10 +521,10 @@ pub(crate) fn swatch(ws: &Workspace, slot: usize, cx: &mut Context<Workspace>) -
     let open = ws.colour_ui.open == Some(Picker::Filament(slot));
     let tip: SharedString = match &hex {
         Some(hex) if ws.filament_colour_changed(slot) => {
-            crate::tr_format!("Колір філаменту {hex} — натисни, щоб змінити", hex = hex)
+            crate::tr_format!("Змінити колір філаменту ({hex})", hex = hex)
         }
-        Some(hex) => crate::tr_format!("Колір філаменту {hex} (з профілю) — натисни, щоб змінити", hex = hex),
-        None => crate::i18n::tr("Колір філаменту — натисни, щоб змінити"),
+        Some(hex) => crate::tr_format!("Змінити колір філаменту ({hex}, з профілю)", hex = hex),
+        None => crate::i18n::tr("Змінити колір філаменту"),
     }
     .into();
     let anchor = ws.colour_ui.anchors[Picker::Filament(slot).index()].clone();
