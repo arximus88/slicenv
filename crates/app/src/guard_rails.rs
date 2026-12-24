@@ -564,10 +564,10 @@ impl AfterSlice {
         let (plate, warnings) = ws.after_slice_warnings()?;
         Some(Self {
             plate,
-            messages: crate::engine_warnings::messages(warnings)
+            messages: crate::engine_warnings::messages(&warnings)
                 .map(crate::engine_warnings::message_text)
                 .collect(),
-            changes: crate::engine_warnings::changes(warnings),
+            changes: crate::engine_warnings::changes(&warnings),
         })
     }
 }

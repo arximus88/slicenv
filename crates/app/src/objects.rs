@@ -124,7 +124,7 @@ impl Workspace {
                         .and_then(|n| self.plates.iter().position(|p| p.number == n))
                         .unwrap_or(0)
                         .min(self.plates.len().saturating_sub(1));
-                    self.forget_gone_plates();
+                    self.forget_gone_plates(before.as_ref());
                     self.restore_slice_state();
                     self.sync_plate_scene();
                 }
@@ -1233,8 +1233,17 @@ pub fn panel(
             .into_any_element(),
         );
     }
+    let target = ws.active_plate_number().filter(|_| ws.project.is_some());
     trailing.push(
-            ui::icon_button("plate-add", IconName::Plus, "Додати пластину")
+        ui::icon_button("object-add", IconName::Plus, "Додати модель")
+            .inert(target.is_none())
+            .when_some(target, |d, plate| {
+                d.on_click(cx.listener(move |this, _, window, cx| this.prompt_add_models(plate, None, window, cx)))
+            })
+            .into_any_element(),
+    );
+    trailing.push(
+            ui::icon_button("plate-add", IconName::LayersPlus, "Додати пластину")
             .inert(ws.project.is_none())
             .when(ws.project.is_some(), |d| {
                 d.on_click(cx.listener(|this, _, window, cx| this.add_plate(window, cx)))
@@ -1926,15 +1935,6 @@ mod slice_input_tests {
 #[cfg(test)]
 mod settings_save_tests {
     use super::*;
-    #[test]
-    fn effective_editor_value_survives_save_reload_and_changes_slice_snapshot() {
-        let schema = crate::preset_editor::schema();
-        let mut editor = settings::EditablePreset::new(
-            schema,
-            settings::PresetType::Process,
-            "process",
-            serde_json::from_value(serde_json::json!({"wall_loops":"2"})).unwrap(),
-        );
 
     #[test]
     fn an_object_without_a_name_is_shown_by_its_number() {
@@ -1947,6 +1947,15 @@ mod settings_save_tests {
         let names: Vec<_> = p.objects.iter().map(|o| object_name(&p, o)).collect();
         assert_eq!(names, ["Ваза", "Об’єкт 2"]);
     }
+    #[test]
+    fn effective_editor_value_survives_save_reload_and_changes_slice_snapshot() {
+        let schema = crate::preset_editor::schema();
+        let mut editor = settings::EditablePreset::new(
+            schema,
+            settings::PresetType::Process,
+            "process",
+            serde_json::from_value(serde_json::json!({"wall_loops":"2"})).unwrap(),
+        );
         let selection = slicer::Selection {
             machine: "printer".into(),
             process: "process".into(),

@@ -71,7 +71,32 @@ pub(crate) struct SliceWork {
     cache: Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>,
 }
 
+fn cache_key(
+    cache: &std::sync::Mutex<crate::slice_cache::SliceCache>,
+    snapshot: &crate::objects::SliceInput,
+    store: &slicer::PresetStore,
+    request: &slicer::SliceRequest,
+    engine: &slicer::Engine,
+    identity: Option<&str>,
+) -> Option<crate::slice_cache::SliceCacheKey> {
+    let _s = paths::profile::Span::new("slice::cache_key");
+    crate::slice_cache::key(cache, snapshot.project.as_ref(), snapshot.path.as_deref(), store, request, engine, identity)
+}
+
 impl SliceWork {
+    /// Готова нарізка точно з цих входів, якщо вона є; рушій не запускається. Хешує сітки: у фоні.
+    pub(crate) fn cached(&self) -> Option<slicer::SliceOutput> {
+        let key = cache_key(
+            &self.cache,
+            &self.snapshot,
+            &self.store,
+            &self.request,
+            &self.engine,
+            self.engine_identity.as_deref(),
+        )?;
+        self.cache.lock().unwrap().lookup(self.snapshot.path.as_deref()?, key)
+    }
+
     pub(crate) fn run(self, cancellation: &slicer::SliceCancellation) -> Result<slicer::SliceOutput> {
         let Self { plate, mut snapshot, mut request, store, engine, engine_identity, cache } = self;
         let _span = paths::profile::Span::new("slice::background");
@@ -80,18 +105,7 @@ impl SliceWork {
         // з того самого знімка, що піде рушію; `None` — сумнів у входах,
         // промах: краще зайва нарізка, ніж чужий G-code.
         let project_path = snapshot.path.clone();
-        let key = {
-            let _s = paths::profile::Span::new("slice::cache_key");
-            crate::slice_cache::key(
-                &cache,
-                snapshot.project.as_ref(),
-                project_path.as_deref(),
-                &store,
-                &request,
-                &engine,
-                engine_identity.as_deref(),
-            )
-        };
+        let key = cache_key(&cache, &snapshot, &store, &request, &engine, engine_identity.as_deref());
         if let Some((path, key)) = project_path.as_deref().zip(key)
             && let Some(cached) = cache.lock().unwrap().lookup(path, key)
         {
@@ -321,35 +335,8 @@ impl Workspace {
         // Штамп бачить сітки за адресою. Клон тримає їх до кінця нарізки: інша сітка не займе ту
         // саму адресу, а правка на місці зробить копію.
         let pinned = self.project.clone();
-        let mut overrides = self.preset_overrides();
-        // Колір слота — завжди явно: без нього рушій узяв би колір з файла або свій типовий,
-        // а не той, що на зразку.
-        if let Some(hex) = colours[0].clone() {
-            overrides.filament.insert(crate::filament_color::KEY.into(), serde_json::json!([hex]));
-        }
-        let cross_product =
-            engine.kind == slicer::EngineKind::Orca && self.project_from_bambu_studio();
         let answer = Answer { plate, engine: engine.kind, selection: self.selection.clone() };
-        let work = SliceWork {
-            plate,
-            // Стіл — поточного принтера: від нього Bambu рахує крок пластин у файлі.
-            snapshot: crate::objects::SliceInput {
-                project: self.project.clone().map(|p| self.project_for_write(p)),
-                path: self.path.clone(),
-                settings_schema: self.settings_schema,
-            },
-            request: slicer::SliceRequest {
-                allow_newer_file: self.allow_newer_file || cross_product,
-                input: PathBuf::new(),
-                plate,
-                selection: self.selection.clone(),
-                overrides,
-            },
-            store,
-            engine,
-            engine_identity: self.engine_identity.clone(),
-            cache: self.plate_slicing.cache.clone(),
-        };
+        let work = self.slice_work(plate, store, engine, &colours);
         let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
         let waiters: Waiters = Rc::new(RefCell::new(waiting));
@@ -409,6 +396,83 @@ impl Workspace {
             });
         self.watch_early_gcode(plate, job, early, fast, cx);
         true
+    }
+
+    /// Знімок усього, з чого рушій різав би пластину просто зараз.
+    fn slice_work(
+        &self,
+        plate: u32,
+        store: Arc<slicer::PresetStore>,
+        engine: slicer::Engine,
+        colours: &SlotColours,
+    ) -> SliceWork {
+        let mut overrides = self.preset_overrides();
+        // Колір слота — завжди явно: без нього рушій узяв би колір з файла або свій типовий,
+        // а не той, що на зразку.
+        if let Some(hex) = colours[0].clone() {
+            overrides.filament.insert(crate::filament_color::KEY.into(), serde_json::json!([hex]));
+        }
+        let cross_product =
+            engine.kind == slicer::EngineKind::Orca && self.project_from_bambu_studio();
+        SliceWork {
+            plate,
+            // Стіл — поточного принтера: від нього Bambu рахує крок пластин у файлі.
+            snapshot: crate::objects::SliceInput {
+                project: self.project.clone().map(|p| self.project_for_write(p)),
+                path: self.path.clone(),
+                settings_schema: self.settings_schema,
+            },
+            request: slicer::SliceRequest {
+                allow_newer_file: self.allow_newer_file || cross_product,
+                input: PathBuf::new(),
+                plate,
+                selection: self.selection.clone(),
+                overrides,
+            },
+            store,
+            engine,
+            engine_identity: self.engine_identity.clone(),
+            cache: self.plate_slicing.cache.clone(),
+        }
+    }
+
+    /// Лічильники змін після скасування не повертаються, хоч пластина знову така, як її нарізали.
+    /// Тому застарілі нарізки звіряються у фоні за вмістом: чинною знову стає лише та, що
+    /// зроблена точно з нинішніх входів рушія. До відповіді пластина лишається застарілою.
+    pub(crate) fn ensure_fresh_slices(&mut self, cx: &mut Context<Self>) {
+        if self.plate_slicing.recheck.is_some() || self.slicing() || self.engine_loading || self.mid_gesture() {
+            return;
+        }
+        let (Some(store), Some(engine)) = (self.presets.clone(), self.engine.clone()) else { return };
+        let Some((plate, stamp)) = self.stale_to_recheck() else { return };
+        let work = self.slice_work(plate, store, engine, &self.slot_colours());
+        // Сітки звіряються за адресою (`SliceStamp`): клон не дає їх змінити на місці.
+        let pinned = self.project.clone();
+        self.plate_slicing.recheck = Some(cx.spawn(async move |this, cx| {
+            let cached = cx.background_executor().spawn(async move { work.cached() }).await;
+            this.update(cx, |this, cx| {
+                this.plate_slicing.recheck = None;
+                this.settle_stale(plate, stamp, cached.map(|out| out.gcode_3mf), cx);
+                drop(pinned);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn settle_stale(&mut self, plate: u32, stamp: SliceStamp, cached: Option<PathBuf>, cx: &mut Context<Self>) {
+        let now = self.slice_stamp(plate);
+        if !self.plate_slicing.settle(plate, stamp, now, cached.as_deref()) || self.plate_to_slice() != Some(plate) {
+            return;
+        }
+        self.restore_slice_state();
+        if self.page == Page::Preview
+            && self.preview.is_none()
+            && !self.jobs.is_running(JobKind::GcodePreview)
+            && let Some(gcode) = self.plate_gcode(plate)
+        {
+            self.load_preview(gcode, false, cx);
+        }
     }
 
     /// Чи відкриває нарізка, що йде, «Перегляд». Черга «Нарізати всі» й агент сторінку людини не
@@ -595,7 +659,7 @@ impl Workspace {
                 crate::tr_format!("AI-агент нарізав пластину {plate}: {time}, {g:.1} г")
             }
         };
-        let messages = crate::engine_warnings::messages(&out.warnings).count();
+        let messages = crate::engine_warnings::messages(&self.shown_warnings(&out.warnings)).count();
         let (kind, text) = match messages {
             0 => (ToastKind::Success, done),
             n => (ToastKind::Warning, crate::tr_format!("{done} · попереджень: {n}", done = done, n = n)),

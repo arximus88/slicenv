@@ -100,6 +100,10 @@ pub struct PlateSlicing {
     /// Нарізки, чий G-code не розібрався: не повторювати розбір на кожен кадр,
     /// доки пластину не перенарізано (інший штамп).
     stats_failed: HashMap<u32, SliceStamp>,
+    /// Звірка застарілої нарізки з кешем (`ensure_fresh_slices`): по одній.
+    pub(crate) recheck: Option<Task<()>>,
+    /// Стани, про які звірка вже відповіла.
+    rechecked: HashMap<u32, SliceStamp>,
     /// Запис нового кольору в готовий файл: по одному завданню на пластину.
     recolour_tasks: HashMap<u32, Task<()>>,
     /// Кеш результатів нарізок за хешем входів (docs/IDEAS.md п. III.7): у пам’яті
@@ -116,6 +120,21 @@ impl PlateSlicing {
         self.thumbs_task = None;
         self.stats_tasks.clear();
         self.recolour_tasks.clear();
+        self.recheck = None;
+    }
+
+    /// Відповідь звірки: `cached` — нарізка з кешу для входів стану `asked`. Чинною стає лише та
+    /// сама нарізка, і лише коли стан відтоді не змінився. `true` — нарізка знову чинна.
+    pub(crate) fn settle(&mut self, plate: u32, asked: SliceStamp, now: SliceStamp, cached: Option<&std::path::Path>) -> bool {
+        self.rechecked.insert(plate, asked);
+        let Some(result) = self.results.get_mut(&plate) else { return false };
+        let SliceState::Done(out) = &result.state else { return false };
+        let cut = result.engine.as_ref().map_or(&out.gcode_3mf, |(engine, _)| &engine.gcode_3mf);
+        let same = asked == now && result.stamp.epoch == now.epoch && cached == Some(cut.as_path());
+        if same {
+            result.stamp = now;
+        }
+        same
     }
 }
 
@@ -183,6 +202,17 @@ pub(crate) fn changed_plates(before: &project::Project, after: &project::Project
     plates.dedup();
     plates.retain(|n| shared || plate_content(before, *n) != plate_content(after, *n));
     plates
+}
+
+/// Чи стала під номером `number` інша пластина: кількість пластин змінилась, а спільних об’єктів
+/// з колишньою в неї немає.
+fn renumbered(before: &project::Project, now: &project::Project, number: u32) -> bool {
+    let on = |project: &project::Project| -> Vec<project::ObjectId> {
+        let here = |o: &&project::Object| o.instances.iter().any(|i| i.plate == Some(number));
+        project.objects.iter().filter(here).map(|o| o.id).collect()
+    };
+    let (old, new) = (on(before), on(now));
+    before.plates.len() != now.plates.len() && !old.iter().any(|id| new.contains(id))
 }
 
 /// Сторона мініатюри: парна, щоб не з’їжджала на масштабах 125/150 %.
@@ -285,6 +315,18 @@ impl Workspace {
         }
     }
 
+    /// Застаріла нарізка, яку ще не звіряли в нинішньому стані; показана пластина — першою.
+    pub(crate) fn stale_to_recheck(&self) -> Option<(u32, SliceStamp)> {
+        let shown = self.plate_to_slice();
+        let others = self.plates.iter().map(|p| p.number).filter(|n| Some(*n) != shown);
+        shown
+            .into_iter()
+            .chain(others)
+            .filter(|n| self.plate_status(*n) == PlateStatus::Stale)
+            .map(|n| (n, self.slice_stamp(n)))
+            .find(|(n, stamp)| self.plate_slicing.rechecked.get(n) != Some(stamp))
+    }
+
     /// G-code останньої вдалої нарізки пластини, зокрема застарілої.
     pub(crate) fn plate_gcode(&self, number: u32) -> Option<PathBuf> {
         match &self.plate_result(number)?.state {
@@ -320,18 +362,27 @@ impl Workspace {
 
     /// Попередження чинної (не застарілої) вдалої нарізки показаної пластини: номер і список.
     /// Перенарізка замінює результат, застаріла нарізка нічого не показує.
-    pub(crate) fn after_slice_warnings(&self) -> Option<(u32, &[slicer::SliceWarning])> {
+    pub(crate) fn after_slice_warnings(&self) -> Option<(u32, Vec<slicer::SliceWarning>)> {
         let number = self.plate_to_slice()?;
         let result = self.plate_result(number)?;
         let SliceState::Done(out) = &result.state else { return None };
-        (result.stamp == self.slice_stamp(number) && !out.warnings.is_empty())
-            .then_some((number, out.warnings.as_slice()))
+        if result.stamp != self.slice_stamp(number) {
+            return None;
+        }
+        let shown = self.shown_warnings(&out.warnings);
+        (!shown.is_empty()).then_some((number, shown))
     }
 
     /// Скільки повідомлень рушія (без підстановок) у чинній нарізці показаної пластини.
     pub(crate) fn after_slice_messages(&self) -> usize {
         self.after_slice_warnings()
-            .map_or(0, |(_, w)| crate::engine_warnings::messages(w).count())
+            .map_or(0, |(_, w)| crate::engine_warnings::messages(&w).count())
+    }
+
+    /// Попередження, які стосуються цієї людини.
+    pub(crate) fn shown_warnings(&self, warnings: &[slicer::SliceWarning]) -> Vec<slicer::SliceWarning> {
+        let timelapse = self.preferences.print_options.values().any(|o| o.timelapse);
+        warnings.iter().filter(|w| crate::engine_warnings::matters(w, timelapse)).cloned().collect()
     }
 
     /// Стан нарізки показаної пластини з її чинного результату (інакше — нічого).
@@ -358,7 +409,7 @@ impl Workspace {
         if self.plate_slicing.batch.is_some() {
             match &state {
                 SliceState::Failed(..) => self.plate_slicing.batch_failed += 1,
-                SliceState::Done(out) if crate::engine_warnings::messages(&out.warnings).next().is_some() => {
+                SliceState::Done(out) if crate::engine_warnings::messages(&self.shown_warnings(&out.warnings)).next().is_some() => {
                     self.plate_slicing.batch_warned += 1
                 }
                 _ => {}
@@ -509,9 +560,15 @@ impl Workspace {
     }
 
     /// Нарізки пластин, яких більше немає: новій пластині з тим самим номером вони чужі.
-    pub(crate) fn forget_gone_plates(&mut self) {
+    /// `before` — проєкт до зміни: видалена чи вставлена пластина зсуває номери сусідніх, і під
+    /// старим номером тепер інша пластина. Нарізка їй не належить, навіть застаріла.
+    pub(crate) fn forget_gone_plates(&mut self, before: Option<&project::Project>) {
         let plates = &self.plates;
-        self.plate_slicing.results.retain(|n, _| plates.iter().any(|p| p.number == *n));
+        let project = self.project.as_ref();
+        self.plate_slicing.results.retain(|n, _| {
+            plates.iter().any(|p| p.number == *n)
+                && !before.zip(project).is_some_and(|(before, now)| renumbered(before, now, *n))
+        });
     }
 
     /// Чи торкаються зміни пластин `changed` нарізки, яка зараз іде.
@@ -950,6 +1007,73 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Застаріла нарізка знову чинна лише тоді, коли для теперішнього стану в кеші лежить
+    /// саме її файл і стан за час звірки не змінився. Усе інше лишає позначку «є зміни».
+    #[test]
+    fn a_stale_slice_is_fresh_again_only_for_the_very_same_result() {
+        let file = std::path::Path::new("/cache/1.gcode.3mf");
+        let slicing = || {
+            let mut s = PlateSlicing::default();
+            s.results.insert(1, PlateSlice {
+                state: SliceState::Done(slicer::SliceOutput {
+                    gcode_3mf: file.into(),
+                    print_time: std::time::Duration::from_secs(1),
+                    filament_grams: 1.,
+                    layer_height: 0.2,
+                    elapsed: std::time::Duration::ZERO,
+                    warnings: Vec::new(),
+                    compatibility_note: None,
+                }),
+                exhausted: false,
+                stamp: SliceStamp::default(),
+                stats: None,
+                colours: Vec::new(),
+                engine: None,
+            });
+            s
+        };
+        let now = SliceStamp { settings: 2, ..Default::default() };
+        let mut s = slicing();
+        assert!(s.settle(1, now, now, Some(file)));
+        assert_eq!(s.results[&1].stamp, now);
+        // Стан змінився, доки звіряли.
+        let later = SliceStamp { settings: 3, ..now };
+        // Інший проєкт на тому самому номері пластини.
+        let other = SliceStamp { epoch: 1, ..now };
+        for (asked, now, cached) in [
+            (now, later, Some(file)),
+            (other, other, Some(file)),
+            (now, now, None),
+            (now, now, Some(std::path::Path::new("/cache/2.gcode.3mf"))),
+        ] {
+            let mut s = slicing();
+            assert!(!s.settle(1, asked, now, cached));
+            assert_eq!(s.results[&1].stamp, SliceStamp::default());
+        }
+        assert!(!slicing().settle(2, now, now, Some(file)));
+    }
+
+    /// Після видалення пластини її номер займає наступна: чужа нарізка під ним не лишається.
+    #[test]
+    fn a_plate_that_took_a_deleted_number_does_not_inherit_its_slice() {
+        let mut before = project::Project::default();
+        before.add_plate("1").unwrap();
+        before.add_plate("2").unwrap();
+        for plate in [1, 2] {
+            before
+                .add_mesh_object("куб", project::IndexedMesh::cylinder(10., 10., 8), plate, [128., 128.], [0.; 2], [256.; 2])
+                .unwrap();
+        }
+        let mut now = before.clone();
+        assert!(!renumbered(&before, &now, 1));
+        now.delete_plate(1).unwrap();
+        assert!(renumbered(&before, &now, 1));
+        // Видалили другу — перша та сама.
+        let mut now = before.clone();
+        now.delete_plate(2).unwrap();
+        assert!(!renumbered(&before, &now, 1));
+    }
 
     /// У готовий файл іде лише колір, що змінився; невідомий колір і слот, якого в нарізці
     /// немає, не вигадуються, а повернення до кольору нарізки не переписує нічого.

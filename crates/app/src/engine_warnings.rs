@@ -13,11 +13,15 @@ const ENGINE_CODES: &[(&str, &str)] = &[
     ),
     (
         "not_support_traditional_timelapse",
-        "Таймлапс не знімається: порядок друку — «По об’єктах».",
+        "Таймлапс може лишити сліди на стінках: у частині шарів немає заповнення, щоб їх сховати.",
     ),
     (
         "not_generate_timelapse",
-        "У режимі вази принтери з кінематикою I3 не знімають таймлапс.",
+        "Таймлапс не зніметься: у режимі вази цей принтер його не підтримує.",
+    ),
+    (
+        "not_generate_timelapse_by_object",
+        "Таймлапс не зніметься: порядок друку — «По об’єктах».",
     ),
     (
         "smooth_timelapse_without_prime_tower",
@@ -33,6 +37,37 @@ const ENGINE_CODES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Попередження про звичайний таймлапс рушій дає завжди, хоч його вмикають аж перед друком. Кому
+/// він не потрібен, тому вони ні про що. Плавний таймлапс вибирають у параметрах процесу.
+const TIMELAPSE_CODES: [&str; 3] =
+    ["not_support_traditional_timelapse", "not_generate_timelapse", "not_generate_timelapse_by_object"];
+
+/// Чи варто показувати попередження людині; `timelapse` — вона вмикала таймлапс.
+pub(crate) fn matters(warning: &SliceWarning, timelapse: bool) -> bool {
+    timelapse || !warning.engine_code().is_some_and(|code| TIMELAPSE_CODES.contains(&code))
+}
+
+/// «It seems object X has floating regions. Please re-orient…» — єдине речення рушія з назвою
+/// об’єкта; причин три (`PrintObject.cpp`, `is_support_necessary`).
+fn needs_support(text: &str) -> Option<String> {
+    let rest = text.strip_prefix("It seems object ")?;
+    let (name, tail) = rest.rsplit_once(" has ")?;
+    let what = tail.split('.').next()?;
+    let name = if name.trim().is_empty() { crate::i18n::tr("Модель") } else { format!("«{}»", name.trim()) };
+    Some(match what {
+        "floating regions" => crate::tr_format!(
+            "{name}: частина моделі починається в повітрі. Увімкніть підтримки або поверніть модель."
+        ),
+        "floating cantilever" => crate::tr_format!(
+            "{name}: довгий виступ нічим не підперто. Увімкніть підтримки або поверніть модель."
+        ),
+        "large overhangs" => crate::tr_format!(
+            "{name}: великі нависання без опори можуть провиснути. Увімкніть підтримки або поверніть модель."
+        ),
+        _ => return None,
+    })
+}
+
 /// Український текст для відомого коду рушія.
 pub(crate) fn code_text(code: &str) -> Option<&'static str> {
     ENGINE_CODES.iter().find(|(c, _)| *c == code).map(|(_, text)| *text)
@@ -45,7 +80,9 @@ pub(crate) fn message_text(warning: &SliceWarning) -> String {
     }
     match warning {
         // Власні тексти `slicer` і `mcp::plate_fit` мають переклад; англійські — як є.
-        SliceWarning::Engine(text) => crate::i18n::tr_rendered(text.trim()),
+        SliceWarning::Engine(text) => {
+            needs_support(text.trim()).unwrap_or_else(|| crate::i18n::tr_rendered(text.trim()))
+        }
         other => other.to_string(),
     }
 }
@@ -136,8 +173,24 @@ mod tests {
         assert_eq!(message_text(&known), crate::i18n::tr(text));
         let unknown = SliceWarning::Engine("some_new_engine_code".into());
         assert_eq!(message_text(&unknown), "some_new_engine_code");
-        let text = SliceWarning::Engine("It seems object A has a floating cantilever.".into());
-        assert_eq!(message_text(&text), "It seems object A has a floating cantilever.");
+        // Нависання — для новачка найкорисніше: з назвою об’єкта, навіть коли в ній є « has ».
+        let engine = |name: &str, what: &str| {
+            message_text(&SliceWarning::Engine(format!(
+                "It seems object {name} has {what}. Please re-orient the object or enable support generation."
+            )))
+        };
+        for what in ["floating regions", "floating cantilever", "large overhangs"] {
+            let text = engine("кіт has лапи", what);
+            assert!(text.starts_with("«кіт has лапи»: ") && !text.contains(what), "{text}");
+        }
+        assert!(!engine("", "floating regions").contains("«»"));
+        assert!(engine("A", "a new reason").starts_with("It seems object A"));
+        // Про таймлапс — лише тому, хто його вмикав; про порядок друку — лише коли він такий.
+        let timelapse = SliceWarning::Engine("not_support_traditional_timelapse".into());
+        assert!(!matters(&timelapse, false) && matters(&timelapse, true));
+        assert!(matters(&known, false) && matters(&unknown, false));
+        assert!(!code_text("not_support_traditional_timelapse").unwrap().contains("По об’єктах"));
+        assert!(!code_text("not_generate_timelapse").unwrap().contains("По об’єктах"));
         // Кожен код — справжній код (інакше `engine_code` його не впізнає).
         for (code, _) in ENGINE_CODES {
             assert_eq!(SliceWarning::Engine((*code).into()).engine_code(), Some(*code));
