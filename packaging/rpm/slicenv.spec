@@ -3,7 +3,7 @@
 %global debug_package %{nil}
 %global __brp_strip %{nil}
 %global __brp_check_rpaths %{nil}
-%{!?pkgversion: %global pkgversion 0.1.9}
+%{!?pkgversion: %global pkgversion 0.2.0}
 %global _docdir_fmt %{name}
 
 Name:           slicenv
@@ -54,8 +54,8 @@ rm -f %{buildroot}%{_docdir}/%{name}/LICENSE
 %doc %{_docdir}/%{name}
 
 %changelog
-* Fri Dec 18 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.9-1
-- Multi-plate totals, acceleration view, Photo mode improvements, plate reordering, pre-print advice, headless MCP rendering and Ukrainian translations for engine settings.
+* Thu Dec 24 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.2.0-1
+- Shorter first run and recent files, unsaved work kept on exit, model fit and overlap checks, one print time everywhere, faster G-code, Photo and 3MF loading, filament catalog, background mode with a tray icon, experimental Claude on the web connection, new MCP tools and Ukrainian translations for engine settings.
 * Tue Dec 15 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.8-1
 - Model library with details panel and drag to plate, fully offline mode, custom printers, preset save/duplicate/compare/JSON import and export, Edit in SolidCraft with model reload, contour-aware arrange, dual-color Silk in Photo mode, system language on first start.
 * Sat Nov 28 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.7-1

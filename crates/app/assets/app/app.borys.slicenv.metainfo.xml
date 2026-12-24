@@ -157,11 +157,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="0.1.9" date="2026-12-18" type="stable">
-      <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.1.9</url>
+    <release version="0.2.0" date="2026-12-24" type="stable">
+      <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.2.0</url>
       <description>
-        <p>Preview totals print time, filament and cost across plates, can color moves by acceleration and estimates print time more accurately, including for Klipper printers. Photo mode keeps material settings when you change filament colors.</p>
-        <p>You can reorder plates and review printer and material warnings before sending a job. Slicenv also adds Ukrainian translations for engine settings and lets MCP assistants render models without a GPU.</p>
+        <p>The first run is down to choosing an engine and a printer, recent files are on the Home page, and closing the window no longer loses unsaved projects. Prepare shows models that do not fit the bed or overlap before you slice, and the print time is the same everywhere. Large G-code files, the Photo view and 3MF projects open faster.</p>
+        <p>A filament catalog shows Bambu Lab materials with rendered samples, plates can be reordered and saved as separate projects, and the print dialog points out printer and material mismatches. Slicenv can keep running in the background on Linux and Windows. Experimental: a Claude chat on the web can add models, change settings and slice through your own Cloudflare relay; only you can start a print.</p>
       </description>
     </release>
     <release version="0.1.8" date="2026-12-15" type="stable">
