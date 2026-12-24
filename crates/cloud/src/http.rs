@@ -139,8 +139,9 @@ fn config(
     Ok(cfg)
 }
 
-fn curl(args: &[&str], cfg: &str) -> Result<std::process::Child> {
-    let mut child = paths::host::command("curl")
+/// Запущений `curl`, що вже отримав конфіг; відповідь — у його stdout.
+pub(crate) fn curl(args: &[&str], cfg: &str) -> Result<std::process::Child> {
+    let mut child = paths::host::curl()
         .args([
             "--silent",
             "--show-error",

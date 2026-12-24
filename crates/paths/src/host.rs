@@ -58,6 +58,15 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// Системний `curl` — єдиний спосіб його запускати. `-q` мусить стояти першим: без нього curl
+/// читає `~/.curlrc`, а чужі `include`, `fail` чи `output` там псують розбір відповіді. Проксі зі
+/// змінних середовища (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) діють далі.
+pub fn curl() -> Command {
+    let mut curl = command("curl");
+    curl.arg("-q");
+    curl
+}
+
 /// Застосовує [`plan`] до вже створеної команди.
 pub fn sanitize(command: &mut Command) -> &mut Command {
     let vars: Vec<(String, OsString)> = std::env::vars_os()
@@ -230,6 +239,29 @@ mod tests {
         assert!(!actions.iter().any(
             |a| matches!(a, EnvAction::Set(k, _) | EnvAction::Remove(k) if k == "XDG_DATA_DIRS")
         ));
+    }
+
+    /// Справжній curl: `~/.curlrc` не читається, змінні проксі — так.
+    #[test]
+    #[cfg(unix)]
+    fn curl_ignores_curlrc_but_keeps_proxy_variables() {
+        assert_eq!(curl().get_args().next(), Some(OsStr::new("-q")));
+        if Command::new("curl").arg("--version").output().is_err() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(".curlrc"), "write-out = \"FROM-CURLRC\"\n").unwrap();
+        std::fs::write(home.path().join("a"), "body").unwrap();
+        let run = |mut curl: Command, url: &str| {
+            curl.env("CURL_HOME", home.path()).env("HOME", home.path()).env("https_proxy", "http://127.0.0.1:1");
+            let out = curl.args(["--silent", "--show-error", "--max-time", "5", url]).output().unwrap();
+            (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let file = format!("file://{}/a", home.path().display());
+        assert_eq!(run(Command::new("curl"), &file).0, "bodyFROM-CURLRC");
+        assert_eq!(run(curl(), &file).0, "body");
+        let (_, error) = run(curl(), "https://slicenv.invalid/");
+        assert!(error.contains("127.0.0.1"), "{error}");
     }
 
     #[test]

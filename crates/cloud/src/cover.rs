@@ -4,10 +4,7 @@
 //! завантаження байтів у ABI плагіна немає. Тому запит робить системний `curl`: URL іде через
 //! stdin (`-K -`), а не argv, щоб підпис не потрапив у список процесів.
 use anyhow::{Context as _, Result, bail, ensure};
-use std::{
-    io::{Read as _, Write as _},
-    process::Stdio,
-};
+use std::io::Read as _;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 
@@ -28,35 +25,19 @@ fn validate(url: &str) -> Result<()> {
 pub fn download_cover(url: &str) -> Result<Vec<u8>> {
     paths::offline::ensure_online()?;
     validate(url)?;
-    let mut child = paths::host::command("curl")
-        .args([
-            "--silent",
-            "--show-error",
+    let mut child = crate::http::curl(
+        &[
             "--fail",
             "--location",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
             "--max-redirs",
             "3",
             "--max-time",
             "20",
             "--max-filesize",
             "8388608",
-            "-K",
-            "-",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("Не вдалося запустити curl")?;
-    child
-        .stdin
-        .take()
-        .context("curl без stdin")?
-        .write_all(format!("url = \"{url}\"\n").as_bytes())?;
+        ],
+        &format!("url = \"{url}\"\n"),
+    )?;
     let mut body = Vec::new();
     child
         .stdout
