@@ -74,6 +74,9 @@ pub struct Preferences {
     pub offline: bool,
     /// «Швидкий перегляд шарів» (`crate::fast_preview`).
     pub fast_preview: bool,
+    /// Панель «Друк» на «Перегляді»: вибір людини; `None` — за шириною вікна.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_right_dock: Option<bool>,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -114,6 +117,7 @@ impl Default for Preferences {
             print_options: Default::default(),
             offline: false,
             fast_preview: false,
+            preview_right_dock: None,
             extra: Default::default(),
         }
     }
@@ -641,7 +645,6 @@ impl Workspace {
                             ui::ghost_button(("preferences-theme",i),None,label).toggled(self.preferences.theme==choice)
                                 .on_click(cx.listener(move|this,_,window,cx|{this.preferences.theme=choice;this.update_preferences(window,cx);} ))
                         }))))
-                    .children(theme::applied_description().map(|text| div().pb(px(4.)).text_xs().text_color(theme::zed().text_muted).child(text)))
                     .children(theme::omarchy_detected().then(|| row("Моноширинний шрифт Omarchy в інтерфейсі", None,
                         widgets::switch("omarchy-font",self.preferences.omarchy_font).on_click(cx.listener(|this,_,window,cx|{
                             this.preferences.omarchy_font=!this.preferences.omarchy_font;this.update_preferences(window,cx);
@@ -808,6 +811,7 @@ impl Workspace {
                     .child(row("Ліцензія", None, div().text_sm().child(env!("CARGO_PKG_LICENSE"))))
                     .child(row_owned(crate::i18n::tr("Налаштування"), None, div().text_xs().font_family(theme::MONO_FONT).text_color(z.text_muted).child(Preferences::path().display().to_string())))
                     .child(row_owned(crate::i18n::tr("Рушій нарізки"), None, div().text_sm().child(self.engine_label.clone())))
+                    .child(row("Відеокарта", None, div().text_sm().child(self.renderer.adapter_summary())))
                     .child(hint("Налаштування редактора зберігаються окремо від проєктів і профілів рушія."));
             }
             Section::Mcp => {}

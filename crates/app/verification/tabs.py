@@ -33,7 +33,7 @@ import zipfile
 DISCARD, SAVE, CONFIRM = (826, 181), (945, 181), (943, 177)
 CLOSE_CROSS = (996, 90)
 EXIT_DISCARD, EXIT_SAVE = (826, 240), (945, 240)
-TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 830), (198, 830)
+TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 858), (198, 858)
 LAYER_HEIGHT, BED = (1428, 456), (1428, 174)
 
 BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"

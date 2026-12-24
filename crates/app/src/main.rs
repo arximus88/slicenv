@@ -28,6 +28,7 @@ mod jobs;
 mod i18n;
 mod library;
 mod migration;
+mod model_info;
 mod my_filaments;
 mod my_printers;
 mod navigation;
@@ -54,6 +55,7 @@ mod preset_editor;
 mod preset_manage;
 mod profile_fetch;
 mod process_hints;
+mod ready;
 mod project_bar;
 mod project_values;
 mod tabs;
@@ -111,7 +113,7 @@ gpui::actions!(
         GoHome,
         GoPrepare,
         GoPreview,
-        GoProject,
+        PrintPlate,
         GoDevices,
         MergeAssembly,
         SplitAssembly,
@@ -218,7 +220,7 @@ const PROJECT: Option<&str> = Some("Workspace && !Dialog");
 /// Те саме, але не в текстових полях: там ці клавіші правлять текст.
 const FIELD_SAFE: Option<&str> = Some("Workspace && !Dialog && !Input");
 
-/// Як у Bambu Studio: Ctrl+R — нарізати, Ctrl+S — зберегти, Del — видалити.
+/// Як у Bambu Studio: Ctrl+R — нарізати, Ctrl+P — вікно друку, Ctrl+S — зберегти, Del — видалити.
 fn key_bindings() -> Vec<gpui::KeyBinding> {
     vec![
         gpui::KeyBinding::new("ctrl-,", OpenPreferences, PROJECT),
@@ -238,7 +240,8 @@ fn key_bindings() -> Vec<gpui::KeyBinding> {
         gpui::KeyBinding::new("ctrl-1", GoHome, PROJECT),
         gpui::KeyBinding::new("ctrl-2", GoPrepare, PROJECT),
         gpui::KeyBinding::new("ctrl-3", GoPreview, PROJECT),
-        gpui::KeyBinding::new("ctrl-4", GoProject, PROJECT),
+        gpui::KeyBinding::new("ctrl-4", GoDevices, PROJECT),
+        // Давня клавіша «Пристрою»: до 0.2.0 на Ctrl+4 була сторінка «Проєкт».
         gpui::KeyBinding::new("ctrl-5", GoDevices, PROJECT),
         // Не в текстових полях: Delete там стирає символи, а не вибраний об’єкт.
         gpui::KeyBinding::new("delete", DeleteSelected, FIELD_SAFE),
@@ -248,6 +251,7 @@ fn key_bindings() -> Vec<gpui::KeyBinding> {
         gpui::KeyBinding::new("ctrl-g", MergeAssembly, PROJECT),
         gpui::KeyBinding::new("ctrl-shift-g", SplitAssembly, PROJECT),
         gpui::KeyBinding::new("ctrl-r", SliceNow, PROJECT),
+        gpui::KeyBinding::new("ctrl-p", PrintPlate, PROJECT),
         gpui::KeyBinding::new("f5", RefreshLibrary, PROJECT),
         gpui::KeyBinding::new("q", AutoOrient, FIELD_SAFE),
         gpui::KeyBinding::new("alt-l", ToggleCollapseAll, FIELD_SAFE),

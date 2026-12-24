@@ -46,19 +46,20 @@ pub fn render(
 /// Ключ кешу панелі «Друк»: «Перегляд» вбудовує той самий вид, що й «Підготовка».
 pub const SETTINGS_PANEL: &str = "prepare-settings";
 
-/// Три колонки Zed зі змінною шириною; доки ховаються з рядка стану або Ctrl+B / Ctrl+Alt+B.
+/// Три колонки Zed зі змінною шириною; доки ховаються із заголовка вікна або Ctrl+B / Ctrl+Alt+B.
 /// Правий док — панель «Друк» (однакова ширина на обох сторінках), лівий у Preview —
 /// статистика нарізки: таблиця на кілька колонок, їй треба ширше.
 pub fn docked(
     id: &'static str,
-    ws: &Workspace,
+    ws: &mut Workspace,
     left: Option<AnyElement>,
     center: AnyElement,
     right: Option<AnyElement>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     // Панель режимів і дій проєкту плаває поверх сцени вгорі центру.
-    let center = ws.with_project_bar(center, true, cx);
+    let center = ws.with_project_bar(center, cx);
+    let (left_shown, right_shown) = (ws.left_dock_shown(), ws.right_dock_shown());
     let mut group = h_resizable(id);
     if let Some(left) = left {
         let (size, range) = if id == "preview-docks" {
@@ -71,7 +72,7 @@ pub fn docked(
                 .size(px(size))
                 .size_range(px(range.start)..px(range.end))
                 .fixed()
-                .visible(ws.left_dock)
+                .visible(left_shown)
                 .child(left),
         );
     }
@@ -82,7 +83,7 @@ pub fn docked(
                 .size(px(380.))
                 .size_range(px(300.)..px(640.))
                 .fixed()
-                .visible(ws.right_dock)
+                .visible(right_shown)
                 .child(right),
         );
     }
@@ -210,7 +211,7 @@ impl Workspace {
         out
     }
 
-    /// Кількість трикутників пластини для рядка стану, без обходу вершин.
+    /// Кількість трикутників пластини, без обходу вершин.
     pub(crate) fn plate_triangle_count(&self, index: usize) -> usize {
         let Some(plate) = self.plates.get(index) else {
             return 0;
@@ -485,7 +486,6 @@ fn center(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) 
                 .children(crate::plate_checks::empty_hint(ws, cx))
                 .child(crate::navigation::cube(ws, cx))
                 .child(crate::tools::toolbar(ws, cx))
-                .children(crate::plate_checks::card(ws, cx))
                 .children(crate::tool_panels::panel(ws, window, cx))
                 .children(crate::tools::readout(ws))
                 .children(crate::plate_controls::tooltip(ws))
@@ -506,9 +506,10 @@ pub(crate) fn settings_panel(
     let issues = ws.guard_issues();
     let title = |ws: &Workspace, kind: PresetType, title: &'static str| {
         // Значення проєкту пояснює позначка в рядку стану; крапка — для ручних змін
-        // (`shows_dirty_dot`). Зауваження — лічильником з іконкою, не крапкою.
+        // (`shows_dirty_dot`). Зауваження — лічильником з іконкою, не крапкою, і лише там, де
+        // параметрів тут не видно: у «Процесу» вони позначені на вкладці й біля поля.
         let dirty = ws.shows_dirty_dot(kind);
-        let own: Vec<_> = issues.iter().filter(|i| i.kind == kind).collect();
+        let own: Vec<_> = issues.iter().filter(|i| i.kind == kind && kind != PresetType::Process).collect();
         ui::group_title(title)
             .when(dirty, |d| {
                 d.child(div().size(px(6.)).rounded_full().bg(z.warning))
@@ -542,7 +543,7 @@ pub(crate) fn settings_panel(
     let process_title = title(ws, PresetType::Process, "Процес");
     let control = |el: AnyElement| div().px(px(10.)).pb(px(6.)).child(el);
 
-    ui::dock()
+    crate::theme::bottom_corners(ui::dock(), false, true)
         .child(ui::panel_header("Друк", Vec::new()))
         .child(engine_button(ws, cx))
         .children(status_strip(ws, cx))
@@ -569,15 +570,11 @@ pub(crate) fn settings_panel(
         .into_any_element()
 }
 
-/// Рядок стану над налаштуваннями: позначки «Власні налаштування · N» і зауважень. Висота
+/// Рядок стану над налаштуваннями: позначка «Власні налаштування · N». Висота
 /// стала, нічого не розгортає (подробиці — у діалозі й спливному вікні поверх вмісту);
 /// коли сказати нічого — рядка немає.
 fn status_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    let project = crate::project_values::chip(ws, cx);
-    let guard = crate::guard_rails::chips(ws, cx);
-    if project.is_none() && guard.is_none() {
-        return None;
-    }
+    let project = crate::project_values::chip(ws, cx)?;
     Some(
         div()
             .id("settings-status")
@@ -587,9 +584,7 @@ fn status_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElemen
             .gap(px(6.))
             .h(px(32.))
             .mx(px(6.))
-            .children(project)
-            .child(div().flex_1())
-            .children(guard)
+            .child(project)
             .into_any_element(),
     )
 }

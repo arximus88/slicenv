@@ -85,13 +85,16 @@ def main():
     assert moved_part['layers'] is None, 'geometry edit retained the old slice preview'
 
     # Section card controls must also own pointer gestures.
-    command('mousemove', '--window', args.window, 707, 876, 'click', '1')
+    # The cut button is last in the toolbar above the strip.
+    vx, vy, vw, vh = state()['viewport']
+    cut = (int(vx + vw / 2 + 151), int(vy + vh - 35))
+    command('mousemove', '--window', args.window, *cut, 'click', '1')
     section = wait_for(lambda s: s['section'])
     drag(1040, 325, -50, 0)
     time.sleep(.3)
     assert state()['camera'] == section['camera'], 'section slider moved the camera'
     subprocess.run(['import', '-window', args.window, str(args.output / 'prepare-section.png')], env=env, check=True)
-    command('mousemove', '--window', args.window, 707, 876, 'click', '1')
+    command('mousemove', '--window', args.window, *cut, 'click', '1')
     wait_for(lambda s: not s['section'])
 
     # A duplicated halo can be assembled and split without touching the angel's ranges.

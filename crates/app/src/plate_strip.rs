@@ -285,12 +285,6 @@ impl Workspace {
         }
     }
 
-    /// Нарізка показаної пластини застаріла: Preview показує старий G-code з карткою.
-    pub(crate) fn active_slice_stale(&self) -> bool {
-        self.plate_to_slice()
-            .is_some_and(|n| self.plate_status(n) == PlateStatus::Stale)
-    }
-
     /// G-code останньої вдалої нарізки пластини, зокрема застарілої.
     pub(crate) fn plate_gcode(&self, number: u32) -> Option<PathBuf> {
         match &self.plate_result(number)?.state {
@@ -534,13 +528,32 @@ impl Workspace {
         self.plate_slicing.current = None;
     }
 
-    /// Пластина, яку зараз ріже рушій.
-    pub(crate) fn slicing_plate(&self) -> Option<u32> {
-        self.plate_slicing.current.filter(|_| self.slicing())
-    }
-
     pub(crate) fn slice_batch_running(&self) -> bool {
         self.plate_slicing.batch.is_some()
+    }
+
+    /// Котру пластину черги «Нарізати всі» ріже рушій і скільки їх.
+    pub(crate) fn batch_position(&self) -> Option<(usize, usize)> {
+        let total = self.plate_slicing.batch.filter(|n| *n > 1)?;
+        Some((total.saturating_sub(self.plate_slicing.queue.len()), total))
+    }
+
+    /// Чи є, крім показаної, пластини, які «Нарізати всі» ще нарізало б.
+    pub(crate) fn can_slice_others(&self) -> bool {
+        let shown = self.plate_to_slice();
+        self.slicing_ready()
+            && self.plates.iter().map(|p| p.number).any(|n| {
+                n > 0
+                    && Some(n) != shown
+                    && self.plate_no_work(n).is_none()
+                    && self.plate_status(n) != PlateStatus::Sliced
+            })
+    }
+
+    /// Слоти філаменту, з яких друкується нарізана пластина; `None` — G-code ще не розібрано.
+    pub(crate) fn plate_tools(&self, number: u32) -> Option<Vec<u8>> {
+        let stats = self.plate_result(number)?.stats.as_ref()?;
+        Some(stats.iter().filter(|t| t.m > 0.).map(|t| t.tool).collect())
     }
 
     /// Фоновий розбір G-code чинних нарізок: філамент по слотах для зведення по всіх
@@ -815,8 +828,8 @@ pub(crate) fn strip_width(ws: &Workspace) -> Option<f32> {
     (count > 1 && ws.path.is_some()).then(|| thumb_size(count) + 2. * STRIP_PAD + 2.)
 }
 
-/// Колонка пластин ліворуч у 3D-області «Перегляду»: «Нарізати всі» з прогресом і мініатюри
-/// зі станом нарізки. Одна пластина — колонки немає.
+/// Колонка пластин ліворуч у 3D-області «Перегляду»: мініатюри зі станом нарізки. Одна пластина —
+/// колонки немає. «Нарізати всі» й поступ черги — у смузі під сценою (`ready`).
 pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<gpui::AnyElement> {
     let width = strip_width(ws)?;
     ws.ensure_plate_thumbs(cx);
@@ -829,81 +842,7 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
         .map(|(i, p)| (i, p.number, p.name.clone()))
         .collect();
     let size = thumb_size(plates.len());
-    // Порожні пластини в лік «нарізано N з M» не входять: різати на них нічого.
-    let total = plates.iter().filter(|(_, n, _)| ws.plate_no_work(*n).is_none()).count();
     let statuses: Vec<PlateStatus> = plates.iter().map(|(_, n, _)| ws.plate_status(*n)).collect();
-    let sliced = statuses.iter().filter(|s| **s == PlateStatus::Sliced).count();
-    let batch = ws.slice_batch_running();
-    let can = (ws.slicing_ready() && total > 0) || batch;
-
-    // «Нарізати всі»: N/M нарізаних, під час черги — загальний прогрес і скасування.
-    let current = statuses.iter().find_map(|s| match s {
-        PlateStatus::Slicing(p) => Some(f32::from(p.unwrap_or(0)) / 100.),
-        _ => None,
-    });
-    let overall = (sliced as f32 + current.unwrap_or(0.)) / total.max(1) as f32 * 100.;
-    let tip: SharedString = crate::i18n::tr(if batch {
-        "Скасувати нарізку всіх пластин"
-    } else {
-        "Нарізати всі пластини"
-    })
-    .into();
-    let header = div()
-        .id("plate-slice-all")
-        .flex()
-        .flex_none()
-        .flex_col()
-        .items_center()
-        .gap(px(3.))
-        .py(px(5.))
-        .px(px(2.))
-        .rounded(px(6.))
-        .text_xs()
-        .when(can, |d| d.cursor_pointer().hover(|s| s.bg(z.element_hover)))
-        .when(!can, |d| d.opacity(0.5))
-        .child(if batch {
-            ui::icon(IconName::X).text_color(z.text_muted).into_any_element()
-        } else {
-            ui::icon(IconName::Scissors).text_color(z.accent).into_any_element()
-        })
-        // Місце підпису однакової висоти: під час черги в ньому смуга загального прогресу
-        // (підпис скасування в колонку не влазить), і мініатюри під заголовком не зсуваються.
-        .child(
-            div()
-                .w_full()
-                .h(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_center()
-                .whitespace_normal()
-                .text_color(z.text)
-                .map(|d| {
-                    if batch {
-                        d.child(div().w_full().child(crate::widgets::progress(overall)))
-                    } else {
-                        d.child(div().w_full().child(crate::i18n::tr("Нарізати всі")))
-                    }
-                }),
-        )
-        .child(
-            div()
-                .font_family(MONO_FONT)
-                .text_color(z.text_muted)
-                .child(format!("{sliced}/{total}")),
-        )
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .when(can, |d| {
-            d.on_click(cx.listener(|this, _, window, cx| {
-                if this.slice_batch_running() {
-                    this.abort_slice();
-                } else {
-                    this.slice_all(window, cx);
-                }
-                cx.notify();
-            }))
-        });
-
     let active = ws.active_plate;
     let items = plates.into_iter().zip(statuses).map(|((index, number, name), status)| {
         let selected = index == active;
@@ -973,9 +912,9 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
     Some(
         div()
             .absolute()
-            .top(px(ws.project_bar.below()))
+            .top(px(crate::project_bar::BELOW))
             .left(px(12.))
-            .bottom(px(84.))
+            .bottom(px(if ws.preview.is_some() { 84. } else { 12. }))
             .w(px(width))
             .flex()
             .flex_col()
@@ -992,8 +931,6 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
                     .border_1()
                     .border_color(z.border_variant)
                     .shadow_sm()
-                    .child(header)
-                    .child(div().flex_none().h(px(1.)).bg(z.border_variant))
                     .child(
                         div()
                             .id("plate-strip-list")

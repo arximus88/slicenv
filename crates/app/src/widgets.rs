@@ -1297,6 +1297,8 @@ pub enum ToastAction {
     ReloadSources,
     /// «Розкласти» пластину, на якій забракло місця (документ — за його епохою).
     Arrange { epoch: u64, plate: u32 },
+    /// «Скасувати» видалення всіх об’єктів, доки після нього нічого не змінено.
+    UndoDeleteAll { epoch: u64, revision: u64 },
 }
 
 impl ToastAction {
@@ -1306,6 +1308,7 @@ impl ToastAction {
             Self::ShowSlice { .. } => "Переглянути",
             Self::ReloadSources => "Перезавантажити",
             Self::Arrange { .. } => "Розкласти",
+            Self::UndoDeleteAll { .. } => "Скасувати",
         }
     }
 }
@@ -1318,7 +1321,7 @@ pub struct Toast {
 }
 
 impl crate::workspace::Workspace {
-    /// Повідомлення в правому нижньому куті над рядком стану; зникає саме.
+    /// Повідомлення в правому нижньому куті; зникає саме.
     pub fn toast(
         &mut self,
         kind: ToastKind,
@@ -1326,6 +1329,11 @@ impl crate::workspace::Workspace {
         cx: &mut Context<Self>,
     ) {
         self.push_toast(kind, text.into(), None, cx);
+    }
+
+    /// Сповіщення, яке закриває лише людина.
+    pub(crate) fn toast_until_closed(&mut self, kind: ToastKind, text: SharedString, cx: &mut Context<Self>) {
+        self.add_toast(kind, text, None, cx);
     }
 
     /// Сповіщення з кнопкою дії; живе довше, щоб її встигнути натиснути.
@@ -1339,13 +1347,19 @@ impl crate::workspace::Workspace {
         self.push_toast(kind, text.into(), Some(action), cx);
     }
 
-    fn push_toast(&mut self, kind: ToastKind, text: SharedString, action: Option<ToastAction>, cx: &mut Context<Self>) {
+    fn add_toast(&mut self, kind: ToastKind, text: SharedString, action: Option<ToastAction>, cx: &mut Context<Self>) -> usize {
         self.next_toast += 1;
         let id = self.next_toast;
         self.toasts.push(Toast { id, kind, text, action });
         if self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
+        cx.notify();
+        id
+    }
+
+    fn push_toast(&mut self, kind: ToastKind, text: SharedString, action: Option<ToastAction>, cx: &mut Context<Self>) {
+        let id = self.add_toast(kind, text, action, cx);
         let ttl = if kind == ToastKind::Error || action.is_some() { 9 } else { 5 };
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -1358,7 +1372,6 @@ impl crate::workspace::Workspace {
             .ok();
         })
         .detach();
-        cx.notify();
     }
 
     /// Дія сповіщення `id`: її дають і кнопка, і вся картка. Удруге (клік по кнопці доходить і до
@@ -1377,7 +1390,13 @@ impl crate::workspace::Workspace {
                     self.arrange_plate(window, cx);
                 }
             }
-            None => {}
+            Some(ToastAction::UndoDeleteAll { epoch, revision })
+                if (epoch, revision) == (self.project_epoch, self.geometry_revision) =>
+            {
+                self.enter_page(crate::workspace::Page::Prepare, cx);
+                self.restore_history(false, window, cx);
+            }
+            Some(ToastAction::UndoDeleteAll { .. }) | None => {}
         }
         cx.notify();
     }
@@ -1637,7 +1656,8 @@ impl crate::workspace::Workspace {
                     div()
                         .absolute()
                         .right(px(12.))
-                        .bottom(px(40.))
+                        // Над смугою наступного кроку: її кнопку сповіщення не закривають.
+                        .bottom(px(if self.shows_ready_strip() { 58. } else { 12. }))
                         .flex()
                         .flex_col()
                         .items_end()

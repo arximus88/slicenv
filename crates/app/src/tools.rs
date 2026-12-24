@@ -737,21 +737,7 @@ pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
     } else {
         scene_tools(bar, ws, cx, separator)
     };
-    if ws.jobs.is_running(crate::jobs::JobKind::Orient) {
-        bar = bar.child(
-            div()
-                .px(px(4.))
-                .text_xs()
-                .text_color(z.text_muted)
-                .child(crate::i18n::tr("Автоорієнтація…")),
-        );
-    }
-    // Фонове віднімання негативних частин. Під час жесту задачі йдуть одна за одною —
-    // спінер блимав би щокадру, тож лише поза жестом.
-    let gesture = ws.moving.is_some() || ws.gizmo_drag.is_some();
-    if ws.jobs.is_running(crate::jobs::JobKind::BooleanPreview) && !gesture {
-        bar = bar.child(ui::spinner("boolean-preview-progress"));
-    } else if ws.geometry_error.is_some() {
+    if ws.geometry_error.is_some() {
         bar = bar.child(
             div()
                 .px(px(4.))
@@ -762,7 +748,7 @@ pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
     }
     div()
         .absolute()
-        .bottom(px(16.))
+        .bottom(px(12.))
         .left(px(12.))
         .right(px(12.))
         .flex()

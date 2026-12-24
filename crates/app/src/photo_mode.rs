@@ -375,6 +375,17 @@ impl Workspace {
         }
     }
 
+    /// Прибирає «Фото» зі сцени. Якщо режим зараз увімкнеться знову на іншій пластині, студія
+    /// лишається напоготові, інакше її ресурси звільняються.
+    pub(crate) fn rest_photo(&mut self) {
+        let back = self.page == crate::workspace::Page::Preview && self.photo_memory.as_ref().is_some_and(|m| m.resume);
+        if back {
+            self.renderer.park_photo();
+        } else {
+            self.renderer.set_photo(None);
+        }
+    }
+
     /// Буфер «Фото» будується у фоні; до готовності в’юпорт показує звичайні шари.
     fn build_photo_toolpath(&mut self, cx: &mut Context<Self>) {
         let Some(preview) = &self.preview else { return };
@@ -668,8 +679,8 @@ fn new_state(
     }
 }
 
-/// Перемикач вигляду в тулбарі Preview: «Шари / Фото».
-pub fn mode_switch(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
+/// Перемикач вигляду в тулбарі Preview: «Шари / Фото»; без `labels` — лише іконки з підказками.
+pub fn mode_switch(ws: &Workspace, labels: bool, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let z = zed();
     let on = ws
         .preview
@@ -691,7 +702,15 @@ pub fn mode_switch(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElem
             .when(active, |d| d.bg(z.element_selected))
             .when(!active, |d| d.hover(|s| s.bg(z.element_hover)))
             .child(gpui_component::Icon::new(icon).size(px(14.)))
-            .child(crate::i18n::tr(label))
+            .aria_label(crate::i18n::tr(label))
+            .map(|d| {
+                if labels {
+                    return d.child(crate::i18n::tr(label));
+                }
+                d.tooltip(move |window, cx| {
+                    crate::ui::Tooltip::new(crate::i18n::tr(label)).build(window, cx)
+                })
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.set_photo_mode(photo, window, cx)))
     };
     div()

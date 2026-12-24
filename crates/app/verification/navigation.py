@@ -53,13 +53,13 @@ def main():
     command('windowfocus',args.window,'key','--window',args.window,'0')
     iso=wait(lambda s:abs(s['camera'][1]-math.radians(35))<.001)
     # Top face; snapping changes only angles.
-    click(x+w-12-132+66,y+12+40)
+    click(x+w-12-132+66,y+48+40)
     top=wait(lambda s:s['camera'][1]>1.55 and not s['navigation_tween'])
     assert top['camera'][2:]==iso['camera'][2:],'snap changed target/zoom'
     assert top['edited']==initial['edited'],'cube click edited geometry'
     shot('cube-top.png')
     # Capture continues outside the cube over the settings dock.
-    drag(x+w-12-132+66,y+12+60,100,32)
+    drag(x+w-12-132+66,y+48+60,100,32)
     orbit=wait(lambda s:s['camera']!=top['camera'] and not s['navigation_drag'])
     assert orbit['camera'][2:]==iso['camera'][2:],'cube drag panned/zoomed'
     assert orbit['edited']==initial['edited'],'cube drag edited geometry'
@@ -68,23 +68,23 @@ def main():
     click(x+w/2+151,y+h-35)
     cut=wait(lambda s:s['section'])
     camera=cut['camera']
-    # Card is below the cube; the cut starts in the middle.
-    drag(x+w-142,y+174+131,-40,0)
+    # The card is under the bar and the cube; the cut starts in the middle.
+    drag(x+w-142,y+305,-40,0)
     middle=wait(lambda s:200<s['section_position']<800)
     assert middle['camera']==camera,'section slider moved camera'
     assert middle['section_ghost'],'ghost guide not enabled by default'
     shot('section-z.png')
     # Plane axes X and Y without changing camera or source geometry.
     for axis,offset in ((0,98),(1,66)):
-        click(x+w-offset,y+174+101)
+        click(x+w-offset,y+275)
         changed=wait(lambda s:s['section_axis']==axis)
         assert changed['camera']==camera
         shot(f'section-{axis}.png')
-    click(x+w-38,y+174+161)
+    click(x+w-38,y+334)
     hidden=wait(lambda s:not s['section_ghost'])
     assert hidden['section_position']==middle['section_position']
     assert hidden['camera']==camera
-    click(x+w-38,y+174+161)
+    click(x+w-38,y+334)
     wait(lambda s:s['section_ghost'])
     final=state()
     assert final['edited']==initial['edited']

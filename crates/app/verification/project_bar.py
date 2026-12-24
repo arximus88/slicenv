@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the project mode/action bar on an isolated app window.
+"""Replay the project bar and the «ready to print» strip on an isolated app window.
 
 Open a small model in Prepare with temporary HOME/XDG_*, SLICENV_UI_TRACE=1,
 SLICENV_NO_WIZARD=1, SLICENV_CLOUD_OFF=1, SLICENV_LAN_OFF=1, SLICENV_FAKE_PRINTER=1;
@@ -15,7 +15,8 @@ from pathlib import Path
 import subprocess
 import time
 
-ORDER = ['full', 'no-keys', 'short-slice', 'icon-modes', 'icons', 'stacked']
+ORDER = ['full', 'icons']
+STRIP = 46  # the strip below the scene, at least
 
 
 def main():
@@ -92,7 +93,7 @@ def main():
         return settled()
 
     def bar(s):
-        return s['shell']['project_bar_bounds']
+        return [round(v, 2) for v in s['shell']['project_bar_bounds']]
 
     def check_bar(s, width, label):
         """The bar is whole, floats over the top of the scene, clear of the docks, and sits
@@ -114,14 +115,15 @@ def main():
             assert on_axis or pushed, f'{label}: bar neither on the window axis nor against the centre edge: {bar(s)} vs {s["viewport"]}'
         return x, y, w, h
 
-    def action(s, which):
-        """Centre of Slice or Print in an icon-only bar (one row or stacked)."""
-        x, y, w, h = bar(s)
-        if s['shell']['project_bar'] == 'stacked':
-            right, cy = x + w / 2 + 42, y + h - 5 - 12
-        else:
-            right, cy = x + w - 5, y + h / 2
-        return (right - 14, cy) if which == 'print' else (right - 28 - 2 - 14, cy)
+    def strip(s):
+        """Centre of the main button of the strip: right end of the row under the scene."""
+        vx, vy, vw, vh = s['viewport']
+        return vx + vw - 26, vy + vh + STRIP / 2
+
+    def ready(s):
+        step, text, button, enabled = s['shell']['ready']
+        assert text and button, f'the strip is silent: {s["shell"]["ready"]}'
+        return step, enabled
 
     widths = [int(w) for w in args.widths.split(',')]
     resize(widths[0])
@@ -130,31 +132,22 @@ def main():
     start = settled()
     report = {'scale': k, 'project': start['shell']['project'], 'widths': {}}
 
-    # --- modes: icon first, then Prepare, Preview; the bar survives every project page ---
+    # --- modes: Prepare, then Preview; the bar and the strip are on both ---
     x, y, w, h = check_bar(start, widths[0], 'start')
     mid = y + h / 2
+    ready(start)
     shot('prepare.png')
-    click(x + 5 + 12, mid)                       # project icon — first in the bar
-    s = wait(lambda s: s['shell']['mode'] == 'project', 'project via icon')
-    s = settled()
-    check_bar(s, widths[0], 'project')
-    assert s['shell']['project'] == start['shell']['project'], 'project page lost the document'
-    shot('project.png')
-    px_, py_, pw_, ph_ = bar(s)
-    click(px_ + 5 + 24 + 2 + 14, py_ + ph_ / 2)   # Prepare — second
-    wait(lambda s: s['shell']['mode'] == 'prepare', 'prepare via bar')
-    key('ctrl+3')
-    s = wait(lambda s: s['shell']['mode'] == 'preview', 'preview via Ctrl+3')
+    click(x + w - 5 - 14 - 60, mid)              # Preview — before Save
+    s = wait(lambda s: s['shell']['mode'] == 'preview', 'preview via bar')
     s = settled()
     check_bar(s, widths[0], 'preview')
+    ready(s)
     shot('preview-unsliced.png')
     px_, py_, pw_, ph_ = bar(s)
-    click(px_ + 5 + 12, py_ + ph_ / 2)
-    wait(lambda s: s['shell']['mode'] == 'project', 'project from preview')
-    key('ctrl+2')
-    wait(lambda s: s['shell']['mode'] == 'prepare', 'prepare via Ctrl+2')
-    key('ctrl+4')
-    wait(lambda s: s['shell']['mode'] == 'project', 'project via Ctrl+4')
+    click(px_ + 5 + 14, py_ + ph_ / 2)            # Prepare — first
+    wait(lambda s: s['shell']['mode'] == 'prepare', 'prepare via bar')
+    key('ctrl+3')
+    wait(lambda s: s['shell']['mode'] == 'preview', 'preview via Ctrl+3')
     key('ctrl+2')
     wait(lambda s: s['shell']['mode'] == 'prepare', 'prepare via Ctrl+2')
 
@@ -162,12 +155,12 @@ def main():
     key('ctrl+1')
     s = wait(lambda s: s['shell']['mode'] == 'home', 'home')
     s = settled()
-    assert s['shell']['project_bar'] is None, 'bar on Home'
+    assert s['shell']['project_bar'] is None and s['shell']['ready'] is None, 'bar or strip on Home'
     shot('home.png')
-    key('ctrl+5')
+    key('ctrl+4')
     s = wait(lambda s: s['shell']['mode'] == 'device', 'device')
     s = settled()
-    assert s['shell']['project_bar'] is None, 'bar on Device'
+    assert s['shell']['project_bar'] is None and s['shell']['ready'] is None, 'bar or strip on Device'
     shot('device.png')
     click(36 + 9 + 40, 17)                       # project tab in the title bar
     s = wait(lambda s: s['shell']['mode'] == 'prepare', 'prepare via title tab')
@@ -212,25 +205,21 @@ def main():
     s = wait(lambda s: s['shell']['mode'] == 'preview', 'preview without docks')
     s = settled()
     assert bar(s) == home, f'Preview moved the bar: {home} -> {bar(s)}'
-    key('ctrl+4')
-    s = wait(lambda s: s['shell']['mode'] == 'project', 'project without docks')
-    s = settled()
-    check_bar(s, widths[0], 'project without docks')
-    assert bar(s) == home, f'Project moved the bar: {home} -> {bar(s)}'
     key('ctrl+2')
     key('ctrl+b')
     key('ctrl+alt+b')
     wait(lambda s: s['shell']['docks'] == [True, True] and s['shell']['mode'] == 'prepare', 'docks back')
 
-    # --- widths: labels give way in order, nothing is clipped, Print stays ---
+    # --- widths: labels give way to icons, nothing is clipped ---
     previous = 0
     for width in widths:
         s = resize(width)
-        for mode, combo in (('prepare', 'ctrl+2'), ('preview', 'ctrl+3'), ('project', 'ctrl+4')):
+        for mode, combo in (('prepare', 'ctrl+2'), ('preview', 'ctrl+3')):
             key(combo)
             wait(lambda s: s['shell']['mode'] == mode, f'{mode} at {width}')
             s = settled()
             check_bar(s, width, f'{mode} at {width}')
+            ready(s)
             shot(f'{mode}-{width}.png')
         key('ctrl+2')
         s = settled()
@@ -249,48 +238,40 @@ def main():
     key('ctrl+b')
     s = settled()
 
-    # --- actions, on the narrowest (icon-only when both docks are open) bar ---
-    x, y, w, h = check_bar(s, widths[-1], 'actions')
-    mid = y + h / 2
-    icons = s['shell']['project_bar'] in ('icons', 'stacked')
-    report['actions'] = {'can_slice': s['shell']['can_slice'], 'icons': icons}
+    # --- the strip leads: slice, then print; the print dialog is never confirmed ---
+    check_bar(s, widths[-1], 'actions')
+    step, enabled = ready(s)
+    report['actions'] = {'can_slice': s['shell']['can_slice'], 'step': step}
     if not s['shell']['can_slice']:
-        # No engine in the temporary data dir: Slice and Print are inert, clicks do nothing.
-        click(x + w - 5 - 14, mid)
-        if icons:
-            click(*action(s, 'slice'))
+        # No engine in the temporary data dir: the strip offers to install one, Ctrl+R does nothing.
+        assert step == 'install-engine', step
+        key('ctrl+r')
         s = settled()
-        assert not s['shell']['slicing'] and not s['shell']['modal'] and not s['shell']['sliced']
+        assert not s['shell']['slicing'] and not s['shell']['sliced']
         assert s['shell']['mode'] == 'prepare'
     else:
-        if icons:
-            click(*action(s, 'slice'))           # Slice — between Save and Print
-        else:
-            key('ctrl+r')
-        s = wait(lambda s: s['shell']['slicing'] or s['shell']['sliced'], 'slice started')
-        report['actions']['slice_started_by'] = 'button' if icons else 'Ctrl+R'
+        assert (step, enabled) == ('slice', True), (step, enabled)
+        click(*strip(s))
+        s = wait(lambda s: s['shell']['slicing'] or s['shell']['sliced'], 'slice started by the strip')
         if s['shell']['slicing']:
+            assert s['shell']['ready'][0] == 'slicing', s['shell']['ready']
             shot('slicing.png')
-        s = wait(lambda s: s['shell']['sliced'] and not s['shell']['slicing'], 'sliced', 240)
-        s = settled()
-        report['actions']['sliced_plate'] = s['active_plate']
-        check_bar(s, widths[-1], 'sliced')
-        key('ctrl+3')
-        s = wait(lambda s: s['shell']['mode'] == 'preview' and s['layers'], 'sliced preview', 60)
+        s = wait(lambda s: s['shell']['mode'] == 'preview' and s['shell']['sliced'] and s['layers'], 'sliced', 240)
         s = settled()
         check_bar(s, widths[-1], 'sliced preview')
+        step, enabled = ready(s)
+        report['actions'].update(sliced_plate=s['active_plate'], can_print=s['shell']['can_print'], after=step,
+                                 density=s['shell']['project_bar'], room=s['shell']['project_bar_room'])
         shot('preview-sliced.png')
-        report['actions']['can_print'] = s['shell']['can_print']
-        report['actions']['sliced_preview'] = {'density': s['shell']['project_bar'],
-                                               'room': s['shell']['project_bar_room']}
-        click(*action(s, 'print'))               # Print — last
-        s = settled()
-        assert s['shell']['modal'] == s['shell']['can_print'], \
-            f'print dialog {s["shell"]["modal"]} with can_print {s["shell"]["can_print"]}'
-        if s['shell']['modal']:
-            shot('print-dialog.png')
-            key('Escape')                         # never confirmed
-            wait(lambda s: not s['shell']['modal'], 'print dialog closed')
+        assert (step == 'print') == s['shell']['can_print'], s['shell']
+        assert not s['shell']['toasts'], f'the strip already says it: {s["shell"]["toasts"]}'
+        if step == 'print':
+            for way in (lambda: click(*strip(s)), lambda: key('ctrl+p')):
+                way()
+                wait(lambda s: s['shell']['modal'], 'print dialog')
+                shot('print-dialog.png')
+                key('Escape')                     # never confirmed
+                wait(lambda s: not s['shell']['modal'], 'print dialog closed')
         key('ctrl+2')
     resize(widths[0])
     (args.output / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=1))

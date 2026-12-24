@@ -200,6 +200,8 @@ pub struct Renderer {
     device_lost: Arc<Mutex<Option<String>>>,
     /// Режим «Фото»: `None`, доки його не ввімкнули (ресурси не створюються).
     photo: Option<photo::Photo>,
+    /// Студія «Фото», відкладена на час зміни траєкторії ([`Renderer::park_photo`]).
+    parked_photo: Option<photo::Photo>,
     /// Модель столу активної пластини в координатах траєкторії (для «Фото») і зсув
     /// активної пластини в сцені (там лежать написи столу).
     bed_body: Option<(Mesh, glam::Vec3)>,
@@ -668,6 +670,7 @@ impl Renderer {
             ready: None,
             device_lost,
             photo: None,
+            parked_photo: None,
             bed_body: None,
             bed_shift: glam::Vec3::ZERO,
             last_frame_time: Duration::ZERO,
@@ -1326,6 +1329,18 @@ impl Renderer {
     /// Траєкторію для режиму будує [`crate::ToolpathGpuExt::build_photo`] — застосунок
     /// ставить її через [`Self::set_toolpath`] замість звичайної.
     pub fn set_photo(&mut self, settings: Option<photo::PhotoSettings>) {
+        match (&settings, self.parked_photo.take()) {
+            (Some(_), Some(mut parked)) if self.photo.is_none() => {
+                // Стіл міг змінитися, поки студія стояла осторонь.
+                if let Some((body, offset)) = &self.bed_body {
+                    parked.set_bed(&self.device, body, *offset);
+                }
+                parked.reset_accumulation();
+                self.photo = Some(parked);
+            }
+            // Режим вимкнено або студія вже є: відкладена більше не потрібна.
+            _ => {}
+        }
         // Каталог має власну студію: світло запікається при вході, тож вхід заново.
         let catalog = |s: &photo::PhotoSettings| s.stage == photo::Stage::Catalog;
         if let (Some(new), Some(old)) = (&settings, self.photo_settings())
@@ -1360,6 +1375,15 @@ impl Renderer {
                     self.rebuild_bed();
                 }
             }
+        }
+    }
+
+    /// Вимикає «Фото» на час зміни траєкторії, але не викидає студії (IBL, пайплайни, тіньові
+    /// карти): наступний `set_photo(Some)` бере її замість нової, `set_photo(None)` звільняє.
+    /// Вхід у режим наново — 120–390 мс у потоці вікна (docs/research/v020-perf.md).
+    pub fn park_photo(&mut self) {
+        if let Some(photo) = self.photo.take() {
+            self.parked_photo = Some(photo);
         }
     }
 

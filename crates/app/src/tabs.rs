@@ -257,7 +257,7 @@ impl Workspace {
         self.file_menu = None;
         self.scene_menu = None;
         self.preset_menu = None;
-        self.guard.popover = None;
+        self.guard.popover = false;
         self.colour_ui.open = None;
         self.error = None;
         self.renderer.set_highlight(None);

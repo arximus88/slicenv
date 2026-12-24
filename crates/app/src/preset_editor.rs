@@ -929,7 +929,6 @@ impl Workspace {
         let z = crate::theme::zed();
         let mut group_elements = Vec::new();
         for (source_title, title, rows) in groups {
-            let group_mark = crate::guard_rails::count_mark(&touching(&mut rows.iter().map(|r| r.key)));
             let mut row_elements = Vec::new();
             for row in rows {
                 let key = row.key;
@@ -1249,7 +1248,6 @@ impl Workspace {
                                 },
                             ))
                             .child(title.to_owned())
-                            .children(group_mark)
                             .child(div().flex_1().h(px(1.)).bg(z.border_variant)),
                     )
                     .children(row_elements),

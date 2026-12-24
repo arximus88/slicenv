@@ -3,14 +3,15 @@
 //!
 //! Самі перевірки — у крейті `project` (`fit.rs`); тут — коли їх запускати й як показати.
 //! Пластина перевіряється у фоні один раз на зміну свого вмісту чи принтера, під час жесту — ні.
-//! Нарізку зауваження не забороняють: перетин буває навмисним, тож картку можна сховати.
-//! Неактивна «Нарізати» лише там, де різати нічого.
+//! Про найважливіше каже смуга під сценою (`ready`), решту видно рамками в сцені й позначками у
+//! списку об’єктів. Нарізку зауваження не забороняють: перетин буває навмисним, тож зі смуги його
+//! можна прибрати.
 use std::{
     collections::{BTreeSet, HashMap},
     hash::{Hash, Hasher},
 };
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, Task, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Task, Window, prelude::*, px};
 use mcp::plate_fit::NoWork;
 use project::{BuildVolume, Fit, InstanceRef};
 
@@ -79,6 +80,9 @@ pub(crate) struct PlateChecks {
     task: Option<Task<()>>,
     /// Перетини, які людина визнала навмисними (документ, пара).
     hidden: BTreeSet<(u64, InstanceRef, InstanceRef)>,
+    /// Пластини, чиї об’єкти поза столом людина лишила так: відбиток входів перевірки. Будь-яка
+    /// зміна пластини чи принтера нагадує знову.
+    accepted: HashMap<u32, u64>,
 }
 
 impl Workspace {
@@ -209,10 +213,62 @@ impl Workspace {
         Some(crate::tr_format!("Займає одне місце з «{name}»", name = self.instance_name(other)))
     }
 
-    /// Найважливіше зауваження до показаної пластини.
+    /// Найважливіше зауваження до показаної пластини, крім тих, які людина лишила так.
     pub(crate) fn plate_problem(&self) -> Option<Problem> {
         let plate = self.active_plate_number()?;
-        self.plate_report(plate)?.problem(|pair| self.overlap_hidden(pair))
+        let report = self.plate_report(plate)?;
+        let hidden = |pair: &_| self.overlap_hidden(pair);
+        // Рушій через це й відмовив — мовчати про причину вже не можна.
+        let failed = matches!(self.slice_state, crate::workspace::SliceState::Failed(..));
+        if !failed && self.checks.accepted.get(&plate) == Some(&self.plate_check_key(plate)) {
+            return PlateReport { left_out: Vec::new(), ..report.clone() }.problem(hidden);
+        }
+        report.problem(hidden)
+    }
+
+    /// Зауваження одним реченням і довше пояснення до нього.
+    pub(crate) fn problem_text(&self, problem: Problem) -> (String, String) {
+        // Довгі назви файлів не мають витіснити саму суть.
+        let name = |key| {
+            let full = self.instance_name(key);
+            if full.chars().count() > 24 { full.chars().take(23).chain(['…']).collect() } else { full }
+        };
+        match problem {
+            Problem::TooBig { key, percent } => (
+                crate::i18n::tr("Модель не вміщується на стіл"),
+                crate::tr_format!(
+                    "«{name}» влізе, якщо зменшити до {percent} %.",
+                    name = self.instance_name(key),
+                    percent = mcp::plate_fit::percent_text(percent)
+                ),
+            ),
+            Problem::Outside { key, more } => match more {
+                0 => (
+                    crate::tr_format!("«{name}» стоїть за краєм столу", name = name(key)),
+                    crate::tr_format!("«{name}» може не потрапити в друк.", name = self.instance_name(key)),
+                ),
+                n => (
+                    crate::tr_format!("«{name}» і ще {n} стоять за краєм столу", name = name(key), n = n),
+                    crate::tr_format!("«{name}» і ще {n} можуть не потрапити в друк.", name = self.instance_name(key), n = n),
+                ),
+            },
+            Problem::Overlap { a, b, more } => (
+                crate::tr_format!("«{a}» і «{b}» займають одне місце", a = name(a), b = name(b)),
+                match more {
+                    0 => crate::tr_format!(
+                        "«{a}» і «{b}» надрукуються один в одному.",
+                        a = self.instance_name(a),
+                        b = self.instance_name(b)
+                    ),
+                    n => crate::tr_format!(
+                        "«{a}» і «{b}» надрукуються один в одному. Ще таких пар: {n}.",
+                        a = self.instance_name(a),
+                        b = self.instance_name(b),
+                        n = n
+                    ),
+                },
+            ),
+        }
     }
 
     /// Чому на пластині немає чого різати; без редагованого проєкту це знає лише рушій.
@@ -220,7 +276,7 @@ impl Workspace {
         NoWork::of(self.project.as_ref()?, plate)
     }
 
-    /// Чому «Нарізати» неактивна, якщо причина — сама пластина.
+    /// Чому нарізати не можна, якщо причина — сама пластина.
     pub(crate) fn slice_blocker(&self) -> Option<String> {
         self.plate_no_work(self.plate_to_slice()?).map(no_work_text)
     }
@@ -234,8 +290,17 @@ impl Workspace {
         });
     }
 
-    fn hide_overlaps(&mut self, cx: &mut Context<Self>) {
-        let Some(report) = self.active_plate_number().and_then(|n| self.plate_report(n)) else { return };
+    /// «Лишити так»: показане зауваження більше не заступає наступний крок. Рамки й позначки
+    /// об’єктів поза столом лишаються, перетини вважаються навмисними.
+    pub(crate) fn hide_problems(&mut self, cx: &mut Context<Self>) {
+        let Some(plate) = self.active_plate_number() else { return };
+        if let Some(Problem::TooBig { .. } | Problem::Outside { .. }) = self.plate_problem() {
+            let key = self.plate_check_key(plate);
+            self.checks.accepted.insert(plate, key);
+            cx.notify();
+            return;
+        }
+        let Some(report) = self.plate_report(plate) else { return };
         let pairs: Vec<_> = report.overlaps.iter().map(|(a, b)| (self.project_epoch, *a, *b)).collect();
         self.checks.hidden.extend(pairs);
         self.sync_warning_boxes();
@@ -255,141 +320,39 @@ impl Workspace {
     }
 }
 
-/// Кнопка, що виправляє зауваження; та сама на «Підготовці» й у картці невдалої нарізки.
-pub(crate) fn fix_button(id: &'static str, problem: Problem, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
-    match problem {
-        Problem::TooBig { key, percent } => ui::accent_button(
-            id,
-            IconName::Scaling,
-            crate::tr_format!("Зменшити до {percent} %", percent = mcp::plate_fit::percent_text(percent)),
-            true,
-        )
-        .on_click(cx.listener(move |this, _, window, cx| this.shrink_to_bed(key, window, cx))),
-        Problem::Outside { .. } | Problem::Overlap { .. } => {
-            ui::accent_button(id, IconName::LayoutGrid, "Розкласти", true)
-                .on_click(cx.listener(|this, _, window, cx| this.arrange_plate(window, cx)))
-        }
-    }
-    .flex_none()
-}
-
-/// Картка зауваження над панеллю інструментів «Підготовки».
-pub(crate) fn card(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    let z = zed();
-    let problem = ws.plate_problem()?;
-    let (title, text) = match problem {
-        Problem::TooBig { key, percent } => (
-            crate::i18n::tr("Модель не вміщується на стіл"),
-            crate::tr_format!(
-                "«{name}» влізе, якщо зменшити до {percent} %.",
-                name = ws.instance_name(key),
-                percent = mcp::plate_fit::percent_text(percent)
-            ),
-        ),
-        Problem::Outside { key, more } => (
-            crate::i18n::tr("Об’єкт стоїть за краєм столу"),
-            match more {
-                0 => crate::tr_format!("«{name}» може не потрапити в друк.", name = ws.instance_name(key)),
-                n => crate::tr_format!(
-                    "«{name}» і ще {n} можуть не потрапити в друк.",
-                    name = ws.instance_name(key),
-                    n = n
-                ),
-            },
-        ),
-        Problem::Overlap { a, b, more } => (
-            crate::i18n::tr("Об’єкти займають одне місце"),
-            match more {
-                0 => crate::tr_format!(
-                    "«{a}» і «{b}» надрукуються один в одному.",
-                    a = ws.instance_name(a),
-                    b = ws.instance_name(b)
-                ),
-                n => crate::tr_format!(
-                    "«{a}» і «{b}» надрукуються один в одному. Ще таких пар: {n}.",
-                    a = ws.instance_name(a),
-                    b = ws.instance_name(b),
-                    n = n
-                ),
-            },
-        ),
-    };
-    Some(
-        div()
-            .absolute()
-            .left(px(12.))
-            .right(px(12.))
-            .bottom(px(84.))
-            .flex()
-            .justify_center()
-            .child(
-                ui::scene_control("plate-problem")
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .max_w(px(560.))
-                    .min_w_0()
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(6.))
-                    .bg(z.panel.opacity(0.97))
-                    .border_1()
-                    .border_color(z.warning.opacity(0.6))
-                    .shadow_md()
-                    .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                            .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(text)),
-                    )
-                    .child(fix_button("plate-problem-fix", problem, cx))
-                    .when(matches!(problem, Problem::Overlap { .. }), |d| {
-                        d.child(
-                            ui::icon_button("plate-problem-hide", IconName::X, "Так і задумано — не нагадувати")
-                                .on_click(cx.listener(|this, _, _, cx| this.hide_overlaps(cx))),
-                        )
-                    }),
-            )
-            .into_any_element(),
-    )
-}
-
-/// Підказка посеред порожнього столу показаної пластини.
+/// Підказка посеред порожнього столу показаної пластини: сюди можна кинути модель. Клік теж додає.
 pub(crate) fn empty_hint(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    const WIDTH: f32 = 260.;
+    const WIDTH: f32 = 220.;
     let z = zed();
     let plate = ws.active_plate_number()?;
     if ws.plate_no_work(plate)? != NoWork::Empty {
         return None;
     }
     let at = ws.active_bed_on_screen()?;
-    let hint: SharedString = crate::i18n::tr("Перетягніть модель сюди або додайте її").into();
+    let add = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| this.prompt_add_models(plate, None, window, cx));
     // Тло непрозоре: стіл темний у будь-якій темі.
     Some(
         ui::scene_control("empty-plate-hint")
             .absolute()
             .left(at.x - px(WIDTH / 2.))
-            .top(at.y - px(46.))
+            .top(at.y - px(22.))
             .w(px(WIDTH))
             .flex()
-            .flex_col()
             .items_center()
-            .gap(px(10.))
-            .p(px(12.))
+            .justify_center()
+            .gap(px(8.))
+            .p(px(10.))
             .rounded(px(8.))
+            .cursor_pointer()
             .bg(z.panel)
             .border_1()
+            .border_dashed()
             .border_color(z.border)
-            .shadow_md()
-            .child(div().text_sm().text_center().whitespace_normal().child(hint))
-            .child(
-                ui::accent_button("empty-plate-add", IconName::Plus, "Додати модель", true)
-                    .on_click(cx.listener(move |this, _, window, cx| this.prompt_add_models(plate, None, window, cx))),
-            )
+            .hover(|s| s.bg(z.element_hover))
+            .text_sm()
+            .child(ui::icon(IconName::Box).flex_none().text_color(z.text_muted))
+            .child(crate::i18n::tr("Перетягніть модель сюди"))
+            .on_click(add)
             .into_any_element(),
     )
 }

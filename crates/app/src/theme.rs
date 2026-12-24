@@ -394,7 +394,7 @@ pub fn sync_window_radius() {
 }
 
 /// Заокруглює фон біля кутів вікна. GPUI обрізає вміст лише прямокутником, тож кожен фон, що
-/// торкається кута (поверхня, заголовок, рядок стану), округлюється сам. Кут біля краю, до
+/// торкається кута (поверхня, заголовок, док), округлюється сам. Кут біля краю, до
 /// якого вікно приклеєне, а також розгорнуте чи повноекранне вікно лишаються прямими.
 pub fn window_corners<E: gpui::Styled>(el: E, window: &gpui::Window, top: bool, bottom: bool) -> E {
     let gpui::Decorations::Client { tiling } = window.window_decorations() else {
@@ -416,6 +416,37 @@ pub fn window_corners<E: gpui::Styled>(el: E, window: &gpui::Window, top: bool, 
         el = el.rounded_bl(r);
     }
     if bottom && !(tiling.bottom || tiling.right) {
+        el = el.rounded_br(r);
+    }
+    el
+}
+
+/// Які нижні кути вікна заокруглені в цьому кадрі: лівий і правий біт.
+static BOTTOM_CORNERS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Запам’ятовує нижні кути вікна для [`bottom_corners`]; викликати на початку кадру.
+pub fn sync_bottom_corners(window: &gpui::Window) {
+    let mut round = 0;
+    if let gpui::Decorations::Client { tiling } = window.window_decorations()
+        && gnome()
+        && !window.is_maximized()
+        && !window.is_fullscreen()
+        && !tiling.bottom
+    {
+        round = u8::from(!tiling.left) | u8::from(!tiling.right) << 1;
+    }
+    BOTTOM_CORNERS.store(round, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Заокруглює нижні кути фону, що торкається лівого чи правого краю низу вікна: док, смуга під
+/// сценою (див. [`window_corners`]).
+pub fn bottom_corners<E: gpui::Styled>(mut el: E, left: bool, right: bool) -> E {
+    let round = BOTTOM_CORNERS.load(std::sync::atomic::Ordering::Relaxed);
+    let r = gpui::px(GNOME_WINDOW_RADIUS - 1.);
+    if left && round & 1 != 0 {
+        el = el.rounded_bl(r);
+    }
+    if right && round & 2 != 0 {
         el = el.rounded_br(r);
     }
     el
@@ -948,20 +979,6 @@ pub fn resolve(choice: ThemeChoice, omarchy_font: bool, sys: &SystemState) -> Re
             Source::Manual
         },
     }
-}
-
-/// Підпис для налаштувань: яка тема реально застосована і звідки (перекладений).
-pub fn applied_description() -> Option<String> {
-    let applied = APPLIED.lock().ok()?.clone()?;
-    let mode = crate::i18n::tr(if applied.light { "світла" } else { "темна" });
-    Some(match applied.source {
-        Source::Omarchy(name) => crate::tr_format!("Застосовано: Omarchy «{name}», {mode}"),
-        Source::System { accent: true } => {
-            crate::tr_format!("Застосовано: {mode} з теми ОС, з системним акцентом")
-        }
-        Source::System { accent: false } => crate::tr_format!("Застосовано: {mode} з теми ОС"),
-        Source::Manual => crate::tr_format!("Застосовано: {mode}, вибрано вручну"),
-    })
 }
 
 static APPLIED: Mutex<Option<Resolved>> = Mutex::new(None);

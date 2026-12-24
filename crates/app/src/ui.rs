@@ -225,31 +225,6 @@ fn square_button(
         .map(dialog_button)
 }
 
-/// Іконка-кнопка руйнівної дії (видалити): червоніє при наведенні.
-pub fn danger_icon_button(
-    id: impl Into<ElementId>,
-    name: IconName,
-    tooltip: impl Into<SharedString>,
-) -> Stateful<gpui::Div> {
-    let z = zed();
-    let tooltip: SharedString = translated(tooltip).into();
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(24.))
-        .rounded(crate::theme::radius())
-        .cursor_pointer()
-        .text_color(z.text_muted)
-        .hover(|s| s.bg(z.error.opacity(0.12)).text_color(z.error))
-        .active(|s| s.bg(z.error.opacity(0.2)))
-        .child(icon(name))
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .map(dialog_button)
-}
-
 /// Іконка плаваючого тулбара під 3D-сценою: більша за звичайну, бо тулбар лежить
 /// поверх моделі й потребує більшої цілі для миші.
 pub const TOOL_ICON: f32 = 16.;
