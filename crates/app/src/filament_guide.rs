@@ -15,7 +15,6 @@ use gpui::{
 use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
-    tooltip::Tooltip,
 };
 use slicer::{Glue, GuideColor, GuideFilament, filament_guide};
 
@@ -23,7 +22,7 @@ use crate::{
     filament_color::hex_rgb,
     i18n::tr,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, Tooltip},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };

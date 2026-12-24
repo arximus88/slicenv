@@ -24,7 +24,7 @@ use std::{
 };
 
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, relative};
-use gpui_component::{scroll::ScrollableElement as _, tooltip::Tooltip};
+use gpui_component::scroll::ScrollableElement as _;
 use serde_json::{Map, Value};
 use settings::PresetType;
 use slicer::PresetStore;
@@ -32,7 +32,7 @@ use slicer::PresetStore;
 use crate::{
     preset_editor::PresetEditor,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _, Tooltip},
     workspace::Workspace,
 };
 
@@ -574,7 +574,7 @@ fn dialog(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     if diffs.is_empty() {
         actions = actions.child(
             ui::ghost_button("project-close", None, "Закрити")
-                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))),
         );
     } else {
         actions = actions.child(
@@ -587,7 +587,7 @@ fn dialog(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         if accidental > 0 {
             actions = actions.child(
                 ui::accent_button("project-take-profile", IconName::RefreshCw, "Узяти з профілю", true)
-                    .on_click(cx.listener(|this, _, _, cx| this.take_profile_values(false, cx))),
+                    .on_primary(cx.listener(|this, _, _, cx| this.take_profile_values(false, cx))),
             );
         } else if intended > 0 {
             let label = if undo > 0 { "Скинути й їх" } else { "Узяти з профілю" };

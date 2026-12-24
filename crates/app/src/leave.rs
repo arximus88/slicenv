@@ -11,7 +11,7 @@ use gpui::{Context, SharedString, Window, div, prelude::*, px};
 use crate::{
     save_flow::SaveAction,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{ToastKind, modal},
     workspace::Workspace,
 };
@@ -183,7 +183,7 @@ fn dialog(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>) -> gp
         )
         .child(
             ui::accent_button("exit-save", IconName::Save, "Зберегти", idle)
-                .on_click(cx.listener(|ws, _, window, cx| ws.save_and_leave(window, cx))),
+                .on_primary(cx.listener(|ws, _, window, cx| ws.save_and_leave(window, cx))),
         );
     modal("Незбережені зміни", 460., body, Some(footer.into_any_element()))
 }

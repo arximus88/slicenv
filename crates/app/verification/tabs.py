@@ -31,6 +31,7 @@ import zipfile
 
 # Inside the 1560x940 window.
 DISCARD, SAVE, CONFIRM = (826, 181), (945, 181), (943, 177)
+CLOSE_CROSS = (996, 90)
 EXIT_DISCARD, EXIT_SAVE = (826, 240), (945, 240)
 TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 830), (198, 830)
 LAYER_HEIGHT, BED = (1428, 456), (1428, 174)
@@ -434,6 +435,65 @@ def dialog_keys(app):
     assert app.state()['selected'] is None and not app.state()['object_count'], 'Delete is dead after the dialog'
 
 
+def dialog_exits(app):
+    """Every dialog can be left by its close button, by Escape, and by Tab to «Скасувати» and Enter."""
+    app.pair()
+    before = app.tabs()
+    for leave in (lambda: app.click(CLOSE_CROSS), lambda: app.key('Escape'), lambda: app.key('Tab', 'Return')):
+        app.key('ctrl+w')
+        assert app.modal(), 'no close dialog'
+        leave()
+        assert not app.modal(), 'the dialog is still open'
+        assert app.tabs() == before, app.tabs()
+    # Shift+Tab goes round inside the dialog: the last stop is the close button.
+    app.key('ctrl+w', 'shift+Tab', 'Return')
+    assert not app.modal() and app.tabs() == before, 'Shift+Tab left the dialog'
+    app.key('ctrl+a', 'Delete')
+    assert not app.state()['object_count'], 'keys are dead after the dialog'
+
+
+def dialog_enter(app):
+    """Enter is the main action: «Зберегти» here. It never discards."""
+    app.pair()
+    app.key('ctrl+w')
+    target = app.models / 'saved.3mf'
+    app.ask_path(lambda: app.key('Return'))
+    app.answer(target)
+    app.until(target.exists, 'saved file')
+    assert app.tabs() == {'bbb.stl': (True, True)}, app.tabs()
+
+
+def enter_keeps(app):
+    """Where the action cannot be undone, Enter only closes the question."""
+    app.pair()
+    path = app.models / 'aaa.stl'
+    app.open(path)
+    app.wait(lambda s: s['shell']['modal'], 'discard question')
+    before = app.state()['object_count']
+    app.key('Return')
+    assert not app.modal(), 'Enter does nothing'
+    assert app.tabs()['aaa.stl'] == (True, True) and app.state()['object_count'] == before, 'Enter discarded changes'
+
+
+def page_keys(app):
+    """Keys work right after a page switch and after a number field."""
+    app.clean_pair()
+    app.key('ctrl+1', 'ctrl+3')
+    assert app.state()['page'] == 'preview', 'Ctrl+3 is dead on the home page'
+    app.key('ctrl+2')
+    assert app.state()['page'] == 'prepare', 'Ctrl+2 is dead in the preview'
+    app.click(DOCK_X)
+    app.type('60')
+    app.key('Return')
+    assert abs(app.center_x() - 60) < .01, 'the typed position is lost'
+    app.key('ctrl+z')
+    assert abs(app.center_x() - 60) > 1, 'Ctrl+Z is dead after a number field'
+    app.key('ctrl+shift+z', 'ctrl+3', 'ctrl+z', 'ctrl+2')
+    assert abs(app.center_x() - 60) < .01, 'Ctrl+Z in the preview changed the model behind it'
+    app.key('Delete')
+    assert not app.state()['object_count'], 'Delete is dead after a number field'
+
+
 def tool_panel(app):
     """Б5: the tool panel is there in the second project and back in the first."""
     app.clean_pair()
@@ -697,7 +757,8 @@ def background_draft_fails(app):
     assert app.modal(), 'no question'
 
 
-SCENARIOS = [close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, tool_panel, thumbnails,
+SCENARIOS = [close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
+             dialog_enter, enter_keeps, page_keys, tool_panel, thumbnails,
              save_as, save_and_close, typed_position, dock_fields, failed_reload, exit_asks, exit_title_bar, exit_title_bar_zed, exit_saves, exit_save_fails, exit_typed,
              exit_clean, session_ends, display_lost, background_keeps, background_draft_fails]
 WITH_ENGINE = [typed_setting, bed_type]

@@ -22,7 +22,7 @@ use gpui::{Context, SharedString, Window, div, prelude::*, px};
 use crate::{
     i18n::tr,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
@@ -420,7 +420,7 @@ impl Workspace {
                         .on_click(cx.listener(|ws, _, window, cx| ws.obn_disable(window, cx))),
                 )
             })
-            .child(ui::ghost_button("obn-close", Some(IconName::Check), "Готово").on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))));
+            .child(ui::ghost_button("obn-close", Some(IconName::Check), "Готово").on_primary(cx.listener(|ws, _, _, cx| ws.close_modal(cx))));
         widgets::modal(
             "Відкритий плагін (Open Bamboo Networking)",
             640.,

@@ -498,7 +498,7 @@ fn render_row(
                                 .child(crate::tr_format!("+{custom} власн.")),
                         )
                     })
-                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                    .tooltip(move |window, cx| crate::ui::Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(move |_, _, cx| {
                         picker.update(cx, |p, cx| p.toggle(i, cx)).ok();
                     })

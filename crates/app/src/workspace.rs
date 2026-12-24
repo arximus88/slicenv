@@ -7,7 +7,7 @@ use gpui::{
     Context, Entity, Pixels, Point, RenderImage, SharedString, Subscription,
     Window, div, prelude::*, px,
 };
-use gpui_component::{TitleBar, tooltip::Tooltip};
+use gpui_component::TitleBar;
 use slicer::{BED_TYPES, Kind, PresetStore, Selection, SliceOutput};
 use viewer::{Camera, Mesh, Plate, Renderer, load_model};
 
@@ -18,7 +18,7 @@ use crate::{
     preset_editor::PresetEditor,
     preview::Preview,
     theme::zed,
-    ui::{self, IconName, Toggle as _},
+    ui::{self, IconName, Toggle as _, Tooltip},
     widgets::{Dropdown, DropdownEvent},
 };
 
@@ -189,6 +189,8 @@ pub struct Workspace {
     pub(crate) nozzle_machines: Vec<String>,
     pub bed_select: PresetSelect,
     pub process_select: PresetSelect,
+    /// Каталог профілів, принтер і процеси, для яких пораховано пояснення (`process_hints`).
+    process_hints_for: (usize, String, Vec<SharedString>),
     pub filament_select: PresetSelect,
     pub process_editor: Option<PresetEditor>,
     /// Рушій, на який перейдемо після «Зберегти як пресет…» з діалогу зміни рушія.
@@ -224,7 +226,15 @@ pub struct Workspace {
     /// Відкрита модалка (будується заново щокадру — бачить поточний стан).
     pub modal: Option<crate::widgets::ModalBuilder>,
     /// Документ, про який відкрита модалка; `None` — вона про застосунок (`open_app_modal`).
+    /// Сторінку змінено: наступний кадр повертає клавіші їй — поле, де набирали, вже не її.
+    pub(crate) page_entered: bool,
     pub(crate) modal_document: Option<u64>,
+    /// Фокус діалогу: клавіші йдуть йому, а не полю чи сцені під ним.
+    pub(crate) modal_focus: gpui::FocusHandle,
+    /// Головна дія відкритого діалогу (Enter) — з останнього кадру.
+    pub(crate) modal_primary: Option<ui::Click>,
+    /// Котрий це діалог: Enter, натиснутий для попереднього, на новий не діє.
+    pub(crate) modal_serial: u64,
     /// Відкрито питання про незбережене перед закриттям вікна (`leave`).
     pub(crate) leaving: Option<crate::leave::Leaving>,
     /// Документ щойно змінився: поля сцени ще показують числа попереднього.
@@ -441,6 +451,12 @@ impl Workspace {
                     cx.notify();
                 }
             }),
+            // Поле, список чи кнопка у фокусі зникли разом зі сторінкою або діалогом: без фокуса
+            // не діє жодна клавіша.
+            cx.on_focus_lost(window, |this, window, cx| {
+                let focus = this.home_focus();
+                window.focus(&focus, cx);
+            }),
             cx.on_app_quit(|this, _| {
                 this.cancel_slice();
                 async {}
@@ -569,6 +585,7 @@ impl Workspace {
             nozzle_machines: Vec::new(),
             bed_select,
             process_select,
+            process_hints_for: Default::default(),
             filament_select,
             process_editor: None,
             pending_engine: None,
@@ -589,7 +606,11 @@ impl Workspace {
             cloud: CloudState::default(),
             open_plugin: Default::default(),
             modal: None,
+            page_entered: false,
             modal_document: None,
+            modal_focus: cx.focus_handle(),
+            modal_primary: None,
+            modal_serial: 0,
             leaving: None,
             fields_stale: false,
             wizard: None,
@@ -700,6 +721,7 @@ impl Workspace {
         self.scene_menu = None;
         self.preset_menu = None;
         let previous = self.page;
+        self.page_entered |= previous != page;
         // Камера (MJPEG-потік чи знімки) живе лише на сторінці «Пристрій».
         if page != Page::Device {
             self.cloud.hide_camera();
@@ -917,6 +939,7 @@ impl Workspace {
     fn load(&mut self, path: PathBuf, target: JobTarget, cx: &mut Context<Self>) {
         let load_path = path.clone();
         let subject = path.clone();
+        let failed = path.clone();
         let job = self.spawn_job(
             JobKind::Open,
             target,
@@ -935,7 +958,7 @@ impl Workspace {
             },
             move |this, result, window, cx| match result {
                 Ok((project, plates)) => this.install_with_open_mode(project, plates, path, window, cx),
-                Err(err) => this.error = Some(crate::i18n::tr_error(&err).into()),
+                Err(err) => this.error = Some(crate::library::open_error(&failed, &err).into()),
             },
             cx,
         );
@@ -1167,6 +1190,14 @@ impl Workspace {
                 state.set_presets(items, cx);
                 state.set_selected_index(Some(index), cx);
             });
+        }
+        // Читає файли профілів принтера: лише коли змінився принтер або самі профілі.
+        let processes = names(Kind::Process, &machine);
+        let hints_for = (std::sync::Arc::as_ptr(&store) as usize, machine.clone(), processes.clone());
+        if self.process_hints_for != hints_for {
+            let notes = crate::process_hints::notes(&store, &machine, &processes);
+            self.process_select.update(cx, |state, cx| state.set_notes(notes, cx));
+            self.process_hints_for = hints_for;
         }
         self.rebuild_editors();
         let (lo, hi) = self.bed_bounds();
@@ -1683,6 +1714,11 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::forget_menus();
+        // Діалог закрився раніше, ніж кадр побачив у ньому фокус: `on_focus_lost` тоді мовчить.
+        if self.modal.is_none() && self.modal_focus.is_focused(window) {
+            window.focus(&self.home_focus(), cx);
+        }
         let _profile = paths::profile::Span::new("Workspace::render");
         let z = zed();
         self.project_bar.window.set(f32::from(window.viewport_size().width));
@@ -1728,6 +1764,7 @@ impl Render for Workspace {
                 ))
                 .capture_any_mouse_down(cx.listener(
                     |this, event: &gpui::MouseDownEvent, window, cx| {
+                        ui::hush_tooltips(event.position);
                         if event.button == gpui::MouseButton::Right && this.scrub.is_some() {
                             this.scrub_end(true, window, cx);
                         }
@@ -1753,31 +1790,26 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &crate::OpenPreferences, window, cx| {
                     this.open_preferences(window, cx)
                 }))
-                .on_action(cx.listener(|this, _: &crate::GoHome, _, cx| {
-                    this.enter_page(Page::Home, cx);
-                    cx.notify();
+                .on_action(cx.listener(|this, _: &crate::GoHome, window, cx| {
+                    this.go_to_page(Page::Home, window, cx);
                 }))
-                .on_action(cx.listener(|this, _: &crate::GoPrepare, _, cx| {
+                .on_action(cx.listener(|this, _: &crate::GoPrepare, window, cx| {
                     if this.path.is_some() {
-                        this.enter_page(Page::Prepare, cx);
-                        cx.notify();
+                        this.go_to_page(Page::Prepare, window, cx);
                     }
                 }))
-                .on_action(cx.listener(|this, _: &crate::GoPreview, _, cx| {
+                .on_action(cx.listener(|this, _: &crate::GoPreview, window, cx| {
                     if this.path.is_some() {
-                        this.enter_page(Page::Preview, cx);
-                        cx.notify();
+                        this.go_to_page(Page::Preview, window, cx);
                     }
                 }))
-                .on_action(cx.listener(|this, _: &crate::GoProject, _, cx| {
+                .on_action(cx.listener(|this, _: &crate::GoProject, window, cx| {
                     if this.path.is_some() {
-                        this.enter_page(Page::Project, cx);
-                        cx.notify();
+                        this.go_to_page(Page::Project, window, cx);
                     }
                 }))
-                .on_action(cx.listener(|this, _: &crate::GoDevices, _, cx| {
-                    this.enter_page(Page::Device, cx);
-                    cx.notify();
+                .on_action(cx.listener(|this, _: &crate::GoDevices, window, cx| {
+                    this.go_to_page(Page::Device, window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &crate::RefreshLibrary, _, cx| {
                     if this.page == Page::Home {
@@ -1888,6 +1920,14 @@ impl Render for Workspace {
                         cx.propagate()
                     }
                 }))
+                .on_action(cx.listener(|this, _: &crate::DialogAccept, window, cx| this.accept_dialog(window, cx)))
+                .on_action(cx.listener(|this, _: &crate::DialogNext, window, cx| {
+                    this.cycle_dialog_focus(true, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &crate::DialogPrevious, window, cx| {
+                    this.cycle_dialog_focus(false, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &crate::LeaveField, window, cx| this.finish_field(window, cx)))
                 .on_action(cx.listener(|this, _: &crate::WizardNext, window, cx| {
                     if this.modal.is_none() {
                         this.wizard_next(window, cx)

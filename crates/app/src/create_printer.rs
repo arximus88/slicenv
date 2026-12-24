@@ -11,7 +11,7 @@
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};
 
 use anyhow::{Context as _, Result, bail};
-use gpui::{App, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, SharedString, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Map, Value};
 use settings::{EditablePreset, PresetType, Schema, UserPresetInfo};
@@ -20,7 +20,7 @@ use slicer::{EngineKind, Kind, PresetStore};
 use crate::{
     i18n::tr,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{self, Dropdown, DropdownEvent, ToastKind},
     workspace::Workspace,
 };
@@ -644,21 +644,13 @@ impl Workspace {
                 }
             }));
         }
-        for field in [&form.name, &form.width, &form.depth, &form.height, &form.nozzle] {
-            let form = form.clone();
-            self._subscriptions.push(cx.subscribe_in(field, window, move |ws, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    ws.create_printer_from(&form, window, cx);
-                }
-            }));
-        }
-        let focus = form.name.focus_handle(cx);
+        let name = form.name.clone();
         self.open_app_modal(
             Rc::new(move |ws, window, cx| create_printer_modal(ws, &form, window, cx)),
             window,
             cx,
         );
-        window.focus(&focus, cx);
+        crate::widgets::focus_selected(&name, window, cx);
     }
 
     fn create_printer_from(&mut self, form: &Rc<Form>, window: &mut Window, cx: &mut Context<Self>) {
@@ -864,7 +856,7 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
         .child(ui::ghost_button("create-printer-cancel", None, "Скасувати").on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
         .child(
             ui::accent_button("create-printer-ok", IconName::CirclePlus, "Створити принтер", true)
-                .on_click(cx.listener(move |ws, _, window, cx| ws.create_printer_from(&create, window, cx))),
+                .on_primary(cx.listener(move |ws, _, window, cx| ws.create_printer_from(&create, window, cx))),
         )
         .into_any_element();
     let _ = ws;

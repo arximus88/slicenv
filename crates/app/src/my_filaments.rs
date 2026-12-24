@@ -304,7 +304,7 @@ impl FilamentPicker {
                                 .text_color(z.text_muted)
                                 .child(entry.vendor.clone()),
                         )
-                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx))
+                        .tooltip(move |window, cx| crate::ui::Tooltip::new(full.clone()).build(window, cx))
                         .on_click(cx.listener(move |p, _, _, cx| p.toggle(i, cx)))
                         .into_any_element(),
                 )

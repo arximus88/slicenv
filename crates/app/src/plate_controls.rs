@@ -409,7 +409,7 @@ pub fn tooltip(ws: &Workspace) -> Option<impl IntoElement> {
     let locked = ws.active_plate_locked();
     let text = match button {
         PlateButton::Delete => "Видалити пластину",
-        PlateButton::Orient => "Автоорієнтація пластини",
+        PlateButton::Orient => "Автоорієнтація",
         PlateButton::Arrange => "Розкласти пластину",
         PlateButton::Lock if locked => "Розблокувати пластину",
         PlateButton::Lock => "Заблокувати пластину",

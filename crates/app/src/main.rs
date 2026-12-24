@@ -52,6 +52,7 @@ mod printer_block;
 mod preset_editor;
 mod preset_manage;
 mod profile_fetch;
+mod process_hints;
 mod project_bar;
 mod project_values;
 mod tabs;
@@ -115,7 +116,11 @@ gpui::actions!(
         SplitAssembly,
         QuitApplication,
         WizardNext,
-        WizardBack
+        WizardBack,
+        DialogAccept,
+        DialogNext,
+        DialogPrevious,
+        LeaveField
     ]
 );
 
@@ -248,9 +253,15 @@ fn key_bindings() -> Vec<gpui::KeyBinding> {
         gpui::KeyBinding::new("ctrl-b", ToggleLeftDock, PROJECT),
         gpui::KeyBinding::new("ctrl-alt-b", ToggleRightDock, PROJECT),
         gpui::KeyBinding::new("escape", CloseModal, Some("Workspace")),
-        gpui::KeyBinding::new("enter", WizardNext, Some("Wizard && !Input")),
+        gpui::KeyBinding::new("enter", WizardNext, Some("Wizard && !Input && !Button && !Dropdown")),
         gpui::KeyBinding::new("alt-left", WizardBack, Some("Wizard")),
         gpui::KeyBinding::new("alt-right", WizardNext, Some("Wizard")),
+        // Кнопка й список у фокусі беруть Enter собі; багаторядкове поле — теж, до цього правила.
+        gpui::KeyBinding::new("enter", DialogAccept, Some("Workspace && Dialog && !Wizard && !Button && !Dropdown")),
+        gpui::KeyBinding::new("tab", DialogNext, Some("Workspace && Dialog")),
+        gpui::KeyBinding::new("shift-tab", DialogPrevious, Some("Workspace && Dialog")),
+        // Число в полі введено: далі клавіші знову діють на сцену.
+        gpui::KeyBinding::new("enter", LeaveField, Some("Workspace && !Dialog && !Dropdown")),
     ]
 }
 
@@ -306,14 +317,28 @@ mod dialog_keys {
             .collect()
     }
 
-    /// Під діалогом живі лише вихід і Escape, під майстром — ще його власні кроки.
+    /// Під діалогом живі вихід, Escape, Enter (головна дія) і Tab у межах вікна; під майстром —
+    /// ще його власні кроки.
     #[test]
     fn a_dialog_leaves_only_its_own_keys() {
         let (quit, close) = (crate::QuitApplication.name(), crate::CloseModal.name());
-        assert_eq!(active(&["Workspace Dialog"]), [quit, close]);
-        assert_eq!(active(&["Workspace Dialog", "Input"]), [quit, close]);
+        let (accept, tab, back_tab) =
+            (crate::DialogAccept.name(), crate::DialogNext.name(), crate::DialogPrevious.name());
+        assert_eq!(active(&["Workspace Dialog"]), [quit, close, accept, tab, back_tab]);
+        assert_eq!(active(&["Workspace Dialog", "Input"]), [quit, close, accept, tab, back_tab]);
         let (next, back) = (crate::WizardNext.name(), crate::WizardBack.name());
-        assert_eq!(active(&["Workspace Dialog", "Wizard"]), [quit, close, next, back, next]);
+        assert_eq!(active(&["Workspace Dialog", "Wizard"]), [quit, close, next, back, next, tab, back_tab]);
+    }
+
+    /// Кнопка й список у фокусі самі відповідають на Enter: «Скасувати» у фокусі не друкує.
+    #[test]
+    fn enter_on_a_focused_control_is_not_the_main_action() {
+        for control in ["Button", "Dropdown"] {
+            let keys = active(&["Workspace Dialog", control]);
+            assert!(!keys.contains(&crate::DialogAccept.name()), "{control}");
+            assert!(keys.contains(&crate::DialogNext.name()), "{control}");
+            assert!(!active(&["Workspace Dialog", "Wizard", control]).contains(&crate::DialogAccept.name()));
+        }
     }
 
     #[test]
@@ -325,5 +350,9 @@ mod dialog_keys {
         let field = active(&["Workspace", "Input"]);
         assert!(!field.contains(&crate::DeleteSelected.name()));
         assert!(field.contains(&crate::NextTab.name()));
+        // Enter у полі панелі повертає клавіші сцені; під діалогом це правило мовчить.
+        let leave = crate::LeaveField.name();
+        assert!(field.contains(&leave));
+        assert!(!active(&["Workspace Dialog", "Input"]).contains(&leave));
     }
 }

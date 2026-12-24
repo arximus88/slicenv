@@ -33,7 +33,8 @@ pub enum SceneMenuKind {
 pub struct SceneMenu {
     pub position: Point<Pixels>,
     pub kind: SceneMenuKind,
-    pub open_sub: Option<usize>,
+    /// Відкриті підменю: індекси рядків від кореня.
+    pub open_sub: Vec<usize>,
 }
 
 /// Точка розширення меню об’єкта: кожна функція повертає свої пункти (порожній список — нічого).
@@ -85,7 +86,7 @@ impl Workspace {
                     let local = p - self.plate_offset(n);
                     [mm(local.x), mm(local.y)]
                 });
-            // Порожнє місце знімає вибір: «Розкласти» й «Автоповорот» діють на всю пластину.
+            // Порожнє місце знімає вибір: «Розкласти» й «Автоорієнтація» діють на всю пластину.
             if !self.selected_instances.is_empty() {
                 self.select_instance(None, window, cx);
             }
@@ -94,7 +95,7 @@ impl Workspace {
         self.scene_menu = Some(SceneMenu {
             position,
             kind,
-            open_sub: None,
+            open_sub: Vec::new(),
         });
         cx.notify();
     }
@@ -105,12 +106,13 @@ impl Workspace {
         }
     }
 
-    fn set_scene_menu_sub(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        if let Some(menu) = &mut self.scene_menu
-            && menu.open_sub != index
-        {
-            menu.open_sub = index;
-            cx.notify();
+    fn set_scene_menu_sub(&mut self, depth: usize, row: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(menu) = &mut self.scene_menu {
+            let path = crate::menu::hover_path(&menu.open_sub, depth, row);
+            if menu.open_sub != path {
+                menu.open_sub = path;
+                cx.notify();
+            }
         }
     }
 
@@ -123,7 +125,7 @@ impl Workspace {
         let Some(menu) = &self.scene_menu else {
             return Vec::new();
         };
-        let (position, kind, open_sub) = (menu.position, menu.kind.clone(), menu.open_sub);
+        let (position, kind, open_sub) = (menu.position, menu.kind.clone(), menu.open_sub.clone());
         let entries = match kind {
             SceneMenuKind::Bed { plate, at } => self.bed_entries(plate, at),
             SceneMenuKind::Object(key) => self.object_entries(key),
@@ -132,9 +134,9 @@ impl Workspace {
             "scene-menu",
             position,
             &entries,
-            open_sub,
+            &open_sub,
             |ws, cx| ws.close_scene_menu(cx),
-            |ws, index, cx| ws.set_scene_menu_sub(index, cx),
+            |ws, depth, row, cx| ws.set_scene_menu_sub(depth, row, cx),
             window,
             cx,
         )
@@ -250,8 +252,11 @@ impl Workspace {
             .flat_map(|extension| extension(self, key))
             .collect();
         if !extras.is_empty() {
+            // «Видалити» з роздільником над ним лишається останнім.
+            let delete = entries.split_off(entries.len() - 2);
             entries.push(Entry::Separator);
             entries.extend(extras);
+            entries.extend(delete);
         }
         entries
     }
@@ -274,7 +279,7 @@ impl Workspace {
         self.scene_menu = Some(SceneMenu {
             position,
             kind: SceneMenuKind::Object(key),
-            open_sub: None,
+            open_sub: Vec::new(),
         });
         cx.notify();
     }
@@ -301,7 +306,7 @@ impl Workspace {
         self.scene_menu = Some(SceneMenu {
             position,
             kind: SceneMenuKind::Bed { plate, at: None },
-            open_sub: None,
+            open_sub: Vec::new(),
         });
         cx.notify();
     }
@@ -1089,25 +1094,25 @@ fn primitive_label(shape: Primitive) -> (&'static str, IconName) {
 
 /// Ролі частин, які можна додати з меню об’єкта.
 const ADD_VOLUMES: [(VolumeKind, &str, IconName); 5] = [
-    (VolumeKind::Part, "Додати елемент", IconName::SquarePlus),
+    (VolumeKind::Part, "Елемент", IconName::SquarePlus),
     (
         VolumeKind::NegativeVolume,
-        "Додати об’єм для віднімання",
+        "Об’єм для віднімання",
         IconName::SquareMinus,
     ),
     (
         VolumeKind::Modifier,
-        "Додати модифікатор",
+        "Модифікатор",
         IconName::SquareAsterisk,
     ),
     (
         VolumeKind::SupportBlocker,
-        "Додати блокувальник підтримки",
+        "Блокувальник підтримок",
         IconName::SquareX,
     ),
     (
         VolumeKind::SupportEnforcer,
-        "Додати примусові підтримки",
+        "Примусові підтримки",
         IconName::SquareCheck,
     ),
 ];
@@ -1170,12 +1175,6 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
             .enabled(s.has_objects)
             .on(|ws, window, cx| ws.select_all(true, window, cx))
             .entry(),
-        Item::new("Видалити все")
-            .icon(IconName::Trash)
-            .shortcut("Ctrl+Shift+D")
-            .enabled(s.has_objects)
-            .on(|ws, window, cx| ws.confirm_delete_all(window, cx))
-            .entry(),
         on_plate(
             Item::new("Розкласти")
                 .icon(IconName::LayoutGrid)
@@ -1193,8 +1192,8 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
             }
         },
         on_plate(
-            Item::new("Автоповорот")
-                .icon(IconName::RotateCw)
+            Item::new("Автоорієнтація")
+                .icon(IconName::WandSparkles)
                 .on(move |ws, _, cx| ws.orient_plate(index, cx)),
         ),
         Item::new("Пересунути пластину ліворуч")
@@ -1251,6 +1250,14 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
             .icon(IconName::SlidersHorizontal)
             .enabled(plate.is_some())
             .on(move |ws, window, cx| ws.plate_settings(index, window, cx))
+            .entry(),
+        // Окремо й останнім: поруч із «Вибрати все» його натискали помилково.
+        Entry::Separator,
+        Item::new("Видалити все")
+            .icon(IconName::Trash)
+            .shortcut("Ctrl+Shift+D")
+            .enabled(s.has_objects)
+            .on(|ws, window, cx| ws.confirm_delete_all(window, cx))
             .entry(),
     ]
 }
@@ -1334,7 +1341,7 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
         vec![to_objects, to_parts]
     };
 
-    let add_volume = ADD_VOLUMES.into_iter().map(|(kind, label, icon)| {
+    let mut add_part: Vec<Entry> = ADD_VOLUMES.into_iter().map(|(kind, label, icon)| {
         let shapes = Primitive::ALL
             .into_iter()
             .map(|shape| {
@@ -1345,8 +1352,8 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
                     .entry()
             })
             .collect();
-        one(Item::new(label).icon(icon).submenu(shapes))
-    });
+        Item::new(label).icon(icon).submenu(shapes).entry()
+    }).collect();
 
     let mut entries = vec![
         {
@@ -1408,26 +1415,17 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
                 .icon(IconName::Layers2)
                 .submenu(move_to),
         ),
-        Item::new("Видалити")
-            .icon(IconName::Trash)
-            .shortcut("Delete")
-            .on(|ws, window, cx| ws.delete_selected(window, cx))
-            .entry(),
         Entry::Separator,
     ]);
-    entries.extend(add_volume);
-    entries.push({
-        let item = Item::new("Модифікатор діапазону висоти шарів")
+    add_part.push(Entry::Separator);
+    add_part.push({
+        let item = Item::new("Діапазон висот…")
             .icon(IconName::Layers)
             .on(|ws, window, cx| ws.add_layer_range_selected(window, cx));
-        if single && !s.layer_range {
-            item.disabled("Недоступно для цього об’єкта").entry()
-        } else {
-            one(item)
-        }
+        if s.layer_range { item.entry() } else { item.disabled("Недоступно для цього об’єкта").entry() }
     });
     entries.extend([
-        Entry::Separator,
+        one(Item::new("Додати частину").icon(IconName::SquarePlus).submenu(add_part)),
         Item::new("Доступно для друку")
             .checked(s.printable)
             .on({
@@ -1436,7 +1434,7 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
             })
             .entry(),
         {
-            let item = Item::new("Редагувати налаштування процесу друку")
+            let item = Item::new("Налаштування об’єкта…")
                 .icon(IconName::SlidersHorizontal)
                 .on(|ws, window, cx| ws.open_scoped_settings(None, window, cx));
             if single {
@@ -1445,7 +1443,21 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
                 item.disabled("Лише для одного об’єкта").entry()
             }
         },
+        Item::new("Файл").icon(IconName::FileBox).submenu(object_file_menu(s, one, guard)).entry(),
         Entry::Separator,
+        Item::new("Видалити")
+            .icon(IconName::Trash)
+            .shortcut("Delete")
+            .on(|ws, window, cx| ws.delete_selected(window, cx))
+            .entry(),
+    ]);
+    entries
+}
+
+/// Підменю «Файл» об’єкта: джерело на диску, заміна, експорт, одиниці файлу.
+fn object_file_menu(s: &ObjectMenuState, one: impl Fn(Item) -> Entry, guard: impl Fn(Item) -> Entry) -> Vec<Entry> {
+    let single = s.count == 1;
+    vec![
         {
             let item = Item::new("Перезавантажити з диска")
                 .icon(IconName::RefreshCw)
@@ -1505,8 +1517,7 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
                     )
                 }),
         ),
-    ]);
-    entries
+    ]
 }
 
 // ---- дії меню об’єкта ----
@@ -1801,11 +1812,11 @@ mod tests {
             "Зробити копію",
             "Розділити",
             "Дзеркально",
-            "Додати модифікатор",
-            "Модифікатор діапазону висоти шарів",
+            "Модифікатор",
+            "Діапазон висот…",
             "Замінити на STL…",
             "Перетворити з дюймів",
-            "Редагувати налаштування процесу друку",
+            "Налаштування об’єкта…",
         ] {
             assert!(item(&menu, label).enabled, "{label}");
         }
@@ -1867,9 +1878,9 @@ mod tests {
         for label in [
             "Заповнити пластину копіями",
             "Розділити",
-            "Додати елемент",
+            "Додати частину",
             "Замінити на STL…",
-            "Редагувати налаштування процесу друку",
+            "Налаштування об’єкта…",
         ] {
             let it = item(&menu, label);
             assert!(!it.enabled && it.hint.is_some(), "{label}");

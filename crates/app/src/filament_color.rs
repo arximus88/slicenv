@@ -28,7 +28,6 @@ use gpui::{
 };
 use gpui_component::{
     input::{Input, InputEvent, InputState},
-    tooltip::Tooltip,
 };
 use serde_json::{Map, Value};
 use settings::PresetType;
@@ -37,7 +36,7 @@ use crate::{
     plate_strip::SlotColours,
     preset_editor::PresetEditor,
     theme::zed,
-    ui::{self, IconName, Toggle as _},
+    ui::{self, IconName, Toggle as _, Tooltip},
     workspace::Workspace,
 };
 
@@ -728,6 +727,8 @@ pub(crate) fn popover(ws: &Workspace, window: &mut Window, cx: &mut Context<Work
     let card = div()
         .id("filament-colour-popover")
         .occlude()
+        .relative()
+        .child(ui::menu_area())
         .w(px(272.))
         .flex()
         .flex_col()

@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, Context, DragMoveEvent, Image, ObjectFit, Pixels, Point, SharedString, Window,
     div, img, prelude::*, px,
 };
-use gpui_component::tooltip::Tooltip;
+use crate::ui::Tooltip;
 
 use crate::{
     library::{self, Details},

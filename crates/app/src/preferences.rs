@@ -1,7 +1,7 @@
 //! Application/editor preferences, separate from engine presets and project data.
 use crate::{
     theme,
-    ui::{self, IconName, Toggle as _},
+    ui::{self, IconName, PrimaryAction as _, Toggle as _},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
@@ -289,7 +289,7 @@ impl Section {
     }
     fn icon(self) -> IconName {
         match self {
-            Section::General => IconName::SlidersHorizontal,
+            Section::General => IconName::Settings,
             Section::Viewport => IconName::Rotate3d,
             Section::Engines => IconName::Cpu,
             Section::Plugins => IconName::Plug,
@@ -591,7 +591,7 @@ impl Workspace {
             }
             nav = nav.child(div().flex_1()).child(ui::divider().my(px(6.)))
                 .child(ui::ghost_button("prefs-wizard", Some(IconName::Sparkles), "Майстер налаштування…")
-                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(crate::i18n::tr("Покроково вибрати рушій нарізки, принтер і профілі")).build(window, cx))
+                    .tooltip(|window, cx| crate::ui::Tooltip::new(crate::i18n::tr("Покроково вибрати рушій нарізки, принтер і профілі")).build(window, cx))
                     .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_wizard(window,cx); })));
 
             let (pinned, content) = match section {
@@ -607,7 +607,7 @@ impl Workspace {
             let body = div().flex().h(px(height)).child(nav).child(content);
             let footer = div().flex().items_center().gap(px(8.))
                 .child(div().text_xs().text_color(z.text_placeholder).child(crate::i18n::tr("Зміни застосовуються одразу · Ctrl+,")))
-                .child(ui::ghost_button("preferences-close",Some(IconName::Check),"Готово").on_click(cx.listener(|this,_,_,cx|this.close_modal(cx))));
+                .child(ui::ghost_button("preferences-close",Some(IconName::Check),"Готово").on_primary(cx.listener(|this,_,_,cx|this.close_modal(cx))));
             widgets::modal("Налаштування",PREFS_WIDTH,body,Some(footer.into_any_element())).into_any_element()
         }),window,cx);
     }
@@ -689,7 +689,7 @@ impl Workspace {
                         ui::ghost_button("prefs-engines", Some(IconName::Settings), "Змінити рушій…").border_1().border_color(z.border_variant)
                             .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_engines(window, cx); }))))
                     .child(row("Перевірити сумісність проєкту", Some("Показує, чи завадять налаштування відкритого 3MF нарізці цим рушієм."),
-                        ui::ghost_button("prefs-migration", Some(IconName::SlidersHorizontal), "Перевірити…").border_1().border_color(z.border_variant)
+                        ui::ghost_button("prefs-migration", Some(IconName::FileCheck), "Перевірити…").border_1().border_color(z.border_variant)
                             .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_migration(window, cx); }))))
                     .child(row("Версії рушіїв", Some("Встановити, оновити чи видалити Bambu Studio й OrcaSlicer, якими керує Slicenv."),
                         ui::ghost_button("prefs-packages", Some(IconName::Download), "Пакети…").border_1().border_color(z.border_variant)
