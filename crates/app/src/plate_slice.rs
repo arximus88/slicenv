@@ -568,15 +568,14 @@ impl Workspace {
         if self.slice_batch_running() {
             return;
         }
-        let minutes = out.print_time.as_secs() / 60;
-        let (h, m, g) = (minutes / 60, minutes % 60, out.filament_grams);
+        let (time, g) = (crate::preview::short_time(out.print_time.as_secs_f32()), out.filament_grams);
         let done = match by {
-            SliceBy::Person => crate::tr_format!("Пластина {plate} нарізана: {} год {:02} хв, {:.1} г", h, m, g),
+            SliceBy::Person => crate::tr_format!("Пластина {plate} нарізана: {time}, {g:.1} г"),
             SliceBy::Agent { remote: true } => {
-                crate::tr_format!("Claude нарізав пластину {plate}: {} год {:02} хв, {:.1} г", h, m, g)
+                crate::tr_format!("Claude нарізав пластину {plate}: {time}, {g:.1} г")
             }
             SliceBy::Agent { remote: false } => {
-                crate::tr_format!("AI-агент нарізав пластину {plate}: {} год {:02} хв, {:.1} г", h, m, g)
+                crate::tr_format!("AI-агент нарізав пластину {plate}: {time}, {g:.1} г")
             }
         };
         let messages = crate::engine_warnings::messages(&out.warnings).count();

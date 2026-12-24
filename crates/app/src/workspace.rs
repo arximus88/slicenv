@@ -1533,7 +1533,6 @@ impl Workspace {
                         z.error,
                     ),
                     SliceState::Done(done) => {
-                        let minutes = done.print_time.as_secs() / 60;
                         (
                             Some(
                                 div()
@@ -1542,10 +1541,9 @@ impl Workspace {
                                     .gap(px(6.))
                                     .child(ui::icon(IconName::CircleCheck).text_color(z.success))
                                     .child(crate::tr_format!(
-                                        "Нарізано: {} год {:02} хв · {:.1} г",
-                                        minutes / 60,
-                                        minutes % 60,
-                                        done.filament_grams
+                                        "Нарізано: {time} · {grams:.1} г",
+                                        time = crate::preview::short_time(done.print_time.as_secs_f32()),
+                                        grams = done.filament_grams
                                     ))
                                     .into_any_element(),
                             ),

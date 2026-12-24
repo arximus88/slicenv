@@ -909,8 +909,11 @@ impl SliceAttempt<'_> {
                         (plates.len() == 1 && plates[0].get("id").is_none()).then(|| &plates[0])
                     })
             });
+        // Повний час, з підготовкою: те саме число, що в шапці G-code і в архіві. OrcaSlicer часу в
+        // result.json не пише — тоді береться архів. `main_predication` (без підготовки, на 6–7 хв
+        // менше) часом друку не є.
         let result_time = result_plate
-            .and_then(|p| finite_nonnegative(p.get("main_predication").and_then(Value::as_f64)));
+            .and_then(|p| finite_nonnegative(p.get("total_predication").and_then(Value::as_f64)));
         let result_weight = result_plate
             .and_then(|p| p.get("filaments"))
             .and_then(Value::as_array)
