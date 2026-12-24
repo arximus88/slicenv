@@ -1,7 +1,7 @@
 //! Explicit settings migration; source archives are only written by the normal Save action.
 use crate::{
     theme::zed,
-    ui::{self, Toggle as _},
+    ui::{self, PrimaryAction as _, Toggle as _},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
@@ -387,7 +387,7 @@ impl Workspace {
                 div().flex().gap(px(6.))
                     .child(ui::ghost_button("migration-close", None, "Закрити").on_click(cx.listener(|this,_,_,cx| this.close_modal(cx))))
                     .child(ui::accent_button("migration-slice", ui::IconName::Scissors, "Нарізати", !stale)
-                        .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.start_slice(window, cx); })))
+                        .on_primary(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.start_slice(window, cx); })))
                     .into_any_element()
             } else {
                 let (a, b) = (fix.clone(), fix.clone());
@@ -398,7 +398,7 @@ impl Workspace {
                         .inert(active == 0 || stale)
                         .when(active > 0 && !stale, |d| d.on_click(cx.listener(move |this,_,window,cx| a(this, window, cx, false)))))
                     .child(ui::accent_button("migration-fix-slice", ui::IconName::Scissors, "Виправити й нарізати", active > 0 && !stale)
-                        .when(active > 0 && !stale, |d| d.on_click(cx.listener(move |this,_,window,cx| b(this, window, cx, true)))))
+                        .when(active > 0 && !stale, |d| d.on_primary(cx.listener(move |this,_,window,cx| b(this, window, cx, true)))))
                     .into_any_element()
             };
             widgets::modal("Сумісність із рушієм нарізки", 720., body, Some(footer)).into_any_element()

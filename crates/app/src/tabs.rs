@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, SharedString, Window, div, prelude::*, px};
-use gpui_component::tooltip::Tooltip;
+use crate::ui::Tooltip;
 
 use crate::{
     background::host::ChatDoc,
@@ -263,17 +263,18 @@ impl Workspace {
         self.renderer.set_highlight(None);
     }
 
-    /// Перший кадр після зміни документа: поля сцени показують його числа, а фокус — на сцені.
+    /// Перший кадр після зміни документа чи сторінки: поля сцени показують його числа, а фокус — на сцені.
     /// Інакше поле, яке втратить фокус, записало б число з попереднього проєкту в цей.
     pub(crate) fn show_document_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.fields_stale) {
-            return;
+        let entered = std::mem::take(&mut self.page_entered);
+        let stale = std::mem::take(&mut self.fields_stale);
+        if stale {
+            if let Some(panel) = &self.tool_panel {
+                panel.clear_fields(window, cx);
+            }
+            self.sync_selection(window, cx);
         }
-        if let Some(panel) = &self.tool_panel {
-            panel.clear_fields(window, cx);
-        }
-        self.sync_selection(window, cx);
-        if !self.covered() {
+        if (stale || entered) && !self.covered() {
             cx.defer_in(window, |this, window, cx| {
                 if !this.covered() {
                     window.focus(&this.focus, cx);
@@ -290,18 +291,41 @@ impl Workspace {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let left = [&self.machine_editor, &self.process_editor, &self.filament_editor]
-            .into_iter()
-            .flatten()
-            .any(|editor| editor.leave_field(window, cx))
-            || self.tool_panel.as_ref().is_some_and(|panel| panel.leave_field(window, cx))
-            || self.transform_inputs.as_ref().is_some_and(|inputs| inputs.leave_field(window, cx));
-        if left {
+        if self.leave_field(window, cx) {
             // Подія поля вже в черзі: дія виконається після неї.
             cx.defer_in(window, then);
         } else {
             then(self, window, cx);
         }
+    }
+
+    /// `true` — фокус був у полі параметра, сцени чи інструмента, і поле віддає своє значення.
+    fn leave_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        [&self.machine_editor, &self.process_editor, &self.filament_editor]
+            .into_iter()
+            .flatten()
+            .any(|editor| editor.leave_field(window, cx))
+            || self.tool_panel.as_ref().is_some_and(|panel| panel.leave_field(window, cx))
+            || self.transform_inputs.as_ref().is_some_and(|inputs| inputs.leave_field(window, cx))
+    }
+
+    /// Enter у полі з числом: значення записано, клавіші знову діють на сцену. Пошук та інші
+    /// поля тримають фокус: там Enter не означає «готово».
+    pub(crate) fn finish_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leave_field(window, cx) {
+            window.focus(&self.focus, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// Сторінка за клавішею (Ctrl+1…5): фокус переходить на неї з будь-якого поля.
+    pub(crate) fn go_to_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.after_field(window, cx, move |this, window, cx| {
+            this.enter_page(page, cx);
+            window.focus(&this.focus, cx);
+            cx.notify();
+        });
     }
 
     pub(crate) fn tab_infos(&self) -> Vec<TabInfo> {

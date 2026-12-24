@@ -152,6 +152,7 @@ impl Schema {
                 fill(&mut group.title_uk, &group.title, catalog, &mut filled);
             }
         }
+        self.unescape_percent();
         filled
     }
 }

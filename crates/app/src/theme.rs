@@ -97,13 +97,14 @@ pub const ONE_DARK_SWATCH: Swatch = Swatch {
     border: h(0x464b57),
     border_variant: h(0x363c46),
     border_focused: h(0x47679e),
-    field_border: h(0x363c46),
+    // Світліша за Zed (0x363c46): та зливалася з панеллю, і поле не було видно.
+    field_border: h(0x606878),
     element: h(0x2e343e),
     element_hover: h(0x363c46),
     element_selected: h(0x454a56),
     text: h(0xdce0e5),
     text_muted: h(0xa9afbc),
-    text_placeholder: h(0x878a98),
+    text_placeholder: h(0x9296a4),
     accent: h(0x74ade8),
     accent_border: h(0x293b5b),
     accent_fill: h(0x74ade8),
@@ -1244,8 +1245,10 @@ mod tests {
         // Фокус і вибір видимі на полі.
         assert!(contrast(l.border_focused, l.element) >= AA_UI);
         assert!(contrast(l.element_selected, l.element) > 1.1);
-        // Темна й Omarchy не змінились: рамка поля = колишній роздільник.
-        assert_eq!(ONE_DARK_SWATCH.field_border, ONE_DARK_SWATCH.border_variant);
+        // У темній темі рамку поля видно на панелі: роздільник для цього заслабкий (1,1:1).
+        let d = &ONE_DARK_SWATCH;
+        assert!((1.8..2.6).contains(&contrast(d.field_border, d.panel)));
+        // Omarchy не змінилась: рамка поля = роздільник.
         let o = Swatch::from_omarchy(&fixture("catppuccin-latte"));
         assert_eq!(o.field_border, o.border_variant);
         // Компоненти gpui-component беруть ті самі токени.

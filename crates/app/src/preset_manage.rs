@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gpui::{Context, Entity, Focusable as _, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Map, Value};
 use settings::PresetType;
@@ -20,7 +20,7 @@ use crate::{
     preset_editor::{Lineage, PresetEditor},
     project_values::{TableRow, value_table},
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{Dropdown, DropdownEvent, ToastKind},
     workspace::Workspace,
 };
@@ -177,7 +177,7 @@ impl Workspace {
                             .gap(px(6.))
                             .child(
                                 ui::ghost_button("overwrite-cancel", None, "Скасувати")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                                    .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(
                                 ui::accent_button("overwrite-ok", IconName::Save, "Перезаписати", true)
@@ -251,16 +251,7 @@ impl Workspace {
                 }
             })
         };
-        let sub = {
-            let run = run.clone();
-            cx.subscribe_in(&name, window, move |ws, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    run(ws, cx);
-                }
-            })
-        };
-        self._subscriptions.push(sub);
-        let focus = name.focus_handle(cx);
+        let field = name.clone();
         self.open_modal(
             Rc::new(move |_, window, cx| {
                 let z = zed();
@@ -293,7 +284,7 @@ impl Workspace {
                             )
                             .child(
                                 ui::accent_button("duplicate-ok", IconName::Copy, "Створити копію", true)
-                                    .on_click(cx.listener(move |this, _, _, cx| run(this, cx))),
+                                    .on_primary(cx.listener(move |this, _, _, cx| run(this, cx))),
                             )
                             .into_any_element(),
                     ),
@@ -302,7 +293,7 @@ impl Workspace {
             window,
             cx,
         );
-        window.focus(&focus, cx);
+        crate::widgets::focus_selected(&field, window, cx);
     }
 
     /// Експорт власного пресета в JSON, який імпортують OrcaSlicer і Bambu Studio.
@@ -646,7 +637,7 @@ fn import_footer(
         .child(ui::ghost_button("import-cancel", None, "Скасувати").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
         .child(
             ui::accent_button("import-ok", IconName::Import, "Імпортувати", can_import).when(can_import, |d| {
-                d.on_click(cx.listener(move |this, _, _, cx| this.finish_import(&json, &typed, cx)))
+                d.on_primary(cx.listener(move |this, _, _, cx| this.finish_import(&json, &typed, cx)))
             }),
         );
     crate::widgets::modal("Імпорт пресета", 520., body, Some(footer.into_any_element()))
@@ -724,7 +715,7 @@ fn compare_dialog(
         div().flex().flex_col().child(header).child(body),
         Some(
             ui::ghost_button("compare-close", None, "Закрити")
-                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx)))
                 .into_any_element(),
         ),
     )

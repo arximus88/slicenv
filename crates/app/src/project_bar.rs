@@ -22,7 +22,7 @@ use gpui::{
     AnyElement, Bounds, Context, FontWeight, Pixels, SharedString, Stateful, canvas, div,
     prelude::*, px,
 };
-use gpui_component::tooltip::Tooltip;
+use crate::ui::Tooltip;
 
 use crate::{
     theme::zed,
@@ -437,6 +437,9 @@ impl Workspace {
             ui::spinner("slice-btn-spin")
         } else if installing {
             ui::spinner("slice-btn-install")
+        } else if running {
+            // Кнопка вже зупиняє, а не ріже.
+            ui::icon(IconName::SquareStop).into_any_element()
         } else if no_engine {
             ui::icon(IconName::Download).into_any_element()
         } else {

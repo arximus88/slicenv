@@ -928,6 +928,8 @@ pub fn library_menu(
     let menu = div()
         .id("library-menu")
         .occlude()
+        .relative()
+        .child(ui::menu_area())
         .min_w(px(240.))
         .max_w(px(420.))
         .flex()
@@ -1233,7 +1235,7 @@ fn recent(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             )
             .when(loading, |d| d.child(ui::spinner(("home-recent-spin", i))))
             .file_menu(entry.path.clone(), cx)
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| crate::ui::Tooltip::new(tip.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.open_recent(path.clone(), window, cx)))
     });
     div()

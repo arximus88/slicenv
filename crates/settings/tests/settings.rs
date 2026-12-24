@@ -967,3 +967,27 @@ fn setting_documentation_urls_and_descriptions() -> Result<()> {
 
     Ok(())
 }
+
+/// `schema/plain.json`: лише справжні параметри, пояснення обома мовами, підпис коротший за рушієвий.
+#[test]
+fn plain_words_match_real_options() {
+    let text = include_str!("../schema/plain.json");
+    let plain: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+        serde_json::from_str(text).unwrap();
+    let (bambu, orca) = (settings::Schema::load().unwrap(), settings::Schema::load_orca().unwrap());
+    assert!(!text.contains("%%"));
+    for (key, words) in &plain {
+        let def = bambu.options.get(key).or_else(|| orca.options.get(key));
+        let def = def.unwrap_or_else(|| panic!("{key}: немає в жодній схемі"));
+        assert_eq!(words.contains_key("effect_uk"), words.contains_key("effect_en"), "{key}");
+        if let Some(label) = words.get("label_uk") {
+            assert_eq!(def.label(settings::Locale::Uk), label);
+            assert!(label.chars().count() <= 44, "{key}: {label}");
+        }
+    }
+    for schema in [&bambu, &orca] {
+        for (key, def) in &schema.options {
+            assert!(!def.uk.tooltip.contains("%%") || def.tooltip.contains("%%"), "{key}");
+        }
+    }
+}

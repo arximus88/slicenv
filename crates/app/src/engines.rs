@@ -2,7 +2,7 @@
 use crate::ui::Toggle as _;
 use crate::{
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
@@ -745,7 +745,7 @@ impl Workspace {
                             .child(ui::ghost_button("engine-switch-save", Some(IconName::Save), "Зберегти як пресет…")
                                 .border_1().border_color(z.border_variant).on_click(save))
                             .child(ui::accent_button("engine-switch-carry", IconName::ArrowRight, "Перенести на новий рушій", true)
-                                .on_click(carry))
+                                .on_primary(carry))
                             .into_any_element(),
                     ),
                 )
@@ -981,7 +981,7 @@ impl Workspace {
                         .child(list),
                     Some(
                         ui::accent_button("carry-ok", IconName::Check, "Зрозуміло", true)
-                            .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx)))
+                            .on_primary(cx.listener(|ws, _, _, cx| ws.close_modal(cx)))
                             .into_any_element(),
                     ),
                 )
@@ -1182,7 +1182,7 @@ impl Workspace {
                         .child(div().text_xs().text_color(z.text_muted).truncate().child(source)))
                     .when(newer, |d| d.child(badge("Новіший", z.accent)))
                     .when(crashes, |d| d.child(badge("Падає", z.error)))
-                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx));
+                    .tooltip(move |window, cx| crate::ui::Tooltip::new(full_path.clone()).build(window, cx));
                 if !selected && !ws.engine_loading {
                     row = row.on_click(cx.listener(move |this,_,window,cx| this.activate_engine(Ok(candidate.clone()),window,cx)));
                 }
@@ -1232,7 +1232,7 @@ impl Workspace {
                     .border_1().border_color(z.border_variant)
                     .on_click(cx.listener(|this,_,window,cx| this.open_packages(window,cx))));
             }
-            more = more.child(ui::ghost_button("engine-migration",Some(IconName::SlidersHorizontal),"Перевірити сумісність проєкту…")
+            more = more.child(ui::ghost_button("engine-migration",Some(IconName::FileCheck),"Перевірити сумісність проєкту…")
                 .border_1().border_color(z.border_variant)
                 .on_click(cx.listener(|this,_,window,cx| this.open_migration(window,cx))));
             actions = actions.child(div().flex_1()).child(more);

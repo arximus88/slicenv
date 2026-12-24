@@ -557,7 +557,7 @@ pub(crate) fn settings_panel(
                 .children(crate::engines::profile_status(ws, cx))
                 .child(machine_title.pr(px(4.)))
                 .child(control(printer_row(ws)))
-                .child(ui::prop_row("Пластина", ws.bed_select.clone()).pb(px(4.)))
+                .child(ui::prop_row("Тип столу", ws.bed_select.clone()).pb(px(4.)))
                 .child(ui::divider())
                 .child(filament_title.pr(px(4.)))
                 .child(control(filament_row(ws, cx)))
@@ -660,6 +660,6 @@ fn engine_button(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElemen
                 }),
         )
         .child(ui::icon(IconName::ChevronsUpDown).size(px(12.)).text_color(z.text_muted))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(move |window, cx| crate::ui::Tooltip::new(tip.clone()).build(window, cx))
         .on_click(cx.listener(|this, _, window, cx| this.open_engines(window, cx)))
 }

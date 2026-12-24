@@ -446,7 +446,10 @@ impl Workspace {
                     this.show_preview(loaded, contours, foreign, open, window, cx)
                 }
                 Err(err) if early => eprintln!("[preview] ранній G-code: {err:#}"),
-                Err(err) => this.error = Some(format!("G-code: {}", crate::i18n::tr_error(&err)).into()),
+                Err(err) => {
+                    eprintln!("[preview] G-code: {err:#}");
+                    this.error = Some(crate::i18n::tr("G-code не прочитано: файл зник або пошкоджений. Наріжте модель ще раз.").into());
+                }
             },
             cx,
         );
@@ -2093,7 +2096,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                     ui::accent_button("preview-print", IconName::Send, "Надіслати на друк", can_print)
                         .when(can_print, |d| d.on_click(cx.listener(|this, _, window, cx| this.open_print_dialog(window, cx))))
                         .when_some(ws.print_blocker(), |d, why| {
-                            d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(why.clone()).build(window, cx))
+                            d.tooltip(move |window, cx| crate::ui::Tooltip::new(why.clone()).build(window, cx))
                         }),
                 ),
         )
@@ -2330,7 +2333,7 @@ fn failure_card(
                                     true,
                                 )
                                 .tooltip(|window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(crate::i18n::tr(
+                                    crate::ui::Tooltip::new(crate::i18n::tr(
                                         "Зробити цей рушій активним і одразу нарізати пластину",
                                     ))
                                     .build(window, cx)
@@ -2363,13 +2366,13 @@ fn failure_card(
                         })
                         .when(settings_problem, |d| {
                             d.child(
-                                ui::accent_button("failed-slice-compat", IconName::SlidersHorizontal, "Перевірити сумісність", true)
+                                ui::accent_button("failed-slice-compat", IconName::FileCheck, "Перевірити сумісність", true)
                                     .on_click(cx.listener(|this, _, window, cx| this.open_migration(window, cx))),
                             )
                             .child(
                                 ui::ghost_button("failed-slice-geometry", Some(IconName::Box), "Імпортувати лише геометрію")
                                     .tooltip(|window, cx| {
-                                        gpui_component::tooltip::Tooltip::new(crate::i18n::tr(
+                                        crate::ui::Tooltip::new(crate::i18n::tr(
                                             "Залишити об’єкти, їх розміщення й пластини, а налаштування взяти з вибраних профілів принтера, філаменту й процесу",
                                         ))
                                         .build(window, cx)

@@ -187,7 +187,7 @@ struct CloudForm {
 
 pub struct Wizard {
     pub step: Step,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     engines: Vec<Engine>,
     /// Крок «Рушій» є в рейці: рушія бракувало, коли майстер відкрили або згодом.
     show_engine: bool,
@@ -2058,7 +2058,7 @@ fn offline_link(id: &'static str, offline: bool, cx: &mut Context<Workspace>) ->
         if offline { "Вимкнути режим офлайн" } else { "Працювати офлайн" },
     )
     .tooltip(|window, cx| {
-        gpui_component::tooltip::Tooltip::new(tr(crate::preferences::OFFLINE_HINT)).build(window, cx)
+        crate::ui::Tooltip::new(tr(crate::preferences::OFFLINE_HINT)).build(window, cx)
     })
     .on_click(cx.listener(move |ws, _, _, cx| ws.set_offline(!offline, cx)))
 }
@@ -2993,9 +2993,14 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .child(note(
                     IconName::Send,
                     z.text_muted,
-                    tr("Друкувати через хмару все одно можна: після нарізки кнопка «Друкувати» передає файл у Bambu Connect або відкриває його в Bambu Studio — принтер вибирається вже там."),
+                    tr(if cfg!(target_os = "linux") {
+                        "Після нарізки кнопка «Друкувати» надішле файл через локальну мережу, збереже його або відкриє в Bambu Studio."
+                    } else {
+                        "Друкувати через хмару все одно можна: після нарізки кнопка «Друкувати» передає файл у Bambu Connect або відкриває його в Bambu Studio — принтер вибирається вже там."
+                    }),
                 ))
-                .child(
+                // Bambu Connect для Linux не випускають.
+                .when(!cfg!(target_os = "linux"), |d| d.child(
                     div().flex().child(
                         ui::ghost_button(
                             "wizard-get-connect",
@@ -3008,7 +3013,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                             cx.open_url(crate::bambu_connect::DOWNLOAD_URL)
                         })),
                     ),
-                );
+                ));
         }
         CloudStage::NeedPlugin(unsupported) => {
             let remote_line = match &c.remote {

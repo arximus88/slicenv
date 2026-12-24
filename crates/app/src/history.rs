@@ -3,7 +3,7 @@ use gpui::{Context, Window, div, prelude::*, px};
 use project::history::{Entry, Selection};
 
 use crate::{
-    ui::{self, IconName, Toggle as _},
+    ui::{self, IconName, PrimaryAction as _, Toggle as _},
     workspace::{Page, Workspace},
 };
 
@@ -26,6 +26,7 @@ impl Workspace {
             return;
         };
         let name = cx.new(|cx| InputState::new(window, cx).default_value(plate.name.clone()));
+        let field = name.clone();
         self.open_modal(
             std::rc::Rc::new(move |_, window, cx| {
                 let body = div().p(px(12.)).child(crate::widgets::field(
@@ -37,7 +38,7 @@ impl Workspace {
                 let name = name.clone();
                 let footer =
                     ui::accent_button("rename-plate-save", IconName::Save, "Перейменувати", true)
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_primary(cx.listener(move |this, _, window, cx| {
                             let value = name.read(cx).value().trim().to_owned();
                             this.checkpoint("Перейменування пластини");
                             let Some(p) = this.project.as_mut() else {
@@ -61,6 +62,7 @@ impl Workspace {
             window,
             cx,
         );
+        crate::widgets::focus_selected(&field, window, cx);
     }
 
     fn history_selection(&self) -> Selection {
@@ -97,6 +99,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.page == Page::Preview && self.modal.is_none() {
+            self.explain_history(redo, cx);
+            return;
+        }
         if self.page != Page::Prepare || self.modal.is_some() || self.jobs.is_running(crate::jobs::JobKind::Open) {
             return;
         }
@@ -145,6 +151,23 @@ impl Workspace {
         }
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+}
+
+impl Workspace {
+    /// «Перегляд» показує готовий G-code, а не проєкт: зміна під ним була б невидимою.
+    fn explain_history(&mut self, redo: bool, cx: &mut Context<Self>) {
+        let waiting = if redo { self.history.redo_label() } else { self.history.undo_label() };
+        let text = crate::i18n::tr(match (waiting, redo) {
+            (Some(_), false) => "Скасувати можна на «Підготовці» (Ctrl+2)",
+            (Some(_), true) => "Повторити можна на «Підготовці» (Ctrl+2)",
+            (None, false) => "Немає змін, які можна скасувати",
+            (None, true) => "Немає змін, які можна повторити",
+        });
+        // Клавішу тиснуть кілька разів поспіль — одного пояснення досить.
+        if !self.toasts.iter().any(|toast| toast.text == text.as_str()) {
+            self.toast(crate::widgets::ToastKind::Info, text, cx);
+        }
     }
 }
 

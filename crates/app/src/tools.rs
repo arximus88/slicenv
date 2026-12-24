@@ -814,6 +814,16 @@ fn scene_tools(
         )
 }
 
+/// «1 об’єкт», «3 об’єкти», «5 об’єктів».
+fn objects_text(n: usize) -> String {
+    match crate::migration::plural(n, "one", "few", "many") {
+        _ if n == 1 => crate::i18n::tr("1 об’єкт"),
+        "one" => crate::tr_format!("{} об’єкт", n),
+        "few" => crate::tr_format!("{} об’єкти", n),
+        _ => crate::tr_format!("{} об’єктів", n),
+    }
+}
+
 /// Група вибраного: інструменти (вимкнені, якщо ціль не підходить), налаштування, дублікат / видалення.
 fn object_tools(
     mut bar: gpui::Stateful<gpui::Div>,
@@ -831,7 +841,7 @@ fn object_tools(
                     .text_xs()
                     .text_color(z.text_muted)
                     .px(px(4.))
-                    .child(crate::tr_format!("{} об’єкти", ws.selected_instances.len())),
+                    .child(objects_text(ws.selected_instances.len())),
             )
             .child(
                 ui::tool_button(
@@ -840,6 +850,19 @@ fn object_tools(
                     "Об’єднати в збірку (Ctrl+G; Ctrl/Shift — вибір)",
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.merge_selection(window, cx))),
+            )
+            .child(separator())
+            .child(
+                ui::tool_button("tool-arrange", IconName::LayoutGrid, "Розкласти (A)")
+                    .on_click(cx.listener(|this, _, window, cx| this.arrange_selection_or_plate(window, cx))),
+            )
+            .child(
+                ui::tool_button("tool-duplicate", IconName::Copy, "Дублювати (Ctrl+D)")
+                    .on_click(cx.listener(|this, _, window, cx| this.duplicate_selected(window, cx))),
+            )
+            .child(
+                ui::danger_tool_button("tool-delete", IconName::Trash, "Видалити (Delete)")
+                    .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx))),
             );
     } else {
         bar = bar

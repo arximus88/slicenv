@@ -20,6 +20,7 @@ use settings::{EditablePreset, OptionDef, OptionType, PresetType, Schema};
 use slicer::PresetStore;
 
 use crate::{
+    ui::PrimaryAction as _,
     widgets::{Dropdown, DropdownEvent, ToastKind},
     workspace::Workspace,
 };
@@ -876,6 +877,7 @@ impl Workspace {
                     }
                     if !query.trim().is_empty()
                         && !matches_query(&query, key, &crate::engines::option_label(schema, key))
+                        && !def.is_some_and(|d| matches_query(&query, key, d.engine_label(crate::i18n::locale())))
                     {
                         return None;
                     }
@@ -956,6 +958,13 @@ impl Workspace {
                     .def
                     .map(|d| d.description(crate::i18n::locale()).to_owned())
                     .unwrap_or_default();
+                let effect = row.def.map(|d| d.effect(crate::i18n::locale())).unwrap_or_default();
+                // Перше речення — на що впливає, далі — опис рушія.
+                let description = match (effect.is_empty(), description.is_empty()) {
+                    (true, _) => description,
+                    (false, true) => effect.to_owned(),
+                    (false, false) => format!("{effect}\n\n{description}"),
+                };
                 let help_title = label.clone();
                 let help_description = description.clone();
                 // Підказка рядка: опис і, для пресета з батьком, звідки значення.
@@ -1082,7 +1091,7 @@ impl Workspace {
                                             false,
                                         )
                                         .tooltip(|window, cx| {
-                                            gpui_component::tooltip::Tooltip::new(
+                                            crate::ui::Tooltip::new(
                                                 crate::i18n::tr("Перевизначити значення принтера"),
                                             )
                                             .build(window, cx)
@@ -1093,7 +1102,16 @@ impl Workspace {
                                     )
                                 })
                                 .child({
-                                    let label = div().min_w_0().flex_1().truncate().child(label);
+                                    // Довга назва — на другий рядок: обрізані «Суцільних шарів зв…» і
+                                    // «…зн…» не розрізнити.
+                                    let label = div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .py(px(3.))
+                                        .whitespace_normal()
+                                        .line_height(px(16.))
+                                        .line_clamp(2)
+                                        .child(label);
                                     if let Some(input) = self
                                         .editor(kind)
                                         .and_then(|e| e.inputs.get(key))
@@ -1259,7 +1277,7 @@ impl Workspace {
                     .children(page_marks.get_mut(i).and_then(Option::take))
                     .when(short.is_some(), |d| {
                         let tip: SharedString = full.clone().into();
-                        d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                        d.tooltip(move |window, cx| crate::ui::Tooltip::new(tip.clone()).build(window, cx))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(editor) = this.editor_mut(kind) {
@@ -1321,7 +1339,7 @@ impl Workspace {
                     crate::ui::ghost_button(SharedString::from(format!("reset-all-{kind:?}")), Some(crate::ui::IconName::Undo2), "Скинути")
                         .text_xs()
                         .inert(!dirty)
-                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(reset_tip.clone()).build(window, cx))
+                        .tooltip(move |window, cx| crate::ui::Tooltip::new(reset_tip.clone()).build(window, cx))
                         .when(dirty, |d| {
                             d.on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(editor) = this.editor_mut(kind) {
@@ -1378,7 +1396,7 @@ impl Workspace {
                     .id(SharedString::from(format!("changed-only-tip-{kind:?}")))
                     .flex_none()
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(crate::i18n::tr(
+                        crate::ui::Tooltip::new(crate::i18n::tr(
                             "Лише параметри, якими збережений пресет відрізняється від батьківського",
                         ))
                         .build(window, cx)
@@ -1424,7 +1442,7 @@ impl Workspace {
                         .text_sm()
                         .child(div().w(gpui::relative(0.48)).flex_none().min_w_0().truncate().text_color(z.text).child(label))
                         .child(div().flex_1().min_w_0().truncate().text_color(z.text_muted).child(value))
-                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                        .tooltip(move |window, cx| crate::ui::Tooltip::new(tip.clone()).build(window, cx))
                 }))
         });
         let empty = (filtering && found == 0).then(|| {
@@ -1522,20 +1540,7 @@ impl Workspace {
                 },
             )
         };
-        let sub = {
-            let save = save.clone();
-            cx.subscribe_in(
-                &name,
-                window,
-                move |ws, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        save(ws, window, cx);
-                    }
-                },
-            )
-        };
-        self._subscriptions.push(sub);
-        let focus = name.focus_handle(cx);
+        let field = name.clone();
         self.open_modal(
             Rc::new(move |ws, window, cx| {
                 let z = crate::theme::zed();
@@ -1581,7 +1586,7 @@ impl Workspace {
                                     "Зберегти",
                                     true,
                                 )
-                                .on_click(
+                                .on_primary(
                                     cx.listener(move |this, _, window, cx| save(this, window, cx)),
                                 ),
                             )
@@ -1592,7 +1597,7 @@ impl Workspace {
             window,
             cx,
         );
-        window.focus(&focus, cx);
+        crate::widgets::focus_selected(&field, window, cx);
     }
 
     fn save_preset(
@@ -1690,6 +1695,7 @@ impl Workspace {
         }
         let old = editor.preset.parent().to_string();
         let name = cx.new(|cx| InputState::new(window, cx).default_value(old.clone()));
+        let field = (!delete).then(|| name.clone());
         self.open_modal(Rc::new(move |_, window, cx| {
             let text = if delete { crate::tr_format!("Видалити власний пресет «{old}»? Пресет із дочірніми профілями видалити не можна.") }
                 else { crate::tr_format!("Нова назва для «{old}»") };
@@ -1719,12 +1725,19 @@ impl Workspace {
                 }
             };
             let footer = if delete {
-                crate::ui::danger_button("preset-manage-ok", crate::ui::IconName::Trash, "Видалити").on_click(cx.listener(action)).into_any_element()
+                // Enter скасовує: пресет видаляється з диска назавжди.
+                div().flex().gap(px(6.))
+                    .child(crate::ui::ghost_button("preset-manage-cancel", None, "Скасувати").on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                    .child(crate::ui::danger_button("preset-manage-ok", crate::ui::IconName::Trash, "Видалити").on_click(cx.listener(action)))
+                    .into_any_element()
             } else {
-                crate::ui::accent_button("preset-manage-ok", crate::ui::IconName::Save, "Перейменувати", true).on_click(cx.listener(action)).into_any_element()
+                crate::ui::accent_button("preset-manage-ok", crate::ui::IconName::Save, "Перейменувати", true).on_primary(cx.listener(action)).into_any_element()
             };
             crate::widgets::modal(if delete { "Видалення пресета" } else { "Перейменування пресета" }, 520., body, Some(footer))
         }), window, cx);
+        if let Some(field) = field {
+            crate::widgets::focus_selected(&field, window, cx);
+        }
     }
 }
 
@@ -1811,7 +1824,7 @@ impl Workspace {
         if entries.is_empty() {
             return Vec::new();
         }
-        crate::menu::render("preset-menu", position, &entries, None, |ws, cx| ws.close_preset_menu(cx), |_, _, _| {}, window, cx)
+        crate::menu::render("preset-menu", position, &entries, &[], |ws, cx| ws.close_preset_menu(cx), |_, _, _, _| {}, window, cx)
     }
 }
 

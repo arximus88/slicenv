@@ -2,7 +2,7 @@
 use crate::{
     jobs::JobKind,
     theme::zed,
-    ui::{self, IconName, Toggle as _},
+    ui::{self, IconName, PrimaryAction as _, Toggle as _},
     widgets::ToastKind,
     workspace::{Page, Workspace},
 };
@@ -419,7 +419,7 @@ impl Workspace {
                 }
                 let save_fields = fields.clone();
                 let footer = ui::accent_button("scoped-save", IconName::Save, "Застосувати", true)
-                    .on_click(cx.listener(move |this, _, _window, cx| {
+                    .on_primary(cx.listener(move |this, _, _window, cx| {
                         let Some(p) = &this.project else { return };
                         let Ok(o) = p.object(key.object) else { return };
                         let mut ranges = p

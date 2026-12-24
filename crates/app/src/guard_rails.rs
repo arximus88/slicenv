@@ -23,7 +23,7 @@ use gpui::{
     Anchor, AnyElement, Bounds, Context, FontWeight, Pixels, ScrollHandle, SharedString, Window,
     anchored, canvas, deferred, div, point, prelude::*, px,
 };
-use gpui_component::{scroll::ScrollableElement as _, tooltip::Tooltip};
+use gpui_component::scroll::ScrollableElement as _;
 use settings::{
     PresetType,
     guard::{Change, Inputs, Issue, Rule, Severity, num},
@@ -31,7 +31,7 @@ use settings::{
 
 use crate::{
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, Tooltip},
     workspace::{Page, Workspace},
 };
 
@@ -567,6 +567,8 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
     let card = div()
         .id("guard-popover")
         .occlude()
+        .relative()
+        .child(ui::menu_area())
         .w(px(380.))
         .flex()
         .flex_col()

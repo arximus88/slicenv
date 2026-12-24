@@ -14,7 +14,7 @@ use std::{
 };
 
 use gpui::{Context, Image, ImageFormat, ObjectFit, SharedString, Task, div, img, prelude::*, px};
-use gpui_component::tooltip::Tooltip;
+use crate::ui::Tooltip;
 
 use crate::{
     jobs::JobKind,

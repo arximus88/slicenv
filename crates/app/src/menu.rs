@@ -1,5 +1,5 @@
 //! Вспливне меню в стилі Zed: пункти з іконкою (або галочкою), підписом і підказкою клавіш, роздільники,
-//! вимкнені пункти (з підказкою «чому») і один рівень підменю, що відкривається збоку
+//! вимкнені пункти (з підказкою «чому») і вкладені підменю, що відкриваються збоку
 //! (ліворуч, якщо праворуч не вистачає місця). Меню лише малює; що саме відбувається при
 //! кліку, вирішують замикання пунктів, а стан (позиція, відкрите підменю) тримає власник.
 
@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, Bounds, Context, MouseDownEvent, Pixels, Point, SharedString, Window, anchored,
     deferred, div, point, prelude::*, px, size,
 };
-use gpui_component::tooltip::Tooltip;
+use crate::ui::Tooltip;
 
 use crate::{
     theme::zed,
@@ -25,7 +25,7 @@ const PAD: f32 = 4.;
 // 272: «Пересунути пластину праворуч» з іконкою не вміщалася в 248 (обрізано, п. 32);
 // шрифти Windows ширші, тож із запасом.
 const ROOT_WIDTH: f32 = 272.;
-const SUB_WIDTH: f32 = 216.;
+const SUB_WIDTH: f32 = 248.;
 const MARGIN: f32 = 4.;
 
 #[derive(Clone)]
@@ -144,103 +144,83 @@ fn row_top(entries: &[Entry], index: usize) -> f32 {
         .sum::<f32>()
 }
 
-/// Розкладка меню у вікні: рамка кореня й підменю. Усе в пікселях вікна.
-struct Layout {
-    root: Bounds<Pixels>,
-    sub: Option<Bounds<Pixels>>,
-}
-
-fn layout(
+/// Рамки кореня й відкритих підменю (`path` — індекси рядків, від кореня). Усе в пікселях вікна.
+fn layout<'a>(
     position: Point<Pixels>,
-    entries: &[Entry],
-    open_sub: Option<usize>,
-    window: &Window,
-) -> Layout {
-    let win = window.viewport_size();
-    let (win_w, win_h) = (f32::from(win.width), f32::from(win.height));
+    entries: &'a [Entry],
+    path: &[usize],
+    (win_w, win_h): (f32, f32),
+) -> Vec<(Bounds<Pixels>, &'a [Entry])> {
     let h = height(entries);
     let left = f32::from(position.x).min(win_w - ROOT_WIDTH - MARGIN).max(MARGIN);
     let top = f32::from(position.y).min(win_h - h - MARGIN).max(MARGIN);
     let root = Bounds::new(point(px(left), px(top)), size(px(ROOT_WIDTH), px(h)));
-    let sub = open_sub.and_then(|i| {
-        let Entry::Item(item) = entries.get(i)? else {
-            return None;
-        };
+    let mut panels = vec![(root, entries)];
+    let mut leftwards = false;
+    for &row in path {
+        let (parent, entries) = panels[panels.len() - 1];
+        let Some(Entry::Item(item)) = entries.get(row) else { break };
         if item.submenu.is_empty() {
-            return None;
+            break;
         }
         let sub_h = height(&item.submenu);
-        // Праворуч, а за краєм вікна — ліворуч від кореня.
-        let x = if left + ROOT_WIDTH + SUB_WIDTH + MARGIN <= win_w {
-            left + ROOT_WIDTH - 2.
+        // Праворуч, а за краєм вікна — ліворуч від батька; далі так само, щоб не накрити перше меню.
+        let right = f32::from(parent.right());
+        leftwards |= right + SUB_WIDTH + MARGIN > win_w;
+        let x = if !leftwards {
+            right - 2.
         } else {
-            (left - SUB_WIDTH + 2.).max(MARGIN)
+            (f32::from(parent.left()) - SUB_WIDTH + 2.).max(MARGIN)
         };
-        let y = (top + row_top(entries, i) - PAD)
+        let y = (f32::from(parent.top()) + row_top(entries, row) - PAD)
             .min(win_h - sub_h - MARGIN)
             .max(MARGIN);
-        Some(Bounds::new(point(px(x), px(y)), size(px(SUB_WIDTH), px(sub_h))))
-    });
-    Layout { root, sub }
+        panels.push((Bounds::new(point(px(x), px(y)), size(px(SUB_WIDTH), px(sub_h))), item.submenu.as_slice()));
+    }
+    panels
 }
 
+/// Рядок `row` рівня `depth` під курсором: глибші підменю закриваються, його власне — відкривається.
+pub fn hover_path(path: &[usize], depth: usize, row: Option<usize>) -> Vec<usize> {
+    path.iter().copied().take(depth).chain(row).collect()
+}
+
+type Hover = fn(&mut Workspace, usize, Option<usize>, &mut Context<Workspace>);
+
 /// Малює меню (і відкрите підменю) як окремі шари поверх вікна.
-/// `close` викликається при кліку на пункт і поза меню; `hover_sub` — коли курсор
-/// заходить на рядок кореня (`Some(індекс)` для рядка з підменю, інакше `None`).
+/// `path` — відкриті підменю; `close` викликається при кліку на пункт і поза меню; `hover` — коли
+/// курсор заходить на рядок: глибина панелі й `Some(індекс)` для рядка з підменю, інакше `None`.
 pub fn render(
     id: &'static str,
     position: Point<Pixels>,
     entries: &[Entry],
-    open_sub: Option<usize>,
+    path: &[usize],
     close: fn(&mut Workspace, &mut Context<Workspace>),
-    hover_sub: fn(&mut Workspace, Option<usize>, &mut Context<Workspace>),
+    hover: Hover,
     window: &Window,
     cx: &mut Context<Workspace>,
 ) -> Vec<AnyElement> {
-    let layout = layout(position, entries, open_sub, window);
-    let (root, sub) = (layout.root, layout.sub);
-    let mut out = vec![panel(
-        (id, 0),
-        root,
-        entries,
-        open_sub,
-        sub,
-        root,
-        close,
-        Some(hover_sub),
-        cx,
-    )];
-    if let (Some(sub_bounds), Some(Entry::Item(parent))) =
-        (sub, open_sub.and_then(|i| entries.get(i)))
-    {
-        out.push(panel(
-            (id, 1),
-            sub_bounds,
-            &parent.submenu,
-            None,
-            None,
-            root,
-            close,
-            None,
-            cx,
-        ));
-    }
-    out
+    let win = window.viewport_size();
+    let panels = layout(position, entries, path, (f32::from(win.width), f32::from(win.height)));
+    let all: Rc<[Bounds<Pixels>]> = panels.iter().map(|(bounds, _)| *bounds).collect();
+    panels
+        .into_iter()
+        .enumerate()
+        .map(|(depth, (_, entries))| panel((id, depth), entries, path.get(depth).copied(), all.clone(), close, hover, cx))
+        .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn panel(
     id: (&'static str, usize),
-    bounds: Bounds<Pixels>,
     entries: &[Entry],
     open_sub: Option<usize>,
-    sub_bounds: Option<Bounds<Pixels>>,
-    root_bounds: Bounds<Pixels>,
+    panels: Rc<[Bounds<Pixels>]>,
     close: fn(&mut Workspace, &mut Context<Workspace>),
-    hover_sub: Option<fn(&mut Workspace, Option<usize>, &mut Context<Workspace>)>,
+    hover: Hover,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let z = zed();
+    let bounds = panels[id.1];
     let rows = entries.iter().enumerate().map(|(index, entry)| match entry {
         Entry::Separator => div()
             .h(px(SEPARATOR))
@@ -324,13 +304,11 @@ fn panel(
                 .when_some(hint.filter(|_| !enabled), |d, hint| {
                     d.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
                 })
-                .when_some(hover_sub, |d, hover_sub| {
-                    d.on_hover(cx.listener(move |this, inside: &bool, _, cx| {
-                        if *inside {
-                            hover_sub(this, has_sub.then_some(index), cx);
-                        }
-                    }))
-                })
+                .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                    if *inside {
+                        hover(this, id.1, has_sub.then_some(index), cx);
+                    }
+                }))
                 .when(enabled && !has_sub, |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {
                         close(this, cx);
@@ -345,6 +323,8 @@ fn panel(
     let menu = div()
         .id(id)
         .occlude()
+        .relative()
+        .child(ui::menu_area())
         .w(bounds.size.width)
         .flex()
         .flex_col()
@@ -356,16 +336,50 @@ fn panel(
         .shadow_lg()
         .text_color(z.text)
         .children(rows)
-        // Клік поза обома панелями закриває меню; клік у підменю — не «поза» коренем.
+        // Клік поза всіма панелями закриває меню; клік у підменю — не «поза» коренем.
         .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-            let inside = bounds.contains(&e.position)
-                || root_bounds.contains(&e.position)
-                || sub_bounds.is_some_and(|b| b.contains(&e.position));
-            if !inside {
+            if !panels.iter().any(|panel| panel.contains(&e.position)) {
                 close(this, cx);
             }
         }));
     deferred(anchored().position(bounds.origin).snap_to_window().child(menu))
         .with_priority(3)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu() -> Vec<Entry> {
+        let leaf = |name: &str| Item::raw(name.to_owned()).entry();
+        let kind = Item::raw("kind").submenu(vec![leaf("cube"), leaf("disc")]).entry();
+        vec![leaf("copy"), Entry::Separator, Item::raw("add").submenu(vec![leaf("x"), kind]).entry()]
+    }
+
+    #[test]
+    fn nested_submenus_open_beside_their_parent_and_stay_in_the_window() {
+        let menu = menu();
+        let at = |x: f32, path: &[usize]| layout(point(px(x), px(780.)), &menu, path, (1280., 800.));
+        assert_eq!(at(100., &[]).len(), 1);
+        // Рядок без підменю нічого не відкриває.
+        assert_eq!(at(100., &[0]).len(), 1);
+        let panels = at(100., &[2, 1]);
+        assert_eq!(panels.len(), 3);
+        assert!(panels[1].0.left() > panels[0].0.left() && panels[2].0.left() > panels[1].0.left());
+        // Біля правого краю — ліворуч.
+        let panels = at(1200., &[2, 1]);
+        assert!(panels[2].0.left() < panels[1].0.left() && panels[1].0.left() < panels[0].0.left());
+        for (bounds, _) in panels {
+            assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(800.));
+        }
+    }
+
+    #[test]
+    fn hovering_closes_deeper_submenus() {
+        assert_eq!(hover_path(&[2, 1], 0, None), Vec::<usize>::new());
+        assert_eq!(hover_path(&[2, 1], 0, Some(4)), [4]);
+        assert_eq!(hover_path(&[2, 1], 1, None), [2]);
+        assert_eq!(hover_path(&[2, 1], 2, None), [2, 1]);
+    }
 }

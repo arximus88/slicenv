@@ -20,7 +20,7 @@ pub use rules::{
     OptionState, ToggleContext, is_enabled, is_visible, option_state, option_state_with_context,
 };
 pub use schema::{
-    Group, Line, Locale, LocalizedOption, Mode, OptionDef, OptionType, Page, PresetType, Schema,
+    Group, Line, Locale, LocalizedOption, Mode, OptionDef, OptionType, Page, PlainText, PresetType, Schema,
     Scope,
 };
 pub use value::{ParsedValue, TypedValue, ValidationError};

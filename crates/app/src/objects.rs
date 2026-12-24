@@ -7,14 +7,13 @@ use anyhow::Context as _;
 use gpui::{Context, Entity, SharedString, Window, div, prelude::*, px};
 use gpui_component::{
     input::{Input, InputEvent, InputState},
-    tooltip::Tooltip,
 };
 use project::{DQuat, DVec3, InstanceRef, Project};
 use viewer::Plate;
 
 use crate::{
     theme::zed,
-    ui::{self, IconName, Toggle as _},
+    ui::{self, IconName, PrimaryAction as _, Toggle as _, Tooltip},
     widgets::ToastKind,
     workspace::Workspace,
 };
@@ -469,7 +468,7 @@ impl Workspace {
                 let cancel = ui::ghost_button("arrange-cancel", None, "Скасувати")
                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
                 let confirm = ui::accent_button("arrange-overflow", IconName::LayoutGrid, "Додати пластини", true)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_primary(cx.listener(move |this, _, window, cx| {
                         this.close_modal(cx);
                         if this.project.as_ref() == Some(before.as_ref())
                             && this.active_plate_number() == Some(number)

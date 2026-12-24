@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::{
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::ToastKind,
     workspace::Workspace,
 };
@@ -54,7 +54,7 @@ impl Workspace {
                                     })),
                             )
                             .child(
-                                ui::accent_button("close-file-save", IconName::Save, "Зберегти", true).on_click(
+                                ui::accent_button("close-file-save", IconName::Save, "Зберегти", true).on_primary(
                                     cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
                                         ws.prompt_save_and_close(window, cx);
@@ -265,6 +265,8 @@ pub fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement>
     let menu = div()
         .id("file-menu")
         .occlude()
+        .relative()
+        .child(ui::menu_area())
         .min_w(px(220.))
         .flex()
         .flex_col()

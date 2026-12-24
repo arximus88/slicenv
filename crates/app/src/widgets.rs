@@ -18,7 +18,7 @@ use gpui_component::{
 
 use crate::{
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
 };
 
 // ---- випадний список ----
@@ -200,7 +200,7 @@ impl Dropdown {
             highlighted: 0,
             disabled: false,
             menu_max_h: px(360.),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             query: None,
             query_source: None,
             query_placeholder: String::new(),
@@ -317,6 +317,14 @@ impl Dropdown {
     pub fn set_selected_index(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
         self.selected = index.filter(|i| *i < self.items.len());
         cx.notify();
+    }
+
+    /// Підпис пункту `item`, як у списку (коротша назва пресета); невідомий пункт — як є.
+    pub fn label_of(&self, item: &str) -> SharedString {
+        match self.items.iter().position(|i| i.as_ref() == item) {
+            Some(index) => self.label(index),
+            None => SharedString::from(item.to_owned()),
+        }
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -467,7 +475,7 @@ impl Render for Dropdown {
                 } else {
                     d.cursor_pointer()
                         .bg(z.element)
-                        .border_color(if self.open {
+                        .border_color(if self.open || (self.focus.is_focused(window) && window.last_input_was_keyboard()) {
                             z.border_focused
                         } else {
                             z.field_border
@@ -515,7 +523,7 @@ impl Render for Dropdown {
                     .or_else(|| self.tooltip.map(|t| crate::i18n::tr(t).into()))
                     .filter(|_| !self.open),
                 |d, tip| {
-                    d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                    d.tooltip(move |window, cx| crate::ui::Tooltip::new(tip.clone()).build(window, cx))
                 },
             )
             .child(
@@ -576,7 +584,7 @@ impl Render for Dropdown {
                     }))
                     .when_some(
                         self.labels.get(index).filter(|l| **l != self.items[index]).map(|_| self.items[index].clone()),
-                        |d, full| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)),
+                        |d, full| d.tooltip(move |window, cx| crate::ui::Tooltip::new(full.clone()).build(window, cx)),
                     )
                     .when(selected, |d| {
                         d.child(ui::icon(IconName::Check).text_color(z.accent))
@@ -600,6 +608,8 @@ impl Render for Dropdown {
                         div()
                             .id("dropdown-menu")
                             .occlude()
+                            .relative()
+                            .child(ui::menu_area())
                             .w(width)
                             .flex()
                             .flex_col()
@@ -699,7 +709,11 @@ impl Render for Dropdown {
             .with_priority(3)
         });
 
-        div().w_full().min_w_0().child(trigger).children(menu)
+        div().key_context("Dropdown")
+            // Escape закриває лише відкритий список, а не діалог навколо нього.
+            .when(self.open, |d| {
+                d.on_action(cx.listener(|this, _: &crate::CloseModal, window, cx| this.set_open(false, window, cx)))
+            }).w_full().min_w_0().child(trigger).children(menu)
     }
 }
 
@@ -972,6 +986,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool, disabled: bool) -> Stat
                     )
                 }),
         )
+        .when(!disabled, ui::dialog_toggle)
 }
 
 /// Радіокнопка Zed: коло 16 px, у вибраної — акцентна крапка 8 px. Парні розміри
@@ -1007,6 +1022,7 @@ pub fn radio(id: impl Into<ElementId>, selected: bool, disabled: bool) -> Statef
                     d.child(div().size(px(8.)).rounded_full().bg(z.accent))
                 }),
         )
+        .when(!disabled, ui::dialog_toggle)
 }
 
 /// Перемикач Zed: невелика «пігулка», увімкнений — акцентний.
@@ -1043,6 +1059,7 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<gpui::Div> {
                     z.text_muted
                 })),
         )
+        .map(ui::dialog_toggle)
 }
 
 /// Тонка смуга прогресу (0–100).
@@ -1096,6 +1113,12 @@ pub fn progress_indeterminate(id: impl Into<gpui::ElementId>) -> gpui::AnyElemen
 /// Поле вводу в рамці Zed: без тіні й кілець, при фокусі межа синіє.
 pub fn field(state: &Entity<InputState>, input: Input, window: &Window, cx: &App) -> gpui::Div {
     field_with(state, input.xsmall(), window, cx)
+}
+
+/// Ставить курсор у поле з готовою назвою й виділяє її: набране замінює, а не дописується.
+pub fn focus_selected(state: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    window.focus(&state.focus_handle(cx), cx);
+    state.update(cx, |input, cx| input.select_all(window, cx));
 }
 
 /// Поле з текстом `text_sm` — того самого розміру, що й `Dropdown` над ним у формі.
@@ -1214,7 +1237,8 @@ pub fn modal(
                 .flex_none()
                 .items_center()
                 .h(px(36.))
-                .px(px(12.))
+                .pl(px(12.))
+                .pr(px(6.))
                 .border_b_1()
                 .border_color(z.border_variant)
                 .child(
@@ -1228,7 +1252,12 @@ pub fn modal(
                             crate::i18n::tr(&title)
                         }),
                 )
-                .child(ui::kbd("Esc")),
+                // Остання зупинка Tab: спершу поля й кнопки самого діалогу.
+                .child(
+                    ui::icon_button("modal-close", IconName::X, "Закрити (Esc)")
+                        .tab_index(1)
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::CloseModal), cx)),
+                ),
         )
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
         .children(footer.map(|f| {
@@ -1379,9 +1408,58 @@ impl crate::workspace::Workspace {
 
     fn show_modal(&mut self, builder: ModalBuilder, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = Some(builder);
+        self.modal_serial += 1;
+        self.modal_primary = None;
         self.leaving = None;
-        window.focus(&self.focus, cx);
+        ui::hush_tooltips(window.mouse_position());
+        // Діалог відкрито з іншого діалогу: фокус міг лишитися на кнопці, якої вже нема.
+        window.focus(&self.modal_focus, cx);
         cx.notify();
+    }
+
+    /// Enter у діалозі: те саме, що клік по його головній кнопці. Немає її — нехай клавішу
+    /// візьме елемент у фокусі.
+    pub(crate) fn accept_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(primary) = self.modal_primary.clone().filter(|_| self.modal.is_some()) else {
+            cx.propagate();
+            return;
+        };
+        let (this, serial) = (cx.entity(), self.modal_serial);
+        window.defer(cx, move |window, cx| {
+            let ws = this.read(cx);
+            if ws.modal.is_some() && ws.modal_serial == serial {
+                primary(&ClickEvent::Keyboard(Default::default()), window, cx);
+            }
+        });
+    }
+
+    /// Хто тримає клавіші, коли вміст, що мав фокус, зник.
+    pub(crate) fn home_focus(&self) -> FocusHandle {
+        match (&self.modal, &self.wizard) {
+            (Some(_), _) => self.modal_focus.clone(),
+            (None, Some(wizard)) => wizard.focus.clone(),
+            (None, None) => self.focus.clone(),
+        }
+    }
+
+    /// Tab і Shift+Tab у діалозі чи майстрі: зупинки поза ним пропускаються.
+    pub(crate) fn cycle_dialog_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let scope = self.home_focus();
+        let before = window.focused(cx);
+        let mut outside = Vec::new();
+        loop {
+            if forward { window.focus_next(cx) } else { window.focus_prev(cx) }
+            let Some(now) = window.focused(cx) else { break };
+            if now != scope && scope.contains(&now, window) {
+                return;
+            }
+            // Коло замкнулося: у діалозі немає жодної зупинки.
+            if outside.contains(&now) {
+                break;
+            }
+            outside.push(now);
+        }
+        window.focus(&before.unwrap_or(scope), cx);
     }
 
     /// Сцену закриває діалог або майстер: клавіші проєкту не діють.
@@ -1421,9 +1499,10 @@ impl crate::workspace::Workspace {
                         div()
                             .flex()
                             .gap(px(6.))
+                            // Enter тут скасовує: видалити навмання, однією клавішею, не можна.
                             .child(
                                 ui::ghost_button("confirm-cancel", None, "Скасувати")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                                    .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(ok.on_click(cx.listener(move |this, _, window, cx| {
                                 this.close_modal(cx);
@@ -1451,13 +1530,14 @@ impl crate::workspace::Workspace {
         let mut out = Vec::new();
         if self.wizard.is_some() {
             out.push(
-                deferred(crate::wizard::render(self, window, cx))
+                deferred(ui::dialog_scope(|| crate::wizard::render(self, window, cx)).0)
                     .with_priority(1)
                     .into_any_element(),
             );
         }
         if let Some(builder) = self.modal.clone() {
-            let content = builder(self, window, cx);
+            let (content, primary) = ui::dialog_scope(|| builder(self, window, cx));
+            self.modal_primary = primary;
             out.push(
                 deferred(
                     div()
@@ -1483,6 +1563,7 @@ impl crate::workspace::Workspace {
                         .child(
                             div()
                                 .id("modal")
+                                .track_focus(&self.modal_focus)
                                 .relative()
                                 .occlude()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

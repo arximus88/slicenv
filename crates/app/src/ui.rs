@@ -3,8 +3,16 @@
 //! Розміри — як у Zed: заголовок 34 px, вкладки 32 px, рядки списків 24 px, рядок стану 28 px,
 //! іконки 14 px, скруглення 4 px. Наведення підсвічує фон, вибране — `element_selected`.
 
-use gpui::{AnyElement, ElementId, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
-use gpui_component::{Icon, tooltip::Tooltip};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use gpui::{
+    AnyElement, AnyView, App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, Pixels, Point, SharedString, Stateful,
+    Window, div, prelude::*, px,
+};
+use gpui_component::Icon;
 pub use gpui_kit_assets::IconName;
 
 use crate::theme::{MONO_FONT, zed};
@@ -13,6 +21,139 @@ fn translated(value: impl Into<SharedString>) -> String {
     let value: SharedString = value.into();
     crate::i18n::tr(&value)
 }
+
+// ---- підказки ----
+
+thread_local! {
+    /// Де був вказівник, коли натиснули кнопку миші або відкрили діалог. Доки він там, підказки
+    /// мовчать: інакше підказка кнопки, яку щойно натиснули, лягає на відкрите нею меню.
+    static HUSHED: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    /// Відкриті меню цього кадру: підказки елементів поза ними не показуються.
+    static MENUS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Тремтіння руки після кліку — ще не наведення на щось нове.
+const HUSH_RADIUS: f32 = 4.;
+
+pub(crate) fn hush_tooltips(at: Point<Pixels>) {
+    HUSHED.set(Some(at));
+}
+
+/// Початок кадру: відкриті меню позначать себе знову ([`menu_area`]).
+pub(crate) fn forget_menus() {
+    MENUS.with_borrow_mut(Vec::clear);
+}
+
+/// Дитина поверхні меню: повідомляє, де воно.
+pub(crate) fn menu_area() -> impl IntoElement {
+    gpui::canvas(|bounds, _, _| MENUS.with_borrow_mut(|menus| menus.push(bounds)), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
+}
+
+fn tooltips_quiet(mouse: Point<Pixels>) -> bool {
+    if let Some(at) = HUSHED.get() {
+        let moved = mouse - at;
+        if f32::from(moved.x).hypot(f32::from(moved.y)) <= HUSH_RADIUS {
+            return true;
+        }
+        HUSHED.set(None);
+    }
+    MENUS.with_borrow(|menus| !menus.is_empty() && !menus.iter().any(|menu| menu.contains(&mouse)))
+}
+
+/// Підказка, що поступається меню й діалогам. Усі підказки застосунку — через неї, не через
+/// `gpui_component::tooltip::Tooltip`.
+pub struct Tooltip(gpui_component::tooltip::Tooltip);
+
+struct QuietTooltip(AnyView);
+
+impl Tooltip {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
+        Self(gpui_component::tooltip::Tooltip::new(text))
+    }
+
+    pub fn element<E: IntoElement>(builder: impl Fn(&mut Window, &mut App) -> E + 'static) -> Self {
+        Self(gpui_component::tooltip::Tooltip::element(builder))
+    }
+
+    pub fn build(self, window: &mut Window, cx: &mut App) -> AnyView {
+        let view = self.0.build(window, cx);
+        cx.new(|_| QuietTooltip(view)).into()
+    }
+}
+
+impl Styled for Tooltip {
+    fn style(&mut self) -> &mut gpui::StyleRefinement {
+        self.0.style()
+    }
+}
+
+impl Render for QuietTooltip {
+    fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().when(!tooltips_quiet(window.mouse_position()), |d| d.child(self.0.clone()))
+    }
+}
+
+// ---- клавіатура в діалозі ----
+
+pub type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+thread_local! {
+    /// Зараз будується вміст діалогу; усередині — його головна дія, щойно вона трапилась.
+    static DIALOG: RefCell<Option<Option<Click>>> = const { RefCell::new(None) };
+}
+
+/// Будує вміст діалогу: його кнопки й перемикачі стають зупинками Tab. Повертає ще й головну дію.
+///
+/// Поза діалогом кнопки фокуса не беруть: клік по панелі інструментів не має забирати клавіші в сцени.
+pub(crate) fn dialog_scope<R>(build: impl FnOnce() -> R) -> (R, Option<Click>) {
+    let outer = DIALOG.replace(Some(None));
+    let content = build();
+    (content, DIALOG.replace(outer).flatten())
+}
+
+fn in_dialog() -> bool {
+    DIALOG.with_borrow(Option::is_some)
+}
+
+/// Обводка фокуса з клавіатури: усередині елемента, тож не зсуває сусідів і не обрізається.
+pub(crate) fn focus_ring(s: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    s.shadow(vec![gpui::BoxShadow {
+        color: zed().accent,
+        offset: gpui::point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: true,
+    }])
+}
+
+/// Зупинка Tab для перемикача: пробіл перемикає, Enter лишається головній дії діалогу.
+pub(crate) fn dialog_toggle(d: Stateful<gpui::Div>) -> Stateful<gpui::Div> {
+    if in_dialog() { d.tab_index(0).focus_visible(focus_ring) } else { d }
+}
+
+/// Зупинка Tab для кнопки: Enter і пробіл натискають саме її.
+pub(crate) fn dialog_button(d: Stateful<gpui::Div>) -> Stateful<gpui::Div> {
+    if in_dialog() { dialog_toggle(d).key_context("Button") } else { d }
+}
+
+pub trait PrimaryAction: StatefulInteractiveElement + Sized {
+    /// Клік, що є головною дією діалогу: Enter робить те саме.
+    ///
+    /// Незворотну дію сюди не ставити: у такому діалозі Enter — це «Скасувати».
+    fn on_primary(self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        let click: Click = Rc::new(listener);
+        DIALOG.with_borrow_mut(|dialog| {
+            if let Some(primary) = dialog {
+                *primary = Some(click.clone());
+            }
+        });
+        self.on_click(move |event, window, cx| click(event, window, cx))
+    }
+}
+impl PrimaryAction for Stateful<gpui::Div> {}
 
 pub const TAB_HEIGHT: f32 = 32.;
 pub const ROW_HEIGHT: f32 = 24.;
@@ -81,6 +222,7 @@ fn square_button(
         })
         .child(content)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .map(dialog_button)
 }
 
 /// Іконка-кнопка руйнівної дії (видалити): червоніє при наведенні.
@@ -105,6 +247,7 @@ pub fn danger_icon_button(
         .active(|s| s.bg(z.error.opacity(0.2)))
         .child(icon(name))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .map(dialog_button)
 }
 
 /// Іконка плаваючого тулбара під 3D-сценою: більша за звичайну, бо тулбар лежить
@@ -156,6 +299,7 @@ pub fn danger_button(
         .active(|s| s.bg(z.error.opacity(0.2)))
         .child(icon(icon_name))
         .child(translated(label))
+        .map(dialog_button)
 }
 
 pub trait Toggle: Sized + Styled {
@@ -172,7 +316,8 @@ pub trait Toggle: Sized + Styled {
     /// Неактивний елемент: приглушений і без наведення.
     fn inert(self, disabled: bool) -> Self {
         if disabled {
-            self.text_color(zed().text_placeholder).opacity(0.5)
+            // Блідіше неактивну кнопку вже не прочитати (було 2:1, треба не менше 3:1).
+            self.text_color(zed().text_placeholder).opacity(0.92)
         } else {
             self
         }
@@ -222,6 +367,7 @@ pub fn ghost_button(
         .active(|s| s.bg(z.element_selected))
         .children(icon_name.map(|n| icon(n).text_color(z.text_muted)))
         .child(translated(label))
+        .map(dialog_button)
 }
 
 /// Як `ghost_button`, але без підпису: вміст (наприклад назву з трикрапкою) додає викликач.
@@ -242,6 +388,7 @@ pub fn ghost_button_bare(id: impl Into<ElementId>, icon_name: IconName) -> State
         .hover(|s| s.bg(z.element_hover))
         .active(|s| s.bg(z.element_selected))
         .child(icon(icon_name).flex_none().text_color(z.text_muted))
+        .map(dialog_button)
 }
 
 /// Головна дія — «тонований» стиль Zed: напівпрозорий акцент, акцентний текст.
@@ -279,6 +426,7 @@ pub fn accent_button(
         })
         .child(icon(icon_name))
         .child(translated(label))
+        .when(enabled, dialog_button)
 }
 
 /// Підказка клавіш (Ctrl+R) — моноширинна й приглушена.
@@ -292,7 +440,7 @@ pub fn kbd(keys: &'static str) -> impl IntoElement {
         .border_color(z.border_variant)
         .font_family(MONO_FONT)
         .text_xs()
-        .text_color(z.text_placeholder)
+        .text_color(z.text_muted)
         .child(keys)
 }
 
@@ -625,4 +773,39 @@ pub fn scene_control(id: impl Into<ElementId>) -> Stateful<gpui::Div> {
         .on_mouse_down(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
         .on_mouse_move(|_, _, cx| cx.stop_propagation())
         .on_scroll(|_, _, cx| cx.stop_propagation())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn tooltips_wait_for_open_menus_and_clicks() {
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        forget_menus();
+        HUSHED.set(None);
+        assert!(!tooltips_quiet(at(10., 10.)));
+        // Меню відкрите: мовчить усе поза ним, пункти самого меню пояснюють себе далі.
+        MENUS.with_borrow_mut(|m| m.push(Bounds { origin: at(100., 100.), size: size(px(50.), px(50.)) }));
+        assert!(tooltips_quiet(at(10., 10.)));
+        assert!(!tooltips_quiet(at(120., 120.)));
+        forget_menus();
+        assert!(!tooltips_quiet(at(10., 10.)));
+        // Клік прибирає підказку, доки вказівник не зрушив із місця.
+        hush_tooltips(at(10., 10.));
+        assert!(tooltips_quiet(at(12., 11.)));
+        assert!(!tooltips_quiet(at(30., 10.)));
+        assert!(!tooltips_quiet(at(10., 10.)));
+    }
+
+    #[test]
+    fn only_a_dialog_collects_its_main_action() {
+        assert!(!in_dialog());
+        let _ = div().id("a").on_primary(|_, _, _| {});
+        let ((), none) = dialog_scope(|| assert!(in_dialog()));
+        assert!(none.is_none());
+        let (_, main) = dialog_scope(|| div().id("b").on_primary(|_, _, _| {}));
+        assert!(main.is_some() && !in_dialog());
+    }
 }

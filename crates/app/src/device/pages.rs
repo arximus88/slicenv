@@ -76,7 +76,8 @@ pub(super) fn main_pane(
                     })),
             )
         })
-        .children(cloud.updated.map(|t| {
+        // Поки дані свіжі, лічильник лише мигтів щосекунди.
+        .children(cloud.updated.filter(|t| t.elapsed() > super::guard::MOTION_MAX_AGE).map(|t| {
             let secs = t.elapsed().as_secs();
             div()
                 .text_xs()
@@ -125,7 +126,7 @@ pub(super) fn main_pane(
                 tab(
                     "device-tab-hms",
                     IconName::TriangleAlert,
-                    "HMS",
+                    "Повідомлення",
                     DeviceTab::Hms,
                 )
                 .when(hms_count > 0, |d| {
@@ -327,7 +328,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
                         .items_center()
                         .justify_center()
                         .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                            crate::ui::Tooltip::new(tip.clone()).build(window, cx)
                         })
                         .child(
                             ui::icon(IconName::Box)
@@ -591,7 +592,7 @@ fn control_panel(
     let fans = [
         (
             FanKind::Part,
-            "Обдув деталі",
+            "Обдув",
             s.fans.part,
             inputs.map(|i| &i.part_fan),
         ),
@@ -1106,7 +1107,7 @@ fn hms_tab(_cloud: &CloudState, s: &PrinterStatus, cx: &mut Context<Workspace>) 
             .child(wiki(format!("hms-wiki-{i}"), wiki_url(&code)))
     });
 
-    let hms = card("Повідомлення HMS", Vec::new())
+    let hms = card("Повідомлення принтера", Vec::new())
         .children(items)
         .when(s.hms.is_empty(), |d| {
             d.child(
@@ -1118,7 +1119,7 @@ fn hms_tab(_cloud: &CloudState, s: &PrinterStatus, cx: &mut Context<Workspace>) 
                     .text_sm()
                     .text_color(z.success)
                     .child(ui::icon(IconName::CircleCheck))
-                    .child(tr("Активних повідомлень HMS немає")),
+                    .child(tr("Принтер ні про що не попереджає")),
             )
         })
         .child(note(
