@@ -2329,7 +2329,7 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     } else if missing {
         body = body.child(ws.offline_note(
             "wizard-engine-leave-offline",
-            "Рушія нарізки не знайдено, а встановлення з інтернету вимкнено в режимі офлайн. Встановіть Bambu Studio чи OrcaSlicer іншим способом або вимкніть режим офлайн.",
+            "Рушія нарізки не знайдено, а в режимі офлайн його не завантажити. Вимкніть режим офлайн або встановіть Bambu Studio чи OrcaSlicer самі.",
             cx,
         ));
     }
@@ -2682,7 +2682,7 @@ fn klipper_form(ws: &mut Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                 d.child(
                     div().text_sm().text_color(z.text_muted).whitespace_normal().child(
                         k.search_error.clone().unwrap_or_else(|| {
-                            tr("У мережі не знайдено нових Moonraker. Потрібен [zeroconf] у moonraker.conf; інакше додайте за адресою.").into()
+                            tr("Нових принтерів Klipper у мережі не знайдено. Додайте свій за адресою.").into()
                         }),
                     ),
                 )
@@ -2972,7 +2972,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
         CloudStage::Offline => {
             body = body.child(ws.offline_note(
                 "wizard-cloud-leave-offline",
-                "Bambu Cloud і встановлення мережевого плагіна Bambu вимкнено в режимі офлайн. Принтер у локальній мережі можна додати без інтернету — вкладка «Bambu в мережі».",
+                "У режимі офлайн Bambu Cloud вимкнено. Додайте принтер на вкладці «Bambu в мережі» — інтернет для цього не потрібен.",
                 cx,
             ));
             return body.into_any_element();
@@ -2996,7 +2996,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                     tr(if cfg!(target_os = "linux") {
                         "Після нарізки кнопка «Друкувати» надішле файл через локальну мережу, збереже його або відкриє в Bambu Studio."
                     } else {
-                        "Друкувати через хмару все одно можна: після нарізки кнопка «Друкувати» передає файл у Bambu Connect або відкриває його в Bambu Studio — принтер вибирається вже там."
+                        "Друкувати можна й так: після нарізки «Друкувати» передасть файл у Bambu Connect або Bambu Studio, а принтер виберете там."
                     }),
                 ))
                 // Bambu Connect для Linux не випускають.
@@ -3057,7 +3057,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                             .items_center()
                             .gap(px(8.))
                             .child(ui::spinner("wizard-plugin-progress"))
-                            .child(div().flex_1().text_xs().text_color(z.text_muted).child(crate::tr_format!("Завантаження і перевірка… {pct:.0}%")))
+                            .child(div().flex_1().text_xs().text_color(z.text_muted).child(crate::tr_format!("Завантаження і перевірка… {pct:.0} %")))
                             .child(
                                 ui::ghost_button("wizard-plugin-cancel", Some(IconName::X), "Скасувати")
                                     .border_1()
@@ -3176,7 +3176,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
             }
             body = body.child(list);
             if any_usable {
-                body = body.child(small("Slicenv збереже власну копію цієї сесії; файли Bambu Studio / OrcaSlicer не змінюються. Це той самий вхід: вихід на сервері розлогінить обидві програми."));
+                body = body.child(small("Slicenv збереже власну копію цього входу, файли іншої програми не зміняться. Вийдете з акаунта — вийдуть обидві програми."));
             }
             // Вторинна дія не дублює головну: якщо в картці вже є «Увійти через браузер» —
             // лишається тільки вхід паролем.

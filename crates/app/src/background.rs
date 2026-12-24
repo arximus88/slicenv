@@ -316,7 +316,7 @@ pub(crate) fn show(work: Work, display: Display, cx: &mut App) {
                     agent.opening = false;
                     agent.waiting.clear();
                 });
-                notify("window", "Не вдалося відкрити вікно Slicenv", "Проєкти на місці. Спробуй ще раз.", cx);
+                notify("window", "Не вдалося відкрити вікно Slicenv", "Проєкти на місці. Спробуйте ще раз.", cx);
             });
         }
     })
@@ -494,7 +494,7 @@ fn tell(cx: &mut App) {
         return;
     }
     let body = match shown {
-        Shown::No => "Іконки в треї ця система не показує. Щоб відкрити вікно чи вийти, запусти Slicenv ще раз.",
+        Shown::No => "Іконки в треї ця система не показує. Щоб відкрити вікно чи вийти, запустіть Slicenv ще раз.",
         _ => "Відкрити вікно чи вийти можна з іконки в треї або запустивши Slicenv ще раз.",
     };
     notify("background", "Slicenv працює у фоні", body, cx);
@@ -519,7 +519,7 @@ fn save_preferences(preferences: &Preferences, cx: &App) {
 }
 
 fn draft_failed(cx: &mut App) {
-    let body = "Відкрий Slicenv і збережи проєкт: після вимкнення комп’ютера він зникне.";
+    let body = "Відкрийте Slicenv і збережіть проєкт: після вимкнення комп’ютера він зникне.";
     notify("draft", "Чернетку проєкту не записано", body, cx);
 }
 
@@ -770,7 +770,7 @@ impl Agent {
         self.rest(cx);
         match event {
             Event::Called => self.mark_used(cx),
-            Event::Sliced => notify("chat", "Claude нарізав пластину в Slicenv", "Клацни, щоб переглянути й надрукувати.", cx),
+            Event::Sliced => notify("chat", "Claude нарізав пластину в Slicenv", "Клацніть, щоб переглянути й надрукувати.", cx),
             Event::Edited(tool) => {
                 let switch = self.switch.clone();
                 self.saving = Some(cx.spawn(async move |_, cx| {
@@ -793,7 +793,7 @@ impl Agent {
                     return;
                 }
                 self.noticed = Some(std::time::Instant::now());
-                notify("chat", title, "Клацни, щоб відкрити проєкт.", cx);
+                notify("chat", title, "Клацніть, щоб відкрити проєкт.", cx);
             }
         }
     }

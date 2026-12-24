@@ -50,7 +50,7 @@ impl fmt::Display for TlsProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::BadEncoding => "пошкоджений сертифікат",
-            Self::NotYetValid => "сертифікат ще не дійсний (перевір годинник)",
+            Self::NotYetValid => "сертифікат ще не дійсний (перевірте годинник)",
             Self::Expired => "сертифікат прострочений",
             Self::UnknownIssuer => "ланцюжок не веде до BBL CA",
             Self::NotCa => "проміжний сертифікат не є CA",

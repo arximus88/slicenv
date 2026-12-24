@@ -366,7 +366,7 @@ impl Workspace {
         let keys = [
             ("layer_height", "Висота шару, мм"),
             ("sparse_infill_density", "Заповнення, %"),
-            ("wall_loops", "Стінок"),
+            ("wall_loops", "Периметрів"),
         ];
         let fields: Vec<_> = keys
             .into_iter()
@@ -605,7 +605,7 @@ impl Workspace {
                                 anyhow::ensure!(
                                     path.extension()
                                         .is_some_and(|e| e.eq_ignore_ascii_case("stl")),
-                                    "Для додавання обери STL; проєкти 3MF відкриваються через Головну."
+                                    "Додати на пластину можна STL. Проєкт 3MF відкрийте на «Головній»."
                                 );
                                 project::Project::load_stl(&path)
                             })

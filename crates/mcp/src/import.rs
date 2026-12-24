@@ -59,7 +59,7 @@ impl Source<'_> {
                 read_bytes(&download(url)?, &name, LoadLimits::LOCAL)?
             }
             (None, None, Some(data)) => read_bytes(&decode(data)?, "model", LoadLimits::LOCAL)?,
-            _ => bail!("передай рівно одне джерело: path, url або data_base64"),
+            _ => bail!("передайте рівно одне джерело: path, url або data_base64"),
         };
         if let Some(name) = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             model.name = project::clean_name(name);
@@ -200,7 +200,7 @@ fn check_url(url: &url::Url) -> Result<SocketAddr> {
     };
     ensure!(
         addresses.iter().all(|a| is_public(a.ip())),
-        "адреса в локальній мережі: модель завантажується лише з інтернету, для місцевого файлу передай path"
+        "адреса в локальній мережі: модель завантажується лише з інтернету, для місцевого файлу передайте path"
     );
     // IPv4 надійніший там, де IPv6 оголошено, але не маршрутизується.
     addresses

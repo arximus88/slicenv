@@ -115,7 +115,7 @@ impl Project {
         if !keys.is_empty() {
             match contents {
                 PlateContents::Refuse => bail!(
-                    "на пластині {index} є об’єкти ({}): вкажи, видалити їх чи перенести",
+                    "на пластині {index} є об’єкти ({}): вкажіть, видалити їх чи перенести",
                     keys.len()
                 ),
                 PlateContents::Delete => next.delete_instances(&keys)?,
@@ -236,7 +236,7 @@ impl Project {
         let source = next.instance(key)?.clone();
         let plate = plate
             .or(source.plate)
-            .context("об’єкт поза пластинами: вкажи пластину для копій")?;
+            .context("об’єкт поза пластинами: вкажіть пластину для копій")?;
         next.ensure_unlocked(plate)?;
         let mut copies = Vec::new();
         for _ in 0..count {

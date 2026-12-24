@@ -33,12 +33,12 @@ impl Project {
             let object = self.object(key.object)?;
             ensure!(
                 object.config == first_config,
-                "не можна злити обʼєкти з різними налаштуваннями обʼєкта"
+                "не можна злити об’єкти з різними налаштуваннями об’єкта"
             );
             ensure!(
                 self.object_layer_ranges(key.object)
                     .is_none_or(|r| r.is_empty()),
-                "не можна злити обʼєкт із діапазонами шарів"
+                "не можна злити об’єкт із діапазонами шарів"
             );
             let instance = self.instance(*key)?;
             ensure!(
@@ -112,9 +112,9 @@ impl Project {
         ensure!(
             self.object_layer_ranges(key.object)
                 .is_none_or(|r| r.is_empty()),
-            "не можна розділити обʼєкт із діапазонами шарів"
+            "не можна розділити об’єкт із діапазонами шарів"
         );
-        ensure!(source.volumes.len() >= 2, "обʼєкт уже має одну частину");
+        ensure!(source.volumes.len() >= 2, "об’єкт уже має одну частину");
         let instance = self.instance(key)?.clone();
         let mut ids: Vec<ObjectId> = Vec::new();
         let mut next = self.last_object_id();
@@ -165,7 +165,7 @@ impl Project {
             .objects
             .iter_mut()
             .find(|o| o.id == object)
-            .ok_or_else(|| anyhow::anyhow!("немає обʼєкта {object}"))?;
+            .ok_or_else(|| anyhow::anyhow!("немає об’єкта {object}"))?;
         ensure!(volume < target.volumes.len(), "немає частини {volume}");
         ensure!(
             kind == VolumeKind::Part
@@ -174,7 +174,7 @@ impl Project {
                     .iter()
                     .enumerate()
                     .any(|(i, v)| i != volume && v.kind == VolumeKind::Part),
-            "об’єкт повинен мати щонайменше одну позитивну деталь"
+            "об’єкт повинен мати щонайменше одну деталь"
         );
         target.volumes[volume].kind = kind;
         Ok(())
@@ -185,7 +185,7 @@ impl Project {
         self.objects
             .iter_mut()
             .find(|o| o.id == object)
-            .ok_or_else(|| anyhow::anyhow!("немає обʼєкта {object}"))?
+            .ok_or_else(|| anyhow::anyhow!("немає об’єкта {object}"))?
             .config = config;
         Ok(())
     }
@@ -200,7 +200,7 @@ impl Project {
             .objects
             .iter_mut()
             .find(|o| o.id == object)
-            .ok_or_else(|| anyhow::anyhow!("немає обʼєкта {object}"))?;
+            .ok_or_else(|| anyhow::anyhow!("немає об’єкта {object}"))?;
         target
             .volumes
             .get_mut(volume)

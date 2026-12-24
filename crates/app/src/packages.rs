@@ -37,7 +37,7 @@ impl Progress {
                     self.downloaded as f64 / 1048576.,
                     total as f64 / 1048576.,
                     self.percent
-                        .map(|p| format!(" · {p:.0}%"))
+                        .map(|p| format!(" · {}", crate::i18n::percent(format!("{p:.0}"))))
                         .unwrap_or_default()
                 ),
                 None => {
@@ -653,9 +653,9 @@ impl Workspace {
             } else {status=status.child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(&ws.packages.status)));}
             let mut body=div().flex().flex_col().p(px(12.)).gap(px(10.))
                 .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(match crate::engine_manager::Os::CURRENT {
-                    crate::engine_manager::Os::Windows => "Офіційні portable-збірки для Windows під ваш процесор: розпаковуються в теку Slicenv без інсталятора, прав адміністратора й ярликів. Нові версії встановлюються поруч; активний рушій обирається окремо.",
-                    crate::engine_manager::Os::Mac => "Офіційні збірки для macOS (DMG). Нові версії встановлюються поруч; активний рушій обирається окремо.",
-                    crate::engine_manager::Os::Linux => "Офіційні Linux x86_64 пакети. Нові версії встановлюються поруч; активний рушій обирається окремо.",
+                    crate::engine_manager::Os::Windows => "Офіційні збірки для Windows: без інсталятора й прав адміністратора. Нова версія стане поруч зі старою; активний рушій вибирається окремо.",
+                    crate::engine_manager::Os::Mac => "Офіційні збірки для macOS (DMG). Нова версія стане поруч зі старою; активний рушій вибирається окремо.",
+                    crate::engine_manager::Os::Linux => "Офіційні збірки для Linux x86_64. Нова версія стане поруч зі старою; активний рушій вибирається окремо.",
                 })))
                 .when(offline,|d|d.child(ws.offline_note("package-leave-offline","Список випусків і встановлення рушіїв потребують інтернету. Встановлені версії можна вибрати чи видалити.",cx)))
                 // В офлайні канали й оновлення недоступні, а рядок статусу лише повторив би банер:

@@ -131,7 +131,7 @@ impl JobStatus {
             text.push_str(&format!(" · {stage}"));
         }
         if let Some(percent) = self.progress.as_ref().and_then(|p| p()) {
-            text.push_str(&format!(" · {percent}%"));
+            text.push_str(&format!(" · {}", crate::i18n::percent(percent)));
         }
         Some(text)
     }
@@ -701,7 +701,7 @@ mod tests {
         jobs.set_progress(slice, Arc::new(|| Some(40)));
         jobs.begin(JobKind::Orient);
         let shown: Vec<_> = jobs.status().filter_map(JobStatus::text).collect();
-        assert_eq!(shown, ["Нарізаю пластину 2… 0 с · 40%", "Автоорієнтація…"]);
+        assert_eq!(shown, ["Нарізаю пластину 2… 0 с · 40 %", "Автоорієнтація…"]);
         assert!(jobs.needs_ticker());
         jobs.cancel(JobKind::Slice);
         assert!(!jobs.needs_ticker());
@@ -715,7 +715,7 @@ mod tests {
         jobs.set_stage(id, Arc::new(|| Some("layer 80".into())));
         jobs.set_progress(id, Arc::new(|| Some(80)));
         let shown: Vec<_> = jobs.status().filter_map(JobStatus::text).collect();
-        assert_eq!(shown, ["Orient · layer 80 · 80%"]);
+        assert_eq!(shown, ["Orient · layer 80 · 80 %"]);
     }
 
     fn project_with_plate() -> (Project, u32) {

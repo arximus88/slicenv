@@ -292,14 +292,14 @@ pub fn command_block(
     let job = job.ok_or_else(|| tr("Чекаю на стан принтера…"))?;
     if job.state.is_active() && !command.allowed_while_printing() {
         return Err(tr(
-            "Під час друку можна змінювати лише температури: рух, Home, вентилятор і консоль заблоковані",
+            "Під час друку можна змінювати лише температури: рух, хоумінг, вентилятор і консоль заблоковано",
         ));
     }
     if let Command::Jog(axis, _) = command
         && !job.homed(*axis)
     {
         return Err(crate::tr_format!(
-            "Вісь {axis} не в домашній позиції: спершу виконайте Home",
+            "Вісь {axis} не в домашній позиції: спершу виконайте хоумінг",
             axis = axis.letter()
         ));
     }
@@ -1312,7 +1312,7 @@ impl Workspace {
                                 .text_xs()
                                 .text_color(z.text_muted)
                                 .whitespace_normal()
-                                .child(tr("«Завантажити й друкувати» — Moonraker почне друк одразу після передачі файлу. «Лише завантажити» — файл з’явиться в списку G-code у Mainsail чи Fluidd.")),
+                                .child(tr("«Завантажити й друкувати» — друк почнеться одразу після передачі файлу. «Лише завантажити» — файл чекатиме в Mainsail чи Fluidd.")),
                         )
                         .child(
                             crate::widgets::checkbox("klipper-overwrite", overwrite, false)
@@ -1414,7 +1414,7 @@ fn klipper_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Work
                 .text_sm()
                 .text_color(z.text_muted)
                 .whitespace_normal()
-                .child(tr("Принтер з Klipper і Moonraker (Mainsail, Fluidd, Creality Helper Script). Адреса — та сама, за якою відкривається вебінтерфейс; порт Moonraker типово 7125.")),
+                .child(tr("Адреса — та сама, за якою ви відкриваєте Mainsail чи Fluidd. Порт Moonraker зазвичай 7125.")),
         )
         .child(label("Назва"))
         .child(name_field)
@@ -1428,7 +1428,7 @@ fn klipper_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Work
                 .text_xs()
                 .text_color(z.text_placeholder)
                 .whitespace_normal()
-                .child(tr("Ключ потрібен, лише якщо в moonraker.conf увімкнено [authorization] і ця мережа не в trusted_clients. Його видно в Mainsail: Налаштування → Авторизація, або в ~/printer_data/moonraker.secrets. Ключ зберігається в окремому файлі з доступом лише для вас.")),
+                .child(tr("Ключ потрібен, лише якщо Moonraker його вимагає. Він є в Mainsail: Налаштування → Авторизація. Slicenv зберігає ключ у файлі, доступному лише вам.")),
         )
         .children(k.add_error.clone().map(|e| div().text_sm().text_color(z.error).whitespace_normal().child(e)))
         .when(!k.entries.is_empty(), |d| {
@@ -1514,7 +1514,7 @@ pub fn context_lines(cloud: &CloudState) -> Vec<AnyElement> {
             div()
                 .text_xs()
                 .text_color(z.accent)
-                .child(crate::tr_format!("Завантаження на принтер: {pct:.0}%", pct = p * 100.0))
+                .child(crate::tr_format!("Завантаження на принтер: {pct:.0} %", pct = p * 100.0))
                 .into_any_element(),
         );
     }
@@ -1609,8 +1609,8 @@ pub fn body(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace>
             .child(div().font_family(crate::theme::MONO_FONT).child(value))
     };
     let temp = |cur: Option<f64>, target: Option<f64>| match (cur, target) {
-        (Some(c), Some(t)) if t > 0.0 => format!("{c:.1} / {t:.0} °C"),
-        (Some(c), _) => format!("{c:.1} °C"),
+        (Some(c), Some(t)) if t > 0.0 => crate::tr_format!("{c:.1} / {t:.0} °C"),
+        (Some(c), _) => crate::tr_format!("{c:.1} °C"),
         _ => "—".into(),
     };
     let info = info.unwrap_or_default();

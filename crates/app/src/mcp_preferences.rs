@@ -272,7 +272,7 @@ impl Workspace {
 
         let status = self.mcp_status();
         let mut body = div().flex().flex_col().gap(px(8.)).child(row(
-            "Увімкнути MCP-сервер",
+            "Увімкнути сервер (MCP)",
             None,
             widgets::switch("mcp-enabled", self.preferences.mcp_enabled).on_click(cx.listener(
                 |ws, _, window, cx| {
@@ -322,7 +322,7 @@ impl Workspace {
         }
         body = body
             .child(row(
-                "Дозволити AI-агентам редагувати проєкт",
+                "Дозволити програмам редагувати проєкт",
                 Some("Без дозволу програми лише дивляться й нарізають."),
                 widgets::switch("mcp-edit", self.preferences.mcp_allow_edit).on_click(cx.listener(
                     |ws, _, window, cx| {
@@ -465,7 +465,7 @@ impl Workspace {
 const TOOLS: &[&str] = &[
     "project_summary — пластини, об’єкти, розміри та перетворення",
     "open_project — відкрити файл (потрібен дозвіл редагування)",
-    "list_profiles / get_profile — профілі слайсера",
+    "list_profiles / get_profile — профілі рушія",
     "explain_setting — опис параметра",
     "gcode_stats — статистика G-code",
     "slice_plate — нарізати поточний стан без друку",

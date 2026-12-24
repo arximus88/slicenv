@@ -133,7 +133,8 @@ pub fn plate_title(plate: &viewer::Plate) -> String {
 #[derive(Debug)]
 enum Token {
     Text(String),
-    Field(String),
+    /// Назва й чи просить шаблон десяткові знаки (`{:.2}`).
+    Field(String, bool),
 }
 fn tokens(template: &str) -> Option<Vec<Token>> {
     let mut chars = template.chars().peekable();
@@ -166,7 +167,8 @@ fn tokens(template: &str) -> Option<Vec<Token>> {
             } else {
                 name.into()
             };
-            out.push(Token::Field(key));
+            let decimals = field.split_once(":.").is_some_and(|(_, spec)| spec.starts_with(|c: char| ('1'..='9').contains(&c)));
+            out.push(Token::Field(key, decimals));
         } else if c == '}' {
             if chars.next() != Some('}') {
                 return None;
@@ -182,6 +184,10 @@ fn tokens(template: &str) -> Option<Vec<Token>> {
     Some(out)
 }
 fn format_into(source: &str, translated: &str, rendered: &str) -> Option<String> {
+    format_with(source, translated, rendered, str::to_owned)
+}
+/// `decimal` дістає значення полів із десятковими знаками (`{:.2}`).
+fn format_with(source: &str, translated: &str, rendered: &str, decimal: fn(&str) -> String) -> Option<String> {
     let source = tokens(source)?;
     let target = tokens(translated)?;
     let mut values = HashMap::new();
@@ -189,17 +195,17 @@ fn format_into(source: &str, translated: &str, rendered: &str) -> Option<String>
     for (i, token) in source.iter().enumerate() {
         match token {
             Token::Text(text) => rest = rest.strip_prefix(text)?,
-            Token::Field(key) => {
+            Token::Field(key, decimals) => {
                 let end = match source.get(i + 1) {
                     // Хвіст шаблону («.» після назви рушія «OrcaSlicer 2.5.0») — з кінця: значення
                     // саме може містити цей текст, і перший збіг обрізав би його.
                     Some(Token::Text(next)) if i + 2 == source.len() => rest.strip_suffix(next.as_str())?.len(),
                     Some(Token::Text(next)) => rest.find(next)?,
-                    Some(Token::Field(_)) => return None,
+                    Some(Token::Field(..)) => return None,
                     None => rest.len(),
                 };
-                let value = &rest[..end];
-                if values.insert(key, value).is_some_and(|old| old != value) {
+                let value = if *decimals { decimal(&rest[..end]) } else { rest[..end].to_owned() };
+                if values.insert(key, value.clone()).is_some_and(|old| old != value) {
                     return None;
                 }
                 rest = &rest[end..];
@@ -213,12 +219,33 @@ fn format_into(source: &str, translated: &str, rendered: &str) -> Option<String>
     for token in target {
         match token {
             Token::Text(text) => result.push_str(&text),
-            Token::Field(key) => result.push_str(values.get(&key)?),
+            Token::Field(key, _) => result.push_str(values.get(&key)?),
         }
     }
     Some(result)
 }
+/// Число для показу: українською — з комою («3,7»), іншими мовами — з крапкою. Усе, що не є
+/// одним числом (назва, версія, «0.4;0.6»), лишається як є. Не для полів введення, буфера
+/// обміну й відповідей MCP.
+pub fn decimal(number: &str) -> String {
+    if locale() == settings::Locale::Uk { with_comma(number) } else { number.into() }
+}
+fn with_comma(number: &str) -> String {
+    if number.trim().parse::<f64>().is_ok() { number.replace('.', ",") } else { number.into() }
+}
+/// Частка для показу: «12,5 %» українською, «12.5%» іншими мовами.
+pub fn percent(number: impl std::fmt::Display) -> String {
+    let number = number.to_string();
+    if locale() == settings::Locale::Uk { format!("{} %", with_comma(&number)) } else { format!("{number}%") }
+}
 pub fn formatted(source: &str, rendered: &str) -> String {
+    if locale() == settings::Locale::Uk {
+        return if source.contains(":.") {
+            format_with(source, source, rendered, with_comma).unwrap_or_else(|| rendered.into())
+        } else {
+            rendered.into()
+        };
+    }
     let translated = tr(source);
     if translated == source {
         rendered.into()
@@ -315,6 +342,16 @@ mod tests {
             format_into("Модуль {other:02X}", "Module {other:02X}", "Модуль 0A").unwrap(),
             "Module 0A"
         );
+    }
+    #[test]
+    fn ukrainian_decimals_use_a_comma_only_in_fields_that_ask_for_decimals() {
+        let uk = |source: &str, rendered: &str| format_with(source, source, rendered, with_comma).unwrap();
+        assert_eq!(uk("{time} · {grams:.1} г · {filament}", "20 хв · 3.7 г · PLA 1.75"), "20 хв · 3,7 г · PLA 1.75");
+        assert_eq!(uk("{:.2}×{:.2} мм", "0.42×0.20 мм"), "0,42×0,20 мм");
+        assert_eq!(uk("Рушій {name}: {p:.0} %", "Рушій Orca 2.4.2: 40 %"), "Рушій Orca 2.4.2: 40 %");
+        assert_eq!(with_comma("0.4"), "0,4");
+        assert_eq!(with_comma("02.07.01"), "02.07.01");
+        assert_eq!(with_comma("0.4;0.6"), "0.4;0.6");
     }
     #[test]
     fn system_locale_selects_ukrainian_or_falls_back_to_english() {

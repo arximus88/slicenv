@@ -362,7 +362,7 @@ impl Workspace {
             .map(|_| crate::project_values::shown_value(self, "layer_height", self.editor_value("layer_height")))
             .filter(|v| !v.is_empty());
         match layer {
-            Some(layer) => crate::tr_format!("{filament} · шар {layer} мм", filament = filament, layer = layer),
+            Some(layer) => crate::tr_format!("{filament} · шар {layer} мм", filament = filament, layer = crate::i18n::decimal(&layer)),
             None => filament.to_owned(),
         }
     }

@@ -304,9 +304,9 @@ pub enum LoginError {
 impl fmt::Display for LoginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WrongCredentials => f.write_str("Невірний email або пароль"),
+            Self::WrongCredentials => f.write_str("Неправильний email або пароль"),
             Self::CodeExpired => f.write_str("Код прострочений — новий код надіслано на пошту"),
-            Self::CodeIncorrect => f.write_str("Невірний код підтвердження"),
+            Self::CodeIncorrect => f.write_str("Неправильний код підтвердження"),
             Self::Unexpected => {
                 f.write_str("Сервер Bambu відповів неочікувано — спробуйте пізніше")
             }

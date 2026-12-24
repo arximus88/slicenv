@@ -193,7 +193,7 @@ impl Project {
         self.objects
             .iter()
             .find(|o| o.id == id)
-            .ok_or_else(|| anyhow::anyhow!("немає обʼєкта {id}"))
+            .ok_or_else(|| anyhow::anyhow!("немає об’єкта {id}"))
     }
 
     pub fn instance(&self, key: InstanceRef) -> anyhow::Result<&Instance> {

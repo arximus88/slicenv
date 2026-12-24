@@ -290,22 +290,22 @@ impl Workspace {
         }
         let (title, body) = match home {
             Home::All => (
-                "Home усіх осей (G28)?",
+                "Виконати хоумінг усіх осей (G28)?",
                 "Головка й стіл поїдуть до кінцевиків по X, Y і Z. Переконайтеся, що на столі нічого не заважає.",
             ),
             Home::Xy => (
-                "Home осей X і Y (G28 X Y)?",
+                "Виконати хоумінг осей X і Y (G28 X Y)?",
                 "Головка поїде до кінцевиків X і Y. Переконайтеся, що на шляху нічого немає.",
             ),
             Home::Z => (
-                "Home осі Z (G28 Z)?",
+                "Виконати хоумінг осі Z (G28 Z)?",
                 "Сопло опуститься до столу (датчик чи кінцевик Z). Переконайтеся, що на столі нічого немає.",
             ),
         };
         self.confirm_action(
             title,
             body,
-            "Home",
+            "Хоумінг",
             IconName::House,
             move |ws, cx| ws.klipper_run(vec![Command::Home(home)], None, cx),
             window,
@@ -316,7 +316,7 @@ impl Workspace {
     pub(super) fn confirm_klipper_estop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_action(
             "Аварійна зупинка?",
-            "Klipper негайно вимкне нагрів і мотори (M112) і перейде в shutdown. Друк, якщо йде, буде втрачено. Повернути принтер до роботи — «Перезапустити прошивку».",
+            "Klipper негайно вимкне нагрів і мотори (M112), поточний друк буде втрачено. Щоб працювати далі, натисніть «Перезапустити прошивку».",
             "Зупинити негайно",
             IconName::OctagonAlert,
             |ws, cx| {
@@ -334,7 +334,7 @@ impl Workspace {
     pub(super) fn confirm_firmware_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_action(
             "Перезапустити прошивку?",
-            "Klipper перезапустить MCU (FIRMWARE_RESTART). Нагрів і мотори лишаться вимкненими, осі доведеться знову виконати Home.",
+            "Нагрів і мотори лишаться вимкненими, осі доведеться знову повернути в домашню позицію (FIRMWARE_RESTART).",
             "Перезапустити",
             IconName::RefreshCw,
             |ws, cx| {
@@ -410,7 +410,7 @@ pub fn panel(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace
                 .child(crate::widgets::field(e, gpui_component::input::Input::new(e), window, cx))
         })
     };
-    let cur = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |t| format!("{t:.1}"));
+    let cur = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |t| crate::i18n::decimal(&format!("{t:.1}")));
     // Чому заблоковано: температури — за `Heater`, рух — за `Home`.
     let heat_block = k.allow(&dev, &Command::Heater(HeaterKind::Nozzle, 0)).err();
     let move_block = k.allow(&dev, &Command::Home(Home::All)).err();
@@ -459,7 +459,7 @@ pub fn panel(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace
         "Обдув",
         job.as_ref()
             .and_then(|j| j.part_fan)
-            .map_or_else(|| "—".to_owned(), |f| format!("{:.0}%", f * 100.0)),
+            .map_or_else(|| "—".to_owned(), |f| crate::i18n::percent(format!("{:.0}", f * 100.0))),
         inputs.map(|i| &i.fan),
         "%",
         window,
@@ -515,7 +515,7 @@ pub fn panel(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace
             .text_xs()
             .text_color(z.text_muted)
             .toggled(k.jog_step == i)
-            .child(crate::tr_format!("{step} мм", step = step_label(JOG_STEPS[i])))
+            .child(crate::tr_format!("{step} мм", step = crate::i18n::decimal(&step_label(JOG_STEPS[i]))))
             .on_click(cx.listener(move |ws, _, _, cx| {
                 ws.cloud.klipper.jog_step = i;
                 cx.notify();
@@ -534,11 +534,11 @@ pub fn panel(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace
         let position = job
             .as_ref()
             .and_then(|j| j.position)
-            .map_or_else(|| "—".to_owned(), |p| format!("{:.2}", p[index]));
+            .map_or_else(|| "—".to_owned(), |p| crate::i18n::decimal(&format!("{:.2}", p[index])));
         let blocked = k.allow(&dev, &Command::Jog(axis, step)).is_err();
         let letter = axis.letter();
         let jog = |sign: f64, id: usize| {
-            let text = format!("{letter}{}{}", if sign < 0.0 { "−" } else { "+" }, step_label(step));
+            let text = format!("{letter}{}{}", if sign < 0.0 { "−" } else { "+" }, crate::i18n::decimal(&step_label(step)));
             ui::ghost_button_bare(("klipper-jog", index * 2 + id), if sign < 0.0 { IconName::Minus } else { IconName::Plus })
                 .w(px(84.))
                 .justify_center()
@@ -653,9 +653,9 @@ pub fn panel(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace
             .gap(px(4.))
             .px(px(10.))
             .py(px(4.))
-            .child(home_button("klipper-home-all", "Home XYZ", Home::All))
-            .child(home_button("klipper-home-xy", "Home XY", Home::Xy))
-            .child(home_button("klipper-home-z", "Home Z", Home::Z)),
+            .child(home_button("klipper-home-all", "Хоумінг XYZ", Home::All))
+            .child(home_button("klipper-home-xy", "Хоумінг XY", Home::Xy))
+            .child(home_button("klipper-home-z", "Хоумінг Z", Home::Z)),
     )
     .child(axis_row(Axis::X, 0))
     .child(axis_row(Axis::Y, 1))

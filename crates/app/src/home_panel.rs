@@ -765,7 +765,7 @@ mod tests {
 
     #[test]
     fn dims_have_one_decimal() {
-        assert_eq!(format_dims([120.0, 80.25, 4.0]), "120.0 × 80.2 × 4.0 мм");
+        assert_eq!(format_dims([120.0, 80.25, 4.0]), "120,0 × 80,2 × 4,0 мм");
     }
 
     #[test]

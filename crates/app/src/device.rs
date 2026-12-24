@@ -431,9 +431,9 @@ impl CloudState {
         match state {
             Some("RUNNING" | "PREPARE") => (
                 format!(
-                    "{name} · {} {:.0}%",
+                    "{name} · {} {}",
                     state_label(state),
-                    s.mc_percent.unwrap_or(0.0)
+                    crate::i18n::percent(format!("{:.0}", s.mc_percent.unwrap_or(0.0)))
                 ),
                 z.printer_green,
                 true,
@@ -941,7 +941,7 @@ fn session(
                                 }
                                 None => send(CloudMsg::Thumbnail(
                                     key,
-                                    Err(tr("Хмара не віддала мініатюру для цієї пластини")),
+                                    Err(tr("Bambu Cloud не дала мініатюри цієї пластини")),
                                 )),
                             },
                             Err(err) => send(CloudMsg::Thumbnail(key, Err(format!("{err:#}")))),
@@ -1160,7 +1160,7 @@ fn cloud_options() -> anyhow::Result<Options> {
     match cloud::setup() {
         cloud::CloudSetup::Ready { plugin, session } => Ok(Options::for_session(&plugin, &session)),
         cloud::CloudSetup::NoPlugin => anyhow::bail!(
-            "Плагін Bambu не встановлено. Для Bambu Cloud потрібен закритий плагін від Bambu Lab — він завантажується з серверів Bambu Lab лише з вашої згоди."
+            "Плагін Bambu не встановлено. Slicenv завантажить його із серверів Bambu Lab лише з вашої згоди."
         ),
         cloud::CloudSetup::UnsupportedPlugin { version, .. } => {
             let supported = cloud::SUPPORTED_PLUGINS;
@@ -1221,13 +1221,13 @@ fn probe_plugin(stopping: &std::sync::atomic::AtomicBool) -> anyhow::Result<()> 
             if stopping.load(std::sync::atomic::Ordering::Acquire) {
                 return Ok(());
             }
-            anyhow::bail!("Плагін Bambu завис під час перевірки — хмару не запущено");
+            anyhow::bail!("Плагін Bambu завис під час перевірки, тому хмару вимкнено");
         }
         std::thread::sleep(Duration::from_millis(100));
     };
     if let Some(signal) = paths::host::exit_signal(&status) {
         anyhow::bail!(
-            "Плагін Bambu аварійно завершився (сигнал {signal}) у перевірочному процесі — хмару вимкнено, щоб не впав застосунок. Причина в закритому плагіні, не в моделі."
+            "Плагін Bambu аварійно завершився (сигнал {signal}), тому хмару вимкнено. Модель і проєкт тут ні до чого."
         );
     }
     Ok(())
@@ -2026,11 +2026,11 @@ fn printers_panel(
             p.name.clone()
         };
         let badge = if cloud.klipper.has(&p.dev_id) {
-            "Klipper"
+            "Klipper".to_owned()
         } else if cloud.lan.has(&p.dev_id) {
-            "LAN"
+            "LAN".to_owned()
         } else {
-            "Cloud"
+            tr("Хмара")
         };
         let (state, color, live) = if selected && p.online {
             cloud.summary()
@@ -2405,6 +2405,7 @@ pub(self) fn camera_panel(cloud: &CloudState, cx: &mut Context<Workspace>) -> gp
                             .rounded(px(4.))
                             .bg(gpui::black().opacity(0.55))
                             .text_xs()
+                            .text_color(gpui::white())
                             .child(ui::status_dot(if snapshots { z.text_placeholder } else { z.error }, !snapshots))
                             .child(tr(if snapshots { "знімок раз на секунду" } else { "наживо" })),
                     )
@@ -2544,13 +2545,13 @@ fn bed_type_label(code: &str) -> &str {
 /// з `bambu_networking.hpp` Bambu Studio; так само їх розрізняє `PrintJob.cpp`.
 fn print_failure(error: &anyhow::Error) -> String {
     let text = match cloud::PluginError::code_of(error) {
-        Some(-15 | -2040 | -3090 | -4010) => tr("Файл завеликий для надсилання (понад 1 ГБ) — спростіть модель і наріжте ще раз."),
-        Some(-14 | -2100 | -3070) => tr("Нарізаний файл не знайдено — наріжте модель ще раз і повторіть друк."),
-        Some(-16 | -2020 | -3020) => tr("Файл пошкодився під час надсилання (не збігся MD5) — наріжте ще раз і повторіть."),
-        Some(-17 | -2060 | -3050) => tr("Bambu Cloud не відповів вчасно — перевірте інтернет і спробуйте ще раз."),
-        Some(-3130) => tr("Принтер не підтвердив завдання — перевірте, що він увімкнений і в мережі, і спробуйте ще раз."),
-        Some(-20 | -2130 | -4020) => tr("Не вдалося вивантажити файл на принтер (FTP) — перевірте мережу й спробуйте ще раз."),
-        Some(code) => crate::tr_format!("Bambu Cloud не прийняв завдання (код плагіна {code}) — спробуйте ще раз; якщо повторюється, надішліть друк через локальну мережу."),
+        Some(-15 | -2040 | -3090 | -4010) => tr("Файл завеликий для надсилання (понад 1 ГБ). Спростіть модель і наріжте ще раз."),
+        Some(-14 | -2100 | -3070) => tr("Нарізаного файлу вже немає. Наріжте модель ще раз і повторіть друк."),
+        Some(-16 | -2020 | -3020) => tr("Файл пошкодився під час надсилання. Наріжте ще раз і повторіть друк."),
+        Some(-17 | -2060 | -3050) => tr("Bambu Cloud не відповіла вчасно. Перевірте інтернет і спробуйте ще раз."),
+        Some(-3130) => tr("Принтер не підтвердив завдання. Перевірте, що він увімкнений і в мережі, і спробуйте ще раз."),
+        Some(-20 | -2130 | -4020) => tr("Не вдалося передати файл на принтер (FTP). Перевірте мережу й спробуйте ще раз."),
+        Some(code) => crate::tr_format!("Bambu Cloud не прийняла завдання (код {code}). Спробуйте ще раз або друкуйте через локальну мережу."),
         None => format!("{error:#}"),
     };
     format!("{}: {text}", tr("Друк не надіслано"))
@@ -2700,7 +2701,7 @@ impl Workspace {
         let printer = self.cloud.printers.iter().find(|p| &p.dev_id == dev)?;
         if printer.model.is_empty() {
             return why(
-                "Модель принтера ще невідома: виберіть її на сторінці «Пристрій» у блоці «Локальна мережа (LAN)»",
+                "Модель принтера ще невідома: виберіть її на сторінці «Пристрій»",
             );
         }
         Some(
@@ -2746,11 +2747,11 @@ impl Workspace {
         let sent = self.cloud.sent.clone();
         let steps: Vec<&'static str> = [
             match connect {
-                ConnectOffer::Send => Some("Через Bambu Connect (рекомендовано) — офіційний шлях Bambu Lab для сторонніх слайсерів: файл відкриється в Bambu Connect, там виберіть принтер і натисніть «Друк». Працює і через хмару, і в локальній мережі."),
-                ConnectOffer::Download => Some("Через Bambu Connect (рекомендовано) — безкоштовна програма Bambu Lab для сторонніх слайсерів. Встановіть її, увійдіть тим самим акаунтом Bambu, і тут з’явиться кнопка «Надіслати через Bambu Connect»."),
+                ConnectOffer::Send => Some("Через Bambu Connect (рекомендовано): файл відкриється там — виберіть принтер і натисніть «Друк»."),
+                ConnectOffer::Download => Some("Через Bambu Connect (рекомендовано) — безкоштовну програму Bambu Lab. Встановіть її та увійдіть тим самим акаунтом Bambu."),
                 ConnectOffer::Unavailable => None,
             },
-            Some("Через локальну мережу — додайте принтер за кодом доступу з його екрана. На прошивках з авторизацією Bambu для цього потрібен режим LAN Only з Developer Mode на принтері."),
+            Some("Через локальну мережу — додайте принтер за кодом доступу з його екрана. На новіших прошивках увімкніть на принтері LAN Only Mode і Developer Mode."),
             Some(if connect == ConnectOffer::Unavailable {
                 "Експортуйте .gcode.3mf і відкрийте його в Bambu Studio або надрукуйте з картки пам’яті."
             } else {
@@ -2772,7 +2773,7 @@ impl Workspace {
                         .flex_col()
                         .p(px(14.))
                         .gap(px(10.))
-                        .child(para("Bambu Cloud не прийняв завдання. Плагін Bambu дозволяє надсилати друк через хмару лише з програм, підписаних Bambu Lab. Нарізаний файл і принтер тут ні до чого."))
+                        .child(para("Bambu Cloud приймає друк лише з програм, підписаних Bambu Lab. З вашим файлом і принтером усе гаразд."))
                         .child(para("Як надрукувати:"))
                         .child(
                             div()
@@ -3188,7 +3189,7 @@ impl Workspace {
                     print_paths::Blocker::CloudNotInAccount => "Цього принтера немає в акаунті Bambu Cloud.",
                     print_paths::Blocker::LanOffline => "Немає з’єднання з принтером у локальній мережі: перевірте, що він увімкнений і в тій самій мережі.",
                     print_paths::Blocker::LanAddFound => "Принтер знайдено в локальній мережі: введіть код доступу з його екрана, і файл можна буде надіслати напряму.",
-                    print_paths::Blocker::LanAddManual if open_plugin => "Відкритий плагін друкує по локальній мережі: додайте принтер за IP і кодом доступу з його екрана. Друк через хмару вмикається в налаштуваннях відкритого плагіна.",
+                    print_paths::Blocker::LanAddManual if open_plugin => "Відкритий плагін друкує через локальну мережу: додайте принтер за IP і кодом доступу. Друк через хмару вмикається в налаштуваннях плагіна.",
                     print_paths::Blocker::LanAddManual => "Додайте принтер у локальній мережі за IP, серійним номером і кодом доступу з його екрана.",
                     print_paths::Blocker::NoRoute => "",
                 };
@@ -3206,10 +3207,10 @@ impl Workspace {
                 };
                 // Що станеться, коли маршрут готовий.
                 let note_for = |r: print_paths::Route| match r {
-                    print_paths::Route::Lan if open_plugin => "Через локальну мережу з відкритим плагіном: він підписує команду друку, Developer Mode не потрібен. Файл буде завантажено на microSD принтера.",
+                    print_paths::Route::Lan if open_plugin => "Через локальну мережу з відкритим плагіном, без Developer Mode. Файл буде завантажено на microSD принтера.",
                     print_paths::Route::Lan => "Через локальну мережу: файл буде завантажено на microSD принтера, а потім надіслано команду друку.",
                     print_paths::Route::Cloud => "Через Bambu Cloud: модель вивантажується в хмару Bambu, і принтер почне друк.",
-                    print_paths::Route::Connect => "Файл відкриється в Bambu Connect — там виберіть принтер, калібрування й натисніть «Друк».",
+                    print_paths::Route::Connect => "Файл відкриється в Bambu Connect: виберіть там принтер і калібрування та натисніть «Друк».",
                 };
                 let section = |title: &str| {
                     div()
@@ -3464,7 +3465,7 @@ impl Workspace {
                         .border_color(z.warning)
                         .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
                         .child(div().min_w_0().text_xs().whitespace_normal().child(crate::tr_format!(
-                            "Файл нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте заново з профілем цього принтера — напряму такий файл не надсилається."
+                            "Файл нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте заново для цього."
                         )))
                 });
 
@@ -3631,7 +3632,7 @@ impl Workspace {
                         .map(|d| match plan.notice {
                             print_paths::ConnectNotice::NoLinuxBuild => d
                                 .child(div().text_xs().whitespace_normal().text_color(z.text_muted).child(tr(
-                                    "Друкуйте по локальній мережі або експортуйте файл і відкрийте його на іншому комп’ютері.",
+                                    "Друкуйте через локальну мережу або експортуйте файл і відкрийте його на іншому комп’ютері.",
                                 )))
                                 .when(cloud::obn::SUPPORTED, |d| {
                                     d.child(div().text_xs().whitespace_normal().text_color(z.text_muted).child(tr(
@@ -3759,7 +3760,12 @@ impl Workspace {
                                 let connect_send = connect_send.clone();
                                 let demo = fake_route.is_some();
                                 ui::accent_button("print-send", send_icon, send_label, ready).when(ready, |b| {
-                                    b.on_click(cx.listener(move |ws, _, _, cx| match route {
+                                    b.on_click(cx.listener(move |ws, _, window, cx| match route {
+                                        // Фіктивна хмара відповідає як справжня: -26.
+                                        Some(print_paths::Route::Cloud) if demo => {
+                                            ws.close_modal(cx);
+                                            ws.open_unsigned_print_dialog(window, cx);
+                                        }
                                         _ if demo => ws.close_modal(cx),
                                         Some(print_paths::Route::Lan) => send(ws, false, cx),
                                         Some(print_paths::Route::Cloud) => send(ws, true, cx),

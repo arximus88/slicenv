@@ -168,7 +168,7 @@ impl Workspace {
                                 .whitespace_normal()
                                 .text_color(z.text_muted)
                                 .child(crate::i18n::tr(
-                                    "Попередня версія пресета не зберігається. Щоб лишити її, вибери «Зберегти як…».",
+                                    "Попередня версія пресета зникне. Щоб лишити її, виберіть «Зберегти як…».",
                                 )),
                         ),
                     Some(
@@ -543,7 +543,7 @@ fn import_dialog(
     let blocker = problem.as_ref().filter(|_| !name_problem).map(|problem| {
         let hint = match problem {
             ImportProblem::ParentMissing(_) => Some(crate::i18n::tr(
-                "Пресет зроблено для принтера чи рушія, профілів якого тут немає. Вибери рушій, з яким пресет створено, і повтори імпорт.",
+                "Пресет створено для принтера чи рушія, профілів якого тут немає. Виберіть той рушій і повторіть імпорт.",
             )),
             _ => None,
         };
@@ -617,7 +617,7 @@ fn import_dialog(
                     .text_xs()
                     .text_color(z.text_placeholder)
                     .whitespace_normal()
-                    .child(crate::i18n::tr("Наявні пресети не перезаписуються: для зайнятої назви введи іншу.")),
+                    .child(crate::i18n::tr("Наявні пресети не перезаписуються: для зайнятої назви введіть іншу.")),
             )
         });
     import_footer(body, problem.is_none(), json, typed, cx)

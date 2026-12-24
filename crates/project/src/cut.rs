@@ -62,7 +62,7 @@ impl Project {
         ensure!(
             self.object_layer_ranges(key.object)
                 .is_none_or(|r| r.is_empty()),
-            "не можна різати обʼєкт із діапазонами шарів"
+            "не можна різати об’єкт із діапазонами шарів"
         );
         let source = self.object(key.object)?.clone();
         let inst = self.instance(key)?.clone();
@@ -107,7 +107,7 @@ impl Project {
                 }
             }
         }
-        ensure!(intersected, "площина не перетинає обʼєкт");
+        ensure!(intersected, "площина не перетинає об’єкт");
         let mut staged = self.clone();
         let mut result = CutResult::default();
         let mut next = staged.objects.iter().map(|o| o.id).max().unwrap_or(0);

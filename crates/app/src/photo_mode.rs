@@ -742,7 +742,7 @@ fn slider_row(label: &str, state: &Entity<SliderState>, cx: &gpui::App) -> gpui:
                     .text_xs()
                     .font_family(crate::theme::MONO_FONT)
                     .text_color(zed().text_muted)
-                    .child(format!("{value:.2}")),
+                    .child(crate::i18n::decimal(&format!("{value:.2}"))),
             ),
     )
 }
@@ -849,7 +849,7 @@ pub fn panel(ws: &Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElemen
             .justify_between()
             .h(px(32.))
             .px(px(10.))
-            .child(div().text_sm().child(crate::i18n::tr("Переміщення")))
+            .child(div().text_sm().child(crate::i18n::tr("Холостий хід")))
             .child(crate::widgets::switch("photo-travel", travel).on_click(cx.listener(
                 move |this, _, _, cx| {
                     if let Some(photo) = this.preview.as_mut().and_then(|p| p.photo.as_mut()) {

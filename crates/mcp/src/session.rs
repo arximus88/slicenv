@@ -379,7 +379,7 @@ fn frame_params(
     );
     let (spec, name) = match (view, azimuth_deg, elevation_deg) {
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
-            bail!("передай або view, або azimuth_deg/elevation_deg, не разом")
+            bail!("передайте або view, або azimuth_deg/elevation_deg, не разом")
         }
         (Some(named), None, None) => (named.spec(), named.name().into()),
         (None, Some(azimuth), elevation) => (
@@ -991,7 +991,7 @@ impl Session {
     fn loaded(&self) -> Result<&Loaded> {
         self.loaded
             .as_ref()
-            .context("проєкт не відкрито: спершу виклич open_project")
+            .context("проєкт не відкрито: спершу викличте open_project")
     }
 
     fn presets(&mut self) -> Result<&Presets> {
@@ -1032,10 +1032,10 @@ impl Session {
     /// Порожній проєкт з однією пластиною. Застосунок ставить його в нову вкладку; тут він заміняє
     /// відкритий, тому незбережених змін не відкидає.
     pub fn new_project(&mut self) -> Result<Value> {
-        ensure!(self.allow_edit, "редагування вимкнено: запусти сервер з --allow-edit");
+        ensure!(self.allow_edit, "редагування вимкнено: запустіть сервер з --allow-edit");
         ensure!(
             !self.loaded.as_ref().is_some_and(|l| l.dirty),
-            "у відкритому проєкті є незбережені зміни: спершу виклич save_project"
+            "у відкритому проєкті є незбережені зміни: спершу викличте save_project"
         );
         let mut project = Project::default();
         project.add_plate("")?;
@@ -1096,7 +1096,7 @@ impl Session {
         let kind = args.kind.kind();
         ensure!(
             kind == Kind::Machine || !machine.is_empty(),
-            "вкажи machine або відкрий проєкт із принтером"
+            "вкажіть machine або відкрийте проєкт із принтером"
         );
         let needle = args.contains.map(|s| s.to_lowercase());
         let store = &self.presets()?.store;
@@ -1172,7 +1172,7 @@ impl Session {
         let engine = presets
             .engine
             .clone()
-            .context("слайсер не знайдено: встанови Bambu Studio чи OrcaSlicer або задай BAMBU_STUDIO / ORCA_SLICER")?;
+            .context("рушій не знайдено: встановіть Bambu Studio чи OrcaSlicer або задайте BAMBU_STUDIO / ORCA_SLICER")?;
         let store = presets.store.clone();
         let mut sel = base.unwrap_or_else(|| slicer::Selection {
             machine: String::new(),
@@ -1195,7 +1195,7 @@ impl Session {
             }
             ensure!(
                 !slot.is_empty(),
-                "не визначено профіль {}: передай його явно",
+                "не визначено профіль {}: передайте його явно",
                 kind.dir()
             );
         }
@@ -1336,8 +1336,8 @@ impl Session {
             render::MIN_SIZE,
             render::MAX_SIZE
         );
-        ensure!(args.layer.is_none() || args.z_mm.is_none(), "передай або layer, або z_mm, не разом");
-        ensure!(args.object.is_none() || args.region.is_none(), "передай або object, або region, не разом");
+        ensure!(args.layer.is_none() || args.z_mm.is_none(), "передайте або layer, або z_mm, не разом");
+        ensure!(args.object.is_none() || args.region.is_none(), "передайте або object, або region, не разом");
         if let Some(r) = args.region {
             ensure!(
                 r.iter().all(|v| v.is_finite() && v.abs() <= 10_000.0) && r[2] - r[0] >= 0.1 && r[3] - r[1] >= 0.1,
@@ -1412,7 +1412,7 @@ impl Session {
         }
         if picture.px_per_mm < 10.0 {
             out["note"] = json!(format!(
-                "у пікселі {:.2} мм: зазори й тонкі стінки менші за {:.1} мм тут не розрізнити. Звузь кадр через object або region",
+                "у пікселі {:.2} мм: зазори й тонкі стінки менші за {:.1} мм тут не розрізнити. Звузьте кадр через object або region",
                 1.0 / picture.px_per_mm,
                 3.0 / picture.px_per_mm
             ));
@@ -1630,12 +1630,12 @@ impl Session {
     ) -> Result<T> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запусти сервер з --allow-edit"
+            "редагування вимкнено: запустіть сервер з --allow-edit"
         );
         let l = self
             .loaded
             .as_mut()
-            .context("проєкт не відкрито: спершу виклич open_project")?;
+            .context("проєкт не відкрито: спершу викличте open_project")?;
         let mut next = l.project.clone();
         let out = change(&mut next)?;
         let before = Entry {
@@ -1652,7 +1652,7 @@ impl Session {
     pub fn add_model(&mut self, model: project::ImportedModel, args: AddModelArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запусти сервер з --allow-edit"
+            "редагування вимкнено: запустіть сервер з --allow-edit"
         );
         let count = args.count.unwrap_or(1);
         ensure!((1..=500).contains(&count), "count: від 1 до 500");
@@ -1772,7 +1772,7 @@ impl Session {
     pub fn update_plates(&mut self, args: UpdatePlatesArgs) -> Result<Value> {
         ensure!(
             !args.add.is_empty() || !args.update.is_empty() || args.order.is_some(),
-            "передай add, update або order"
+            "передайте add, update або order"
         );
         let beds = args.add.iter().filter_map(|a| a.bed_type.as_deref());
         for bed in beds.chain(args.update.iter().filter_map(|u| u.bed_type.as_ref()?.as_deref())) {
@@ -1823,7 +1823,7 @@ impl Session {
     }
 
     pub fn move_to_plate(&mut self, args: MoveToPlateArgs) -> Result<Value> {
-        ensure!(!args.moves.is_empty(), "передай moves: [{{object, instance?, plate}}]");
+        ensure!(!args.moves.is_empty(), "передайте moves: [{{object, instance?, plate}}]");
         let mut moves = Vec::new();
         for m in &args.moves {
             moves.extend(self.instances(m.object, m.instance)?.into_iter().map(|k| (k, m.plate)));
@@ -1850,7 +1850,7 @@ impl Session {
     }
 
     pub fn delete_objects(&mut self, args: DeleteObjectsArgs) -> Result<Value> {
-        ensure!(!args.objects.is_empty(), "передай objects: [{{object, instance?}}]");
+        ensure!(!args.objects.is_empty(), "передайте objects: [{{object, instance?}}]");
         let mut keys = Vec::new();
         for o in &args.objects {
             keys.extend(self.instances(o.object, o.instance)?);
@@ -1949,18 +1949,18 @@ impl Session {
     pub fn select_profiles(&mut self, args: SelectProfilesArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запусти сервер з --allow-edit"
+            "редагування вимкнено: запустіть сервер з --allow-edit"
         );
         ensure!(
             args.machine.is_some() || args.process.is_some() || args.filament.is_some(),
-            "передай machine, process або filament"
+            "передайте machine, process або filament"
         );
         let current = self.base_selection()?;
         let store = self.presets()?.store.clone();
         let mut next = match (&current, &args.machine) {
             (Some(s), None) => s.clone(),
             (Some(s), Some(m)) if s.machine == *m => s.clone(),
-            (None, None) => bail!("принтер не вибрано: передай machine"),
+            (None, None) => bail!("принтер не вибрано: передайте machine"),
             (_, Some(machine)) => {
                 check_compatible(&store, Kind::Machine, "", machine)?;
                 match &self.machine_defaults {
@@ -2001,7 +2001,7 @@ impl Session {
         }
         ensure!(
             discarded.is_empty() || args.discard_edits == Some(true),
-            "вибір профілю відкине незбережені правки: {}. Щоб відкинути їх, передай discard_edits: true",
+            "вибір профілю відкине незбережені правки: {}. Щоб відкинути їх, передайте discard_edits: true",
             discarded.join(", ")
         );
         for kind in replaced {
@@ -2162,8 +2162,8 @@ impl Session {
             instance: args.instance.unwrap_or(0),
         };
         let (index, normal) = match (args.face, args.normal) {
-            (Some(_), Some(_)) => bail!("передай або face, або normal"),
-            (None, None) => bail!("передай face (номер з list_faces) або normal"),
+            (Some(_), Some(_)) => bail!("передайте або face, або normal"),
+            (None, None) => bail!("передайте face (номер з list_faces) або normal"),
             (Some(index), None) => (Some(index), None),
             (None, Some(n)) => {
                 let n = DVec3::from(n);
@@ -2217,11 +2217,11 @@ impl Session {
     pub fn set_overrides(&mut self, args: SetOverridesArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запусти сервер з --allow-edit"
+            "редагування вимкнено: запустіть сервер з --allow-edit"
         );
         ensure!(
             !args.values.is_empty() || args.clear == Some(true),
-            "передай values (null скидає ключ) або clear: true"
+            "передайте values (null скидає ключ) або clear: true"
         );
         let schema = self.settings_schema()?;
         let clear = args.clear == Some(true);
@@ -2298,7 +2298,7 @@ impl Session {
                 let l = self
                     .loaded
                     .as_mut()
-                    .context("проєкт не відкрито: спершу виклич open_project")?;
+                    .context("проєкт не відкрито: спершу викличте open_project")?;
                 l.dirty = true;
                 let values = self.preset_values_mut(kind);
                 if clear {
@@ -2328,7 +2328,7 @@ impl Session {
     fn restore(&mut self, redo: bool) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запусти сервер з --allow-edit"
+            "редагування вимкнено: запустіть сервер з --allow-edit"
         );
         let label = if redo {
             self.history.redo_label()
@@ -2354,7 +2354,7 @@ impl Session {
     pub fn save_project(&mut self, args: SaveArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запусти сервер з --allow-edit"
+            "редагування вимкнено: запустіть сервер з --allow-edit"
         );
         let path = check_ext(&args.path, &["3mf"])?;
         self.loaded()?;
@@ -2496,7 +2496,7 @@ pub fn compare_engines(args: CompareEnginesArgs, cancellation: &slicer::SliceCan
         }
         ensure!(
             !slot.is_empty(),
-            "не визначено профіль {kind}: передай його явно (у моделі його немає)"
+            "не визначено профіль {kind}: передайте його явно (у моделі його немає)"
         );
     }
     if let Some(bed) = &args.bed_type {
@@ -2657,9 +2657,9 @@ fn check_compatible(store: &PresetStore, kind: Kind, machine: &str, name: &str) 
         return Ok(());
     }
     if kind != Kind::Machine && store.get(kind, name).is_some() {
-        bail!("профіль «{name}» несумісний із принтером «{machine}»: вибери з list_profiles");
+        bail!("профіль «{name}» несумісний із принтером «{machine}»: виберіть з list_profiles");
     }
-    bail!("немає профілю {} «{name}»: вибери з list_profiles", kind.dir())
+    bail!("немає профілю {} «{name}»: виберіть з list_profiles", kind.dir())
 }
 
 fn check_bed_type(bed: &str) -> Result<()> {
@@ -2684,14 +2684,14 @@ fn layer_ranges_info(p: &Project, id: u32) -> Result<Value> {
 /// Значення діапазону висот. Рушій застосовує в діапазоні лише налаштування рівня частини, висоту
 /// шару й філамент; решту мовчки пропускає — тому помилка.
 fn range_wire(schema: &Schema, key: &str, value: &Value) -> Result<String> {
-    ensure!(!value.is_null(), "«{key}»: null у діапазоні висот не має змісту, прибери ключ");
+    ensure!(!value.is_null(), "«{key}»: null у діапазоні висот не має змісту, приберіть ключ");
     let def = option_def(schema, key)?;
     if key == "extruder" {
         return Ok(to_wire(schema, key, value)?.as_str().unwrap_or_default().to_owned());
     }
     ensure!(
         def.can_override_part() || key == "layer_height",
-        "«{key}» не діє в діапазоні висот: задай його для об’єкта через set_overrides (scope: object)"
+        "«{key}» не діє в діапазоні висот: задайте його для об’єкта через set_overrides (scope: object)"
     );
     object_wire(schema, key, value)?.context("порожнє значення")
 }
@@ -2786,7 +2786,7 @@ fn to_wire(schema: &Schema, key: &str, value: &Value) -> Result<Value> {
             .map(|v| atom(v).map(Value::String))
             .collect::<Result<Vec<_>, _>>()
             .map(Value::Array),
-        Value::Array(_) => Err("ключ не векторний: передай одне значення, не масив".into()),
+        Value::Array(_) => Err("ключ не векторний: передайте одне значення, не масив".into()),
         other => atom(other).map(|s| {
             if def.vector {
                 json!([s])
@@ -2828,7 +2828,7 @@ fn preset_wire(schema: &Schema, kind: PresetType, key: &str, value: &Value) -> R
     let kinds = preset_kinds(schema, key);
     if !kinds.is_empty() && !kinds.contains(&kind) {
         bail!(
-            "«{key}» — налаштування {}, не {}: передай scope: {}",
+            "«{key}» — налаштування {}, не {}: передайте scope: {}",
             kinds[0].directory(),
             kind.directory(),
             kinds[0].directory()
@@ -2844,7 +2844,7 @@ fn object_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<Strin
     let def = option_def(schema, key)?;
     ensure!(
         def.can_override_object(),
-        "«{key}» не перевизначається для окремого об’єкта: передай scope: process"
+        "«{key}» не перевизначається для окремого об’єкта: передайте scope: process"
     );
     Ok(Some(match to_wire(schema, key, value)? {
         Value::Array(items) => items

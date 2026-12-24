@@ -9,7 +9,7 @@ use slicer::SliceWarning;
 const ENGINE_CODES: &[(&str, &str)] = &[
     (
         "bed_temperature_too_high_than_filament",
-        "Температура столу висока для цього філаменту: у закритому принтері сопло може забитись. Відчини дверцята та/або зніми верхнє скло.",
+        "Температура столу зависока для цього філаменту: у закритому принтері сопло може забитися. Відчиніть дверцята або зніміть верхнє скло.",
     ),
     (
         "not_support_traditional_timelapse",
@@ -21,15 +21,15 @@ const ENGINE_CODES: &[(&str, &str)] = &[
     ),
     (
         "smooth_timelapse_without_prime_tower",
-        "Плавний таймлапс без башти очищення: на моделі можуть лишитися дефекти.",
+        "Плавний таймлапс без очисної вежі: на моделі можуть лишитися дефекти.",
     ),
     (
         "the_actual_nozzle_hrc_smaller_than_the_required_nozzle_hrc",
-        "Філамент потребує твердішого сопла, ніж стоїть у принтері: сопло зноситься або пошкодиться. Постав загартоване сопло або інший філамент.",
+        "Філамент зношує м’яке сопло. Поставте загартоване сопло або виберіть інший філамент.",
     ),
     (
         "not_support_bed_type",
-        "Філамент не розрахований на вибрану пластину.",
+        "Філамент не розрахований на вибраний тип столу.",
     ),
 ];
 
@@ -131,7 +131,7 @@ mod tests {
     fn known_codes_are_translated_and_unknown_kept() {
         let known = SliceWarning::Engine("bed_temperature_too_high_than_filament".into());
         let text = code_text("bed_temperature_too_high_than_filament").unwrap();
-        assert!(text.starts_with("Температура столу висока"));
+        assert!(text.starts_with("Температура столу зависока"));
         // Мова глобальна й інші тести можуть її змінити: порівняння з тим самим `tr`.
         assert_eq!(message_text(&known), crate::i18n::tr(text));
         let unknown = SliceWarning::Engine("some_new_engine_code".into());

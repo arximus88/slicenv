@@ -533,7 +533,7 @@ impl Workspace {
                 if value <= 0.0 || result.min_element() < 0.1 || result.max_element() > 10_000.0 {
                     self.toast(
                         ToastKind::Error,
-                        crate::i18n::tr("Масштаб має бути від 0.1 до 10000 %"),
+                        crate::i18n::tr("Масштаб має бути від 0,1 до 10000 %"),
                         cx,
                     );
                     None

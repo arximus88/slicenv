@@ -46,7 +46,7 @@ pub(crate) fn rows(ws: &Workspace, place: &'static str, cx: &mut Context<Workspa
                 .gap(px(8.))
                 .child(div().flex_none().pt(px(3.)).child(ui::icon(IconName::TriangleAlert).text_color(z.warning)))
                 .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(crate::i18n::tr(
-                    "Ця система не показує іконок у треї. Щоб відкрити вікно з фону, запусти Slicenv ще раз; щоб вийти — натисни Ctrl+Q.",
+                    "Ця система не показує іконок у треї. Щоб відкрити вікно з фону, запустіть Slicenv ще раз; щоб вийти — Ctrl+Q.",
                 ))),
         );
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();

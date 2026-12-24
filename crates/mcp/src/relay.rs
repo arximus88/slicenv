@@ -81,7 +81,7 @@ impl Address {
     /// Приймає також `https://…`, `http://127.0.0.1…` і голе ім’я сервера.
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
-        ensure!(!text.is_empty(), "вкажи адресу воркера");
+        ensure!(!text.is_empty(), "вкажіть адресу воркера");
         let text = match text.split_once("://") {
             Some(("https", rest)) => format!("wss://{rest}"),
             Some(("http", rest)) => format!("ws://{rest}"),
@@ -101,7 +101,7 @@ impl Address {
         let address = Self(url);
         ensure!(
             address.0.scheme() == "wss" || address.is_local(),
-            "без шифрування (ws://) можна лише до 127.0.0.1: вкажи wss://"
+            "без шифрування (ws://) можна лише до 127.0.0.1: вкажіть wss://"
         );
         Ok(address)
     }
@@ -436,7 +436,7 @@ fn refused(err: tungstenite::Error) -> Ended {
             401 => Ended::Fatal("воркер не приймає секрет цього пристрою".into()),
             403 => Ended::Fatal("воркер не дозволяє цей пристрій (ALLOWED_DEVICES)".into()),
             404 | 426 => Ended::Fatal("за цією адресою немає воркера Slicenv".into()),
-            409 => Ended::Fatal("версії Slicenv і воркера не сумісні: онови їх".into()),
+            409 => Ended::Fatal("версії Slicenv і воркера не сумісні: оновіть їх".into()),
             code => Ended::Lost(format!("воркер відповів HTTP {code}")),
         },
         tungstenite::Error::Tls(_) => Ended::Lost("помилка TLS: сертифікат воркера не прийнято".into()),

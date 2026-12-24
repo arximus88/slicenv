@@ -420,7 +420,7 @@ fn few_copies(session: &Session, arguments: &Value) -> Result<()> {
     let source = arguments["object"].as_u64().and_then(|id| project.objects.iter().find(|o| u64::from(o.id) == id));
     let count = usize::try_from(arguments["count"].as_u64().unwrap_or(1))?;
     let added = source.map_or(0, parts).saturating_mul(count);
-    ensure!(now.saturating_add(added) <= MAX_PARTS, "разом вийде понад {MAX_PARTS} деталей: зменш count");
+    ensure!(now.saturating_add(added) <= MAX_PARTS, "разом вийде понад {MAX_PARTS} деталей: зменште count");
     Ok(())
 }
 
@@ -431,7 +431,7 @@ fn no_hidden_ranges(session: &Session, arguments: &Value) -> Result<()> {
     let ranges = project.object_layer_ranges(u32::try_from(id)?).unwrap_or_default();
     let hidden = ranges.iter().flat_map(|r| r.config.keys()).find(|k| *k != "extruder" && !writable_key(k));
     match hidden {
-        Some(key) => bail!("у діапазонах цього об’єкта людина задала «{key}», який віддалено недоступний: зміни їх у Slicenv"),
+        Some(key) => bail!("у діапазонах цього об’єкта людина задала «{key}», який віддалено недоступний: змініть їх у Slicenv"),
         None => Ok(()),
     }
 }
@@ -506,18 +506,18 @@ fn overrides(value: &Value) -> Value {
 }
 
 /// Помилка `project_summary` та інших, коли проєкту немає, а створити його чат не може.
-const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попроси людину відкрити проєкт у Slicenv або ввімкнути Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт»: тоді модель додадуть create_upload і add_model";
+const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попросіть людину відкрити проєкт у Slicenv або ввімкнути Налаштування → «Claude й інші AI» → «Claude у вебі» → «Дозволити чату редагувати проєкт»: тоді модель додадуть create_upload і add_model";
 
 /// Текст помилки: без шляхів і без порад про недоступні тут інструменти.
 fn error_text(err: &anyhow::Error) -> String {
     let text = format!("{err:#}")
         .replace(
-            "спершу виклич open_project",
-            "попроси людину відкрити проєкт у Slicenv або додай модель через create_upload і add_model",
+            "спершу викличте open_project",
+            "попросіть людину відкрити проєкт у Slicenv або додайте модель через create_upload і add_model",
         )
         .replace(
-            "Щоб відкинути їх, передай discard_edits: true",
-            "Віддалено їх не відкинути: попроси людину зберегти чи скинути їх у Slicenv",
+            "Щоб відкинути їх, передайте discard_edits: true",
+            "Віддалено їх не відкинути: попросіть людину зберегти чи скинути їх у Slicenv",
         );
     scrub(&text)
 }
@@ -528,7 +528,7 @@ fn fit(result: CallToolResult) -> CallToolResult {
         return result;
     }
     CallToolResult::error(vec![ContentBlock::text(format!(
-        "результат завеликий ({size} символів): звузь запит (keys, contains, limit, одна область або менший size)"
+        "результат завеликий ({size} символів): звузьте запит (keys, contains, limit, одна область або менший size)"
     ))])
 }
 
@@ -727,7 +727,7 @@ impl Remote {
             let running = current.done.borrow().is_none();
             ensure!(
                 !running || current.project != project,
-                "нарізка вже йде: дочекайся її (повтори попередній slice_plate) і тоді починай іншу"
+                "нарізка вже йде: дочекайтеся її (повторіть попередній slice_plate) і тоді починайте іншу"
             );
             current.cancellation.cancel();
         }
@@ -1096,7 +1096,7 @@ impl RemoteServer {
                 let count = a.count.unwrap_or(1);
                 ensure!(
                     copies * count as usize <= MAX_COPIES || count == 1,
-                    "разом вийде понад {MAX_COPIES} об’єктів: зменш count"
+                    "разом вийде понад {MAX_COPIES} об’єктів: зменште count"
                 );
                 let args = AddModelArgs {
                     plate: a.plate,
@@ -1197,7 +1197,7 @@ impl RemoteServer {
                     return Ok(json!({
                         "status": "running",
                         "progress_percent": cancellation.progress(),
-                        "next": "нарізка ще йде: виклич slice_plate ще раз з тими самими аргументами",
+                        "next": "нарізка ще йде: викличте slice_plate ще раз з тими самими аргументами",
                     }));
                 }
                 _ = tick.tick(), if token.is_some() => {
@@ -1221,7 +1221,7 @@ impl ServerHandler for RemoteServer {
              To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
              After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
         } else {
-            "Editing is off: create_upload, add_model and the other editing tools refuse. To add or change models the person turns on Settings (Ctrl+,) → MCP → Claude on the web → “Allow editing from the chat”; after that just call the tool again."
+            "Editing is off: create_upload, add_model and the other editing tools refuse. To add or change models the person turns on Settings (Ctrl+,) → “Claude and other AI” → “Claude on the web” → “Allow editing from the chat”; after that just call the tool again."
         };
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(format!(
             "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
@@ -1241,7 +1241,7 @@ impl ServerHandler for RemoteServer {
         // Інструменти редагування видно завжди (див. `RemoteServer::new`), а працюють лише з дозволом.
         let access = entry(&request.name).map(|t| t.access);
         if !self.remote.allow_edit && access.is_some_and(|a| a != Read) {
-            let text = "редагування вимкнено: попроси людину ввімкнути в Slicenv Налаштування → MCP → «Claude у вебі» → «Дозволити чату редагувати проєкт» і повтори виклик";
+            let text = "редагування вимкнено: попросіть людину ввімкнути в Slicenv Налаштування → «Claude й інші AI» → «Claude у вебі» → «Дозволити чату редагувати проєкт» і повторіть виклик";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
         }
         if access.is_some_and(|a| a != Read) {

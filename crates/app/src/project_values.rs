@@ -426,9 +426,8 @@ fn shown_with_unit(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
         .get(key)
         .and_then(|d| unit_suffix(d.sidetext(crate::i18n::locale()), d.kind, &text));
     match unit {
-        // «25%», як пишуть сам відсоток рушії, але «0.16 мм».
-        Some(unit) if unit == "%" => format!("{text}%"),
-        Some(unit) => format!("{text} {unit}"),
+        Some(unit) if unit == "%" => crate::i18n::percent(text),
+        Some(unit) => format!("{} {unit}", crate::i18n::decimal(&text)),
         None => text,
     }
 }
@@ -471,7 +470,7 @@ pub(crate) fn chip(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyEle
         crate::tr_format!("Узято з профілю · {undo}")
     };
     let tip: SharedString = crate::i18n::tr(
-        "Проєкт приніс значення, що відрізняються від вибраних профілів, — натисни, щоб переглянути",
+        "Значення проєкту відрізняються від вибраних профілів — переглянути",
     )
     .into();
     Some(
@@ -528,10 +527,10 @@ fn dialog(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     } else {
         let explain = match (accidental, intended) {
             (_, 0) => crate::tr_format!(
-                "Відрізняється від вибраних профілів значень: {accidental}. Їх приніс файл — найчастіше це різниця профілів між рушіями чи їхніми версіями."
+                "Відрізняється від вибраних профілів значень: {accidental}. Найчастіше причина — інший рушій або його версія."
             ),
             (0, _) => crate::tr_format!(
-                "Свідомих змін автора проєкту: {intended}. Їх позначив сам файл, тож вони лишаються, доки ти їх не скинеш."
+                "Свідомих змін автора проєкту: {intended}. Вони лишаться, доки ви їх не скинете."
             ),
             _ => crate::tr_format!(
                 "Відрізняється значень: {total}. Свідомих змін автора серед них: {intended} — «Узяти з профілю» їх лишить, решту замінить значеннями профілю.",

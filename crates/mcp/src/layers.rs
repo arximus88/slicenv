@@ -70,11 +70,11 @@ static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 /// Розібраний G-code: з пам’яті, якщо файл той самий. Одночасні виклики чекають одного розбору.
 pub fn load(path: &Path) -> Result<Arc<Layers>> {
-    let gone = || anyhow::anyhow!("файл нарізки зник: виклич slice_plate ще раз");
+    let gone = || anyhow::anyhow!("файл нарізки зник: викличте slice_plate ще раз");
     let meta = std::fs::metadata(path).map_err(|_| gone())?;
     ensure!(
         meta.len() <= MAX_FILE,
-        "G-code завеликий для кадру ({} МБ, межа {} МБ): шари видно в Перегляді Slicenv",
+        "G-code завеликий для кадру ({} МБ, межа {} МБ): шари видно в «Перегляді» Slicenv",
         meta.len() >> 20,
         MAX_FILE >> 20
     );
@@ -384,7 +384,7 @@ impl Layers {
         let lines = self.range(&shot.layers);
         ensure!(
             lines.len() <= MAX_BARS,
-            "у цих шарах {} ліній, для виду збоку межа {MAX_BARS}: звузь layer_from і layer або бери view: top",
+            "у цих шарах {} ліній, для виду збоку межа {MAX_BARS}: звузьте layer_from і layer або беріть view: top",
             lines.len()
         );
         let mut bounds = self.bounds(&shot.layers).ok_or_else(|| anyhow::anyhow!("у цих шарах немає ліній"))?;
@@ -468,7 +468,7 @@ impl Deadline {
 
     fn check(&self, n: usize) -> Result<()> {
         if n.is_multiple_of(1024) && Instant::now() > self.0 {
-            bail!("кадр малюється надто довго: звузь шари, область або зменш size");
+            bail!("кадр малюється надто довго: звузьте шари, область або зменште size");
         }
         Ok(())
     }

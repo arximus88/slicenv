@@ -73,14 +73,14 @@ fn busy_text(status: Option<&PrinterStatus>) -> Option<String> {
     let state = s.gcode_state.as_deref()?;
     if s.print_error.is_some_and(|e| e != 0) || matches!(state, "FAILED") {
         return Some(crate::i18n::tr(
-            "Принтер повідомляє про помилку друку: зніміть її з екрана принтера, перш ніж надсилати нове завдання.",
+            "Принтер повідомляє про помилку. Зніміть її на екрані принтера, а тоді надсилайте друк.",
         ));
     }
     if !job::is_active(Some(state)) {
         return None;
     }
     let lead = if state == "PAUSE" {
-        crate::i18n::tr("Принтер у паузі посеред друку.").to_owned()
+        crate::i18n::tr("Принтер на паузі посеред друку.").to_owned()
     } else {
         // «зараз друкує …»: назва завдання і решта часу, коли прошивка їх повідомила.
         let name = s.subtask_name.as_deref().filter(|n| !n.is_empty());
@@ -89,16 +89,16 @@ fn busy_text(status: Option<&PrinterStatus>) -> Option<String> {
             .filter(|m| *m >= 0.5)
             .map(|m| super::duration_text(m.round() as u64));
         match (name, left) {
-            (Some(n), Some(t)) => crate::tr_format!("Принтер зараз друкує «{n}» — залишилося {t}."),
-            (Some(n), None) => crate::tr_format!("Принтер зараз друкує «{n}»."),
-            (None, Some(t)) => crate::tr_format!("Принтер зараз друкує — залишилося {t}."),
-            (None, None) => crate::i18n::tr("Принтер зараз друкує.").to_owned(),
+            (Some(n), Some(t)) => crate::tr_format!("Принтер друкує «{n}» ще {t}."),
+            (Some(n), None) => crate::tr_format!("Принтер друкує «{n}»."),
+            (None, Some(t)) => crate::tr_format!("Принтер друкує ще {t}."),
+            (None, None) => crate::i18n::tr("Принтер друкує.").to_owned(),
         }
     };
     Some(format!(
         "{lead} {}",
         crate::i18n::tr(
-            "Черги завдань у прошивці нема: поки триває друк, нове завдання не почнеться само — надішліть його після завершення поточного.",
+            "Надішліть завдання, коли друк закінчиться: черги принтер не має.",
         )
     ))
 }
@@ -116,8 +116,9 @@ fn nozzle_text(i: &Inputs) -> Option<String> {
     if (sliced - selected).abs() <= 0.02 {
         return None;
     }
+    let (sliced, selected) = (crate::i18n::decimal(&sliced.to_string()), crate::i18n::decimal(&selected.to_string()));
     Some(crate::tr_format!(
-        "Файл нарізано для сопла {sliced} мм, а вибраний профіль принтера — {selected} мм. Наріжте заново з відповідним профілем, інакше шари й лінії вийдуть не такими, як нарізано."
+        "Нарізано для сопла {sliced} мм, а вибрано {selected} мм. Виберіть профіль сопла, що стоїть на принтері, і наріжте заново."
     ))
 }
 
@@ -127,7 +128,7 @@ fn nozzle_text(i: &Inputs) -> Option<String> {
 fn bed_texts(i: &Inputs) -> impl Iterator<Item = String> {
     let type_note = (!i.sliced_bed.is_empty() && !i.selected_bed.is_empty() && !same_bed(i.sliced_bed, i.selected_bed)).then(|| {
         crate::tr_format!(
-            "Нарізано для {sliced}, а на «Підготовці» вибрано {selected}. Завдання піде з типом із нарізки: якщо на принтері стоїть інша пластина, наріжте заново.",
+            "Нарізано для столу {sliced}, а вибрано {selected}. Перевірте, який стоїть на принтері: якщо не {sliced}, наріжте заново.",
             sliced = bed_type_label(i.sliced_bed),
             selected = bed_type_label(i.selected_bed)
         )
@@ -138,7 +139,7 @@ fn bed_texts(i: &Inputs) -> impl Iterator<Item = String> {
         .flatten()
         .map(|temp| {
             crate::tr_format!(
-                "Температура столу в нарізці — {temp:.0} °C, а «{plate}» розрахована на низькотемпературні матеріали: перевірте, яка пластина на принтері, і наріжте заново.",
+                "Стіл грітиметься до {temp:.0} °C — для «{plate}» це забагато. Перевірте, який стіл на принтері, і наріжте заново.",
                 plate = bed_type_label(i.sliced_bed)
             )
         });
@@ -169,7 +170,7 @@ fn filament_text(i: &Inputs) -> Option<String> {
             let known = i.filament_types.iter().any(|t| material_matches(t, &loaded));
             (!known).then(|| {
                 crate::tr_format!(
-                    "У нарізці {types}, а на зовнішній котушці принтера — {loaded}. Завдання піде з зовнішньої котушки: замініть котушку або наріжте заново.",
+                    "Нарізано для {types}, а на зовнішній котушці — {loaded}. Друк піде саме з неї: замініть котушку або наріжте заново.",
                     types = types(),
                     loaded = material_label(&loaded)
                 )
@@ -192,7 +193,7 @@ fn filament_text(i: &Inputs) -> Option<String> {
             });
             (!ams.is_empty() && !known).then(|| {
                 crate::tr_format!(
-                    "У нарізці {types}, а слоти AMS принтера — {loaded}. Мапінгу AMS нема, завдання піде з зовнішньої котушки: перевірте, який філамент завантажено.",
+                    "Нарізано для {types}, а в AMS — {loaded}. Друк піде із зовнішньої котушки, не з AMS: перевірте, який філамент на ній.",
                     types = types(),
                     loaded = ams.join(", ")
                 )
@@ -379,8 +380,8 @@ mod tests {
         i.selected_nozzle = Some("0.6");
         let out = preflight(&i);
         assert_eq!(kinds(&out), ["nozzle"]);
-        assert!(out[0].text.contains("0.4"), "{}", out[0].text);
-        assert!(out[0].text.contains("0.6"), "{}", out[0].text);
+        assert!(out[0].text.contains("0,4"), "{}", out[0].text);
+        assert!(out[0].text.contains("0,6"), "{}", out[0].text);
         // Багато сопел у рядку — береться перше.
         i.sliced_nozzle = Some("0.4;0.6");
         assert_eq!(kinds(&preflight(&i)), ["nozzle"]);

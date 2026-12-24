@@ -229,7 +229,7 @@ impl Headless {
         if !self.current.is_some_and(|i| self.docs[i].is_empty()) {
             ensure!(
                 self.docs.len() < MAX_DOCS,
-                "у фоні вже {MAX_DOCS} незбережених проєктів: попроси людину відкрити Slicenv і зберегти чи закрити зайві"
+                "у фоні вже {MAX_DOCS} незбережених проєктів: попросіть людину відкрити Slicenv і зберегти чи закрити зайві"
             );
             let mut project = Project::default();
             project.add_plate("")?;
@@ -330,7 +330,7 @@ impl Switch {
         let result = call(&bridge);
         ensure!(
             result.is_ok() || !bridge.0.is_closed(),
-            "вікно Slicenv саме закрилося: повтори виклик, Slicenv працює далі у фоні"
+            "вікно Slicenv саме закрилося: повторіть виклик, Slicenv працює далі у фоні"
         );
         result
     }
@@ -455,7 +455,7 @@ impl Host for Switch {
     }
 }
 
-const WINDOW_OPENED: &str = "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повтори slice_plate";
+const WINDOW_OPENED: &str = "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повторіть slice_plate";
 
 impl Switch {
     /// `slice_plate` без вікна — за тими самими правилами, що й у ньому (`crate::mcp_slice`): з
@@ -644,10 +644,10 @@ mod tests {
         assert!(switch.attach(jobs).is_some());
         drop(requests);
         let err = switch.call("project_summary", summary()).unwrap_err().to_string();
-        assert!(err.contains("повтори"), "{err}");
+        assert!(err.contains("повторіть"), "{err}");
         switch.detach(None, None);
         let err = switch.call("project_summary", summary()).unwrap_err().to_string();
-        assert!(!err.contains("повтори"), "{err}");
+        assert!(!err.contains("повторіть"), "{err}");
     }
 
     #[test]

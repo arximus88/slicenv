@@ -346,7 +346,7 @@ pub(crate) fn line_label(first_key: &str) -> Option<&'static str> {
         "filament_pre_cooling_temperature" => "Температура попереднього охолодження",
         "filament_ramming_volumetric_speed" => "Об’ємна швидкість рамінгу",
         "nozzle_temperature_range_low" => "Рекомендована температура сопла",
-        "supertack_plate_temp_initial_layer" => "Пластина Supertack",
+        "supertack_plate_temp_initial_layer" => "Стіл Supertack",
         "cool_plate_temp_initial_layer" => "Cool Plate",
         "eng_plate_temp_initial_layer" => "Engineering Plate",
         "hot_plate_temp_initial_layer" => "High Temp Plate",
@@ -1606,7 +1606,7 @@ impl Workspace {
     ) -> anyhow::Result<()> {
         let store = self.presets.clone().context("профілі ще не завантажені")?;
         if store.get(kind.into(), name).is_some() {
-            anyhow::bail!("Пресет «{name}» уже існує — обери іншу назву");
+            anyhow::bail!("Пресет «{name}» уже існує — виберіть іншу назву");
         }
         let editor = self.editor(kind).context("немає редактора")?;
         let dir = store.user_root().join(slicer::Kind::from(kind).dir());
@@ -1768,7 +1768,7 @@ impl Workspace {
         // Імпорт, експорт і дублювання — для процесу й філаменту (#4); принтер — «Створити принтер».
         let manage = matches!(kind, PresetType::Process | PresetType::Filament);
         let busy = self.slicing();
-        const NEED_CLEAN: &str = "Спершу збережи або скинь незбережені правки";
+        const NEED_CLEAN: &str = "Спершу збережіть або скиньте незбережені правки";
         const ONLY_OWN: &str = "Лише для власного пресета";
         const NOT_MACHINE: &str = "Для принтера — «Створити принтер» у списку принтера";
         let gate = |item: Item, reasons: &[(bool, &str)]| match reasons.iter().find(|(blocked, _)| *blocked) {
@@ -1778,7 +1778,7 @@ impl Workspace {
         vec![
             gate(
                 Item::new("Зберегти як…").icon(IconName::Save).on(move |ws, window, cx| ws.open_save_preset_dialog(kind, window, cx)),
-                &[(!dirty, "Немає незбережених правок — для копії без змін вибери «Дублювати…»")],
+                &[(!dirty, "Немає незбережених правок — для копії без змін виберіть «Дублювати…»")],
             )
             .entry(),
             gate(
@@ -1804,12 +1804,12 @@ impl Workspace {
             Entry::Separator,
             gate(
                 Item::new("Перейменувати…").icon(IconName::Pencil).on(move |ws, window, cx| ws.open_preset_management(kind, false, window, cx)),
-                &[(!own, ONLY_OWN), (dirty, NEED_CLEAN), (busy, "Зачекай, поки закінчиться нарізка")],
+                &[(!own, ONLY_OWN), (dirty, NEED_CLEAN), (busy, "Дочекайтеся кінця нарізки")],
             )
             .entry(),
             gate(
                 Item::new("Видалити").icon(IconName::Trash).on(move |ws, window, cx| ws.open_preset_management(kind, true, window, cx)),
-                &[(!own, ONLY_OWN), (dirty, NEED_CLEAN), (busy, "Зачекай, поки закінчиться нарізка")],
+                &[(!own, ONLY_OWN), (dirty, NEED_CLEAN), (busy, "Дочекайтеся кінця нарізки")],
             )
             .entry(),
         ]

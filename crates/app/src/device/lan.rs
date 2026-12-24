@@ -433,7 +433,7 @@ impl Worker {
                         }
                         Err(e) => self.lan(LanMsg::Added(Err(format!(
                             "{}: {e}",
-                            tr("Не вдалося зберегти налаштування LAN")
+                            tr("Не вдалося зберегти принтер локальної мережі")
                         )))),
                     }
                 }
@@ -994,7 +994,7 @@ fn lan_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 )),
             )
             .child(
-                ui::icon_button(("lan-remove", i), IconName::Trash, "Видалити з LAN").on_click(cx.listener(
+                ui::icon_button(("lan-remove", i), IconName::Trash, "Видалити принтер").on_click(cx.listener(
                     move |ws, _, window, cx| {
                         if ws.cloud.lan.has(&DeviceId::new(serial.clone())) {
                             ws.cloud.lan.send(LanCmd::Remove(serial.clone()));
@@ -1016,7 +1016,7 @@ fn lan_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
             div()
                 .text_sm()
                 .text_color(z.text_muted)
-                .child(tr("Принтер і комп’ютер мають бути в одній мережі. IP-адреса, серійний номер і код доступу — на екрані принтера: Налаштування → Мережа (WLAN)."))
+                .child(tr("Принтер і комп’ютер мають бути в одній мережі. Потрібні дані — на екрані принтера: Налаштування → Мережа (WLAN)."))
         )
         .child(label("IP-адреса"))
         .child(ip_field)
@@ -1039,12 +1039,12 @@ fn lan_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .pt(px(4.))
                 .text_xs()
                 .text_color(z.text_placeholder)
-                .child(tr("Для керування й друку без хмари на новіших прошивках увімкни на принтері LAN Only Mode і Developer Mode. Перегляд стану працює і без них.")),
+                .child(tr("На новіших прошивках для друку й керування без хмари увімкніть на принтері LAN Only Mode і Developer Mode. Стан видно й без них.")),
         )
         .children(lan.add_error.clone().map(|e| div().text_sm().text_color(z.error).child(e)))
         .when(!lan.printers.is_empty(), |d| {
             d.child(ui::divider())
-                .child(label("Збережені в LAN"))
+                .child(label("Збережені принтери"))
                 .children(saved)
         });
     let adding = lan.adding;
@@ -1170,7 +1170,7 @@ pub fn context_lines(cloud: &CloudState, cx: &mut Context<Workspace>) -> Vec<gpu
             div()
                 .text_xs()
                 .text_color(z.accent)
-                .child(crate::tr_format!("Завантаження на принтер: {pct:.0}%", pct = p * 100.0))
+                .child(crate::tr_format!("Завантаження на принтер: {pct:.0} %", pct = p * 100.0))
                 .into_any_element(),
         );
     }

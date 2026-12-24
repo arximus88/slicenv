@@ -297,7 +297,7 @@ impl Project {
         }
         if let Some(bytes) = project.archive.get(CONFIG) {
             project.config =
-                serde_json::from_slice(bytes).context("project_settings.config не JSON-обʼєкт")?;
+                serde_json::from_slice(bytes).context("project_settings.config не JSON-об’єкт")?;
         }
         if let Some(bytes) = project.archive.get(LAYER_RANGES) {
             project.layer_ranges = parse_layer_ranges(bytes)?;
@@ -421,7 +421,7 @@ impl Project {
                 entry.insert(project.objects.len());
                 let mut model = files[ROOT]
                     .object(id)
-                    .context("build посилається на відсутній обʼєкт")?
+                    .context("build посилається на відсутній об’єкт")?
                     .clone();
                 let metadata = settings_objects.get(&id).cloned();
                 let mut config = metadata.as_ref().map(XmlNode::metadata).unwrap_or_default();
@@ -774,7 +774,7 @@ fn read_meshes(source: &str, limits: &LoadLimits) -> Result<Meshes> {
                     current = Some(
                         attrs(&e)?
                             .get("id")
-                            .context("обʼєкт без id")?
+                            .context("об’єкт без id")?
                             .parse::<u32>()?,
                     );
                     mesh = IndexedMesh::default();
@@ -828,7 +828,7 @@ fn read_meshes(source: &str, limits: &LoadLimits) -> Result<Meshes> {
                             .all(|&i| (i as usize) < mesh.positions.len()),
                         "індекс вершини поза сіткою"
                     );
-                    ensure!(!meshes.contains_key(&id), "повторений ID обʼєкта");
+                    ensure!(!meshes.contains_key(&id), "повторений ID об’єкта");
                     meshes.insert(id, (Arc::new(std::mem::take(&mut mesh)), OnceLock::new()));
                 }
             }
@@ -1480,10 +1480,10 @@ impl Project {
         for object in &self.objects {
             ensure!(
                 object.id > 0 && ids.insert(object.id),
-                "повторений ID обʼєкта"
+                "повторений ID об’єкта"
             );
-            ensure!(!object.volumes.is_empty(), "обʼєкт без частин");
-            ensure!(!object.instances.is_empty(), "обʼєкт без інстансів");
+            ensure!(!object.volumes.is_empty(), "об’єкт без частин");
+            ensure!(!object.instances.is_empty(), "об’єкт без інстансів");
             for volume in &object.volumes {
                 valid_transform(volume.transform)?;
                 ensure!(
@@ -1739,7 +1739,7 @@ mod mesh_reader_tests {
             match reader.read_event()? {
                 Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
                     "object" => {
-                        current = Some(attrs(&e)?.get("id").context("обʼєкт без id")?.parse::<u32>()?);
+                        current = Some(attrs(&e)?.get("id").context("об’єкт без id")?.parse::<u32>()?);
                         mesh = IndexedMesh::default();
                     }
                     "vertex" => {
@@ -1770,7 +1770,7 @@ mod mesh_reader_tests {
                             mesh.triangles.iter().flatten().all(|&i| (i as usize) < mesh.positions.len()),
                             "індекс вершини поза сіткою"
                         );
-                        ensure!(!meshes.contains_key(&id), "повторений ID обʼєкта");
+                        ensure!(!meshes.contains_key(&id), "повторений ID об’єкта");
                         meshes.insert(id, std::mem::take(&mut mesh));
                     }
                 }

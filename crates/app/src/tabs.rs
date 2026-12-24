@@ -392,7 +392,7 @@ impl Workspace {
         if self.path.is_some() && self.slicing() && own {
             self.toast(
                 ToastKind::Warning,
-                "Іде нарізка цього проєкту — дочекайся її або зупини, щоб перейти до іншого",
+                "Іде нарізка цього проєкту. Дочекайтеся її або зупиніть, щоб перейти до іншого",
                 cx,
             );
             return false;
@@ -874,9 +874,9 @@ impl Workspace {
                     .flatten()
                     .map(|f| SharedString::from(f.to_string_lossy().into_owned()));
                 let tip: SharedString = if tab.untitled {
-                    crate::i18n::tr("Новий проєкт, ще не збережено — правий клік: зберегти чи закрити")
+                    crate::i18n::tr("Новий проєкт, ще не збережено")
                 } else {
-                    crate::tr_format!("{} — правий клік: дії з файлом", tab.path.display())
+                    tab.path.display().to_string()
                 }
                 .into();
                 let close_tip: SharedString = crate::i18n::tr("Закрити (Ctrl+W)").into();
