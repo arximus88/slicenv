@@ -407,6 +407,14 @@ impl Schema {
         }
     }
 
+    /// Вид профілю, на сторінках якого стоїть параметр. `None` — у вікні його немає.
+    pub fn owner(&self, key: &str) -> Option<PresetType> {
+        self.layout.iter().find_map(|(kind, pages)| {
+            let mut lines = pages.iter().flat_map(|p| &p.groups).flat_map(|g| &g.lines);
+            lines.any(|line| line.options.iter().any(|o| o == key)).then_some(*kind)
+        })
+    }
+
     pub fn pages(&self, kind: PresetType) -> &[Page] {
         self.layout
             .get(&kind)
