@@ -375,8 +375,8 @@ the Claude Code command and the JSON with the token; the port (0 means random) a
 the collapsed **Port and token**.
 
 New installations use port 17357 by default: it is outside the ranges from which Windows with Hyper-V
-(1024–15000 or 49152–65535) and Linux (32768–60999) hand out ports. A port saved earlier (the default was 7357
-up to 0.1.9) is kept. If the port is busy or reserved by the system, the page says so and offers **Use a free
+(1024–15000 or 49152–65535) and Linux (32768–60999) hand out ports. A port saved earlier (before 0.2.0
+the default was 7357) is kept. If the port is busy or reserved by the system, the page says so and offers **Use a free
 port**; Slicenv never changes the port by itself, because other apps may already have the address. After the
 port changes, copy the connection command again.
 

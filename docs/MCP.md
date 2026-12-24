@@ -72,13 +72,13 @@ Ctrl+Z і MCP undo/redo використовують спільну історі
 | `get_overrides` | `scope?`, `object?`, `plate?` | без `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (лише непорожні); з `scope` — одна область |
 | `printer_status` | `printer?` | стан, прогрес, температури, шари (потрібна сесія Bambu Studio) |
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | лише застосунок: PNG пластини зі столом (`image`-контент) + JSON `{plate, size_px, view, bed_mm, objects}` (об’єкти — як у `project_summary`); `slicenv-mcp` відповідає помилкою «лише в застосунку» |
-| `render_view` | `path?` (`.3mf`/`.stl`, лише читання), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` або `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | PNG кадру (`image`-контент) + JSON: `camera`, `bed_mm`, `objects` (з `color`), `triangles`, `render_ms`; CPU-рендер без GPU, працює і в stdio ([нижче](#cpu-рендер-render_view-і-pick)) |
+| `render_view` | `path?` (`.3mf`/`.stl`, лише читання), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` або `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | PNG кадру (`image`-контент) + JSON: `camera`, `bed_mm`, `objects` (з `color`), `triangles`, `render_ms`; CPU-рендер без GPU, працює і в stdio ([нижче](#cpu-рендер-render_view-і-що-під-пікселем-pick)) |
 | `pick` | `x`, `y` + ті самі параметри кадру, що `render_view` | що під пікселем кадру: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` або `hit: false` (+ `bed_point_mm`, коли промінь перетинає стіл) |
 | `render_layers` | `plate?` (1), `layer?` \| `z_mm?`, `layer_from?`, `view?`: `top`\|`iso`\|`front`\|`left`\|`right`, `object?` \| `region?: [x0, y0, x1, y1]` мм, `size?` (64–1024, 768) | PNG шарів чинної нарізки (`image`-контент) + JSON: шар, кадр у мм, `mm_per_px`, `line_types`, `whole_plate` ([нижче](#шари-нарізки-render_layers)) |
 | `ui_state` | — | лише застосунок (не `slicenv-mcp`): знімок стану вікна — сторінка, камера, прямокутник в’юпорта, вибір і його рамки, повзунки Preview, налаштування; той самий JSON, що `SLICENV_UI_TRACE` (див. `docs/TESTING.md`) |
 | `add_model` ✎ | рівно одне з `path` (`.stl`/`.3mf`/`.obj`) \| `url` (публічний https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [об’єкти], new_plates, new_project}` ([нижче](#додати-модель-add_model)) |
 | `replace_model` ✎ | те саме одне джерело, що в `add_model`; `name?`, `objects?: id[]` (усі), `mapping?: {назва або "#N": id \| id[]}`, `plate?`, `overflow?` | `{replaced, added, missing, warnings}` ([нижче](#оновити-модель-replace_model)) |
-| `update_plates` ✎ | `add?: [{name?, bed_type?, locked?}]`, `update?: [{plate, name?, bed_type?: рядок\|null, locked?}]`, `order?: номери[]` | `{plates: [{index, name, locked, bed_type, objects}]}` ([нижче](#пластини-об’єкти-й-діапазони-висот)) |
+| `update_plates` ✎ | `add?: [{name?, bed_type?, locked?}]`, `update?: [{plate, name?, bed_type?: рядок\|null, locked?}]`, `order?: номери[]` | `{plates: [{index, name, locked, bed_type, objects}]}` ([нижче](#пластини-обєкти-й-діапазони-висот)) |
 | `delete_plate` ✎ | `plate`, `objects?`: `delete`\|`move`, `to_plate?` (для `move`) | `{plates}`; непорожня пластина без `objects` — помилка |
 | `move_to_plate` ✎ | `moves: [{object, instance?, plate}]`, `create_plates?`, `spacing_mm?` (5) | `{objects, new_plates}`; не вміщується — помилка з переліком, без змін |
 | `duplicate_object` ✎ | `object`, `instance?` (0), `count?` (1–500), `plate?` (та сама), `separate?`, `spacing_mm?` (5) | `{added: [об’єкти]}` |
@@ -391,7 +391,7 @@ Ctrl+, → **Claude й інші AI** → картка **Програми на ц
 Claude Code та JSON із токеном; сам порт (0 — випадковий) і токен — у згорнутому «Порт і токен».
 
 Типовий порт нових установок — 17357: він поза діапазонами, з яких порти роздають Windows із Hyper-V
-(1024–15000 або 49152–65535) і Linux (32768–60999). Збережений раніше порт (до 0.1.9 типовим був 7357) не
+(1024–15000 або 49152–65535) і Linux (32768–60999). Збережений раніше порт (до 0.2.0 типовим був 7357) не
 змінюється. Якщо порт зайнятий або зарезервований системою, сторінка каже про це й пропонує «Узяти вільний
 порт»; сам Slicenv порт не міняє, бо адресу вже можуть мати інші програми. Після зміни порту скопіюй команду
 підключення наново.

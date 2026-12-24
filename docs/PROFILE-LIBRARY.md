@@ -84,7 +84,7 @@ are never written. File operations: `crates/slicer/src/presets/user_io.rs`; UI:
 | **Inherited from** | The row tooltip says whether the value is set in this preset or inherited from which profile of the `inherits` chain; the chain itself is shown under the actions. |
 
 Not yet: importing bundles (`.orca_printer`, `.bbscfg`), reading the user folder of an
-installed slicer, saving project overrides into a preset (planned for 0.1.9).
+installed slicer, saving project overrides into a preset.
 
 ### Engine check
 

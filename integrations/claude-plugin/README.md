@@ -4,7 +4,7 @@ Send a 3D model from a Claude chat to [Slicenv](https://slicenv.borys.app) on yo
 
 ## Set up
 
-1. In Slicenv open Settings (Ctrl+,) → MCP → **Claude on the web**, enter the address of your relay and turn the connection on. Turn on **Allow editing from the chat** if Claude should add models, move parts or change settings.
+1. In Slicenv open Settings (Ctrl+,) → **Claude and other AI** → **Claude on the web**, enter the address of your relay and turn the connection on. Turn on **Allow editing from the chat** if Claude should add models, move parts or change settings.
 2. In claude.ai open Customize → Connectors → Add custom connector. Paste the **Connector URL** from Slicenv, set **Sign-in method** to **API key** and **Send as** to **Authorization: Bearer**, and paste the **Token** copied from Slicenv. Claude adds the word `Bearer` itself.
 3. Upload this plugin: zip the folder, then Customize → Plugins → Add → Upload plugin.
 
