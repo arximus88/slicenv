@@ -2549,6 +2549,19 @@ mod tests {
         let png = r.render_photo_png(320, 200, &camera).unwrap();
         let img = image::load_from_memory(&png).unwrap();
         assert_eq!((img.width(), img.height()), (320, 200));
+        // Відкладена студія після зміни траєкторії дає той самий кадр, що й нова.
+        let other = gcode::parse(&block_gcode(12, "Outer wall")).unwrap().build_photo(r.device());
+        r.render(w, h, &camera);
+        r.park_photo();
+        assert!(!r.photo_active());
+        r.set_toolpath(&other.gpu);
+        r.set_photo(Some(settings.clone()));
+        let reused = r.render(w, h, &camera);
+        r.set_photo(None);
+        r.set_photo(Some(settings.clone()));
+        assert!(reused == r.render(w, h, &camera), "студія зберегла щось від попередньої траєкторії");
+        // Вихід із режиму після відкладання теж звільняє студію.
+        r.park_photo();
         r.set_photo(None);
         assert!(!r.photo_active() && r.photo_bytes().is_none());
         assert_eq!(r.render(32, 32, &camera).len(), 32 * 32 * 4);
