@@ -64,6 +64,7 @@
 
 | Документ | Про що |
 |---|---|
+| [research/v020-onboarding-design.md](research/v020-onboarding-design.md), [research/v020-onboarding-newcomer.md](research/v020-onboarding-newcomer.md) | Перший запуск перед 0.2.0: аудит дизайнера (22 знахідки, цільовий сценарій, тексти) і щоденник новачка |
 | [LANGUAGES.md](LANGUAGES.md) | Мови інтерфейсу |
 | [TRANSLATION-COVERAGE.md](TRANSLATION-COVERAGE.md) | Покриття англійського перекладу |
 | [SETTING-HELP.md](SETTING-HELP.md) | Довідка параметрів |

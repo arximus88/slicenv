@@ -223,7 +223,7 @@ PNG без вікна: `cargo run --release -p viewer --example gcode_preview --
   статичного прапорця. Скрипти `crates/app/verification/*.py` беруть останній рядок,
   тож формат лишився той самий. Пакунки окремо пишуть `PACKAGE_TRACE`.
 - MCP-інструмент `ui_state` (read-only) — той самий об’єкт на запит. Є лише в
-  застосунку з увімкненим MCP (Налаштування → «MCP (AI-агенти)»); `slicenv-mcp` без вікна його не
+  застосунку з увімкненим MCP (Налаштування → «Claude й інші AI»); `slicenv-mcp` без вікна його не
   показує ([MCP.md](MCP.md)). Скрипту не треба парсити лог: `tools/call ui_state`.
 
 ## Приймальні сценарії UI

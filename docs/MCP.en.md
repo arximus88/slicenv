@@ -368,7 +368,7 @@ a faster engine.
 
 ## Connecting to the open window
 
-Ctrl+, → **MCP (AI agents)** → the **Apps on this computer** card → turn the server on. The status shows the
+Ctrl+, → **Claude and other AI** → the **Apps on this computer** card → turn the server on. The status shows the
 actual port. (The **Claude on the web** card is the connection to claude.ai, [RELAY.md](RELAY.md).) A separate
 switch allows editing; changing the port, the permission or the token restarts the HTTP sessions. Buttons copy
 the Claude Code command and the JSON with the token; the port (0 means random) and the token itself are under
