@@ -245,6 +245,15 @@ fn theme_choices() -> Vec<(theme::ThemeChoice, &'static str)> {
     out
 }
 
+/// Вибір, який підсвічено. «Omarchy», збережений без теми Omarchy в системі (до 0.2.0 він був
+/// типовим), діє так само, як «Наслідувати системну».
+fn shown_theme(choice: theme::ThemeChoice, omarchy: bool) -> theme::ThemeChoice {
+    match choice {
+        theme::ThemeChoice::Omarchy if !omarchy => theme::ThemeChoice::System,
+        choice => choice,
+    }
+}
+
 /// Спільна ширина вікна налаштувань для всіх розділів.
 const PREFS_WIDTH: f32 = 820.;
 
@@ -642,7 +651,7 @@ impl Workspace {
                     .child(pref_title("Вигляд"))
                     .child(row("Тема", Some("«Наслідувати системну» — як у системі, зокрема тема Omarchy."),
                         div().flex().gap(px(4.)).children(theme_choices().into_iter().enumerate().map(|(i,(choice,label))|{
-                            ui::ghost_button(("preferences-theme",i),None,label).toggled(self.preferences.theme==choice)
+                            ui::ghost_button(("preferences-theme",i),None,label).toggled(shown_theme(self.preferences.theme, theme::omarchy_detected())==choice)
                                 .on_click(cx.listener(move|this,_,window,cx|{this.preferences.theme=choice;this.update_preferences(window,cx);} ))
                         }))))
                     .children(theme::omarchy_detected().then(|| row("Моноширинний шрифт Omarchy в інтерфейсі", None,
@@ -822,6 +831,17 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Регресія: з темою `omarchy` від 0.1.8 у системі без Omarchy не було підсвічено нічого.
+    #[test]
+    fn the_theme_row_always_has_a_highlighted_choice() {
+        use theme::ThemeChoice::*;
+        assert_eq!(shown_theme(Omarchy, false), System);
+        assert_eq!(shown_theme(Omarchy, true), Omarchy);
+        for choice in [System, Light, Dark] {
+            assert_eq!(shown_theme(choice, false), choice);
+        }
+    }
     #[test]
     fn preferences_keep_unknown_fields_and_load_old_partial_files() {
         let dir = tempfile::tempdir().unwrap();
