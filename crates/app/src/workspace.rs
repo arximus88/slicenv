@@ -1049,7 +1049,10 @@ impl Workspace {
                 }
             },
             move |this, result, window, cx| match result {
-                Ok(Opened::Model(project, plates)) => this.install_with_open_mode(project.map(|p| *p), plates, path, window, cx),
+                Ok(Opened::Model(project, plates)) => {
+                    this.install_with_open_mode(project.map(|p| *p), plates, path, window, cx);
+                    crate::background::trim_memory_soon(cx);
+                }
                 Ok(Opened::Gcode((dir, gcode))) => {
                     this.cancel_slice();
                     this.unpacked_gcode = Some(dir);

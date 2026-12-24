@@ -206,6 +206,11 @@
     "effect_uk": "Вигляд низу: з одним периметром малюнок першого шару видно краще.",
     "effect_en": "Look of the underside: a single wall shows more of the first-layer pattern."
   },
+  "only_one_wall_top": {
+    "label_uk": "Один периметр зверху",
+    "effect_uk": "Вигляд верху: з одним периметром малюнок верхньої поверхні видно краще.",
+    "effect_en": "Look of the top: a single wall shows more of the top-surface pattern."
+  },
   "outer_wall_acceleration": {
     "effect_uk": "Якість: менше — чистіші кути на видимій поверхні.",
     "effect_en": "Quality: lower gives cleaner corners on the visible surface."

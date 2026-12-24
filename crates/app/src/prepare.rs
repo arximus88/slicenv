@@ -61,6 +61,15 @@ pub fn docked(
     let center = ws.with_project_bar(center, cx);
     let (left_shown, right_shown) = (ws.left_dock_shown(), ws.right_dock_shown());
     let mut group = h_resizable(id);
+    if left.is_some() && !left_shown {
+        // Роздільник перед сценою gpui-base малює й тоді, коли лівий док схований: лінія стояла б
+        // краєм вікна й вилазила за його заокруглений кут. Роздільники малюються зліва направо.
+        let first = std::cell::Cell::new(true);
+        let line = gpui_component::resizable::resize_handle_appearance();
+        group = group.with_handle_appearance(std::rc::Rc::new(move |handle, window, cx| {
+            if first.replace(false) { Some(div().into_any_element()) } else { line(handle, window, cx) }
+        }));
+    }
     if let Some(left) = left {
         let (size, range) = if id == "preview-docks" {
             (460., 380.0..640.)

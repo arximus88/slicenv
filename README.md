@@ -58,12 +58,12 @@ Slicenv 0.2.0, measured on 24 December 2026 on a Ryzen 7 7840HS with a Radeon 78
 |---|---:|---:|---:|
 | Main window after launch | **0.2 s** | 1.4 s (1.3–1.4) | 0.8–4.0 s |
 | Memory when idle (PSS) | **94–115 MB** | 968 MB (965–968) | 753–876 MB |
-| Open a 3MF with 1 M triangles and 4 plates | **0.6 s** (0.5–0.7), **418 MB** (409–543) | 9.8 s (9.5–9.9), 1298 MB (1295–1311) | — |
+| Open a 3MF with 1 M triangles and 4 plates | **0.6 s** (0.5–0.7), **340 MB** (336–346) | 9.8 s (9.5–9.9), 1298 MB (1295–1311) | — |
 
 There are also costs:
 - **Slicing is slower.** Slicenv runs the engine as a separate process, so slicing takes longer than inside Bambu Studio itself: 0.7 s vs 0.5 s on a small plate, 2.7 s vs 0.8 s on the heavy one.
 - **Orbiting uses more GPU.** The 3D view is read back from the GPU, so orbiting the camera costs about three times more GPU time than in Bambu Studio.
-- **Large models take more memory than before.** The 1 M triangle project above needs 418 MB in 0.2.0, up from 285 MB in 0.1.8.
+- **Large models take more memory than before.** The 1 M triangle project above needs 340 MB in 0.2.0, up from 285 MB in 0.1.8.
 
 ## FAQ
 

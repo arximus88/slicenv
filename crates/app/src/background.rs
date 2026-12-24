@@ -836,6 +836,18 @@ impl Agent {
     }
 }
 
+/// Після читання великого файлу: glibc тримає звільнені буфери розбору за собою — десятки
+/// мегабайтів на мільйон трикутників. Секунда — щоб сцена встигла віддати свої копії сіток.
+pub(crate) fn trim_memory_soon(cx: &gpui::App) {
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            executor.timer(std::time::Duration::from_secs(1)).await;
+            trim_memory();
+        })
+        .detach();
+}
+
 /// glibc тримає звільнену купу за собою; у фоні вона нікому не потрібна.
 fn trim_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]

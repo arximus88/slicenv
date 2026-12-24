@@ -457,6 +457,7 @@ impl Workspace {
             move |this, parsed, window, cx| match parsed {
                 Ok(loaded) => {
                     let _s = paths::profile::Span::new("preview::show");
+                    crate::background::trim_memory_soon(cx);
                     this.show_preview(loaded, contours, foreign, open, window, cx)
                 }
                 Err(err) if early => eprintln!("[preview] ранній G-code: {err:#}"),
