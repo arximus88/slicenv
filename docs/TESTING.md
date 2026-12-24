@@ -329,17 +329,16 @@ CONFIG_BLOCK однаковий, шари, Z і філамент однаков�
 | Job | Кроки |
 |---|---|
 | `translations` | `check_translations.py` |
-| `headless` | `paths project settings slicer gcode geometry mcp cloud` не тягнуть `wgpu`/`gpui` (`cargo tree`), потім `cargo test` цих крейтів без GUI-бібліотек |
+| `headless` | `paths project settings slicer gcode geometry mcp cloud lan moonraker` не тягнуть `wgpu`/`gpui` (`cargo tree`), потім `cargo test` цих крейтів без GUI-бібліотек |
 | `workspace` | системні бібліотеки GPUI → `cargo clippy --workspace --all-targets -- -D warnings` з поіменним allow-списком → `cargo test --workspace` (GPU-тести — SKIP) → `cargo run --release -p perf -- --invariants-only` |
 
 Свідомо пропущено:
 
 - **`cargo fmt --check`** — дерево не відформатоване (170 фрагментів у 26 файлах на
   2026-11-04). Масове `cargo fmt` — окремим комітом, тоді додати крок.
-- **Clippy `-D warnings` без винятків** — 37 наявних попереджень 13 лінтів
-  (`collapsible_if` ×12, `needless_pub_self` ×5, …; справжніх багів серед них немає,
-  `suspicious_assignment_formatting` у `preferences.rs:186` — навмисне `*field=!*field`).
-  Вони дозволені поіменно в `CLIPPY_ALLOW`, усе нове — помилка. Прибрав лінт — прибери
+- **Clippy `-D warnings` без винятків** — наявні попередження дозволені поіменно в
+  `CLIPPY_ALLOW` (`ci.yml`); справжніх багів серед них немає (`suspicious_assignment_formatting`
+  у `preferences.rs` — навмисне `*field=!*field`). Усе нове — помилка. Прибрав лінт — прибери
   його зі списку.
 - **Числа perf проти baseline і GUI-бенч** — baseline машинозалежний, а на раннері
   немає GPU й Xvfb-сценарію. Запускати локально перед злиттям змін рендеру чи правок.
