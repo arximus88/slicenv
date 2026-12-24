@@ -58,7 +58,7 @@ impl Workspace {
         self.open_plugin.error = None;
         self.open_plugin.accepted = cloud::obn::choice().is_some();
         self.obn_scan(cx);
-        self.open_modal(Rc::new(|ws, _window, cx| ws.open_plugin_modal(cx)), window, cx);
+        self.open_app_modal(Rc::new(|ws, _window, cx| ws.open_plugin_modal(cx)), window, cx);
     }
 
     fn obn_scan(&mut self, cx: &mut Context<Self>) {

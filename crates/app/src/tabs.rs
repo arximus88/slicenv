@@ -21,6 +21,7 @@ use crate::{
     background::host::ChatDoc,
     plate_slice::ChatSlice,
     jobs::JobKind,
+    leave::Unsaved,
     preset_editor::PresetEditor,
     theme::zed,
     ui::{self, IconName, NoWindowDrag as _, Toggle as _},
@@ -96,10 +97,45 @@ impl Doc {
         slicer::Overrides { machine: of(machine), process: of(process), filament: of(filament) }
     }
 
+    fn drop_draft(&mut self) {
+        if let Some(draft) = self.origin.draft.take() {
+            crate::background::drafts::discard(&draft);
+        }
+    }
+
+    /// Запис припаркованого проєкту — те саме, що `Workspace::write_project` для активного.
+    fn save(&mut self, store: Option<&slicer::PresetStore>, target: &Path) -> anyhow::Result<()> {
+        self.save_target = None;
+        let Some(mut project) = self.project.clone() else {
+            anyhow::bail!("проєкт не відкрито");
+        };
+        let [machine, process, filament] = &self.editors;
+        project.config = crate::objects::file_config(
+            store,
+            project.config,
+            &self.selection,
+            [machine.as_ref(), process.as_ref(), filament.as_ref()],
+        );
+        if let Some(waiting) = &self.waiting {
+            for values in [&waiting.machine, &waiting.process, &waiting.filament] {
+                project.config.extend(values.clone());
+            }
+        }
+        project.save_3mf(target)?;
+        self.project = Some(project);
+        self.name = target.file_name().unwrap_or_default().to_string_lossy().into_owned().into();
+        self.path = target.to_path_buf();
+        self.save_target = Some(target.to_path_buf());
+        self.edited = false;
+        self.untitled = false;
+        self.drop_draft();
+        Ok(())
+    }
+
     /// Вікно зникає: віджети й фонові задачі належали йому.
     pub fn leave_window(&mut self) {
         self.editors.iter_mut().flatten().for_each(PresetEditor::clear_controls);
-        self.plate_slicing.leave_window();
+        self.plate_slicing.drop_tasks();
     }
 
     /// Чернетка для запису; документ без редагованого проєкту її не має.
@@ -180,7 +216,92 @@ impl Workspace {
     /// фонові задачі впізнають свій документ.
     pub(crate) fn fresh_epoch(&mut self) {
         self.epoch_counter += 1;
-        self.project_epoch = self.epoch_counter;
+        self.enter_document(self.epoch_counter);
+    }
+
+    /// Активним стає документ `epoch`. Усе відкладене, що стосувалося попереднього, тут
+    /// закінчується: його діалог, наміри щодо рушія, фонові задачі пластин.
+    fn enter_document(&mut self, epoch: u64) {
+        self.project_epoch = epoch;
+        self.plate_slicing.drop_tasks();
+        if self.modal_document.is_some_and(|document| document != epoch) {
+            self.modal = None;
+            self.modal_document = None;
+        }
+        self.pending_engine = None;
+        self.slice_after_engine_switch = None;
+        // Перенесені на новий рушій зміни пресетів були з іншого документа: спитати знову.
+        self.recovery_carry = None;
+        self.fields_stale = true;
+    }
+
+    /// Те, що на екрані стосується саме показаного документа: вибір, інструмент, наведення,
+    /// меню. Панель інструмента (`tool_panel`) одна на вікно й лишається.
+    pub(crate) fn clear_document_ui(&mut self) {
+        self.history_pending = None;
+        self.selected = None;
+        self.selected_volume = None;
+        self.selected_instances.clear();
+        self.collapsed_objects.clear();
+        self.tool = None;
+        self.measure = None;
+        self.cut_enabled = false;
+        self.gizmo_hot = None;
+        self.face_hover = None;
+        self.hull_hover = None;
+        self.hovered = None;
+        self.hover_on_selected = false;
+        self.plate_hover = None;
+        self.plate_press = None;
+        self.context_press = None;
+        self.file_menu = None;
+        self.scene_menu = None;
+        self.preset_menu = None;
+        self.guard.popover = None;
+        self.colour_ui.open = None;
+        self.error = None;
+        self.renderer.set_highlight(None);
+    }
+
+    /// Перший кадр після зміни документа: поля сцени показують його числа, а фокус — на сцені.
+    /// Інакше поле, яке втратить фокус, записало б число з попереднього проєкту в цей.
+    pub(crate) fn show_document_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.fields_stale) {
+            return;
+        }
+        if let Some(panel) = &self.tool_panel {
+            panel.clear_fields(window, cx);
+        }
+        self.sync_selection(window, cx);
+        if !self.covered() {
+            cx.defer_in(window, |this, window, cx| {
+                if !this.covered() {
+                    window.focus(&this.focus, cx);
+                }
+            });
+        }
+    }
+
+    /// Дія, після якої активним може стати інший документ, — з клавіатури. Поле, у якому ще
+    /// набирають, спершу віддає значення своєму проєкту, як після кліку повз нього.
+    pub(crate) fn after_field(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let left = [&self.machine_editor, &self.process_editor, &self.filament_editor]
+            .into_iter()
+            .flatten()
+            .any(|editor| editor.leave_field(window, cx))
+            || self.tool_panel.as_ref().is_some_and(|panel| panel.leave_field(window, cx))
+            || self.transform_inputs.as_ref().is_some_and(|inputs| inputs.leave_field(window, cx));
+        if left {
+            // Подія поля вже в черзі: дія виконається після неї.
+            cx.defer_in(window, then);
+        } else {
+            then(self, window, cx);
+        }
     }
 
     pub(crate) fn tab_infos(&self) -> Vec<TabInfo> {
@@ -318,18 +439,12 @@ impl Workspace {
             photo_memory: self.photo_memory.take(),
             project_banner: std::mem::take(&mut self.project_banner),
         };
-        self.history_pending = None;
-        self.selected_volume = None;
+        self.clear_document_ui();
         self.edited = false;
         self.untitled = false;
         self.preview = None;
         self.preview_shelf.clear();
         self.early_preview = None;
-        self.tool = None;
-        self.tool_panel = None;
-        self.measure = None;
-        self.cut_enabled = false;
-        self.error = None;
         match self.active_tab() {
             Some(index) => {
                 self.tabs[index] = Tab::Parked(Box::new(doc));
@@ -352,22 +467,20 @@ impl Workspace {
             // Рушій ще не завантажився: вибір і правки застосує `apply_waiting_settings`.
             self.waiting_settings = Some((doc.selection.clone(), doc.overrides()));
         }
+        self.clear_document_ui();
         self.origin = doc.origin;
-        self.project_epoch = doc.epoch;
+        self.enter_document(doc.epoch);
         // Кеші, прив’язані до ревізії геометрії, належали іншому документу.
         self.geometry_revision = self.geometry_revision.wrapping_add(1);
         self.project = doc.project;
         self.history = doc.history;
-        self.history_pending = None;
         self.rebuild_instance_bounds();
-        self.renderer.set_highlight(None);
         self.model_name = doc.name;
         self.path = Some(doc.path);
         self.untitled = doc.untitled;
         self.save_target = doc.save_target;
         self.plates = doc.plates;
         self.invalidate_plate_bounds();
-        self.error = None;
         // Профілі: спершу вибір (списки сумісних), потім редактори з незбереженими правками.
         self.machine_editor = None;
         self.process_editor = None;
@@ -397,18 +510,16 @@ impl Workspace {
         self.sync_model_color();
         // Нарізки — після профілів: зміна вибору вище не повинна їх зістарити.
         self.plate_slicing = doc.plate_slicing;
-        self.plate_slicing.drop_recolours();
+        self.plate_slicing.drop_tasks();
         self.preview = None;
         self.early_preview = None;
         self.photo_memory = doc.photo_memory;
         self.project_banner = doc.project_banner;
-        self.guard.popover = None;
         self.collapsed_objects = doc.collapsed_objects;
         self.active_plate = usize::MAX;
         self.show_plate(doc.active_plate.min(self.plates.len().saturating_sub(1)));
         self.selected = doc.selected;
         self.selected_instances = doc.selected_instances;
-        self.selected_volume = None;
         self.edited = doc.edited;
         // Сторінку ставимо до `enter_page`: камера збережена в координатах саме цієї
         // сторінки («Перегляд» тримає пластину в початку координат).
@@ -473,18 +584,49 @@ impl Workspace {
                     self.close_file(window, cx);
                 }
             }
-            Some(Tab::Parked(doc)) => {
-                if let Some(draft) = &doc.origin.draft {
-                    crate::background::drafts::discard(draft);
-                }
-                self.tabs.remove(index);
-                if let Some(active) = self.active_tab() {
-                    self.tab_cursor = active + 1;
-                }
-                cx.notify();
-            }
+            Some(Tab::Parked(_)) => self.drop_parked(index, cx),
             None => {}
         }
+    }
+
+    /// Прибирає припарковану вкладку без запитань.
+    fn drop_parked(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Tab::Parked(mut doc) = self.tabs.remove(index) {
+            doc.drop_draft();
+        }
+        if let Some(active) = self.active_tab() {
+            self.tab_cursor = active + 1;
+        }
+        cx.notify();
+    }
+
+    /// Записує документ `document` у файл, який людина щойно вибрала для нього в діалозі, — і
+    /// тоді, коли показано вже інший. `close` — закрити його після вдалого запису. `true` — записано.
+    pub(crate) fn save_document(&mut self, document: u64, target: PathBuf, close: bool, cx: &mut Context<Self>) -> bool {
+        if document == self.project_epoch && self.project.is_some() {
+            let saved = self.write_project(target, cx);
+            if saved && close {
+                self.reset_document(cx);
+            }
+            return saved;
+        }
+        let store = self.presets.clone();
+        let parked = self.tabs.iter_mut().enumerate().find_map(|(index, tab)| match tab {
+            Tab::Parked(doc) if doc.epoch == document => Some((index, doc)),
+            _ => None,
+        });
+        let Some((index, doc)) = parked else {
+            // Його закрили, поки діалог був відкритий.
+            self.toast(ToastKind::Warning, crate::i18n::tr("Проєкт уже закрито. Файл не записано"), cx);
+            return false;
+        };
+        let result = doc.save(store.as_deref(), &target);
+        let saved = result.is_ok();
+        self.report_saved(&target, result, cx);
+        if saved && close {
+            self.drop_parked(index, cx);
+        }
+        saved
     }
 
     /// Активний документ закрито (`reset_document`): його вкладка зникає, а сусідня, якщо
@@ -580,6 +722,64 @@ impl Workspace {
         }
     }
 
+    /// Проєкти, зміни в яких зникнуть разом із вікном, у порядку вкладок.
+    pub(crate) fn unsaved(&self) -> Vec<Unsaved> {
+        let of = |document, name: &SharedString, path: Option<&Path>, target: Option<&Path>| {
+            let save = crate::save_flow::save_action(path, target, &self.library_dir, false)?;
+            Some(Unsaved { document, name: name.clone(), save })
+        };
+        self.tabs
+            .iter()
+            .filter_map(|tab| match tab {
+                Tab::Active if self.edited && self.project.is_some() => {
+                    of(self.project_epoch, &self.model_name, self.path.as_deref(), self.save_target.as_deref())
+                }
+                Tab::Parked(doc) if doc.edited && doc.project.is_some() => {
+                    of(doc.epoch, &doc.name, Some(&doc.path), doc.save_target.as_deref())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Людина відмовилася зберігати: зміни й чернетки більше не потрібні.
+    pub(crate) fn discard_unsaved(&mut self) {
+        if self.edited {
+            self.edited = false;
+            self.drop_draft();
+        }
+        for tab in &mut self.tabs {
+            if let Tab::Parked(doc) = tab
+                && doc.edited
+            {
+                doc.edited = false;
+                doc.drop_draft();
+            }
+        }
+    }
+
+    /// Перед виходом: усе незбережене — чернетками. `true` — записано, тож удруге їх писати нема чого.
+    pub(crate) fn move_to_drafts(&mut self) -> bool {
+        let mut drafts: Vec<_> = self.edited.then(|| self.draft()).flatten().into_iter().collect();
+        for tab in &mut self.tabs {
+            if let Tab::Parked(doc) = tab
+                && doc.edited
+            {
+                drafts.extend(doc.draft());
+            }
+        }
+        if crate::background::save_all(drafts) {
+            return false;
+        }
+        self.edited = false;
+        for tab in &mut self.tabs {
+            if let Tab::Parked(doc) = tab {
+                doc.edited = false;
+            }
+        }
+        true
+    }
+
     /// Чернетка активного проєкту чату, якщо він змінився з минулого разу.
     pub(crate) fn draft_to_save(&mut self) -> Option<(String, crate::background::drafts::Snapshot)> {
         let wanted = self.origin.draft.is_some() || (self.origin.chat && self.preferences.background);
@@ -587,8 +787,18 @@ impl Workspace {
         if !wanted || !self.edited || self.draft_stamp == Some(stamp) {
             return None;
         }
-        let project = self.project.clone()?;
+        let draft = self.draft()?;
         self.draft_stamp = Some(stamp);
+        Some(draft)
+    }
+
+    /// Активний проєкт чернеткою — як `Doc::draft` для припаркованого.
+    fn draft(&mut self) -> Option<(String, crate::background::drafts::Snapshot)> {
+        let project = self.project.clone()?;
+        let (selection, overrides) = match &self.waiting_settings {
+            Some((selection, overrides)) => (Some(selection.clone()), overrides.clone()),
+            None => (self.presets.is_some().then(|| self.selection.clone()), self.preset_overrides()),
+        };
         let id = self.origin.draft.get_or_insert_with(crate::background::drafts::new_id).clone();
         let snapshot = crate::background::drafts::Snapshot {
             project,
@@ -597,8 +807,8 @@ impl Workspace {
             untitled: self.untitled,
             save_target: self.save_target.clone(),
             chat: self.origin.chat,
-            selection: self.presets.is_some().then(|| self.selection.clone()),
-            overrides: self.preset_overrides(),
+            selection,
+            overrides,
         };
         Some((id, snapshot))
     }

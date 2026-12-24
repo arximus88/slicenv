@@ -488,6 +488,8 @@ impl Workspace {
             .map(|s| s.to_string_lossy().trim_end_matches(".gcode").to_owned())
             .unwrap_or_else(|| "slicenv".into());
         let name = format!("{stem}-photo.png");
+        // Знімається показана сцена: вона має лишитися тією самою.
+        let shown = self.job_target().active_plate();
         let target = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(mut target))) = target.await else {
@@ -498,6 +500,14 @@ impl Workspace {
             }
             this.update(cx, |this, cx| {
                 use crate::widgets::ToastKind;
+                if !shown.is_current(this) || !this.renderer.photo_active() {
+                    this.toast(
+                        ToastKind::Warning,
+                        crate::i18n::tr("Відкрито іншу пластину або проєкт. Зображення не збережено"),
+                        cx,
+                    );
+                    return;
+                }
                 let (w, h) = this
                     .viewport_bounds
                     .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))

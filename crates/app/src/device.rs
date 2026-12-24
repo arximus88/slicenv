@@ -130,6 +130,9 @@ pub struct CloudState {
     pub printer_menu: bool,
     pub printer_menu_bounds: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub sending: bool,
+    /// Що надіслано на друк останнім (файл, назва): коли хмара відмовить, показано може бути вже
+    /// інший проєкт.
+    sent: Option<(std::path::PathBuf, String)>,
     /// Хмарний друк плагіном хоч раз пройшов у цьому сеансі. За замовчуванням false:
     /// плагін Bambu відхиляє непідписані програми (-26), і пробувати наосліп не варто.
     pub cloud_print_works: bool,
@@ -1766,7 +1769,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let on_ok = Rc::new(on_ok);
-        self.open_modal(
+        self.open_app_modal(
             Rc::new(move |_, _, cx| {
                 let on_ok = on_ok.clone();
                 crate::widgets::modal(
@@ -2770,20 +2773,9 @@ impl Workspace {
     /// Головна дія — Bambu Connect (офіційний шлях для сторонніх слайсерів).
     fn open_unsigned_print_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let connect = crate::bambu_connect::installed();
-        let sliced = match &self.slice_state {
-            crate::workspace::SliceState::Done(out) => Some(out.gcode_3mf.clone()),
-            _ => None,
-        };
-        let name = format!(
-            "{} {}",
-            self.path
-                .as_ref()
-                .and_then(|p| p.file_stem())
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "model".into()),
-            self.plate_to_slice().unwrap_or(1)
-        );
-        self.open_modal(
+        let (sliced, name) = self.cloud.sent.clone().unzip();
+        let name = name.unwrap_or_default();
+        self.open_app_modal(
             Rc::new(move |_, _, cx| {
                 let z = zed();
                 let para = |text: &str| div().text_sm().child(tr(text));
@@ -3176,6 +3168,7 @@ impl Workspace {
                 gcode_3mf.clone(),
                 project.clone(),
             );
+            let sent = (gcode_3mf.clone(), format!("{project} {plate}"));
             req.plate_index = plate as i32;
             req.preset_name = format!("{project}_plate_{plate}");
             req.bed_type = bed_type.clone();
@@ -3194,6 +3187,7 @@ impl Workspace {
             match ws.cloud.send_print(req, via_cloud) {
                 Ok(()) => {
                     ws.cloud.sending = true;
+                    ws.cloud.sent = Some(sent);
                     ws.toast(ToastKind::Info, tr("Надсилаю завдання на принтер…"), cx);
                 }
                 Err(text) => ws.toast(ToastKind::Error, text, cx),

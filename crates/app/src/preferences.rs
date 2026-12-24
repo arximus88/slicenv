@@ -571,7 +571,7 @@ impl Workspace {
                 .placeholder("wss://slicenv-relay.example.workers.dev")
                 .default_value(self.preferences.mcp_relay_url.clone())
         });
-        self.open_modal(Rc::new(move |ws,window,cx|{
+        self.open_app_modal(Rc::new(move |ws,window,cx|{
             let z = theme::zed();
             let section = current.get();
             // Одна рамка для всіх розділів: розмір і навігація не стрибають.

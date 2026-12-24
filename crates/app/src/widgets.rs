@@ -1319,15 +1319,45 @@ impl crate::workspace::Workspace {
         cx.notify();
     }
 
+    /// Діалог про відкритий документ: щойно активним стає інший (вкладка, файл, проєкт від
+    /// агента), діалог зникає (`enter_document`), і його кнопки не діють на чужий проєкт.
     pub fn open_modal(
         &mut self,
         builder: ModalBuilder,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.modal_document = Some(self.project_epoch);
+        self.show_modal(builder, window, cx);
+    }
+
+    /// Діалог про сам застосунок (налаштування, рушії, принтери): від документа не залежить і
+    /// переживає його зміну.
+    pub fn open_app_modal(
+        &mut self,
+        builder: ModalBuilder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal_document = None;
+        self.show_modal(builder, window, cx);
+    }
+
+    fn show_modal(&mut self, builder: ModalBuilder, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = Some(builder);
+        self.leaving = None;
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Сцену закриває діалог або майстер: клавіші проєкту не діють.
+    pub(crate) fn covered(&self) -> bool {
+        self.modal.is_some() || self.wizard.is_some()
+    }
+
+    /// Контекст клавіш кореня вікна; правило — біля `key_bindings`.
+    pub(crate) fn key_context(&self) -> &'static str {
+        if self.covered() { "Workspace Dialog" } else { "Workspace" }
     }
 
     /// Підтвердження руйнівної дії: «Скасувати» і червона кнопка `ok_label`.
@@ -1375,6 +1405,7 @@ impl crate::workspace::Workspace {
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        self.leaving = None;
         if self.modal.take().is_some() {
             cx.notify();
         }

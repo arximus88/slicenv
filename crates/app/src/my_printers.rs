@@ -678,7 +678,7 @@ impl Workspace {
                 .ok();
         });
         let picker = cx.new(|cx| PrinterPicker::new(catalog, chosen, window, cx).on_missing(missing));
-        self.open_modal(
+        self.open_app_modal(
             Rc::new(move |_, window, cx| {
                 let viewport = window.viewport_size();
                 let width = (f32::from(viewport.width) - 80.).clamp(480., 860.);

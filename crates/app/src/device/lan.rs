@@ -944,7 +944,7 @@ impl Workspace {
             }
             inputs.code.update(cx, |s, cx| s.set_masked(true, window, cx));
         }
-        self.open_modal(
+        self.open_app_modal(
             std::rc::Rc::new(lan_dialog),
             window,
             cx,

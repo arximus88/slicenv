@@ -1203,7 +1203,7 @@ impl Workspace {
             }
             inputs.key.update(cx, |s, cx| s.set_masked(true, window, cx));
         }
-        self.open_modal(std::rc::Rc::new(klipper_dialog), window, cx);
+        self.open_app_modal(std::rc::Rc::new(klipper_dialog), window, cx);
     }
 
     /// Діалог друку для Klipper: «Завантажити й друкувати» або «Лише завантажити».

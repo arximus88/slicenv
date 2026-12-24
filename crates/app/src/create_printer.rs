@@ -653,7 +653,7 @@ impl Workspace {
             }));
         }
         let focus = form.name.focus_handle(cx);
-        self.open_modal(
+        self.open_app_modal(
             Rc::new(move |ws, window, cx| create_printer_modal(ws, &form, window, cx)),
             window,
             cx,

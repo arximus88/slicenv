@@ -967,7 +967,8 @@ impl Workspace {
 
     pub fn prompt_export_stl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keys = self.selection_keys();
-        let Some(project) = &self.project else { return };
+        // Знімок до діалогу: експортується те, що було вибрано, навіть якщо показано вже інше.
+        let Some(project) = self.project.clone() else { return };
         if keys.is_empty() {
             return;
         }
@@ -996,7 +997,6 @@ impl Workspace {
                 target.set_extension("stl");
             }
             this.update_in(cx, |this, _, cx| {
-                let Some(project) = &this.project else { return };
                 match project.export_stl(&keys, &target) {
                     Ok(count) => this.toast(
                         ToastKind::Success,

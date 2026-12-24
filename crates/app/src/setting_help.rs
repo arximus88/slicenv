@@ -130,7 +130,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_modal(
+        self.open_app_modal(
             Rc::new(move |_, window, cx| {
                 let viewport_height = f32::from(window.viewport_size().height);
                 let mut content = div().flex().flex_col().gap(px(12.)).whitespace_normal();

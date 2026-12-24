@@ -221,6 +221,12 @@ pub struct Workspace {
     pub open_plugin: crate::open_plugin::OpenPluginUi,
     /// Відкрита модалка (будується заново щокадру — бачить поточний стан).
     pub modal: Option<crate::widgets::ModalBuilder>,
+    /// Документ, про який відкрита модалка; `None` — вона про застосунок (`open_app_modal`).
+    pub(crate) modal_document: Option<u64>,
+    /// Відкрито питання про незбережене перед закриттям вікна (`leave`).
+    pub(crate) leaving: Option<crate::leave::Leaving>,
+    /// Документ щойно змінився: поля сцени ще показують числа попереднього.
+    pub(crate) fields_stale: bool,
     /// Майстер налаштування (перший запуск або з налаштувань); малюється під модалками.
     pub wizard: Option<crate::wizard::Wizard>,
     pub toasts: Vec<crate::widgets::Toast>,
@@ -454,6 +460,10 @@ impl Workspace {
             }),
             cx.subscribe_in(&bed_select, window, |this, _, e: &DropdownEvent, _, cx| {
                 let DropdownEvent::Confirm(value) = e;
+                // Тип столу зберігається в проєкті (`curr_bed_type`).
+                if this.selection.bed_type != *value && this.project.is_some() {
+                    this.edited = true;
+                }
                 this.selection.bed_type = value.to_string();
                 this.preview = None;
                 this.cancel_slice();
@@ -576,6 +586,9 @@ impl Workspace {
             cloud: CloudState::default(),
             open_plugin: Default::default(),
             modal: None,
+            modal_document: None,
+            leaving: None,
+            fields_stale: false,
             wizard: None,
             toasts: Vec::new(),
             next_toast: 0,
@@ -759,7 +772,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.focus.is_focused(window)
+        if self.covered()
+            || !self.focus.is_focused(window)
             || event.keystroke.modifiers.control
             || event.keystroke.modifiers.alt
         {
@@ -874,23 +888,35 @@ impl Workspace {
         }
         if self.path.as_deref() == Some(path.as_path()) && !self.untitled {
             // Той самий файл ще раз — перечитати з диска; зміни в пам’яті буде втрачено.
+            // `edited` лишається до самої заміни: файл може й не прочитатися.
             let retry = path.clone();
-            if !crate::objects::confirm_discard(self, window, cx, move |ws, window, cx| {
-                ws.open(retry.clone(), window, cx)
-            }) {
-                return;
+            if crate::objects::confirm_discard(self, window, cx, move |ws, _, cx| ws.reload(retry.clone(), cx)) {
+                self.reload(path, cx);
             }
-            self.cancel_slice();
-        } else if !self.can_leave_document(cx) {
+            return;
+        }
+        if !self.can_leave_document(cx) {
             // Інший файл відкривається в новій вкладці; поточний проєкт лишається у своїй.
             return;
         }
+        // Нове відкриття замінює попереднє; документ воно й так замінює повністю.
+        self.load(path, JobTarget::any(), cx);
+    }
+
+    /// Перечитати відкритий файл. Перейшли на іншу вкладку, поки він читався, — документ
+    /// лишається зі своїми змінами, а не з’являється другою вкладкою.
+    fn reload(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.cancel_slice();
+        let target = self.job_target();
+        self.load(path, target, cx);
+    }
+
+    fn load(&mut self, path: PathBuf, target: JobTarget, cx: &mut Context<Self>) {
         let load_path = path.clone();
         let subject = path.clone();
-        // Нове відкриття замінює попереднє; документ воно й так замінює повністю.
         let job = self.spawn_job(
             JobKind::Open,
-            JobTarget::any(),
+            target,
             move || {
                 // Редагований проєкт; якщо його формат ще не підтримується — лише перегляд.
                 match crate::objects::load_project(&load_path) {
@@ -941,7 +967,7 @@ impl Workspace {
         self.origin = Default::default();
         self.waiting_settings = None;
         self.history.clear();
-        self.history_pending = None;
+        self.clear_document_ui();
         self.cancel_slice();
         // MCP open_project замінює й незавершене відкриття з UI.
         self.jobs.cancel(JobKind::Open);
@@ -949,15 +975,9 @@ impl Workspace {
         self.project = project;
         self.rebuild_instance_bounds();
         self.sync_model_color();
-        self.selected = None;
-        self.selected_volume = None;
-        self.selected_instances.clear();
-        self.collapsed_objects.clear();
-        self.cut_enabled = false;
         self.edited = false;
         self.untitled = false;
         self.save_target = None;
-        self.renderer.set_highlight(None);
         self.remember_file(&path, cx);
         self.model_name = path
             .file_name()
@@ -970,7 +990,6 @@ impl Workspace {
         self.sync_active_tab();
         self.plates = plates;
         self.invalidate_plate_bounds();
-        self.error = None;
         self.active_plate = usize::MAX;
         self.show_plate(0);
         self.preview = None;
@@ -980,7 +999,6 @@ impl Workspace {
         self.filament_editor = None;
         self.rebuild_editors();
         self.project_banner = Default::default();
-        self.guard.popover = None;
         self.apply_project_presets(cx);
         self.edited = false;
         // MCP open_project повертається одразу: без цього вікно лишається зі старим кадром.
@@ -1468,7 +1486,10 @@ impl Workspace {
         if gnome {
             gnome_title_bar(content, window)
         } else {
-            TitleBar::new().child(content).into_any_element()
+            TitleBar::new()
+                .on_close_window(|_, window, cx| crate::background::close_window(window, cx))
+                .child(content)
+                .into_any_element()
         }
     }
 
@@ -1663,6 +1684,7 @@ impl Render for Workspace {
         let z = zed();
         self.project_bar.window.set(f32::from(window.viewport_size().width));
         self.sync_source_watch(cx);
+        self.show_document_fields(window, cx);
         self.sync_window_title(window);
         self.sync_slot_colours(cx);
         let content = match self.page {
@@ -1710,7 +1732,8 @@ impl Render for Workspace {
                 ))
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
-                        if this.slicing() {
+                        // Під діалогом Escape закриває діалог, а не зупиняє нарізку.
+                        if this.slicing() && !this.covered() {
                             this.abort_slice();
                             cx.notify();
                             cx.stop_propagation();
@@ -1720,7 +1743,7 @@ impl Render for Workspace {
                     }
                 }))
                 .track_focus(&self.focus)
-                .key_context("Workspace")
+                .key_context(self.key_context())
                 .on_key_down(cx.listener(Self::scene_key))
                 .relative()
                 .on_action(cx.listener(|_, _: &crate::QuitApplication, _, cx| crate::background::quit(cx)))
@@ -1765,12 +1788,16 @@ impl Render for Workspace {
                     this.prompt_save_as(window, cx)
                 }))
                 .on_action(cx.listener(|this, _: &crate::CloseFile, window, cx| {
-                    this.close_file(window, cx)
+                    this.after_field(window, cx, |this, window, cx| this.close_file(window, cx))
                 }))
-                .on_action(cx.listener(|this, _: &crate::NextTab, _, cx| this.cycle_tab(true, cx)))
-                .on_action(cx.listener(|this, _: &crate::PreviousTab, _, cx| this.cycle_tab(false, cx)))
+                .on_action(cx.listener(|this, _: &crate::NextTab, window, cx| {
+                    this.after_field(window, cx, |this, _, cx| this.cycle_tab(true, cx))
+                }))
+                .on_action(cx.listener(|this, _: &crate::PreviousTab, window, cx| {
+                    this.after_field(window, cx, |this, _, cx| this.cycle_tab(false, cx))
+                }))
                 .on_action(cx.listener(|this, _: &crate::NewProject, window, cx| {
-                    this.new_project(window, cx)
+                    this.after_field(window, cx, |this, window, cx| this.new_project(window, cx))
                 }))
                 .on_action(
                     cx.listener(|this, _: &crate::OpenFile, window, cx| {
@@ -2152,7 +2179,7 @@ fn gnome_title_bar(content: gpui::Div, window: &mut Window) -> gpui::AnyElement 
                 match button {
                     WindowButton::Minimize => window.minimize_window(),
                     WindowButton::Maximize => window.zoom_window(),
-                    WindowButton::Close => window.remove_window(),
+                    WindowButton::Close => crate::background::close_window(window, cx),
                 }
             })
     };

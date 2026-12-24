@@ -2933,5 +2933,8 @@
   "Немає зв’язку із сервером. Перевірте інтернет і спробуйте ще раз.": "The server is unreachable. Check your internet connection and try again.",
   "Сервер відмовив у завантаженні. Спробуйте пізніше.": "The server refused the download. Try again later.",
   "Не вдалося отримати дані з мережі. Спробуйте ще раз.": "Couldn’t get data from the network. Try again.",
-  "Файлу «{}» уже немає: його видалили або перемістили.": "“{}” is gone: it was deleted or moved."
+  "Файлу «{}» уже немає: його видалили або перемістили.": "“{}” is gone: it was deleted or moved.",
+  "Проєкт уже закрито. Файл не записано": "The project is already closed. The file was not written",
+  "Відкрито іншу пластину або проєкт. Зображення не збережено": "Another plate or project is open now. The image was not saved",
+  "Зберегти зміни в цих проєктах перед закриттям?": "Save changes to these projects before closing?"
 }

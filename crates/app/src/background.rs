@@ -20,13 +20,14 @@ pub(crate) mod tray;
 
 use crate::{
     device::{CloudLink, CloudShutdown},
+    leave::Exit,
     preferences::Preferences,
     tabs::{Origin, Tab},
     workspace::Workspace,
 };
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, SystemNotification, Task,
-    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, px, size,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, px, size,
 };
 use host::{Event, Switch};
 use instance::{Display, Launch, Requests};
@@ -140,6 +141,8 @@ pub(crate) struct Agent {
     idle: Option<Task<()>>,
     saving: Option<Task<()>>,
     autosave: Option<Task<()>>,
+    /// Чернетки перед виходом уже записано.
+    finished: bool,
 }
 
 struct Handle(Entity<Agent>);
@@ -170,9 +173,17 @@ pub(crate) fn start(launch: Launch, requests: Option<Requests>, cloud: Rc<RefCel
         idle: None,
         saving: None,
         autosave: None,
+        finished: false,
     });
     cx.set_global(Handle(agent.clone()));
     cx.on_window_closed(window_closed).detach();
+    cx.on_app_quit(|cx| {
+        session_ended(cx);
+        async {}
+    })
+    .detach();
+    #[cfg(unix)]
+    quit_on_signal(cx);
     cx.on_system_notification_response(|_, cx| show(Work::Show, Display::default(), cx));
     cx.spawn(async move |cx| {
         while let Ok(command) = clicked.recv().await {
@@ -386,6 +397,11 @@ fn open_window(cx: &mut App) -> anyhow::Result<()> {
         use gpui::Styled as _;
         let workspace = cx.new(|cx| Workspace::new(renderer, library, cloud, window, cx));
         created = Some(workspace.clone());
+        window.on_window_should_close(cx, |window, cx| {
+            // Вікно закриває сам `Workspace`, щойно незбережене прилаштовано.
+            close_window(window, cx);
+            false
+        });
         // Фон поверхні малює Workspace (із заокругленими кутами в шкірі GNOME):
         // квадратний фон Root стирчав би з-під круглої рамки.
         cx.new(|cx| gpui_component::Root::new(workspace, window, cx).bg(gpui::transparent_black()))
@@ -437,13 +453,13 @@ fn window_closed(cx: &mut App, id: gpui::WindowId) {
     let released = open.workspace.update(cx, |ws, _| ws.release());
     if !(released.background && tray::SUPPORTED) {
         // Без згоди на роботу у фоні закрити вікно — це вийти, як і було.
-        finish(released, false, cx);
+        finish(released, cx);
         return;
     }
     let workspace = open.workspace.downgrade();
     drop(open);
     let drafts = agent.update(cx, |agent, cx| {
-        let drafts = agent.keep(released, true);
+        let drafts = agent.keep(released);
         agent.cloud.borrow_mut().stop();
         agent.rest(cx);
         cx.notify();
@@ -510,7 +526,7 @@ fn draft_failed(cx: &mut App) {
 type Draft = (String, drafts::Snapshot);
 
 /// `true` — щось не записалося.
-fn save_all(list: Vec<Draft>) -> bool {
+pub(crate) fn save_all(list: Vec<Draft>) -> bool {
     let mut failed = false;
     for (id, snapshot) in list {
         if let Err(err) = drafts::save(&id, &snapshot) {
@@ -533,35 +549,119 @@ fn autosave(cx: &mut App) {
     .detach();
 }
 
-/// «Вийти»: завершує процес завжди, з вікном чи без.
+/// Чи переживуть незбережені проєкти закриття вікна.
+pub(crate) fn keeps_projects(preferences: &Preferences) -> bool {
+    preferences.background && tray::SUPPORTED
+}
+
+/// Хрестик у заголовку й запит системи закрити вікно.
+pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
+    match agent(cx).read(cx).window.clone() {
+        Some(open) => open.workspace.update(cx, |ws, cx| ws.request_exit(Exit::Window, window, cx)),
+        None => window.remove_window(),
+    }
+}
+
+/// «Вийти»: завершує програму, з вікном чи без; про незбережене вікно спершу питає.
 pub(crate) fn quit(cx: &mut App) {
     // Дія приходить і зсередини вікна: спершу хай воно звільниться.
     cx.defer(|cx| {
-        let open = agent(cx).update(cx, |agent, _| agent.window.take());
-        let released = match open {
-            Some(open) => open.workspace.update(cx, |ws, _| ws.release()),
-            None => {
-                let background = Preferences::load().is_ok_and(|p| p.background);
-                Released { kept: Kept::default(), sliced: Vec::new(), selection: None, background }
-            }
-        };
-        finish(released, true, cx);
+        let asked = agent(cx).read(cx).window.clone().is_some_and(|open| {
+            let request = |window: &mut Window, cx: &mut App| {
+                open.workspace.update(cx, |ws, cx| ws.request_exit(Exit::Quit, window, cx))
+            };
+            open.handle.update(cx, |_, window, cx| request(window, cx)).is_ok()
+        });
+        if !asked {
+            quit_now(cx);
+        }
     });
 }
 
-/// Записує чернетки й завершує процес. `explicit` — людина вибрала «Вийти».
-fn finish(released: Released, explicit: bool, cx: &mut App) {
-    let all = explicit && released.background;
+/// Завершує процес без запитань. Досі незбережене лишається чернетками.
+pub(crate) fn quit_now(cx: &mut App) {
+    cx.defer(|cx| {
+        let released = take_window(cx);
+        finish(released, cx);
+    });
+}
+
+/// Вкладки вікна, якщо воно ще є.
+fn take_window(cx: &mut App) -> Released {
+    let open = agent(cx).update(cx, |agent, _| agent.window.take());
+    match open {
+        Some(open) => open.workspace.update(cx, |ws, _| ws.release()),
+        None => Released { kept: Kept::default(), sliced: Vec::new(), selection: None, background: false },
+    }
+}
+
+/// Записує чернетки й завершує процес.
+fn finish(released: Released, cx: &mut App) {
+    keep_drafts(released, cx);
+    cx.quit();
+}
+
+/// Усе, що досі незбережене, — чернетками: від цих змін людина не відмовлялася (`leave`).
+fn keep_drafts(released: Released, cx: &mut App) {
     agent(cx).update(cx, |agent, _| {
-        let drafts = agent.keep(released, all);
+        let drafts = agent.keep(released);
         save_all(drafts);
         if let Err(err) = agent.switch.save_drafts() {
             eprintln!("[background] draft: {err:#}");
         }
         agent.relay = Default::default();
         agent.tray = None;
+        agent.finished = true;
     });
-    cx.quit();
+}
+
+/// GPUI завершує роботу. Якщо не через [`finish`], то сеанс системи закривається (Windows, macOS) або
+/// зник композитор: питати нема коли.
+fn session_ended(cx: &mut App) {
+    if !agent(cx).read(cx).finished {
+        let released = take_window(cx);
+        keep_drafts(released, cx);
+    }
+}
+
+/// Кінець сеансу на Linux, `kill`, закритий термінал: зберегти чернетки й вийти. Другий сигнал діє
+/// типово — завислий процес однаково можна зупинити.
+#[cfg(unix)]
+fn quit_on_signal(cx: &mut App) {
+    use std::{io::Read as _, os::{fd::IntoRawFd as _, unix::net::UnixStream}, sync::atomic::{AtomicI32, Ordering}};
+    static WAKE: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn wake(_: libc::c_int) {
+        // SAFETY: `write` дозволено в обробнику сигналу; дескриптор живе до кінця процесу.
+        unsafe {
+            libc::write(WAKE.load(Ordering::Relaxed), [1u8].as_ptr().cast(), 1);
+        }
+    }
+    let Ok((mut woken, waker)) = UnixStream::pair() else { return };
+    WAKE.store(waker.into_raw_fd(), Ordering::Relaxed);
+    let (signal, received) = async_channel::bounded(1);
+    let waiting = std::thread::Builder::new().name("signals".into()).spawn(move || {
+        if woken.read_exact(&mut [0]).is_ok() {
+            let _ = signal.send_blocking(());
+        }
+    });
+    if waiting.is_err() {
+        return;
+    }
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: структура заповнена повністю, обробник лише пише в сокет.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = wake as *const () as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESETHAND | libc::SA_RESTART;
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+    cx.spawn(async move |cx| {
+        if received.recv().await.is_ok() {
+            cx.update(quit_now);
+        }
+    })
+    .detach();
 }
 
 impl Agent {
@@ -569,9 +669,8 @@ impl Agent {
         self.window.is_some()
     }
 
-    /// Забирає вкладки вікна. Повертає чернетки для запису: незбережених вкладок (`all`) або лише
-    /// тих, що вже мають чернетку.
-    fn keep(&mut self, released: Released, all: bool) -> Vec<Draft> {
+    /// Забирає вкладки вікна. Повертає чернетки незбережених для запису.
+    fn keep(&mut self, released: Released) -> Vec<Draft> {
         let Released { kept: Kept { mut tabs, active, epoch }, sliced, selection, .. } = released;
         // Вікно закрили раніше, ніж воно встигло забрати попередні вкладки: вони йдуть першими.
         let offset = self.kept.tabs.len();
@@ -583,7 +682,7 @@ impl Agent {
         let mut drafts = Vec::new();
         for tab in &mut self.kept.tabs {
             let Tab::Parked(doc) = tab else { continue };
-            if doc.edited && (all || doc.origin.draft.is_some()) {
+            if doc.edited {
                 drafts.extend(doc.draft());
             }
         }

@@ -65,7 +65,7 @@ impl Tool {
         }
     }
 
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Tool::Move => "m",
             Tool::Rotate => "r",
