@@ -109,20 +109,6 @@ fn settings_id_value(kind: Kind, name: &str) -> Value {
     if kind == Kind::Filament { json!([name]) } else { json!(name) }
 }
 
-/// Запис файлу через тимчасовий у тій самій теці й `rename`: обірваний запис не псує пресет.
-fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    let directory = path.parent().context("preset has no parent directory")?;
-    let mut tmp = tempfile::Builder::new()
-        .prefix(".preset-save-")
-        .suffix(".tmp")
-        .tempfile_in(directory)?;
-    tmp.write_all(bytes)?;
-    tmp.write_all(b"\n")?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| e.error)?;
-    Ok(())
-}
-
 /// Новий файл без перезапису наявного (і без переходу за симлінком).
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
@@ -213,7 +199,9 @@ impl PresetStore {
             }
             json.insert(key.clone(), value.clone());
         }
-        write_atomically(&path, &serde_json::to_vec_pretty(&json)?)?;
+        let mut bytes = serde_json::to_vec_pretty(&json)?;
+        bytes.push(b'\n');
+        paths::atomic::write_private(&path, &bytes)?;
         Ok(())
     }
 

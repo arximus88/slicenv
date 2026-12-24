@@ -40,7 +40,7 @@ pub fn set(on: bool) -> Result<()> {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        Ok(std::fs::write(&file, desktop_entry(&executable()?))?)
+        Ok(paths::atomic::write(&file, desktop_entry(&executable()?).as_bytes())?)
     }
     #[cfg(windows)]
     {

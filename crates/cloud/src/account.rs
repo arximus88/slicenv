@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fmt, fs,
-    io::Write as _,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -153,14 +152,7 @@ pub(crate) fn private_dir(dir: &Path) -> Result<()> {
 }
 
 fn write_meta(dir: &Path, meta: &Meta) -> Result<()> {
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .unix_mode(0o600)
-        .open(dir.join(META))?;
-    f.write_all(&serde_json::to_vec(meta)?)?;
-    Ok(())
+    Ok(paths::atomic::write_private(&dir.join(META), &serde_json::to_vec(meta)?)?)
 }
 
 /// Підготувати власну теку перед входом через форму (плагін запише туди сесію).

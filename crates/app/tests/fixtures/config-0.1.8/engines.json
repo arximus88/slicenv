@@ -1,0 +1,16 @@
+{
+  "active": {
+    "kind": "orca",
+    "manual": true,
+    "path": "/engines/orca-slicer",
+    "version": "OrcaSlicer 2.4.2"
+  },
+  "installed": [
+    {
+      "kind": "orca",
+      "manual": true,
+      "path": "/engines/orca-slicer",
+      "version": "OrcaSlicer 2.4.2"
+    }
+  ]
+}

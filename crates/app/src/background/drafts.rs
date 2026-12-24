@@ -112,11 +112,8 @@ fn save_in(root: &Path, id: &str, snapshot: &Snapshot, limit: u64) -> Result<()>
     let written = snapshot.project.save_3mf(&target).and_then(|()| {
         let total = std::fs::metadata(&target)?.len().saturating_add(others_size(root, id));
         ensure!(total <= limit, "чернетки займають понад {} ГБ", limit >> 30);
-        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-        serde_json::to_writer_pretty(&mut file, &state(snapshot, &model))?;
-        file.as_file().sync_all()?;
-        file.persist(dir.join(STATE))?;
-        Ok(())
+        let state = serde_json::to_vec_pretty(&state(snapshot, &model))?;
+        Ok(paths::atomic::write_private(&dir.join(STATE), &state)?)
     });
     if let Err(err) = written {
         let _ = std::fs::remove_file(&target);

@@ -17,12 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::{Read as _, Write as _},
+    io::Read as _,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::{SystemTime, UNIX_EPOCH},
 };
-use paths::fs_mode::ModeExt as _;
+use paths::{atomic, fs_mode::ModeExt as _};
 
 /// Імена бібліотек плагіна за ОС — як їх шукає OrcaSlicer (`BBLNetworkPlugin.cpp`):
 /// `bambu_networking.dll` / `libbambu_networking.dylib` / `libbambu_networking.so`.
@@ -235,7 +235,7 @@ impl Consent {
             revision: CONSENT_REVISION,
             accepted_at: now(),
         };
-        write_private(&root.join(CONSENT), &serde_json::to_vec(&record)?)?;
+        atomic::write_private(&root.join(CONSENT), &serde_json::to_vec(&record)?)?;
         Ok(Self { _private: () })
     }
     /// Збережена раніше згода поточної редакції (для оновлень без повторного питання).
@@ -392,20 +392,6 @@ fn create_private_dir(dir: &Path) -> Result<()> {
         .with_context(|| format!("не вдалося створити {}", dir.display()))
 }
 
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .unix_mode(0o600)
-        .open(&tmp)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    fs::rename(&tmp, path)?;
-    Ok(())
-}
-
 fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
@@ -552,7 +538,7 @@ pub(crate) fn install_in(
         archive_size: received,
         files,
     };
-    write_private(&dir.join(MANIFEST), &serde_json::to_vec_pretty(&manifest)?)?;
+    atomic::write_private(&dir.join(MANIFEST), &serde_json::to_vec_pretty(&manifest)?)?;
     let target = root.join(&remote.version);
     let old = root.join(format!(".old-{}-{}", remote.version, std::process::id()));
     let had_old = fs::symlink_metadata(&target).is_ok();
@@ -610,6 +596,7 @@ mod tests {
     use super::*;
     use crate::http::Response;
     use std::sync::Mutex;
+    use std::io::Write as _;
     use zip::write::SimpleFileOptions;
 
     struct Mock {
