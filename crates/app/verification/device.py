@@ -36,7 +36,7 @@ def main():
                 if result.returncode==0 and result.stdout.strip():win=result.stdout.decode().splitlines()[0];break
                 assert app.poll() is None;time.sleep(.1)
             assert win;x('windowfocus',win);time.sleep(2)
-            x('key','--window',win,'ctrl+5');time.sleep(1);shot(f'{mode}-status.png')
+            x('key','--window',win,'ctrl+4');time.sleep(1);shot(f'{mode}-status.png')
             if mode=='printing':
                 # A grey jog button still traverses the guard; it cannot enter the transport.
                 click(1356,578);shot('printing-motion-blocked.png')

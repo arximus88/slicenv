@@ -7,6 +7,7 @@
 | Документ | Про що |
 |---|---|
 | [TESTING.md](TESTING.md) | Тести, CI, бюджети продуктивності |
+| [READY-STRIP.md](READY-STRIP.md) | Смуга «Готово до друку»: порядок перешкод, ширини, куди переїхали прибрані кнопки |
 | [BENCHMARK.md](BENCHMARK.md) | Порівняння ресурсів із Bambu Studio й OrcaSlicer, як відтворити |
 | [PORTING.md](PORTING.md) | macOS і Windows: каталоги, матриця можливостей, що перевірено |
 | [UPSTREAM.md](UPSTREAM.md) | Версії Bambu Studio / Orca і оновлення |
