@@ -1,0 +1,12 @@
+{
+  "name": "slicenv",
+  "owner": { "name": "Slicenv", "url": "https://slicenv.borys.app" },
+  "description": "Slicenv for Claude: send 3D models to the slicer on your computer.",
+  "plugins": [
+    {
+      "name": "slicenv",
+      "source": "./integrations/claude-plugin",
+      "description": "Send a 3D model from the chat to the Slicenv slicer on your computer, check how it looks on the plate and slice it. You review the settings and print yourself."
+    }
+  ]
+}

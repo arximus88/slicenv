@@ -4,14 +4,35 @@ Send a 3D model from a Claude chat to [Slicenv](https://slicenv.borys.app) on yo
 
 ## Set up
 
-1. In Slicenv open Settings (Ctrl+,) → **Claude and other AI** → **Claude on the web**, enter the address of your relay and turn the connection on. Turn on **Allow editing from the chat** if Claude should add models, move parts or change settings.
-2. In claude.ai open Customize → Connectors → Add custom connector. Paste the **Connector URL** from Slicenv, set **Sign-in method** to **API key** and **Send as** to **Authorization: Bearer**, and paste the **Token** copied from Slicenv. Claude adds the word `Bearer` itself.
-3. Upload this plugin: zip the folder, then Customize → Plugins → Add → Upload plugin.
+You need Slicenv 0.2.0 or newer on Linux, Windows or macOS. No account is needed.
 
-The connector is added separately because its address and token are yours: a plugin's files go to everyone who installs it, so they must not contain a token. Do not paste the token into a chat.
+1. Install the plugin. In Claude Code:
 
-Then ask, for example: "Send this model to Slicenv, put the lid on a second plate and slice both", and later: "Make the lid 2 mm thicker and replace only it."
+   ```
+   /plugin install slicenv --marketplace arximus88/slicenv
+   ```
 
-## Data
+   In claude.ai: Customize → Plugins. The plugin brings the Slicenv connector with it. To add only the connector: Customize → Connectors → Add custom connector, address `https://mcp.slicenv.borys.app/mcp`.
+2. In Slicenv open Settings (Ctrl+,) → **Claude and other AI** → **Claude on the web** and turn the connection on. Turn on **Allow editing from the chat** if Claude should add models, move parts or change settings.
+3. Click **Connect** in Claude. A sign-in page opens and asks for a code. In Slicenv click **Get a code** and type it on that page.
+4. Slicenv shows who asks for access and a two-digit number. If the page shows the same number, click **Allow**.
 
-The plugin itself stores and sends nothing. Through the connector Claude sees the open project (object names, sizes, pictures of the plate, profile names, numeric settings, slicing results) and sends the model file. All of it passes through your relay, which does not store it. File paths, printer details and custom G-code are not shared.
+The code works once and for five minutes. Enter it only on `mcp.slicenv.borys.app`, never in a chat, and do not give it to anyone. **Disconnect** in the same place in Slicenv ends the access at once.
+
+Slicenv has to be running while Claude works with it. To let it work with the window closed, turn on **Keep running in the background when the window is closed** (Linux and Windows).
+
+## Try it
+
+- "Send this model to Slicenv, put the lid on a second plate and slice both."
+- "Make the lid 2 mm thicker and replace only it."
+- "Look at the first layer in Slicenv and tell me whether the hinge parts are separate."
+
+## Your own server
+
+If you prefer not to use the shared server, you can run the same relay in your own Cloudflare account and add it as a custom connector with an API key: see [docs/RELAY.md](https://github.com/arximus88/slicenv/blob/main/docs/RELAY.md) (in Ukrainian).
+
+## Privacy
+
+The plugin itself stores and sends nothing. Through the connector Claude sees the open project (object names, sizes, pictures of the plate, profile names, numeric settings, slicing results) and sends the model file. All of it passes through the Slicenv relay server, which forwards it and does not store it. Whoever runs the server could technically see that traffic. File paths, printer details and custom G-code are not shared.
+
+[Privacy policy](https://slicenv.borys.app/privacy)

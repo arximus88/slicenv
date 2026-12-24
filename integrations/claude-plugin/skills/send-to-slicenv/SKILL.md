@@ -5,12 +5,19 @@ description: Send a 3D model to the Slicenv slicer running on the user's compute
 
 # Send a model to Slicenv
 
-This needs the Slicenv connector (tools such as `project_summary` and `create_upload`). If those tools are missing, tell the user to add the connector as the plugin README describes. Never ask the user to paste the connector token into the chat, and never print it: it belongs only in the connector's settings.
+This needs the Slicenv connector (tools such as `project_summary` and `create_upload`), which comes with this plugin. If those tools are missing or ask for sign-in, tell the user how to connect:
+
+1. In Slicenv: Settings (Ctrl+,) → Claude and other AI → Claude on the web, turn the connection on and click "Get a code".
+2. In Claude: connect the Slicenv connector and type the code on the sign-in page at `mcp.slicenv.borys.app`.
+3. In Slicenv: click "Allow" if the number is the same as on the page.
+
+The code belongs only on that page. Never ask the user to send the code or a token to the chat, and if they do, do not use or repeat it: ask them to click "Another code" in Slicenv.
 
 ## Steps
 
 1. **Check the connection.** Call `project_summary`.
    - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → Claude and other AI → Claude on the web. Stop until they have.
+   - The server says it is paused or that today's limit is used up: pass that on in plain words and stop. Retrying does not help.
    - "No project is open" is fine when you can edit: `add_model` creates one.
    - A project about something else is open: call `new_project`. It opens a new tab and leaves the user's project as it is. Add to the open project only when the user asks for that or it already holds this model.
    - `render_layers` missing: the same, the tool list is out of date.

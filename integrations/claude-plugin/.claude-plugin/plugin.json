@@ -1,8 +1,12 @@
 {
   "name": "slicenv",
   "displayName": "Slicenv",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Send a 3D model from the chat to the Slicenv slicer on your computer, check how it looks on the plate and slice it. You review the settings and print yourself.",
   "author": { "name": "Slicenv", "url": "https://slicenv.borys.app" },
-  "license": "AGPL-3.0-or-later"
+  "homepage": "https://slicenv.borys.app",
+  "repository": "https://github.com/arximus88/slicenv",
+  "privacyPolicyUrl": "https://slicenv.borys.app/privacy",
+  "license": "AGPL-3.0-or-later",
+  "keywords": ["3d-printing", "slicer", "3mf", "stl"]
 }
