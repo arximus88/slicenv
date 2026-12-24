@@ -27,6 +27,9 @@ use crate::{
 
 /// Скільки тек пам’ятає «Недавні теки».
 const RECENT_LIMIT: usize = 8;
+/// Скільки файлів пам’ятає «Нещодавні» і скільки показує: зниклі з диска не лишають дірок.
+const RECENT_FILES: usize = 24;
+const RECENT_SHOWN: usize = 6;
 /// Пауза після події файлової системи: копіювання чи розпакування дає їх десятки.
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(500);
 
@@ -115,6 +118,7 @@ impl Workspace {
 
     /// Пересканувати всі корені у фоні. Новий виклик скасовує незавершений.
     pub fn rescan_library(&mut self, cx: &mut Context<Self>) {
+        self.refresh_recent(cx);
         let roots = self.library_roots.clone();
         let watch = self.library_watch.clone();
         self.library_scanning = true;
@@ -218,6 +222,65 @@ impl Workspace {
         self.rescan_library(cx);
     }
 
+    /// Модель чи проєкт відкрили або зберегли: перша в «Нещодавніх».
+    pub(crate) fn remember_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        // Файли чату й передачі друку живуть у кеші й зникають самі.
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        if path.starts_with(paths::cache_dir()) || path.starts_with(std::env::temp_dir()) {
+            return;
+        }
+        if push_recent(&mut self.preferences.recent_files, path, RECENT_FILES) {
+            self.save_preferences_quietly(cx);
+        }
+        self.refresh_recent(cx);
+    }
+
+    /// Перевірити на диску й перечитати прев’ю — у фоні: тека може бути мережевою.
+    fn refresh_recent(&mut self, cx: &mut Context<Self>) {
+        let paths = self.preferences.recent_files.clone();
+        if paths.is_empty() {
+            self.recent.clear();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let wanted = paths.clone();
+            let entries = cx
+                .background_executor()
+                .spawn(async move { library::recent_entries(&paths, RECENT_SHOWN) })
+                .await;
+            this.update(cx, |ws, cx| {
+                if ws.preferences.recent_files == wanted {
+                    ws.recent = entries;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Файл могли видалити вже після перевірки списку: сказати про це й прибрати картку.
+    fn open_recent(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(path.try_exists(), Ok(false)) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            self.toast(
+                ToastKind::Error,
+                crate::tr_format!("Файлу «{}» уже немає: його видалили або перемістили.", name),
+                cx,
+            );
+            self.refresh_recent(cx);
+            return;
+        }
+        self.open(path, window, cx);
+    }
+
+    fn clear_recent(&mut self, cx: &mut Context<Self>) {
+        self.preferences.recent_files.clear();
+        self.recent.clear();
+        self.save_preferences_quietly(cx);
+        cx.notify();
+    }
+
     fn remember_recent(&mut self, path: PathBuf) {
         let recent = &mut self.preferences.library_recent;
         recent.retain(|p| p != &path);
@@ -297,6 +360,17 @@ impl Workspace {
     }
 }
 
+/// Ставить `path` першим без повторів; `false` — він уже був першим.
+fn push_recent(list: &mut Vec<PathBuf>, path: PathBuf, limit: usize) -> bool {
+    if list.first() == Some(&path) {
+        return false;
+    }
+    list.retain(|p| *p != path);
+    list.insert(0, path);
+    list.truncate(limit);
+    true
+}
+
 fn file_icon(path: &Path) -> IconName {
     match path
         .extension()
@@ -338,10 +412,19 @@ pub fn render(
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let query = ws.library_search.read(cx).value().to_string();
-    let left = tree(ws, &query, cx);
+    // Бібліотеки ще немає: дерево й деталі моделі нічого не показали б, лишається центр.
+    let bare = ws.library_roots.is_empty();
+    let left = (!bare).then(|| tree(ws, &query, cx));
     let center = grid(ws, &query, window, cx);
-    let right = crate::home_panel::panel(ws, cx);
-    crate::prepare::docked("home-docks", ws, Some(left), center, Some(right), cx)
+    // Нічого не вибрано — права панель не забирає місце.
+    let right = ws.library_panel.then(|| crate::home_panel::panel(ws, cx)).flatten();
+    // Кількість панелей різна — і стан їхніх ширин окремий.
+    let id = match (bare, right.is_some()) {
+        (true, _) => "home-bare",
+        (false, false) => "home-tree",
+        (false, true) => "home-docks",
+    };
+    crate::prepare::docked(id, ws, left, center, right, cx)
 }
 
 impl Workspace {
@@ -629,37 +712,13 @@ fn tree(ws: &Workspace, query: &str, cx: &mut Context<Workspace>) -> AnyElement 
         )
     });
 
-    let body = if ws.library_roots.is_empty() {
-        div()
-            .flex_1()
-            .min_h_0()
-            .child(ui::empty_state(
-                IconName::FolderOpen,
-                "Бібліотека порожня",
-                "Додай теку з моделями — нові файли з’являтимуться тут самі.",
-                vec![
-                    ui::ghost_button(
-                        "lib-empty-pick",
-                        Some(IconName::FolderPlus),
-                        "Вибрати теку…",
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.prompt_library_folder(false, window, cx)
-                    }))
-                    .into_any_element(),
-                ],
-            ))
-            .into_any_element()
-    } else {
-        div()
-            .id("library-tree")
-            .flex_1()
-            .min_h_0()
-            .py(px(4.))
-            .overflow_y_scroll()
-            .children(rows)
-            .into_any_element()
-    };
+    let body = div()
+        .id("library-tree")
+        .flex_1()
+        .min_h_0()
+        .py(px(4.))
+        .overflow_y_scroll()
+        .children(rows);
     ui::dock().child(header).child(body).into_any_element()
 }
 
@@ -1116,6 +1175,120 @@ fn list_row(ws: &Workspace, i: usize, entry: &Entry, cx: &mut Context<Workspace>
         .into_any_element()
 }
 
+/// Рушія немає: одна дія, що це виправляє. Більше на «Головній» про це не сказано ніде.
+fn engine_row(cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .px(px(16.))
+        .py(px(8.))
+        .border_b_1()
+        .border_color(z.border_variant)
+        .bg(z.warning.opacity(0.08))
+        .text_sm()
+        .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+        .child(div().flex_1().min_w_0().whitespace_normal().child(crate::i18n::tr(
+            "Рушій нарізки не встановлено — нарізка недоступна.",
+        )))
+        .child(
+            ui::ghost_button("home-engine", Some(IconName::Download), "Встановити рушій")
+                .border_1()
+                .border_color(z.border)
+                .on_click(cx.listener(|this, _, window, cx| this.open_engine_setup(window, cx))),
+        )
+        .into_any_element()
+}
+
+/// «Нещодавні»: вузькі плитки, клік відкриває файл. Лише те, що є на диску.
+fn recent(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    let z = zed();
+    let tiles = ws.recent.iter().enumerate().map(|(i, entry)| {
+        let loading = ws.jobs.subject(crate::jobs::JobKind::Open) == Some(entry.path.as_path());
+        let path = entry.path.clone();
+        let tip: SharedString = crate::shorten_home(&entry.path).to_string().into();
+        let date = entry.modified.map(library::format_date).unwrap_or_default();
+        div()
+            .id(("home-recent", i))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .w(px(248.))
+            .p(px(6.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(z.border_variant)
+            .bg(z.panel)
+            .cursor_pointer()
+            .hover(|s| s.bg(z.element_hover))
+            .child(thumb(entry, 16.).flex_none().size(px(36.)).rounded(px(4.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().truncate().child(entry.name.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(z.text_placeholder)
+                            .truncate()
+                            .child(format!("{date} · {}", entry.details)),
+                    ),
+            )
+            .when(loading, |d| d.child(ui::spinner(("home-recent-spin", i))))
+            .file_menu(entry.path.clone(), cx)
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_recent(path.clone(), window, cx)))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(6.))
+        .pb(px(16.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr("Нещодавні файли")))
+                .child(
+                    ui::ghost_button("home-recent-clear", None, "Очистити")
+                        .text_xs()
+                        .text_color(z.text_placeholder)
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx))),
+                ),
+        )
+        .child(div().flex().flex_wrap().gap(px(8.)).children(tiles))
+        .into_any_element()
+}
+
+/// Моделей у бібліотеці немає: одна заглушка з головною дією.
+fn no_models(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    let title = if ws.recent.is_empty() { "Відкрийте першу модель" } else { "Відкрийте модель" };
+    div()
+        .flex_1()
+        .min_h(px(220.))
+        .child(ui::empty_state(
+            IconName::Box,
+            title,
+            "STL або 3MF: виберіть файл чи перетягніть його сюди. Можна додати теку з моделями — вони з’являться тут.",
+            vec![
+                ui::accent_button("home-empty-open", IconName::FolderOpen, "Відкрити модель…", true)
+                    .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx)))
+                    .into_any_element(),
+                ui::ghost_button("home-empty-folder", Some(IconName::FolderPlus), "Додати теку з моделями…")
+                    .on_click(cx.listener(|this, _, window, cx| this.prompt_library_folder(true, window, cx)))
+                    .into_any_element(),
+            ],
+        ))
+        .into_any_element()
+}
+
 /// Центр «Головної»: пошук, сортування й вигляд, далі сітка карток або список.
 fn grid(
     ws: &Workspace,
@@ -1142,6 +1315,8 @@ fn grid(
             .children(items.into_iter().map(|(i, entry)| list_row(ws, i, entry, cx)))
             .into_any_element(),
     };
+    let empty = ws.library.is_empty();
+    let searching = !query.trim().is_empty();
     let sort_tip: SharedString =
         crate::tr_format!("Сортування: {}", crate::i18n::tr(sort.label())).into();
 
@@ -1151,7 +1326,12 @@ fn grid(
         .size_full()
         .min_w_0()
         .bg(z.editor)
-        .child(
+        .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(zed().accent.opacity(0.10)))
+        .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+            crate::home_panel::drop_external(this, paths.paths(), window, cx)
+        }))
+        // Моделей немає: шукати й упорядковувати нічого, а відкрити можна із заглушки.
+        .when(!empty, |d| d.child(
             div()
                 .flex()
                 .flex_none()
@@ -1236,27 +1416,51 @@ fn grid(
                     ui::ghost_button("home-open", Some(IconName::FolderOpen), "Відкрити модель…")
                         .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                 ),
-        )
+        ))
+        .when(ws.engine_missing(), |d| d.child(engine_row(cx)))
         .when(view == library::View::List && count > 0, |d| {
             d.child(div().px(px(16.)).child(list_header(ws, cx)))
         })
         .child(
             div()
                 .id("home-grid")
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .p(px(16.))
                 .when(view == library::View::List, |d| d.pt(px(4.)))
+                .when(!searching && !ws.recent.is_empty(), |d| d.child(recent(ws, cx)))
                 .child(content)
-                .when(count == 0, |d| {
+                // Поки теки читаються, рано казати, що моделей немає.
+                .when(empty && !ws.library_scanning, |d| d.child(no_models(ws, cx)))
+                .when(!empty && count == 0, |d| {
                     d.child(ui::empty_state(
                         IconName::Search,
                         "Нічого не знайдено",
-                        "Спробуй іншу назву або теку.",
+                        "Спробуйте іншу назву або теку.",
                         Vec::new(),
                     ))
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_recent;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recent_files_keep_the_newest_first_without_repeats() {
+        let mut list = Vec::new();
+        for name in ["a", "b", "c", "a"] {
+            assert!(push_recent(&mut list, PathBuf::from(name), 3));
+        }
+        assert_eq!(list, ["a", "c", "b"].map(PathBuf::from));
+        assert!(!push_recent(&mut list, PathBuf::from("a"), 3), "нічого не змінилося — не зберігати");
+        push_recent(&mut list, PathBuf::from("d"), 3);
+        assert_eq!(list, ["d", "a", "c"].map(PathBuf::from));
+    }
 }
