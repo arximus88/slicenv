@@ -219,6 +219,8 @@ pub struct Workspace {
     pub modal: Option<crate::widgets::ModalBuilder>,
     /// Документ, про який відкрита модалка; `None` — вона про застосунок (`open_app_modal`).
     pub(crate) modal_document: Option<u64>,
+    /// Відкрито питання про незбережене перед закриттям вікна (`leave`).
+    pub(crate) leaving: Option<crate::leave::Leaving>,
     /// Документ щойно змінився: поля сцени ще показують числа попереднього.
     pub(crate) fields_stale: bool,
     /// Майстер налаштування (перший запуск або з налаштувань); малюється під модалками.
@@ -579,6 +581,7 @@ impl Workspace {
             open_plugin: Default::default(),
             modal: None,
             modal_document: None,
+            leaving: None,
             fields_stale: false,
             wizard: None,
             toasts: Vec::new(),
@@ -1476,7 +1479,10 @@ impl Workspace {
         if gnome {
             gnome_title_bar(content, window)
         } else {
-            TitleBar::new().child(content).into_any_element()
+            TitleBar::new()
+                .on_close_window(|_, window, cx| crate::background::close_window(window, cx))
+                .child(content)
+                .into_any_element()
         }
     }
 
@@ -2166,7 +2172,7 @@ fn gnome_title_bar(content: gpui::Div, window: &mut Window) -> gpui::AnyElement 
                 match button {
                     WindowButton::Minimize => window.minimize_window(),
                     WindowButton::Maximize => window.zoom_window(),
-                    WindowButton::Close => window.remove_window(),
+                    WindowButton::Close => crate::background::close_window(window, cx),
                 }
             })
     };

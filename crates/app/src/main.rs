@@ -60,6 +60,7 @@ mod photo_mode;
 mod setting_help;
 mod system_theme;
 mod theme;
+mod leave;
 mod measure_tool;
 mod menu;
 mod scene_menu;

@@ -1345,6 +1345,7 @@ impl crate::workspace::Workspace {
 
     fn show_modal(&mut self, builder: ModalBuilder, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = Some(builder);
+        self.leaving = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1404,6 +1405,7 @@ impl crate::workspace::Workspace {
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        self.leaving = None;
         if self.modal.take().is_some() {
             cx.notify();
         }

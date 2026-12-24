@@ -11,7 +11,7 @@ org.freedesktop.portal.Desktop from this same file, so "Save as" really goes thr
 A second launch of the binary with a file stands for "another project opened meanwhile" (file
 manager, AI agent): it reaches the window through the single-instance socket.
 
-Needs Xvfb, xdotool, dbus-daemon, ImageMagick `import`, python3 with dbus and gi. Coordinates are
+Needs Xvfb, xdotool, dbus-daemon, ImageMagick `import`, python3 with dbus, gi and Xlib. Coordinates are
 for the 1560x940 window the app opens on the 1600x1000 screen the script creates. No printers, no cloud, no network.
 """
 import argparse
@@ -31,6 +31,7 @@ import zipfile
 
 # Inside the 1560x940 window.
 DISCARD, SAVE, CONFIRM = (826, 181), (945, 181), (943, 177)
+EXIT_DISCARD, EXIT_SAVE = (826, 240), (945, 240)
 TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 830), (198, 830)
 LAYER_HEIGHT, BED = (1428, 456), (1428, 174)
 
@@ -42,7 +43,7 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Config
 
 
 def portal(folder):
-    """SaveFile answers with the path written to <folder>/answer; <folder>/asked marks the request."""
+    """SaveFile answers with the path written to <folder>/answer (empty: cancelled); <folder>/asked marks the request."""
     import dbus
     import dbus.service
     from dbus.mainloop.glib import DBusGMainLoop
@@ -67,9 +68,12 @@ def portal(folder):
                 answer = folder / 'answer'
                 if not answer.exists():
                     return True
-                uri = Path(answer.read_text()).as_uri()
+                path = answer.read_text()
                 answer.unlink()
-                request.Response(dbus.UInt32(0), {'uris': dbus.Array([uri], signature='s')})
+                if path:
+                    request.Response(dbus.UInt32(0), {'uris': dbus.Array([Path(path).as_uri()], signature='s')})
+                else:
+                    request.Response(dbus.UInt32(1), dbus.Dictionary({}, signature='sv'))
                 return False
             (folder / 'asked').touch()
             GLib.timeout_add(30, poll)
@@ -136,6 +140,7 @@ class App:
         (self.home / 'r').mkdir(mode=0o700)
         self.log = args.output / f'{name}.log'
         self.running = []
+        self.compositor = False
         base = {k: v for k, v in os.environ.items()
                 if k not in ('WAYLAND_DISPLAY', 'BAMBU_STUDIO', 'ORCA_SLICER') and not k.startswith('SLICENV_')}
         self.env = dict(
@@ -161,14 +166,25 @@ class App:
         os.close(write)
         with os.fdopen(read) as pipe:
             self.env['DISPLAY'] = ':' + pipe.readline().strip()
+        if self.compositor:
+            from Xlib import X, Xatom, display
+            self.server = display.Display(self.env['DISPLAY'])
+            root = self.server.screen().root
+            owner = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+            for screen in (0, root.id):  # gpui looks for the id of the root window here
+                owner.set_selection_owner(self.server.intern_atom(f'_NET_WM_CM_S{screen}'), X.CurrentTime)
+            for name in ('_NET_WM_CM_OWNER', '_NET_SUPPORTING_WM_CHECK'):
+                root.change_property(self.server.intern_atom(name), Xatom.WINDOW, 32, [owner.id])
+            supported = [self.server.intern_atom('_GTK_FRAME_EXTENTS')]
+            root.change_property(self.server.intern_atom('_NET_SUPPORTED'), Xatom.ATOM, 32, supported)
+            self.server.sync()
         config = self.home / 'bus.conf'
         config.write_text(BUS_CONFIG.format(self.home))
         self.spawn('dbus-daemon', f'--config-file={config}', '--nofork', stderr=subprocess.DEVNULL)
         self.until(lambda: (self.home / 'bus').exists(), 'private bus')
         self.spawn(sys.executable, '-I', __file__, '--portal', str(self.home), stderr=subprocess.DEVNULL)
         self.until(lambda: (self.home / 'ready').exists(), 'fake portal')
-        with self.log.open('w') as log:
-            self.app = self.spawn(self.binary, str(files[0]), stdout=log, stderr=log)
+        self.launch(files[0])
         self.tabs_are(1, timeout=60)
         self.wait(lambda s: not s['engine_loading'], 'engine profiles', 60)
         if self.engine:
@@ -176,8 +192,51 @@ class App:
         for count, path in enumerate(files[1:], 2):
             self.open(path)
             self.tabs_are(count)
+        self.focus()
+
+    def launch(self, *files):
+        with self.log.open('w') as log:
+            self.app = self.spawn(self.binary, *map(str, files), stdout=log, stderr=log)
+
+    def focus(self):
         self.window = self.xdotool('search', '--onlyvisible', '--name', 'Slicenv').splitlines()[0]
         self.xdotool('windowfocus', self.window)
+
+    def relaunch(self, tabs):
+        """A new process after a full quit; waits for `tabs` tabs from the drafts."""
+        self.launch()
+        self.tabs_are(tabs, timeout=60)
+        self.focus()
+
+    def exits(self):
+        """The process is gone by itself, with exit code 0."""
+        try:
+            code = self.app.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            raise AssertionError('the app is still running') from None
+        assert code == 0, f'exit code {code}'
+
+    def drafts(self):
+        return len(list(self.home.glob('d/slicenv/drafts/*/state.json')))
+
+    def delete_window(self):
+        from Xlib import X, display
+        from Xlib.protocol import event
+        server = display.Display(self.env['DISPLAY'])
+        window = server.create_resource_object('window', int(self.window))
+        data = (32, [server.intern_atom('WM_DELETE_WINDOW'), X.CurrentTime, 0, 0, 0])
+        window.send_event(event.ClientMessage(window=window, client_type=server.intern_atom('WM_PROTOCOLS'), data=data))
+        server.sync()
+        server.close()
+
+    def close_window(self):
+        """What a window manager sends for its own close button."""
+        self.delete_window()
+        self.settle()
+
+    def modal(self):
+        assert self.app.poll() is None, 'the app has quit'
+        return self.settle()['shell']['modal']
 
     def stop(self):
         for process in reversed(self.running):
@@ -198,6 +257,11 @@ class App:
     def xdotool(self, *items):
         return subprocess.run(['xdotool', *map(str, items)], env=self.env, check=True,
                               capture_output=True, text=True).stdout
+
+    def xdotool_finds_window(self):
+        found = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', 'Slicenv'], env=self.env,
+                               capture_output=True, text=True)
+        return bool(found.stdout.strip())
 
     def key(self, *combos):
         for combo in combos:
@@ -226,7 +290,8 @@ class App:
         return json.loads(rows[-1][9:]) if rows else None
 
     def settle(self, quiet=.35):
-        """Until the state stops changing."""
+        """Until the state stops changing; a busy machine answers later."""
+        quiet *= max(1., 2 * os.getloadavg()[0] / os.cpu_count())
         seen, since = self.state(), time.monotonic()
         while time.monotonic() - since < quiet:
             time.sleep(.05)
@@ -284,8 +349,9 @@ class App:
         self.start(*paths)
         for _ in paths:
             self.key('ctrl+a', 'ctrl+d', 'ctrl+Tab')
-        assert self.tabs() == {'aaa.stl': (False, True), 'bbb.stl': (True, True)}, self.tabs()
+        self.wait(lambda s: s['shell']['tabs'] == [['aaa.stl', False, True], ['bbb.stl', True, True]], 'both edited')
         self.key('ctrl+Tab')
+        self.wait(lambda s: s['shell']['tabs'] == [['aaa.stl', True, True], ['bbb.stl', False, True]], 'aaa shown')
 
     def clean_pair(self):
         """The same two files unedited, one object selected in each; aaa is shown."""
@@ -294,7 +360,7 @@ class App:
             cube(path, size)
         self.start(*paths)
         self.key('ctrl+a', 'ctrl+Tab', 'ctrl+a')
-        assert self.tabs() == {'aaa.stl': (True, False), 'bbb.stl': (False, False)}, self.tabs()
+        self.wait(lambda s: s['shell']['tabs'] == [['aaa.stl', True, False], ['bbb.stl', False, False]], 'aaa shown')
 
     def third(self):
         path = self.models / 'ccc.stl'
@@ -309,7 +375,7 @@ class App:
 
     def answer(self, path):
         pending = self.home / 'answer.new'
-        pending.write_text(str(path))
+        pending.write_text(str(path or ''))
         pending.rename(self.home / 'answer')
 
 
@@ -489,8 +555,151 @@ def bed_type(app):
     assert state['edited'], 'the project is not marked as changed'
 
 
+def exit_asks(app):
+    """Б9: every way out asks once about both projects; Escape keeps them; «Не зберігати» quits."""
+    app.pair()
+    before = app.tabs()
+    ways = {'window manager': app.close_window, 'Ctrl+Q': lambda: app.key('ctrl+q')}
+    for name, close in ways.items():
+        close()
+        assert app.modal(), f'{name}: no question'
+        app.shot('asked')
+        app.close_window()
+        app.key('ctrl+q')
+        assert app.modal(), f'{name}: the second request closed the question'
+        app.key('Escape')
+        assert not app.modal(), f'{name}: a second dialog was behind the first'
+        assert app.tabs() == before, app.tabs()
+    app.close_window()
+    app.click(EXIT_DISCARD)
+    app.exits()
+    assert not app.drafts(), 'declined changes were kept as drafts'
+
+
+def title_bar(app, skin, close):
+    """The close button the app draws itself: only with a compositor, so the scenario pretends to be one."""
+    app.compositor = True
+    app.env['SLICENV_SKIN'] = skin
+    app.pair()
+    app.click(close)
+    assert app.modal(), 'no question'
+    app.shot('asked')
+    # The shadow around the window moves everything down.
+    app.click((EXIT_DISCARD[0], EXIT_DISCARD[1] + 20))
+    app.exits()
+
+
+def exit_title_bar(app):
+    title_bar(app, 'gnome', (1515, 43))
+
+
+def exit_title_bar_zed(app):
+    title_bar(app, 'zed', (1523, 37))
+
+
+def exit_saves(app):
+    """«Зберегти» asks a place for each project, writes both and only then quits."""
+    app.pair()
+    targets = [app.models / 'one.3mf', app.models / 'two.3mf']
+    app.close_window()
+    app.ask_path(lambda: app.click(EXIT_SAVE))
+    app.close_window()
+    app.ask_path(lambda: app.answer(targets[0]))
+    app.answer(targets[1])
+    app.exits()
+    assert [saved_size(t) for t in targets] == [20, 30]
+    assert not app.drafts(), 'saved projects left drafts'
+
+
+def exit_save_fails(app):
+    """A cancelled file dialog or a failed write cancels the exit and loses nothing."""
+    app.pair()
+    app.close_window()
+    app.ask_path(lambda: app.click(EXIT_SAVE))
+    app.answer(None)
+    app.wait(lambda s: not s['shell']['modal'], 'the question closes after a cancelled file dialog')
+    assert app.tabs() == {'aaa.stl': (True, True), 'bbb.stl': (False, True)}, app.tabs()
+    app.key('ctrl+q')
+    app.ask_path(lambda: app.click(EXIT_SAVE))
+    app.ask_path(lambda: app.answer(app.models / 'one.3mf'))
+    app.answer(app.models / 'missing' / 'two.3mf')
+    app.wait(lambda s: not s['shell']['modal'], 'the question closes after a failed write')
+    assert app.tabs() == {'one.3mf': (True, False), 'bbb.stl': (False, True)}, app.tabs()
+
+
+def exit_typed(app):
+    """A number still being typed is a change: closing the window asks about it."""
+    app.clean_pair()
+    app.click(DOCK_X)
+    app.type('60')
+    app.close_window()
+    assert app.modal(), 'the typed position was dropped without a question'
+
+
+def exit_clean(app):
+    """Nothing to lose: the window closes at once."""
+    app.clean_pair()
+    app.close_window()
+    app.exits()
+
+
+def session_ends(app):
+    """SIGTERM (end of the session) asks nothing: unsaved projects come back as tabs."""
+    app.pair()
+    app.key('ctrl+w')
+    app.app.send_signal(signal.SIGTERM)
+    app.exits()
+    app.relaunch(2)
+    assert {n: e for n, (_, e) in app.tabs().items()} == {'aaa.stl': True, 'bbb.stl': True}, app.tabs()
+
+
+def display_lost(app):
+    """The display server is gone before the app: the same drafts."""
+    app.pair()
+    app.running[0].kill()
+    try:
+        app.app.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        app.app.send_signal(signal.SIGTERM)
+        app.app.wait(timeout=20)
+    assert app.drafts() == 2, f'{app.drafts()} drafts of 2'
+
+
+def background_keeps(app):
+    """With work in the background nobody asks, and drafts bring both projects back after a full quit."""
+    (app.home / 'c/slicenv').mkdir(parents=True)
+    (app.home / 'c/slicenv/preferences.json').write_text('{"background": true}')
+    app.pair()
+    app.key('ctrl+q')
+    app.exits()
+    app.relaunch(2)
+    both = {'aaa.stl': True, 'bbb.stl': True}
+    assert {n: e for n, (_, e) in app.tabs().items()} == both, app.tabs()
+    app.delete_window()
+    app.until(lambda: not app.xdotool_finds_window(), 'window closed to the background')
+    time.sleep(1)
+    assert app.app.poll() is None, 'the background process has quit'
+    app.app.send_signal(signal.SIGTERM)
+    app.exits()
+    app.relaunch(2)
+    assert {n: e for n, (_, e) in app.tabs().items()} == both, app.tabs()
+
+
+def background_draft_fails(app):
+    """Drafts cannot be written: a full quit asks instead of losing the projects."""
+    (app.home / 'c/slicenv').mkdir(parents=True)
+    (app.home / 'c/slicenv/preferences.json').write_text('{"background": true}')
+    app.pair()
+    shutil.rmtree(app.home / 'd/slicenv/drafts', ignore_errors=True)
+    (app.home / 'd/slicenv').mkdir(parents=True, exist_ok=True)
+    (app.home / 'd/slicenv/drafts').write_text('not a folder')
+    app.key('ctrl+q')
+    assert app.modal(), 'no question'
+
+
 SCENARIOS = [close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, tool_panel, thumbnails,
-             save_as, save_and_close, typed_position, dock_fields, failed_reload]
+             save_as, save_and_close, typed_position, dock_fields, failed_reload, exit_asks, exit_title_bar, exit_title_bar_zed, exit_saves, exit_save_fails, exit_typed,
+             exit_clean, session_ends, display_lost, background_keeps, background_draft_fails]
 WITH_ENGINE = [typed_setting, bed_type]
 
 

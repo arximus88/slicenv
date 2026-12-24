@@ -2948,5 +2948,6 @@
   "пластина {plate} порожня: спершу add_model": "plate {plate} is empty: call add_model first",
   "Відкриваю шари пластини {plate}…": "Opening layers of plate {plate}…",
   "Проєкт уже закрито. Файл не записано": "The project is already closed. The file was not written",
-  "Відкрито іншу пластину або проєкт. Зображення не збережено": "Another plate or project is open now. The image was not saved"
+  "Відкрито іншу пластину або проєкт. Зображення не збережено": "Another plate or project is open now. The image was not saved",
+  "Зберегти зміни в цих проєктах перед закриттям?": "Save changes to these projects before closing?"
 }
