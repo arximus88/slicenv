@@ -290,6 +290,28 @@ mod tests {
         assert!(shade[1] < 234 && shade[0] > shade[1] + 5, "{shade:?}");
     }
 
+    /// Тінь непрозорої вази — від дна: темна під чорною, помаранчева під помаранчевою, ледь
+    /// помітна під білою, і не ширша за нависання.
+    #[test]
+    fn opaque_vase_stands_on_its_shadow() {
+        // Число в шейдері — радіус дна вази.
+        let foot = format!("const PAPER_FOOT: f32 = {:.1};", RADIUS * RIM);
+        assert!(include_str!("photo/photo.wgsl").contains(&foot), "{foot}");
+        let Some(mut r) = crate::test_renderer("specimen_shadow") else { return };
+        let table = crate::MaterialTable::builtin();
+        let specimen = Specimen::new(&r);
+        let mut shot = |color| specimen.shot(&mut r, table.resolve(table.index_of("petg").unwrap(), color), 192).unwrap();
+        // Дно — на 0.76 висоти кадру; рядок одразу під ним.
+        let under = |img: &image::RgbaImage| img.get_pixel(96, 148).0;
+        let black = shot([0.05, 0.05, 0.05]);
+        assert!(under(&black)[0] < 185, "{:?}", under(&black));
+        assert!(black.get_pixel(40, 148).0[0] >= 236 && black.get_pixel(96, 165).0[0] >= 232);
+        let orange = under(&shot([1.0, 0.4, 0.12]));
+        assert!(orange[0] > 215 && orange[0] > orange[1] + 30, "{orange:?}");
+        let white = under(&shot([1.0, 1.0, 1.0]));
+        assert!((200..236).contains(&white[0]), "{white:?}");
+    }
+
     /// Тло — рівно `#F0F0F0`, виріб — кольору філаменту, і після каталогу звичайне «Фото»
     /// запікає свою студію заново.
     #[test]

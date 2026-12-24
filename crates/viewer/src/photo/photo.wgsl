@@ -1298,8 +1298,30 @@ fn fs_bead(in: BeadOut) -> BeadFrag {
     let color = shade(b.n, b.v, s) + b.sparkle;
     var out: BeadFrag;
     out.color = vec4<f32>(tonemap(color), b.alpha);
+    if globals.view.w == STAGE_CATALOG {
+        out.color = vec4<f32>(white_room_bounce(out.color.rgb, b.s), b.alpha);
+    }
     out.depth = b.depth;
     return out;
+}
+
+// Білий виріб у білій кімнаті підсвічує сам себе: складки світлішають, а освітлена грань не
+// вибілюється (фото: розкид яскравості білого PLA Matte — 9.5, без цього — 18.5). Колір іде до
+// рівно освітленого; діє лише на світлі матеріали, на матові — сильніше.
+const BOUNCE_LEVEL: f32 = 0.86;
+const BOUNCE_LEVEL_MATTE: f32 = 0.78;
+const BOUNCE_GLOSS: f32 = 0.2;
+const BOUNCE_MATTE: f32 = 0.5;
+
+fn matte_look(roughness: f32) -> f32 {
+    return smoothstep(0.6, 0.95, roughness);
+}
+
+fn white_room_bounce(color: vec3<f32>, s: Surface) -> vec3<f32> {
+    let light = smoothstep(0.35, 0.7, min(s.base.r, min(s.base.g, s.base.b)));
+    let matte = matte_look(s.roughness);
+    let even = s.base * mix(BOUNCE_LEVEL, BOUNCE_LEVEL_MATTE, matte);
+    return mix(color, even, light * mix(BOUNCE_GLOSS, BOUNCE_MATTE, matte));
 }
 
 // ---- стіл і підлога ----
@@ -1350,20 +1372,34 @@ const PAPER: vec3<f32> = vec3<f32>(0.8714);
 const CLEAR_PAPER_PATH: f32 = 0.7;
 const CLEAR_PAPER_SHADE: f32 = 0.86;
 
-// Тінь великого софтбокса на папері: широка пляма вибірок, повернута щокадру накопичення.
-fn paper_shadow(world: vec3<f32>) -> f32 {
-    let p = globals.shadow * vec4<f32>(world + globals.light.xyz * globals.params.z, 1.0);
-    let turn = globals.params2.w * 0.7853982 * 0.61803;
-    let rot = mat2x2<f32>(cos(turn), sin(turn), -sin(turn), cos(turn));
-    var lit = 0.0;
-    for (var i = 0; i < 12; i++) {
-        let uv = p.xy + rot * POISSON[i] * globals.params.y * 8.0;
-        lit += select(textureSampleCompareLevel(shadow_map, shadow_sampler, uv, p.z), 1.0, any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)));
-    }
-    return lit / 12.0;
+// Тінь непрозорої вази на папері — від дна, а не від найширшого місця: під нависання світить
+// папір. Числа — з 6 фото каталогу Bambu (PHOTO-MODE.md, «Тінь на папері»).
+// Радіус дна вази, мм (specimen.rs, `RADIUS * RIM`).
+const PAPER_FOOT: f32 = 12.9;
+// Спад убік від дна, мм, і в скільки разів тінь довша до камери: фото зняті трохи згори,
+// а наша камера дивиться майже вздовж паперу.
+const PAPER_SHADE_MM: f32 = 4.2;
+const PAPER_SHADE_STRETCH: f32 = 4.2;
+// Частка світла, яку забирає чорний пластик на лінії дотику, і скільки з неї повертає білий.
+const PAPER_SHADE: f32 = 0.52;
+// (матовий розсіює на папір менше: тінь білого Matte на фото — 60, білого Basic — 18).
+const PAPER_BOUNCE: f32 = 0.9;
+const PAPER_BOUNCE_MATTE: f32 = 0.6;
+
+fn paper_shade(world: vec3<f32>, base: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let p = world.xy - globals.floor.xy;
+    let to_eye = normalize(globals.eye.xy - globals.floor.xy);
+    // Відстань до дна впоперек погляду й уздовж нього; дно — квадрат, тож спереду тінь рівна.
+    let along = max(abs(dot(p, to_eye)) - PAPER_FOOT, 0.0);
+    let side = max(abs(dot(p, vec2<f32>(-to_eye.y, to_eye.x))) - PAPER_FOOT, 0.0);
+    let d = length(vec2<f32>(side, along / PAPER_SHADE_STRETCH));
+    let k = exp(-pow(d / PAPER_SHADE_MM, 1.5));
+    let bounce = mix(PAPER_BOUNCE, PAPER_BOUNCE_MATTE, matte_look(roughness));
+    // Колір вази відбивається на папір: під помаранчевою тінь помаранчева, під білою — ледь видна.
+    return pow(1.0 - PAPER_SHADE * k * (1.0 - bounce * min(base, vec3<f32>(1.0))), vec3<f32>(2.2));
 }
 
-// Контактна тінь на папері: частка неба, закрита виробом, у радіусі 14 мм. Напрямки й
+// Контактна тінь прозорої вази на папері: частка неба, закрита виробом, у радіусі 14 мм. Напрямки й
 // радіуси повертаються щокадру накопичення, тож кілець не видно.
 fn paper_contact(world: vec3<f32>) -> f32 {
     let p = globals.occupancy * vec4<f32>(world, 1.0);
@@ -1389,7 +1425,7 @@ fn fs_floor(in: MeshOut) -> @location(0) vec4<f32> {
             let tint = exp(-materials[0].p4.rgb * CLEAR_PAPER_PATH) * CLEAR_PAPER_SHADE;
             return vec4<f32>(PAPER * mix(tint, vec3<f32>(1.0), paper_contact(in.world)), 1.0);
         }
-        return vec4<f32>(PAPER * mix(0.62, 1.0, paper_contact(in.world)) * mix(0.94, 1.0, paper_shadow(in.world)), 1.0);
+        return vec4<f32>(PAPER * paper_shade(in.world, materials[0].base.rgb, materials[0].p0.x), 1.0);
     }
     let n = vec3<f32>(0.0, 0.0, 1.0);
     let v = normalize(globals.eye.xyz - in.world);
