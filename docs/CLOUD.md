@@ -30,7 +30,7 @@ cloud::setup()  ──► NoPlugin ──► plugin::fetch_remote → Consent::a
 | `crates/cloud/src/plugin.rs` | Пошук плагіна, запит версії до API Bambu, згода, завантаження, перевірка й атомарна установка, видалення |
 | `crates/cloud/src/abi.rs` | Таблиця поколінь ABI (дзеркало `abi_of` у `native/shim.cpp`) |
 | `crates/cloud/src/account.rs` | Знайдені сесії, власне сховище сесії, REST-вхід (крок 1/крок 2), payload `change_user` |
-| `crates/cloud/src/http.rs` | HTTPS через системний `curl` (секрети — через stdin, не argv), трейт `Transport` для моків |
+| `crates/cloud/src/http.rs` | HTTPS через системний `curl` (секрети — через stdin, не argv; [`~/.curlrc` і проксі](OFFLINE.md#curl-і-проксі)), трейт `Transport` для моків |
 | `crates/cloud/native/shim.cpp` | C-межа до C++ ABI плагіна: покоління 02.06 і 02.08.04, нові операції `change_user`, `user_logout`, `get_my_profile`, `get_my_token` |
 | `crates/app/src/device.rs` | `cloud_options()`: потік хмари й `--cloud-probe` беруть плагін і сесію через `cloud::setup()` |
 
@@ -52,6 +52,14 @@ cloud::setup()  ──► NoPlugin ──► plugin::fetch_remote → Consent::a
   `~/.config/BambuStudio/plugins` → `~/.config/OrcaSlicer/plugins` (Orca називає файл
   `libbambu_networking_<версія>.so`). Чужі теки лише читаються; OBN у них без вибору
   користувача пропускається (`obn::is_open_plugin`).
+
+**Відкликати згоду** — Налаштування → «Плагіни й хмара» → рядок «Плагін Bambu Lab …»
+(`plugin::remove_all`): зникають `consent.json` і всі завантажені версії, потік хмари
+перепідключається. Лишаються вхід в акаунт, відкритий плагін і плагіни в теках Bambu Studio та
+OrcaSlicer: якщо вони є, хмара працює далі через них, і повідомлення про це каже. Без жодного плагіна
+працюють LAN, Klipper, нарізка й передача файлу в Bambu Connect; хмара просить налаштувати її знову, і
+плагін завантажиться лише після нової згоди. Бібліотека, уже завантажена в процес, лишається в пам’яті
+до виходу зі Slicenv.
 
 ### ABI
 
@@ -128,7 +136,7 @@ let remote = cloud::plugin::fetch_remote(&cloud::http::Curl, country, cloud::LAT
 let consent = cloud::plugin::Consent::accept()?;           // лише після «Погоджуюсь»
 // або cloud::plugin::Consent::recorded() для оновлення без повторного питання
 cloud::plugin::install(&Curl, &consent, &remote, &mut |p: InstallProgress| p.fraction(), &cancel)?;
-cloud::plugin::remove(version)?; cloud::plugin::remove_all()?;  // remove_all відкликає згоду
+cloud::plugin::remove(version)?; cloud::plugin::remove_all()?;  // remove_all — «Відкликати згоду»
 
 // 3. Знайдені сесії
 let found = cloud::account::find_sessions();               // FoundSession{origin, modified, country_code, …}

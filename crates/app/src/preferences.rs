@@ -332,7 +332,59 @@ fn section_gap() -> gpui::Div {
 /// Що робить «Повністю офлайн» — однаково в налаштуваннях і в майстрі.
 pub(crate) const OFFLINE_HINT: &str = "Жодних звернень в інтернет: Bambu Cloud, завантаження плагіна, рушіїв і профілів вимкнено. Принтери в локальній мережі (LAN, Klipper) працюють — це не інтернет.";
 
+/// Плагін Bambu Lab, завантажений за згодою, і кнопка, що її відкликає. `None` — нема чого.
+fn bambu_plugin_row(cx: &mut Context<Workspace>) -> Option<gpui::Div> {
+    let version = cloud::plugin::managed().and_then(|p| p.version);
+    let label = match version {
+        Some(version) => crate::tr_format!("Плагін Bambu Lab {version}"),
+        None => cloud::plugin::Consent::recorded().map(|_| crate::i18n::tr("Плагін Bambu Lab не встановлено"))?,
+    };
+    Some(row_owned(
+        label,
+        Some("Завантажується за вашою згодою. Без нього не працює хмара Bambu; принтери в локальній мережі працюють."),
+        ui::ghost_button("prefs-revoke-plugin", None, "Відкликати згоду")
+            .on_click(cx.listener(|this, _, _, cx| this.revoke_bambu_plugin(cx))),
+    ))
+}
+
 impl Workspace {
+    /// Відкликати згоду на плагін Bambu Lab: завантажене видаляється, хмара перепідключається вже
+    /// без нього. Вхід в акаунт, відкритий плагін і плагіни інших слайсерів лишаються.
+    fn revoke_bambu_plugin(&mut self, cx: &mut Context<Self>) {
+        use cloud::{PluginOrigin, PluginState};
+        let in_use = matches!(cloud::plugin::plugin_state(), PluginState::Ready(p) if p.origin == PluginOrigin::Managed);
+        let result = cloud::plugin::remove_all();
+        // Навіть після помилки: згоди вже немає, тож і сесія має закінчитися.
+        if in_use {
+            if self.cloud.source != crate::device::source::Phase::Disabled && !self.preferences.offline {
+                self.cloud.source = crate::device::source::Phase::Connecting;
+            }
+            self.cloud.send(crate::device::CloudCmd::Reconnect);
+        }
+        if let Some(w) = &mut self.wizard {
+            w.reset_cloud_check();
+        }
+        let next = match cloud::plugin::plugin_state() {
+            PluginState::Ready(p) if p.origin == PluginOrigin::BambuStudio => Some("Bambu Studio"),
+            PluginState::Ready(p) if p.origin == PluginOrigin::OrcaSlicer => Some("OrcaSlicer"),
+            _ => None,
+        };
+        match (result, next) {
+            (Err(e), _) => {
+                let e = crate::i18n::tr_error(&e);
+                self.toast(ToastKind::Error, crate::tr_format!("Не вдалося видалити плагін Bambu Lab: {e}"), cx)
+            }
+            (Ok(()), Some(name)) => self.toast(
+                ToastKind::Info,
+                crate::tr_format!("Згоду відкликано, плагін видалено. Хмара працює далі через плагін із {name}."),
+                cx,
+            ),
+            (Ok(()), None) => {
+                self.toast(ToastKind::Success, crate::i18n::tr("Згоду відкликано, плагін видалено"), cx)
+            }
+        }
+        cx.notify();
+    }
     /// Увімкнути чи вимкнути «Повністю офлайн»: зберегти, перемкнути мережевий шар і
     /// перепідключити хмару (у режимі офлайн сесія закінчується й плагін більше не стартує).
     pub(crate) fn set_offline(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -692,7 +744,8 @@ impl Workspace {
                             .child(hint("Вимкнено в режимі офлайн: плагін Bambu не завантажується, вхід і друк через хмару недоступні.").flex_1().min_w_0().whitespace_normal())
                     } else {
                         hint("Вхід в обліковий запис Bambu і друк через хмару — на сторінці «Пристрій». Мережевий плагін Bambu завантажується під час першого входу.")
-                    });
+                    })
+                    .children(bambu_plugin_row(cx));
                 if cloud::obn::SUPPORTED {
                     let status = match cloud::obn::choice() {
                         Some(c) if cloud::obn::active().is_some() => crate::tr_format!(
