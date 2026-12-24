@@ -116,6 +116,54 @@ BYPASS_ALLOWED = {
     "unsquashfs недоступний", "тему не знайдено",
 }
 
+# The interface says «ви», never «ти»: singular imperatives, «ти» and its forms, and verbs in the second
+# person singular. Whole words only; «зміни», «заміни» and «постав» are also nouns, so INFORMAL_PHRASES
+# catches them only before an object.
+INFORMAL = frozenset("""
+ти тебе тобі тобою твій твоя твоє твої твого твоєї твоїх твоєму твоїй твоїм твою твоїми
+бери введи ввімкни вважай вибери видали використай використовуй вимкни виправ виклич візьми вийди
+вкажи вставь встав встанови глянь дай дивись дозволь додай дочекайся задай завантаж заверши
+закрий запам’ятай запитай запусти застосуй зачекай збережи збільш звузь звір звільни згорни
+зменш зніми знайди зорієнтуй зроби зупини імпортуй клацай клацни копіюй нажми нанеси наріж нарізай
+натискай натисни обери об’єднай онови очисти очікуй передай передавай перевір
+повтори перезавантаж перезапусти перезбережи перейди перейменуй перемкни перенеси перетягни переконайся
+пересунь підключи підключись під’єднай подивись подивися поверни поклади покрути попроси порівняй
+почекай починай почни пошукай приєднай прибери пропусти прочитай рознеси розкрий розсунь розстав
+скасуй скинь скопіюй скористайся спробуй спрости створи тисни торкнись тягни увійди увімкни
+відкрий відміни відпусти відсунь відчини встигни звернись зверни знизь підніми підтверди
+обирай вибирай експортуй надішли надрукуй друкуй розклади вирішуй виріши дізнайся тримай
+можеш хочеш бачиш маєш будеш ріжеш друкуєш натиснеш вибереш відкриєш скинеш зможеш закриєш
+""".split())
+WORD = re.compile(r"[А-Яа-яІіЇїЄєҐґ’ʼ']+")
+INFORMAL_PHRASES = re.compile(
+    r"\b(?:зміни|заміни|постав) (?:тип|значення|їх|його|її|вказаний|указаний|філамент|профіль|принтер|стінки|порт|назву|інший|інше|загартоване|сопло)\b",
+    re.I,
+)
+
+
+def informal(text: str) -> list[str]:
+    """Words of the text that address the reader as «ти»."""
+    found = [w for w in WORD.findall(text) if w.lower().replace("ʼ", "’").replace("'", "’") in INFORMAL]
+    return found + [m.group(0) for m in INFORMAL_PHRASES.finditer(text)]
+
+
+def ukrainian_texts() -> list[tuple[str, str]]:
+    """Everything a person or the chat reads outside of Rust code, as (place, text): the catalog
+    keys and Slicenv's own setting texts. Engine catalogs are not ours."""
+    out = [("crates/app/locales/en.json", key) for key in json.loads(CATALOG.read_text(encoding="utf-8"))]
+    for name in ("uk-slicenv.json", "plain.json"):
+        path = ROOT / "crates/settings/schema" / name
+
+        def walk(value: object) -> None:
+            if isinstance(value, dict):
+                for item in value.values(): walk(item)
+            elif isinstance(value, list):
+                for item in value: walk(item)
+            elif isinstance(value, str) and CYRILLIC.search(value):
+                out.append((str(path.relative_to(ROOT)), value))
+        walk(json.loads(path.read_text(encoding="utf-8")))
+    return out
+
 
 def bypasses(text: str, values: list[tuple[int, int, str]]) -> list[tuple[int, str]]:
     found = []
@@ -158,6 +206,14 @@ def main() -> int:
             if CYRILLIC.search(key) and key not in catalog:
                 line = text.count("\n", 0, start) + 1
                 missing.add((source.relative_to(ROOT), f"{line}: {key}"))
+    rude = [
+        (place, words, text) for place, text in ukrainian_texts()
+        if (words := informal(text))
+    ]
+    for place, words, text in rude:
+        print(f"{place}: «{', '.join(words)}» — {text}")
+    if rude:
+        print(f"{len(rude)} text(s) address the reader as «ти»: use «ви» (skill add-ui-string)")
     if untranslated:
         for source, entry in sorted(untranslated):
             print(f"{source}:{entry}")
@@ -166,7 +222,7 @@ def main() -> int:
         for source, entry in sorted(missing):
             print(f"{source}:{entry}")
         print(f"Missing {len(missing)} literal(s) from {CATALOG.relative_to(ROOT)}")
-    if missing or untranslated:
+    if missing or untranslated or rude:
         return 1
     print(f"All scanned Cyrillic literals are present in {CATALOG.relative_to(ROOT)}")
     return 0
