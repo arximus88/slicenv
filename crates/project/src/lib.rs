@@ -2,11 +2,11 @@
 
 mod add;
 mod arrange;
-pub use arrange::{ArrangeCapacity, ArrangeOptions, ArrangePreset, ArrangeReport};
+pub use arrange::{ArrangeCapacity, ArrangeOptions, ArrangePreset, ArrangeReport, Zones};
 mod cut;
 mod edit;
 mod fit;
-pub use fit::{BuildVolume, Fit, NothingToPrint, fitting_percent, scale_percent};
+pub use fit::{BuildVolume, Fit, Layers, NothingToPrint, fitting_percent, scale_percent};
 pub mod bounds_cache;
 pub mod history;
 mod hull;

@@ -247,7 +247,8 @@ impl Project {
         for (key, bounds) in candidates {
             let (min, max) = (bounds.min.truncate(), bounds.max.truncate());
             let mut collides = min.cmplt(DVec2::from(lo) - 1e-6).any()
-                || max.cmpgt(DVec2::from(hi) + 1e-6).any();
+                || max.cmpgt(DVec2::from(hi) + 1e-6).any()
+                || !options.zones.is_empty() && options.zones.hit(&self.contour(key)?);
             for (other, b) in &settled {
                 if collides {
                     break;

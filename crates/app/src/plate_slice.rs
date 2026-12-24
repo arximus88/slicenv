@@ -106,7 +106,7 @@ impl SliceWork {
         };
         cancellation.check()?;
         request.input = path;
-        let volume = mcp::plate_fit::build_volume(&store, &request.selection.machine, &request.overrides.machine);
+        let volume = mcp::plate_fit::build_volume(&store, &request.selection, &request.overrides);
         let mut output = {
             let _s = paths::profile::Span::new("slice::engine");
             match slicer::slice_with_engine_cancellable(&engine, &store, &request, cancellation) {

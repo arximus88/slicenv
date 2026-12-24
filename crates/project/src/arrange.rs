@@ -31,6 +31,8 @@ pub struct ArrangeOptions {
     pub margin: f64,
     /// Чи можна повертати об’єкти кроком 90°, щоб вмістити більше.
     pub rotate: bool,
+    /// Де ставити не можна; проміжок до них не потрібен.
+    pub zones: Zones,
 }
 
 impl ArrangeOptions {
@@ -40,7 +42,53 @@ impl ArrangeOptions {
             spacing: preset.spacing(),
             margin: 0.5,
             rotate: true,
+            zones: Zones::default(),
         }
+    }
+}
+
+/// Прямокутники столу, де рушій друкувати не дає (`bed_exclude_area`), у координатах пластини.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Zones {
+    rects: [Option<([f64; 2], [f64; 2])>; 8],
+}
+
+impl Zones {
+    /// Зона понад місткість відкидається: у профілях їх до семи.
+    pub fn push(&mut self, lo: [f64; 2], hi: [f64; 2]) {
+        if hi[0] > lo[0]
+            && hi[1] > lo[1]
+            && let Some(slot) = self.rects.iter_mut().find(|r| r.is_none())
+        {
+            *slot = Some((lo, hi));
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+        self.rects.iter().flatten().copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rects[0].is_none()
+    }
+
+    /// Чи накриває опуклий контур `hull` хоч одну зону; дотик не рахується.
+    pub(crate) fn hit(&self, hull: &[DVec2]) -> bool {
+        const TOUCH: f64 = 0.01;
+        self.iter().any(|(lo, hi)| {
+            let (lo, hi) = (DVec2::from(lo), DVec2::from(hi));
+            let corners = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
+            // Опуклі фігури не перетинаються, коли їх розділяє нормаль якогось ребра.
+            let apart = |normal: DVec2| {
+                let span = |points: &[DVec2]| {
+                    points.iter().map(|p| p.dot(normal)).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+                };
+                let (a, b) = (span(hull), span(&corners));
+                a.1 <= b.0 + TOUCH || b.1 <= a.0 + TOUCH
+            };
+            let edges = (0..hull.len()).map(|i| (hull[(i + 1) % hull.len()] - hull[i]).perp().normalize_or_zero());
+            !edges.filter(|n| *n != DVec2::ZERO).chain([DVec2::X, DVec2::Y]).any(apart)
+        })
     }
 }
 
@@ -85,6 +133,8 @@ struct Mask {
 struct Shape {
     core: Mask,
     clearance: Mask,
+    /// Опуклий контур: саме його рушій порівнює із забороненими зонами. Без зон порожній.
+    hull: Mask,
     angle: usize,
 }
 
@@ -110,6 +160,8 @@ struct Grid {
     step: f64,
     gap: f64,
     border: IVec2,
+    /// Рядки столу із забороненими зонами; порожньо — зон немає.
+    zones: Vec<Vec<Span>>,
 }
 
 pub(crate) fn union(row: &mut Vec<Span>, mut span: Span) {
@@ -240,7 +292,17 @@ impl Grid {
         let step = 0.5_f64.max(dims.max_element() / 1024.0);
         let size = (dims / step).floor().as_ivec2();
         let gap = options.spacing / step;
+        let mut zones = Vec::new();
+        for (lo, hi) in options.zones.iter() {
+            zones.resize(size.y.max(0) as usize, Vec::new());
+            let lo = ((DVec2::from(lo) - origin) / step + 1e-6).floor().as_ivec2().clamp(IVec2::ZERO, size);
+            let hi = ((DVec2::from(hi) - origin) / step - 1e-6).ceil().as_ivec2().clamp(IVec2::ZERO, size);
+            if hi.cmpgt(lo).all() {
+                zones[lo.y as usize..hi.y as usize].iter_mut().for_each(|row| union(row, lo.x..hi.x));
+            }
+        }
         Ok(Grid {
+            zones,
             origin,
             size,
             step,
@@ -282,11 +344,20 @@ impl Grid {
             if shapes.iter().any(|s| s.core == core) {
                 continue;
             }
+            let hull = if self.zones.is_empty() {
+                Mask::default()
+            } else {
+                let points = triangles.iter().flatten().copied().collect();
+                let ring = crate::hull::convex_hull_2d(points);
+                let fan: Vec<_> = ring.windows(2).skip(1).map(|w| [ring[0], w[0], w[1]]).collect();
+                project_mask(&fan, self.step, pixels)
+            };
             area = core.rows.iter().flatten().map(|s| s.end - s.start).sum();
             let clearance = clearance(&core, self.gap, self.size);
             shapes.push(Shape {
                 core,
                 clearance,
+                hull,
                 angle,
             });
         }
@@ -437,7 +508,10 @@ fn pack(
                         {
                             break;
                         }
-                        let next = next_x(&bed, &shape.clearance, x, y + grid.border.y - halo);
+                        let mut next = next_x(&bed, &shape.clearance, x, y + grid.border.y - halo);
+                        if next == x {
+                            next = next_x(&grid.zones, &shape.hull, x, y);
+                        }
                         if next == x {
                             if value < best_score {
                                 best = Some(Placement {
@@ -570,6 +644,7 @@ impl Project {
         if start.cmpge(DVec2::splat(-1e-6)).all()
             && end.cmple(grid.size.as_dvec2() + 1e-6).all()
             && next_x(&bed, &shape.clearance, at.x, at.y + grid.border.y - halo) == at.x
+            && next_x(&grid.zones, &shape.hull, at.x, at.y) == at.x
         {
             return Ok(true);
         }
@@ -648,7 +723,16 @@ impl Project {
                 };
                 let mask = clearance(&core, grid.gap, grid.size);
                 let halo = (mask.size.y - core.size.y) / 2;
-                if next_x(&bed, &mask, 0, y as i32 - halo) == 0 {
+                // Форма без повороту — перша.
+                let zoned = !grid.zones.is_empty()
+                    && item.shapes.first().is_none_or(|s| {
+                        // Дробове положення накриває клітинку далі, тож перевіряємо обидві.
+                        [low.floor(), low.ceil()].iter().any(|at| {
+                            let at = at.as_ivec2();
+                            next_x(&grid.zones, &s.hull, at.x, at.y) != at.x
+                        })
+                    });
+                if !zoned && next_x(&bed, &mask, 0, y as i32 - halo) == 0 {
                     stamp(&mut bed, &core, IVec2::new(0, y as i32));
                     kept.push(Placement {
                         item: i,
@@ -739,6 +823,17 @@ impl Project {
                     (min.min(p.at), max.max(p.at + core.size))
                 });
                 shift = (dims - (min + max).as_dvec2() * step) / 2.0;
+                // Відцентровані деталі не мають заїхати в заборонену зону.
+                let into_zone = plan.iter().any(|p| {
+                    let to = p.at.as_dvec2() + shift / step;
+                    [to.floor(), to.ceil()].iter().any(|to| {
+                        let to = to.as_ivec2();
+                        next_x(&grid.zones, &items[p.item].shapes[p.shape].hull, to.x, to.y) != to.x
+                    })
+                });
+                if into_zone {
+                    shift = DVec2::ZERO;
+                }
             }
             for p in plan {
                 if p.keep {

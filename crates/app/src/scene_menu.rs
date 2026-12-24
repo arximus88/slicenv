@@ -779,7 +779,7 @@ impl Workspace {
         let volume = self.build_volume();
         let too_big = self.project.as_ref().is_some_and(|p| {
             self.selection_keys().iter().any(|k| {
-                matches!(p.instance_bounds(*k), Ok(Some(b)) if matches!(volume.fit(b), project::Fit::TooBig(_)))
+                matches!(p.fit(*k, &volume), Ok(Some(project::Fit::TooBig(_))))
             })
         });
         if !too_big {
@@ -804,6 +804,7 @@ impl Workspace {
             .any(|id| !project.reloadable_sources(id).is_empty())
     }
 
+            zones: self.build_volume().zones,
     fn reload_targets(&self, keys: Option<&[InstanceRef]>) -> Vec<u32> {
         let mut ids: Vec<u32> = match (keys, &self.project) {
             (Some(keys), _) => keys.iter().map(|k| k.object).collect(),
@@ -1606,7 +1607,7 @@ impl Sites {
                 ([lo[0] + d[0], lo[1] + d[1]], [hi[0] + d[0], hi[1] + d[1]])
             })
             .collect();
-        p.place_beside(groups, plate, self.bed, SPACING, &avoid)
+        p.place_beside(groups, plate, self.bed, SPACING, &avoid, self.zones)
     }
 }
 
@@ -1627,6 +1628,7 @@ const FILL_LIMIT: usize = 200;
 
 impl Workspace {
     /// Один вибраний інстанс (без вибраної частини).
+    zones: project::Zones,
     fn single_selection(&self) -> Option<InstanceRef> {
         match self.selection_keys().as_slice() {
             [key] if self.selected_volume.is_none() => Some(*key),

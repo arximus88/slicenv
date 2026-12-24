@@ -28,11 +28,15 @@ pub(crate) struct PlateReport {
     overlaps: Vec<(InstanceRef, InstanceRef)>,
     /// Об’єкти, яких рушій не надрукує, і для завеликих — масштаб, що вміщується, у відсотках.
     left_out: Vec<(InstanceRef, Option<f64>)>,
+    /// Ті з них, що стоять не за краєм столу, а у виключеній зоні.
+    excluded: BTreeSet<InstanceRef>,
 }
 
 impl PlateReport {
     fn of(project: &project::Project, plate: u32, volume: &BuildVolume) -> Self {
-        let left_out = project.left_out(plate, volume).unwrap_or_default().into_iter().map(|(key, fit)| {
+        let left = project.left_out(plate, volume).unwrap_or_default();
+        let excluded = left.iter().filter(|(_, fit)| *fit == Fit::Excluded).map(|(key, _)| *key).collect();
+        let left_out = left.into_iter().map(|(key, fit)| {
             let percent = match (fit, project.instance(key)) {
                 (Fit::TooBig(factor), Ok(instance)) => Some(project::fitting_percent(instance, factor)),
                 _ => None,
@@ -41,6 +45,7 @@ impl PlateReport {
         });
         Self {
             left_out: left_out.collect(),
+            excluded,
             overlaps: project.overlapping_instances(plate).unwrap_or_default(),
         }
     }
@@ -88,13 +93,13 @@ pub(crate) struct PlateChecks {
 impl Workspace {
     /// Робоча зона вибраного принтера з правками в редакторі.
     pub(crate) fn build_volume(&self) -> BuildVolume {
-        let overrides = self.machine_editor.as_ref().map(|e| e.overrides()).unwrap_or_default();
+        let overrides = self.preset_overrides();
         self.presets
             .as_ref()
-            .and_then(|store| mcp::plate_fit::build_volume(store, &self.selection.machine, &overrides))
+            .and_then(|store| mcp::plate_fit::build_volume(store, &self.selection, &overrides))
             .unwrap_or_else(|| {
                 let (lo, hi) = self.bed_bounds();
-                BuildVolume { lo, hi, height: None }
+                BuildVolume { lo, hi, ..Default::default() }
             })
     }
 
@@ -104,10 +109,16 @@ impl Workspace {
         self.selection.machine.hash(&mut h);
         self.presets.is_some().hash(&mut h);
         self.machine_editor.as_ref().map(|e| e.preset.revision()).hash(&mut h);
+        // Товщина шару, підкладка чи спідниця теж міняють, що вміститься; решта процесу — ні.
+        if let Some(process) = &self.process_editor {
+            for key in mcp::plate_fit::PROCESS_KEYS {
+                process.preset.value(key).map(|v| v.to_string()).hash(&mut h);
+            }
+        }
         h.finish()
     }
 
-    fn mid_gesture(&self) -> bool {
+    pub(crate) fn mid_gesture(&self) -> bool {
         self.live_drag.is_some()
             || self.gizmo_drag.is_some()
             || self.scrub.is_some()
@@ -191,8 +202,10 @@ impl Workspace {
     }
 
     fn instance_name(&self, key: InstanceRef) -> String {
-        self.project.as_ref().and_then(|p| p.object(key.object).ok()).map_or_else(String::new, |o| {
-            if o.instances.len() > 1 { format!("{} #{}", o.name, key.instance + 1) } else { o.name.clone() }
+        let Some(project) = &self.project else { return String::new() };
+        project.object(key.object).map_or_else(|_| String::new(), |o| {
+            let name = crate::objects::object_name(project, o);
+            if o.instances.len() > 1 { format!("{name} #{}", key.instance + 1) } else { name }
         })
     }
 
@@ -205,6 +218,9 @@ impl Workspace {
                     "Модель не вміщується на стіл. Найбільший масштаб, що влазить: {percent} %",
                     percent = mcp::plate_fit::percent_text(*percent)
                 ),
+                None if report.excluded.contains(&key) => {
+                    crate::i18n::tr("Стоїть у зоні, де принтер не друкує")
+                }
                 None => crate::i18n::tr("Стоїть за краєм столу: у друк може не потрапити"),
             });
         }
@@ -226,6 +242,12 @@ impl Workspace {
         report.problem(hidden)
     }
 
+    fn is_excluded(&self, key: InstanceRef) -> bool {
+        self.active_plate_number()
+            .and_then(|plate| self.plate_report(plate))
+            .is_some_and(|report| report.excluded.contains(&key))
+    }
+
     /// Зауваження одним реченням і довше пояснення до нього.
     pub(crate) fn problem_text(&self, problem: Problem) -> (String, String) {
         // Довгі назви файлів не мають витіснити саму суть.
@@ -241,6 +263,10 @@ impl Workspace {
                     name = self.instance_name(key),
                     percent = mcp::plate_fit::percent_text(percent)
                 ),
+            ),
+            Problem::Outside { key, more: 0 } if self.is_excluded(key) => (
+                crate::tr_format!("«{name}» стоїть у зоні, де принтер не друкує", name = name(key)),
+                crate::i18n::tr("Цей куток столу принтер займає сам. «Розкласти» пересуне модель."),
             ),
             Problem::Outside { key, more } => match more {
                 0 => (
@@ -368,7 +394,7 @@ mod tests {
     #[test]
     fn what_will_not_print_is_told_before_what_overlaps() {
         let overlaps = vec![(key(1), key(2)), (key(1), key(3)), (key(2), key(3))];
-        let mut report = PlateReport { overlaps, left_out: vec![(key(4), None), (key(5), Some(64.0))] };
+        let mut report = PlateReport { overlaps, left_out: vec![(key(4), None), (key(5), Some(64.0))], ..Default::default() };
         assert_eq!(report.problem(|_| false), Some(Problem::TooBig { key: key(5), percent: 64.0 }));
         report.left_out.pop();
         assert_eq!(report.problem(|_| false), Some(Problem::Outside { key: key(4), more: 0 }));
@@ -388,7 +414,7 @@ mod tests {
         let cube = project.add_mesh_object("куб", mesh, plate, [128.0; 2], [0.0; 2], [256.0; 2]).unwrap();
         let size = project.instance_bounds(cube).unwrap().unwrap().size().x;
         project.scale(cube, project::DVec3::splat(400.0 / size)).unwrap();
-        let volume = BuildVolume { lo: [0.0; 2], hi: [256.0; 2], height: Some(256.0) };
+        let volume = BuildVolume { hi: [256.0; 2], height: Some(256.0), ..Default::default() };
         let report = PlateReport::of(&project, plate, &volume);
         let Some(Problem::TooBig { key, percent }) = report.problem(|_| false) else { panic!("{report:?}") };
         assert_eq!(key, cube);

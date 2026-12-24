@@ -814,7 +814,7 @@ impl Project {
     ) -> Result<()> {
         self.arrange_contours(
             plate, Some(keys), lo, hi,
-            crate::ArrangeOptions { preset: crate::ArrangePreset::Dense, spacing, margin: 0.0, rotate: true },
+            crate::ArrangeOptions { preset: crate::ArrangePreset::Dense, spacing, margin: 0.0, rotate: true, zones: Default::default() },
             false,
         ).map(|_| ())
     }
