@@ -82,5 +82,17 @@ export class Hub extends DurableObject<Env> {
       "INSERT INTO counts VALUES (?, 1, ?) ON CONFLICT (key) DO UPDATE SET n = n + 1",
       key, Date.now() + ms,
     );
+    void this.#wake();
+  }
+
+  /** Хеші адрес не переживають свого строку, навіть коли на сервер більше ніхто не заходить. */
+  async #wake(): Promise<void> {
+    const { at } = this.#sql.exec<{ at: number | null }>("SELECT min(expires) AS at FROM counts").one();
+    if (at !== null) await this.ctx.storage.setAlarm(at);
+  }
+
+  override async alarm(): Promise<void> {
+    this.#prune();
+    await this.#wake();
   }
 }
