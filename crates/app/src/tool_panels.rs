@@ -913,7 +913,6 @@ pub fn panel(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) -> Op
             .border_1()
             .border_color(z.border)
             .raised(ui::Layer::Bar)
-            .child(ui::halo(8., true))
             .text_color(z.text)
             .child(
                 div()

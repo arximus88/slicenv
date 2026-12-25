@@ -988,7 +988,6 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
                     .border_1()
                     .border_color(z.border_variant)
                     .raised(ui::Layer::Bar)
-                    .child(ui::halo(8., true))
                     .child(
                         div()
                             .id("plate-strip-list")

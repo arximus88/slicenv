@@ -678,7 +678,6 @@ impl Workspace {
                 .border_1()
                 .border_color(z.border)
                 .raised(ui::Layer::Bar)
-                .child(ui::halo(6., true))
                 .child(line)
                 .into_any_element(),
         )

@@ -1129,7 +1129,6 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .border_1()
         .border_color(z.border_variant)
         .raised(ui::Layer::Bar)
-        .child(ui::halo(8., true))
         .text_sm()
         .child(div().flex_none().mr(px(4.)).child(crate::photo_mode::mode_switch(ws, row < LayerRow::Icons, cx)))
         .when(row < LayerRow::ModeOnly, |d| d.child(div().flex_none().child(layers)))
@@ -1173,7 +1172,6 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .border_1()
         .border_color(z.border_variant)
         .raised(ui::Layer::Bar)
-        .child(ui::halo(6., true))
         .child(mono(div()).text_color(z.text).child(format!("{to}")))
         .child(
             div()
@@ -1235,7 +1233,6 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .border_1()
         .border_color(z.border_variant)
         .raised(ui::Layer::Bar)
-        .child(ui::halo(6., true))
         .children(readout)
         .child(
             div()
