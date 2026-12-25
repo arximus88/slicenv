@@ -56,6 +56,8 @@ const WOBBLE_NODES: usize = 60;
 const WOBBLE_BAND: f32 = 0.35;
 /// Стінки зовні досередини: крізь стики валиків однієї стінки проступало б світле тло.
 const WALLS: usize = 3;
+/// Крок між ними, частка ширини лінії.
+const WALL_STEP: f32 = 0.85;
 
 /// Сталий псевдовипадковий шум −1…1: знімки однакові від запуску до запуску.
 fn noise(layer: usize, node: usize) -> f32 {
@@ -111,6 +113,7 @@ pub(crate) fn shape_wgsl() -> String {
         ("BAND_BULGE", BAND_BULGE),
         ("TWIST", TWIST),
         ("PHASE", PHASE),
+        ("WALL", WIDTH * (1.0 + (WALLS - 1) as f32 * WALL_STEP)),
     ]
     .iter()
     .map(|(name, value)| format!("const VASE_{name}: f32 = {value:?};\n"))
@@ -142,7 +145,7 @@ pub fn vase(rough: f32) -> Toolpath {
             .collect();
         let first = segments.len();
         for wall in 0..WALLS {
-            let inset = 1.0 - wall as f32 * WIDTH * 0.85 / r;
+            let inset = 1.0 - wall as f32 * WIDTH * WALL_STEP / r;
             let ring: Vec<Vec3> = offsets
                 .iter()
                 .enumerate()
@@ -308,6 +311,10 @@ mod tests {
         // Найтемніший зелений канал паперу під вазою: рожева тінь, не сірий папір.
         let shade = (140..165).map(|y| red.get_pixel(60, y).0).min_by_key(|p| p[1]).unwrap();
         assert!(shade[1] < 234 && shade[0] > shade[1] + 5, "{shade:?}");
+        // Трасована: від дна (0.76 висоти) плавно світлішає до паперу, а не обривається краєм.
+        let fall = [147, 150, 156, 175].map(|y| red.get_pixel(96, y).0[1]);
+        assert!(fall.is_sorted() && fall[0] < 215 && fall[2] < 238 && fall[3] >= 236, "{fall:?}");
+        assert!(red.get_pixel(5, 60).0[1].abs_diff(240) <= 1);
     }
 
     /// Папір під непрозорою вазою трасується (photo/trace.wgsl): найтемніший у шві під дном,

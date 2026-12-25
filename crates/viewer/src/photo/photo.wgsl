@@ -1368,33 +1368,14 @@ fn fs_bed(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<
 // Тло каталогу (`Stage::Catalog`): #F0F0F0 після перетворення в sRGB, без тонмапу.
 const PAPER: vec3<f32> = vec3<f32>(0.8714);
 
-// Тінь прозорої вази на папері: шлях крізь пластик, мм, і частка світла без кольору.
-const CLEAR_PAPER_PATH: f32 = 0.7;
-const CLEAR_PAPER_SHADE: f32 = 0.86;
+// Прозорий пластик: товщина стінки з двох периметрів 0.42 мм (те саме в `material::WALL_MM`) —
+// масштаб закону ефективного шляху.
+const WALL_MM: f32 = 0.85;
 
-// Контактна тінь прозорої вази на папері: частка неба, закрита виробом, у радіусі 14 мм. Напрямки й
-// радіуси повертаються щокадру накопичення, тож кілець не видно.
-fn paper_contact(world: vec3<f32>) -> f32 {
-    let p = globals.occupancy * vec4<f32>(world, 1.0);
-    let size = vec2<f32>(textureDimensions(occupancy_map));
-    let shift = fract(globals.params2.w * 0.61803);
-    var occluded = 0.0;
-    for (var i = 0; i < 32; i++) {
-        let r = 14.0 * sqrt((f32(i) + shift) / 32.0) + 0.3;
-        let a = (f32(i) + globals.params2.w * 0.37) * 2.399963;
-        let uv = p.xy + vec2<f32>(cos(a), sin(a)) * r / globals.params2.yz;
-        let d = textureLoad(occupancy_map, vec2<i32>(clamp(uv, vec2<f32>(0.0), vec2<f32>(0.9999)) * size), 0);
-        // Карта бачить верх виробу; нависання над папером закриває менше, ніж дотик.
-        occluded += step(world.z + 1.0, globals.params.w - d * globals.params2.x) * (1.0 - r / 16.0);
-    }
-    return 1.0 - clamp(occluded / 14.0, 0.0, 1.0);
-}
-
-// Папір під прозорою вазою (під непрозорою — trace.wgsl).
-fn clear_paper(world: vec3<f32>) -> vec3<f32> {
-    // Тінь прозорого — світліша й кольору пластику (фото: під червоним — рожева).
-    let tint = exp(-materials[0].p4.rgb * CLEAR_PAPER_PATH) * CLEAR_PAPER_SHADE;
-    return PAPER * mix(tint, vec3<f32>(1.0), paper_contact(world));
+// Ефективний поглинальний шлях: тонке непропорційно світліше (photo/material.rs,
+// `effective_path`, — там же числа з фото).
+fn effective_path(d: f32) -> f32 {
+    return d * d / (d + WALL_MM);
 }
 
 @fragment
