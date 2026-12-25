@@ -529,7 +529,7 @@ fn refused(err: tungstenite::Error) -> Ended {
             code => Ended::Lost(format!("воркер відповів HTTP {code}")),
         },
         tungstenite::Error::Tls(_) => Ended::Lost("помилка TLS: сертифікат воркера не прийнято".into()),
-        tungstenite::Error::Io(err) => Ended::Lost(format!("воркер недоступний ({err})")),
+        tungstenite::Error::Io(_) => Ended::Lost("воркер недоступний: перевірте адресу й інтернет".into()),
         _ => Ended::Lost("немає з’єднання з воркером".into()),
     }
 }

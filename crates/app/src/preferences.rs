@@ -589,7 +589,7 @@ impl Workspace {
                 .default_value(self.preferences.mcp_port.to_string())
         });
         let scroll = gpui::ScrollHandle::new();
-        let mcp_page = crate::mcp_preferences::Page::new(&self.preferences, scroll.clone());
+        let mcp_page = crate::mcp_preferences::Page::new(&self.preferences, self.has_access_code(cx), scroll.clone());
         let relay = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx)
                 .placeholder("wss://slicenv-relay.example.workers.dev")
