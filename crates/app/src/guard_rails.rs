@@ -28,6 +28,7 @@ use settings::{
     guard::{Change, Inputs, Issue, Rule, Severity, num},
 };
 
+use crate::ui::Raised as _;
 use crate::{
     theme::zed,
     ui::{self, IconName, Tooltip},
@@ -523,10 +524,9 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
         .flex()
         .flex_col()
         .rounded(px(6.))
-        .bg(z.panel)
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Menu)
         .text_color(z.text)
         .font_family(crate::theme::UI_FONT)
         .on_mouse_down_out(cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {

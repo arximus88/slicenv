@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, Bounds, Context, MouseDownEvent, Pixels, Point, SharedString, Window, anchored,
     deferred, div, point, prelude::*, px, size,
 };
+use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 
 use crate::{
@@ -330,10 +331,9 @@ fn panel(
         .flex_col()
         .p(px(PAD))
         .rounded(px(6.))
-        .bg(z.panel)
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Menu)
         .text_color(z.text)
         .children(rows)
         // Клік поза всіма панелями закриває меню; клік у підменю — не «поза» коренем.

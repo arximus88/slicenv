@@ -15,6 +15,7 @@ use gpui::{
 use gpui_component::Icon;
 pub use gpui_kit_assets::IconName;
 
+pub use crate::theme::Layer;
 use crate::theme::{MONO_FONT, zed};
 
 fn translated(value: impl Into<SharedString>) -> String {
@@ -281,6 +282,30 @@ pub fn danger_button(
         .child(translated(label))
         .map(dialog_button)
 }
+
+/// Об’єм: поверхня поверх іншої, поле, залита кнопка. Кольори, тіні й заокруглення — у
+/// [`crate::theme`]; викликати після власних `bg` і `rounded`.
+pub trait Raised: Sized + Styled {
+    /// Плаваюча смуга, меню чи діалог.
+    fn raised(mut self, layer: Layer) -> Self {
+        let z = zed();
+        self.style().box_shadow = Some(layer.shadow());
+        let surface = if layer == Layer::Bar { z.raised.opacity(0.96) } else { z.raised };
+        let raised = self.bg(surface);
+        match layer.radius() {
+            Some(radius) => raised.rounded(radius),
+            None => raised,
+        }
+    }
+
+    /// Поле вводу, список, кнопка з рамкою.
+    fn control(mut self) -> Self {
+        self.style().box_shadow = Some(crate::theme::control_shadow());
+        self
+    }
+}
+
+impl<E: Styled> Raised for E {}
 
 pub trait Toggle: Sized + Styled {
     /// Увімкнений перемикач: фон вибраного, як у кнопок доків Zed.

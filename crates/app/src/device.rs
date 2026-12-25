@@ -27,6 +27,7 @@ use futures::{StreamExt as _, channel::mpsc as async_mpsc};
 use gpui::{Context, Focusable as _, SharedString, Window, div, prelude::*, px};
 use gpui_component::input::InputState;
 
+use crate::ui::Raised as _;
 use crate::{
     i18n::tr,
     theme::zed,
@@ -3409,10 +3410,9 @@ impl Workspace {
                                         .gap(px(2.))
                                         .p(px(4.))
                                         .rounded(crate::theme::radius())
-                                        .bg(z.panel)
                                         .border_1()
                                         .border_color(z.border)
-                                        .shadow_lg()
+                                        .raised(ui::Layer::Menu)
                                         .on_mouse_down_out(cx.listener(|ws, e: &gpui::MouseDownEvent, _, cx| {
                                             // Клік по самому полю закриє список власним обробником.
                                             if !ws.cloud.printer_menu_bounds.get().contains(&e.position) {

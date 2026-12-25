@@ -8,6 +8,7 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::ui::Raised as _;
 use crate::{
     theme::zed,
     ui::{self, IconName, PrimaryAction as _},
@@ -273,10 +274,9 @@ pub fn render(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement>
         .p(px(4.))
         .gap(px(1.))
         .rounded(px(6.))
-        .bg(z.panel)
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Menu)
         .text_color(z.text)
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_file_menu(cx)))
         // «Зберегти проєкт» — та сама дія, що Ctrl+S і кнопка в заголовку (`prompt_save`).

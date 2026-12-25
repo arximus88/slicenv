@@ -28,6 +28,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use slicer::{Engine, EngineKind};
 
+use crate::ui::Raised as _;
 use crate::{
     i18n::tr,
     theme::zed,
@@ -1805,8 +1806,7 @@ pub fn render(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .rounded(px(8.))
                 .border_1()
                 .border_color(z.border)
-                .bg(z.panel)
-                .shadow_lg()
+                .raised(ui::Layer::Dialog)
                 .overflow_hidden()
                 .when(scope == Scope::Full, |d| d.child(rail(ws, step, cx)))
                 .child(

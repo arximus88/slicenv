@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, Window, div, prelude::*, px};
+use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 use mcp::plate_fit::NoWork;
 use settings::guard::{Issue, Severity};
@@ -674,10 +675,9 @@ impl Workspace {
                 .px(px(10.))
                 .py(px(5.))
                 .rounded(px(6.))
-                .bg(z.panel)
                 .border_1()
                 .border_color(z.border)
-                .shadow_md()
+                .raised(ui::Layer::Bar)
                 .child(line)
                 .into_any_element(),
         )
@@ -750,11 +750,14 @@ fn button_element(id: impl Into<gpui::ElementId>, button: Button, width: f32, cx
                 .font_weight(FontWeight::SEMIBOLD)
                 .border_color(gpui::transparent_black())
                 .bg(z.accent_fill)
+                .shadow(crate::theme::fill_shadow())
                 .text_color(z.on_accent_fill)
                 .hover(|s| s.bg(z.accent_fill.opacity(0.88)))
                 .active(|s| s.bg(z.accent_fill.opacity(0.76))),
             (false, true) => d
                 .cursor_pointer()
+                .bg(z.element)
+                .control()
                 .border_color(z.border)
                 .text_color(z.text)
                 .hover(|s| s.bg(z.element_hover))

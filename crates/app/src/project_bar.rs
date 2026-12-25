@@ -14,6 +14,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{AnyElement, Bounds, Context, Pixels, SharedString, canvas, div, prelude::*, px};
+use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 
 use crate::{
@@ -306,10 +307,9 @@ impl Workspace {
             .p(px(PADDING))
             // GNOME: плаваюча панель — «пігулка».
             .rounded(px(if crate::theme::gnome() { 20. } else { 8. }))
-            .bg(z.panel.opacity(0.94))
             .border_1()
             .border_color(z.border_variant)
-            .shadow_md()
+            .raised(ui::Layer::Bar)
             .child(outline)
             .child(
                 div()

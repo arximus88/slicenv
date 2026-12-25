@@ -10,6 +10,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use project::{Bounds, DAffine3, DQuat, DVec3};
 
+use crate::ui::Raised as _;
 use crate::{
     theme::{MONO_FONT, zed},
     tools::Tool,
@@ -909,10 +910,9 @@ pub fn panel(ws: &Workspace, window: &Window, cx: &mut Context<Workspace>) -> Op
             .gap(px(8.))
             .p(px(10.))
             .rounded(px(8.))
-            .bg(z.panel.opacity(0.97))
             .border_1()
             .border_color(z.border)
-            .shadow_lg()
+            .raised(ui::Layer::Bar)
             .text_color(z.text)
             .child(
                 div()

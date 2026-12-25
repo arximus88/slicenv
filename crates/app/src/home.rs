@@ -16,6 +16,7 @@ use gpui::{
 };
 use gpui_component::input::Input;
 
+use crate::ui::Raised as _;
 use crate::file_menu::FileMenu as _;
 use crate::{
     library::{self, Entry},
@@ -937,10 +938,9 @@ pub fn library_menu(
         .p(px(4.))
         .gap(px(1.))
         .rounded(px(6.))
-        .bg(z.panel)
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Menu)
         .text_color(z.text)
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_library_menu(cx)))
         .children(items);

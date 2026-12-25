@@ -16,6 +16,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
 };
 
+use crate::ui::Raised as _;
 use crate::{
     theme::zed,
     ui::{self, IconName, PrimaryAction as _},
@@ -475,6 +476,7 @@ impl Render for Dropdown {
                 } else {
                     d.cursor_pointer()
                         .bg(z.element)
+                        .control()
                         .border_color(if self.open || (self.focus.is_focused(window) && window.last_input_was_keyboard()) {
                             z.border_focused
                         } else {
@@ -614,10 +616,9 @@ impl Render for Dropdown {
                             .flex()
                             .flex_col()
                             .rounded(px(6.))
-                            .bg(z.panel)
                             .border_1()
                             .border_color(z.border)
-                            .shadow_lg()
+                            .raised(ui::Layer::Menu)
                             .text_color(z.text)
                             .font_family(crate::theme::UI_FONT)
                             .capture_key_down(cx.listener(Self::on_key))
@@ -1138,6 +1139,7 @@ fn field_with(state: &Entity<InputState>, input: Input, window: &Window, cx: &Ap
         .px(px(2.))
         .rounded(px(4.))
         .bg(z.element)
+        .control()
         .border_1()
         .border_color(if focused {
             z.border_focused
@@ -1226,10 +1228,9 @@ pub fn modal(
         .flex()
         .flex_col()
         .rounded(px(6.))
-        .bg(z.panel)
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Dialog)
         .overflow_hidden()
         .child(
             div()
@@ -1632,10 +1633,9 @@ impl crate::workspace::Workspace {
                     .pr(px(4.))
                     .py(px(6.))
                     .rounded(px(6.))
-                    .bg(z.panel)
                     .border_1()
                     .border_color(z.border)
-                    .shadow_lg()
+                    .raised(ui::Layer::Menu)
                     .text_sm()
                     .child(div().pt(px(3.)).child(ui::icon(icon).text_color(color)))
                     .child(div().flex_1().min_w_0().pt(px(1.)).child(t.text.clone()))

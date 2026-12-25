@@ -8,6 +8,7 @@ use viewer::ToolpathGpuExt;
 use gcode::{ColorScheme, Role, Segment, Toolpath, ViewOptions};
 use gpui::{Context, Entity, SharedString, Subscription, Task, Window, div, prelude::*, px};
 
+use crate::ui::Raised as _;
 use crate::{
     jobs::{JobKind, JobTarget},
     theme::zed,
@@ -1125,10 +1126,9 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .pl(px(3.))
         .pr(px(6.))
         .rounded(px(8.))
-        .bg(z.panel.opacity(0.94))
         .border_1()
         .border_color(z.border_variant)
-        .shadow_sm()
+        .raised(ui::Layer::Bar)
         .text_sm()
         .child(crate::photo_mode::mode_switch(ws, row < LayerRow::Icons, cx))
         .when(row < LayerRow::ModeOnly, |d| d.child(div().flex_none().child(layers)))
@@ -1169,9 +1169,9 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .items_center()
         .gap(px(6.))
         .rounded(px(6.))
-        .bg(z.panel.opacity(0.92))
         .border_1()
         .border_color(z.border_variant)
+        .raised(ui::Layer::Bar)
         .child(mono(div()).text_color(z.text).child(format!("{to}")))
         .child(
             div()
@@ -1230,9 +1230,9 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .px(px(8.))
         .py(px(6.))
         .rounded(px(6.))
-        .bg(z.panel.opacity(0.92))
         .border_1()
         .border_color(z.border_variant)
+        .raised(ui::Layer::Bar)
         .children(readout)
         .child(
             div()
