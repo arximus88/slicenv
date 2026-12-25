@@ -867,6 +867,24 @@ def background_bed(app):
     assert changed < 700 * 480 * .02, f'the bed looks different: {changed:.0f} pixels'
 
 
+def add_printer_enter(app):
+    """Enter outside the fields must not close «Додати принтер» and lose what was typed."""
+    app.clean_pair()
+    app.key('ctrl+4')
+    app.click((915, 580))
+    assert app.settle()['shell']['wizard'], 'no dialog'
+    app.click((780, 430))
+    app.type('192.0.2.5')
+    app.click((700, 690))
+    app.key('Return')
+    assert app.settle()['shell']['wizard'], 'Enter closed the dialog'
+    app.key('Escape')
+    assert not app.settle()['shell']['wizard'], 'Escape does nothing'
+    app.click((915, 580))
+    app.key('Return')
+    assert not app.settle()['shell']['wizard'], 'nothing typed: Enter is «Готово»'
+
+
 def decimal_comma(app):
     """«0,3» is 0.3; leaving the field again is not another edit."""
     app.clean_pair()
@@ -878,7 +896,7 @@ def decimal_comma(app):
     assert '0,3' in state['shell']['ready'][1], state['shell']['ready']
 
 
-SCENARIOS = [cold_gcode, drop_on_preview, close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
+SCENARIOS = [add_printer_enter, cold_gcode, drop_on_preview, close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
              dialog_enter, enter_keeps, page_keys, tool_panel, thumbnails,
              save_as, save_and_close, typed_position, dock_fields, failed_reload, exit_asks, exit_title_bar, exit_title_bar_zed, exit_saves, exit_save_fails, exit_typed,
              exit_clean, session_ends, display_lost, background_keeps, background_draft_fails]

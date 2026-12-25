@@ -502,15 +502,43 @@ impl Workspace {
 
     /// Enter і залита кнопка: головна дія кроку, якщо вона є.
     pub fn wizard_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Окремий діалог має одну кнопку «Готово».
+        // Окремий діалог має одну кнопку «Готово», але введене спершу перевіряється й
+        // зберігається: «Готово» по Enter мовчки викидало б його.
         if self.wizard.as_ref().is_some_and(|w| w.scope != Scope::Full) {
-            return self.finish_wizard(window, cx);
+            return match self.wizard_unsaved(cx) {
+                Some(FieldAction::TestLan) => self.wizard_test_lan(cx),
+                Some(FieldAction::Login) => self.wizard_login(window, cx),
+                None => self.finish_wizard(window, cx),
+            };
         }
         match self.wizard_primary(cx) {
             Some(Primary::Next) => self.wizard_advance(window, cx),
             Some(Primary::OpenModel) => self.wizard_open_model(window, cx),
             Some(Primary::InstallEngine) => self.wizard_go(Step::Engine, window, cx),
             None => {}
+        }
+    }
+
+    /// Дія, якої чекає введене в поля з’єднання; `None` — губити нічого.
+    fn wizard_unsaved(&self, cx: &gpui::App) -> Option<FieldAction> {
+        let w = self.wizard.as_ref()?;
+        let typed = |fields: &[&Entity<InputState>]| fields.iter().any(|e| !e.read(cx).value().trim().is_empty());
+        match w.method {
+            Method::Lan => {
+                let known = |serial: &str| self.cloud.lan.printers.iter().any(|p| p.dev_id.as_str() == serial);
+                let saved = !w.lan.manual
+                    && w.lan.selected.as_deref().is_some_and(|serial| {
+                        known(serial) || w.lan.saved.as_ref().is_some_and(|dev| dev.as_str() == serial)
+                    });
+                let fields = [&w.lan.code, &w.lan.ip, &w.lan.serial];
+                (w.lan.testing || (!saved && typed(&fields))).then_some(FieldAction::TestLan)
+            }
+            Method::Cloud => {
+                let fields = [&w.cloud.email, &w.cloud.password, &w.cloud.code];
+                (w.cloud.stage == CloudStage::Login && (w.cloud.busy || typed(&fields))).then_some(FieldAction::Login)
+            }
+            // Адресу Klipper вводять у власному діалозі.
+            Method::Klipper => None,
         }
     }
 
@@ -1972,6 +2000,8 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     let step = w.step;
     // Окремий діалог («Додати принтер», «Bambu Cloud»): одна кнопка, без кроків.
     if w.scope != Scope::Full {
+        // Поки в полях є незбережене, Enter — «Перевірити й зберегти», а не «Готово».
+        let enter_saves = ws.wizard_unsaved(cx).is_some();
         return div()
             .flex()
             .flex_none()
@@ -1986,7 +2016,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                 ui::accent_button("wizard-next", IconName::Check, "Готово", true)
                     .on_click(cx.listener(|ws, _, window, cx| ws.finish_wizard(window, cx))),
             )
-            .child(ui::kbd("Enter"))
+            .child(div().flex_none().when(enter_saves, |d| d.invisible()).child(ui::kbd("Enter")))
             .into_any_element();
     }
     let primary = ws.wizard_primary(cx);

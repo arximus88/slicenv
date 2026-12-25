@@ -102,6 +102,7 @@ impl Workspace {
             "can_print": self.can_send_print(),
             "sliced": matches!(self.slice_state, crate::workspace::SliceState::Done(_)),
             "modal": self.modal.is_some(),
+            "wizard": self.wizard.is_some(),
             // Інструмент сцени й чи є в нього панель параметрів.
             "tool": self.tool.map(|t| t.key()),
             "tool_panel": self.tool.is_some() && self.tool_panel.is_some(),
