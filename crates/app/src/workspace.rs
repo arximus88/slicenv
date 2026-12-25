@@ -343,12 +343,8 @@ pub struct Workspace {
     /// Грань під курсором для «покласти на грань»: інстанс, частина, трикутник.
     pub face_hover: Option<(project::InstanceRef, usize, usize)>,
 
-    /// Видимість лівого й правого доків (Ctrl+B / Ctrl+Alt+B, як у Zed).
-    pub left_dock: bool,
-    /// Правий док усіх сторінок, крім «Перегляду»: там своє правило (`right_dock_shown`).
-    pub right_dock: bool,
-    /// Вибір людини для правого дока «Перегляду»; `None` — за шириною вікна.
-    pub(crate) preview_right_dock: Option<bool>,
+    /// Ширина й видимість бічних панелей (Ctrl+B / Ctrl+Alt+B, як у Zed).
+    pub(crate) docks: crate::panels::Docks,
     /// Панель режимів і дій проєкту над центром сторінки: виміряна ширина, стиснення.
     pub(crate) project_bar: crate::project_bar::BarState,
 
@@ -570,7 +566,7 @@ impl Workspace {
                 cx.notify();
             },
         ));
-        let preview_right_dock = preferences.preview_right_dock;
+        let docks = crate::panels::Docks::new(&preferences.panels);
         let mut this = Self {
             mcp: Default::default(),
             access: Default::default(),
@@ -725,9 +721,7 @@ impl Workspace {
             panning: None,
             pan_grab: None,
             focus: cx.focus_handle(),
-            left_dock: true,
-            right_dock: true,
-            preview_right_dock,
+            docks,
             project_bar: Default::default(),
             frame: None,
             frame_size: (0, 0),
@@ -1636,57 +1630,13 @@ impl Workspace {
     }
 
     /// Чи є на сторінці лівий і правий доки, які можна сховати.
-    fn docks_here(&self) -> (bool, bool) {
+    pub(crate) fn docks_here(&self) -> (bool, bool) {
         match self.page {
             // Без бібліотеки й без вибраної моделі бічних панелей на «Головній» немає (`home::render`).
             Page::Home => (!self.library_roots.is_empty(), self.library_panel),
             Page::Prepare => (true, true),
             Page::Preview => (self.preview_framed(), true),
             Page::Device => (true, false),
-        }
-    }
-
-    pub(crate) fn left_dock_shown(&self) -> bool {
-        self.left_dock && self.docks_here().0
-    }
-
-    /// Правий док показано. На «Перегляді» дивляться на шари, а статистика ліворуч уже широка:
-    /// у вікні вужчому за [`WIDE_WINDOW`] панель «Друк» згорнута, доки людина її не відкриє.
-    pub(crate) fn right_dock_shown(&self) -> bool {
-        if self.page == Page::Preview {
-            preview_dock(self.preview_right_dock, self.project_bar.window.get())
-        } else {
-            self.right_dock && self.docks_here().1
-        }
-    }
-
-    fn toggle_left_dock(&mut self, cx: &mut Context<Self>) {
-        self.left_dock = !self.left_dock;
-        cx.notify();
-    }
-
-    fn toggle_right_dock(&mut self, cx: &mut Context<Self>) {
-        let open = !self.right_dock_shown();
-        if self.page == Page::Preview {
-            // Вибір, що збігається з типовим, — це «як типово»: він не прив’язує інші ширини вікна.
-            let auto = preview_dock(None, self.project_bar.window.get());
-            self.preview_right_dock = (open != auto).then_some(open);
-            self.preferences.preview_right_dock = self.preview_right_dock;
-            self.save_preferences(cx);
-        } else {
-            self.right_dock = open;
-        }
-        cx.notify();
-    }
-
-    /// Показує панель «Друк», щоб довести людину до параметра; збережений вибір не міняється.
-    pub(crate) fn reveal_right_dock(&mut self) {
-        if self.page == Page::Preview {
-            if !self.right_dock_shown() {
-                self.preview_right_dock = Some(true);
-            }
-        } else {
-            self.right_dock = true;
         }
     }
 
@@ -1701,11 +1651,11 @@ impl Workspace {
             shape(ui::icon_button("toggle-left", IconName::PanelLeft, "Ліва панель (Ctrl+B)"))
                 .toggled(self.left_dock_shown())
                 .inert(!left)
-                .when(left, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_left_dock(cx)))),
+                .when(left, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_dock(false, cx)))),
             shape(ui::icon_button("toggle-right", IconName::PanelRight, "Права панель (Ctrl+Alt+B)"))
                 .toggled(self.right_dock_shown())
                 .inert(!right)
-                .when(right, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_right_dock(cx)))),
+                .when(right, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_dock(true, cx)))),
         ]
     }
 
@@ -1717,13 +1667,6 @@ impl Workspace {
             self.toast_until_closed(crate::widgets::ToastKind::Error, text, cx);
         }
     }
-}
-
-/// Ширина вікна, від якої на «Перегляді» вистачає місця на обидва доки й сцену.
-const WIDE_WINDOW: f32 = 1500.;
-
-fn preview_dock(chosen: Option<bool>, window: f32) -> bool {
-    chosen.unwrap_or(window >= WIDE_WINDOW)
 }
 
 #[cfg(test)]
@@ -1765,20 +1708,6 @@ mod open_tests {
     }
 }
 
-#[cfg(test)]
-mod dock_tests {
-    use super::preview_dock;
-
-    #[test]
-    fn a_narrow_preview_hides_the_print_panel_until_asked() {
-        assert!(!preview_dock(None, 1280.));
-        assert!(preview_dock(None, 1920.));
-        // Вибір людини важливіший за ширину вікна.
-        assert!(preview_dock(Some(true), 1280.));
-        assert!(!preview_dock(Some(false), 1920.));
-    }
-}
-
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         ui::forget_menus();
@@ -1789,6 +1718,7 @@ impl Render for Workspace {
         let _profile = paths::profile::Span::new("Workspace::render");
         let z = zed();
         self.project_bar.window.set(f32::from(window.viewport_size().width));
+        self.measure_docks(f32::from(window.viewport_size().width), cx);
         self.sync_source_watch(cx);
         self.show_document_fields(window, cx);
         self.sync_window_title(window);
@@ -2005,8 +1935,8 @@ impl Render for Workspace {
                         this.wizard_back(window, cx)
                     }
                 }))
-                .on_action(cx.listener(|this, _: &crate::ToggleLeftDock, _, cx| this.toggle_left_dock(cx)))
-                .on_action(cx.listener(|this, _: &crate::ToggleRightDock, _, cx| this.toggle_right_dock(cx)))
+                .on_action(cx.listener(|this, _: &crate::ToggleLeftDock, _, cx| this.toggle_dock(false, cx)))
+                .on_action(cx.listener(|this, _: &crate::ToggleRightDock, _, cx| this.toggle_dock(true, cx)))
                 .size_full()
                 .flex()
                 .flex_col()

@@ -867,6 +867,43 @@ def background_bed(app):
     assert changed < 700 * 480 * .02, f'the bed looks different: {changed:.0f} pixels'
 
 
+def dock_widths(app):
+    """A dragged width and a hidden panel outlive the page and the process; the scene keeps 420 px."""
+    app.clean_pair()
+    docks = lambda: (lambda shell: (shell['docks'], shell['dock_widths']))(app.settle()['shell'])
+    prefs = app.home / 'c/slicenv/preferences.json'
+
+    def drag(start, end):
+        app.xdotool('windowmove', app.window, 0, 30)
+        app.xdotool('mousemove', start, 430)
+        time.sleep(.2)
+        app.xdotool('mousedown', 1)
+        for step in range(1, 11):
+            app.xdotool('mousemove', start + (end - start) * step // 10, 430)
+            time.sleep(.02)
+        app.settle()
+        before = prefs.read_text() if prefs.exists() else ''
+        app.xdotool('mouseup', 1)
+        app.settle()
+        return before
+    assert docks() == ([True, True], [272, 380]), docks()
+    assert '"panels"' not in drag(272, 440), 'written to disk while dragging'
+    assert docks() == ([True, True], [440, 380]), docks()
+    app.key('ctrl+3', 'ctrl+2')
+    assert docks()[1] == [440, 380], f'the width is lost between pages: {docks()}'
+    app.key('ctrl+b')
+    drag(1, 300)
+    app.key('ctrl+4')
+    assert docks()[0] == [True, False], 'hidden objects hid the printers too'
+    app.key('ctrl+2', 'ctrl+b')
+    assert docks()[1] == [440, 380], f'the edge of a hidden panel moved: {docks()}'
+    drag(1180, 100)
+    app.xdotool('windowsize', app.window, 1280, 800)
+    app.wait(lambda s: s['shell']['project_bar_room'] == 420, 'scene of 420 px')
+    app.xdotool('windowsize', app.window, 960, 600)
+    app.wait(lambda s: s['shell']['dock_widths'] == [240, 300], 'both panels narrowed')
+
+
 def add_printer_enter(app):
     """Enter outside the fields must not close «Додати принтер» and lose what was typed."""
     app.clean_pair()
@@ -896,7 +933,7 @@ def decimal_comma(app):
     assert '0,3' in state['shell']['ready'][1], state['shell']['ready']
 
 
-SCENARIOS = [add_printer_enter, cold_gcode, drop_on_preview, close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
+SCENARIOS = [dock_widths, add_printer_enter, cold_gcode, drop_on_preview, close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
              dialog_enter, enter_keeps, page_keys, tool_panel, thumbnails,
              save_as, save_and_close, typed_position, dock_fields, failed_reload, exit_asks, exit_title_bar, exit_title_bar_zed, exit_saves, exit_save_fails, exit_typed,
              exit_clean, session_ends, display_lost, background_keeps, background_draft_fails]

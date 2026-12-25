@@ -3079,5 +3079,9 @@
   "Дивитися, нарізати й редагувати": "View, slice and edit",
   "Ще й додає моделі, рухає об’єкти та змінює налаштування. Зміни можна скасувати.": "Also adds models, moves objects and changes settings. You can undo the changes.",
   "Що дозволити цьому чату": "What this chat may do",
-  "До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.": "The chat has no access to files or the printer. You can change this later in Settings."
+  "До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.": "The chat has no access to files or the printer. You can change this later in Settings.",
+  "Типовий вигляд панелей": "Default panel layout",
+  "Повертає початкову ширину бічних панелей і показує приховані.": "Restores the original width of the side panels and shows the hidden ones.",
+  "Панелі мають типовий вигляд": "Panels are back to the default layout",
+  "Відновити": "Restore"
 }

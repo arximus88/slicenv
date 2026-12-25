@@ -76,9 +76,9 @@ pub struct Preferences {
     pub offline: bool,
     /// «Швидкий перегляд шарів» (`crate::fast_preview`).
     pub fast_preview: bool,
-    /// Панель «Друк» на «Перегляді»: вибір людини; `None` — за шириною вікна.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub preview_right_dock: Option<bool>,
+    /// Ширина й видимість бічних панелей (`crate::panels`): лише відмінне від типового.
+    #[serde(skip_serializing_if = "crate::panels::Panels::is_default")]
+    pub panels: crate::panels::Panels,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -120,7 +120,7 @@ impl Default for Preferences {
             print_options: Default::default(),
             offline: false,
             fast_preview: false,
-            preview_right_dock: None,
+            panels: Default::default(),
             extra: Default::default(),
         }
     }
@@ -204,6 +204,10 @@ impl Preferences {
             && light.as_bool() == Some(true)
         {
             prefs.theme = theme::ThemeChoice::Light;
+        }
+        // До `panels` зберігався лише цей прапорець.
+        if let Some(shown) = prefs.extra.remove("preview_right_dock").and_then(|v| v.as_bool()) {
+            prefs.panels.adopt_preview_print(shown);
         }
         if prefs.last_scheme >= gcode::ColorScheme::ALL.len() {
             prefs.last_scheme = 0;
@@ -665,6 +669,12 @@ impl Workspace {
                         widgets::switch("omarchy-font",self.preferences.omarchy_font).on_click(cx.listener(|this,_,window,cx|{
                             this.preferences.omarchy_font=!this.preferences.omarchy_font;this.update_preferences(window,cx);
                         })))));
+                body = body.child(row("Типовий вигляд панелей", Some("Повертає початкову ширину бічних панелей і показує приховані."),
+                    ui::ghost_button("prefs-reset-panels", None, "Відновити").border_1().border_color(z.border_variant)
+                        .on_click(cx.listener(|this,_,_,cx| {
+                            this.reset_docks(cx);
+                            this.toast(ToastKind::Success, crate::i18n::tr("Панелі мають типовий вигляд"), cx);
+                        }))));
                 if crate::file_assoc::SUPPORTED {
                     let (description, control) = crate::file_assoc::control("prefs-file-assoc", cx);
                     body = body.child(section_gap())
@@ -980,6 +990,35 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["my_filaments"][0], "Bambu PLA Basic");
         assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
+    }
+
+    /// Старий вибір «Друку» на «Перегляді» переїжджає в `panels`; зіпсоване губиться саме.
+    #[test]
+    fn panels_migrate_survive_a_restart_and_shrug_off_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let load = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Preferences::load_from(&path).unwrap()
+        };
+        let panels = |text: &str| serde_json::from_str::<crate::panels::Panels>(text).unwrap();
+        for shown in [true, false] {
+            let prefs = load(&format!(r#"{{"preview_right_dock":{shown}}}"#));
+            assert_eq!(prefs.panels, panels(&format!(r#"{{"shown":{{"preview_print":{shown}}}}}"#)));
+            prefs.save_to(&path).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("preview_right_dock"), "{text}");
+            assert_eq!(Preferences::load_from(&path).unwrap().panels, prefs.panels);
+        }
+        assert!(load("{}").panels.is_default());
+        assert!(!serde_json::to_string(&Preferences::default()).unwrap().contains("panels"));
+        for broken in ["5", "null", "[]", r#""wide""#, r#"{"width":7}"#, r#"{"width":{"objects":"wide"}}"#] {
+            let prefs = load(&format!(r#"{{"language":"uk","panels":{broken}}}"#));
+            assert!(prefs.panels.is_default(), "{broken}");
+            assert_eq!(prefs.language, "uk", "{broken}");
+        }
+        let prefs = load(r#"{"panels":{"width":{"objects":440,"future":10,"print":"x"},"shown":{"prepare_objects":false,"moon":true}}}"#);
+        assert_eq!(prefs.panels, panels(r#"{"width":{"objects":440},"shown":{"prepare_objects":false}}"#));
     }
 
     #[test]

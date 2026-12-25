@@ -91,6 +91,7 @@ impl Workspace {
             // Вкладки по порядку: назва, чи активна, чи є незбережені зміни.
             "tabs": self.tab_infos().iter().map(|t| json!([t.name, t.active, t.edited])).collect::<Vec<_>>(),
             "docks": [self.left_dock_shown(), self.right_dock_shown()],
+            "dock_widths": json!([self.dock_fit().left.map(|d| d.width), self.dock_fit().right.map(|d| d.width)]),
             // Смуга під сценою: крок, текст, підпис кнопки, чи вона активна.
             "ready": self.shows_ready_strip().then(|| {
                 let (text, button, on) = self.ready_words();
