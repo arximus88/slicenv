@@ -343,7 +343,7 @@ impl Workspace {
                                     .child(div().text_xs().font_family(crate::theme::MONO_FONT).text_color(z.text_placeholder).min_w_0().truncate().child(shorten(&f.library))),
                             )
                             .child(
-                                ui::accent_button(("obn-use", i), IconName::Plug, "Використати", enabled)
+                                ui::tinted_button(("obn-use", i), IconName::Plug, "Використати", enabled)
                                     .when(enabled, |d| d.on_click(cx.listener(move |ws, _, window, cx| ws.obn_use_found(i, window, cx)))),
                             ),
                     );

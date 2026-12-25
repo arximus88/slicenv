@@ -99,7 +99,7 @@ pub(crate) fn slot(x: f32, width: f32, window: f32, modes: &[&str; 2]) -> Slot {
 const TOP: f32 = 8.;
 const HEIGHT: f32 = 34.;
 /// Низ панелі від верху центру сторінки: звідси починається те, що в сцені стоїть під нею.
-pub(crate) const BELOW: f32 = TOP + HEIGHT + 6.;
+pub(crate) const BELOW: f32 = TOP + HEIGHT + 14.;
 
 /// Виміряний центр сторінки й місце, де панель намальовано востаннє.
 #[derive(Clone, Default)]
@@ -170,8 +170,7 @@ impl Workspace {
         self.path.is_some() && Page::PROJECT_TABS.contains(&self.page)
     }
 
-    /// Центр сторінки проєкту: сцена з панеллю режимів поверх неї, під сценою — смуга наступного
-    /// кроку (`ready`).
+    /// Центр сторінки проєкту: сцена з панеллю режимів поверх неї.
     pub(crate) fn with_project_bar(&mut self, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let bar = if self.shows_project_bar() {
             Some(self.project_bar(cx).into_any_element())
@@ -179,9 +178,6 @@ impl Workspace {
             self.project_bar.hide();
             None
         };
-        // Власний вид: спінер і поступ у смузі не перебудовують решту вікна.
-        let under_scene = crate::panels::buttons() != crate::panels::Buttons::Bottom;
-        let strip = (under_scene && self.shows_ready_strip()).then(|| self.viewport_view("ready-strip", crate::ready::strip, cx));
         div()
             .relative()
             .flex()
@@ -190,7 +186,6 @@ impl Workspace {
             .min_w_0()
             .min_h_0()
             .child(div().flex().flex_1().min_w_0().min_h_0().bg(zed().editor).child(content))
-            .children(strip.map(|s| div().flex_none().w_full().child(s)))
             .child(self.measure_centre(cx))
             .children(bar)
             .into_any_element()
@@ -310,6 +305,7 @@ impl Workspace {
             .border_1()
             .border_color(z.border_variant)
             .raised(ui::Layer::Bar)
+            .child(ui::halo(if crate::theme::gnome() { 20. } else { 8. }, true))
             .child(outline)
             .child(
                 div()

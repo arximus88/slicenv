@@ -554,7 +554,7 @@ pub(crate) fn settings_panel(
     let process_title = title(ws, PresetType::Process, "Процес");
     let control = |el: AnyElement| div().px(px(10.)).pb(px(6.)).child(el);
 
-    crate::theme::bottom_corners(ui::dock(), false, true)
+    ui::dock()
         .child(ui::panel_header("Друк", Vec::new()))
         .child(engine_button(ws, cx))
         .children(status_strip(ws, cx))

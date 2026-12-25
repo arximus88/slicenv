@@ -1506,8 +1506,6 @@ impl Workspace {
             if gnome { d.size(px(34.)).rounded(px(9.)) } else { d }
         };
         let (printer, printer_color, live) = self.cloud.summary();
-        use crate::panels::Buttons;
-        let place = crate::panels::buttons();
         let separator = || {
             div()
                 .flex_none()
@@ -1526,7 +1524,6 @@ impl Workspace {
                 .gap(px(if gnome { 4. } else { 2. }))
                 .h_full()
                 .pr(px(6.))
-                .children((place == Buttons::Sides).then(|| self.dock_toggle(false, cx)))
                 .child(
                     roomy(ui::icon_button("home-page", Page::Home.icon(), Page::Home.hint()))
                         .no_window_drag()
@@ -1620,19 +1617,7 @@ impl Workspace {
                     ))
                     .no_window_drag()
                     .on_click(cx.listener(|this, _, window, cx| this.open_preferences(window, cx))),
-                )
-                // Кнопки панелей — про вигляд вікна, тож стоять при кнопках вікна, а не в ряді з
-                // принтером і налаштуваннями.
-                .when(place != Buttons::Bottom, |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .ml(px(10.))
-                            .children((place == Buttons::Together).then(|| self.dock_toggle(false, cx)))
-                            .child(self.dock_toggle(true, cx)),
-                    )
-                });
+                );
         if gnome {
             gnome_title_bar(content, window)
         } else {
@@ -1690,7 +1675,7 @@ impl Workspace {
             .border_color(z.border_variant)
             .child(self.dock_toggle(false, cx))
             .child(self.dock_toggle(true, cx));
-        crate::theme::window_bottom(bar, true, true)
+        crate::theme::window_bottom(bar)
     }
 
     /// Помилка фонової роботи (файл не відкрився, 3D не малюється) — сповіщення, що чекає на людину.
@@ -1779,14 +1764,12 @@ impl Render for Workspace {
         crate::theme::sync_window_radius();
         crate::theme::sync_bottom_corners(window);
         let overlays = self.overlays(window, cx);
-        let bottom = (crate::panels::buttons() == crate::panels::Buttons::Bottom).then(|| {
-            if self.shows_ready_strip() {
-                let strip = self.viewport_view("ready-strip", crate::ready::strip, cx);
-                div().flex_none().w_full().child(strip)
-            } else {
-                self.dock_bar(cx)
-            }
-        });
+        let bottom = if self.shows_ready_strip() {
+            let strip = self.viewport_view("ready-strip", crate::ready::strip, cx);
+            div().flex_none().w_full().child(strip)
+        } else {
+            self.dock_bar(cx)
+        };
         // Рамку вікна (тінь, смуга зміни розміру) малює `Root` gpui-component 0.8 — один раз.
         // Друга рамка тут із іншою тінню (0 замість 20 px) щокадру перемикала
         // `set_client_inset` 20 ↔ 0: на X11 це `_GTK_FRAME_EXTENTS`, mutter двічі
@@ -1997,7 +1980,7 @@ impl Render for Workspace {
                         .child(content)
                         .children(self.activity_pill(cx)),
                 )
-                .children(bottom)
+                .child(bottom)
                 .children(overlays)
                 .when(self.scrub.is_some(), |d| {
                     d.child(div().absolute().inset_0().cursor_ew_resize())

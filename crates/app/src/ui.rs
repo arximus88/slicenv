@@ -290,8 +290,7 @@ pub trait Raised: Sized + Styled {
     fn raised(mut self, layer: Layer) -> Self {
         let z = zed();
         self.style().box_shadow = Some(layer.shadow());
-        let surface = if layer == Layer::Bar { z.raised.opacity(0.96) } else { z.raised };
-        let raised = self.bg(surface);
+        let raised = self.bg(z.raised);
         match layer.radius() {
             Some(radius) => raised.rounded(radius),
             None => raised,
@@ -396,8 +395,56 @@ pub fn ghost_button_bare(id: impl Into<ElementId>, icon_name: IconName) -> State
         .map(dialog_button)
 }
 
-/// Головна дія — «тонований» стиль Zed: напівпрозорий акцент, акцентний текст.
-pub fn accent_button(
+/// Ширина обідка [`halo`] разом із його тонкою зовнішньою лінією.
+const HALO: f32 = 5.;
+
+/// Напівпрозорий обідок навколо плаваючої поверхні: смуга 4 px і тонка лінія зовні. Дитина
+/// поверхні з рамкою 1 px (`border`) або її обгортки без рамки; `radius` — заокруглення поверхні.
+pub fn halo(radius: f32, border: bool) -> gpui::Div {
+    let z = zed();
+    div()
+        .absolute()
+        .inset(px(-HALO - if border { 1. } else { 0. }))
+        .rounded(px(radius + HALO))
+        .border_1()
+        .border_color(z.border.opacity(0.55))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius + HALO - 1.))
+                .border(px(HALO - 1.))
+                .border_color(z.panel.opacity(0.6)),
+        )
+}
+
+/// Позначка кроку: пройдений — галочка, теперішній — залите коло з номером, наступний — тихий номер.
+/// Без контурів: на колі 20 px лінія в піксель разом із тонкою галочкою читається як шум.
+pub fn step_mark(number: usize, current: usize) -> gpui::Div {
+    let z = zed();
+    let mark = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded_full()
+        .text_size(px(12.))
+        .line_height(px(20.))
+        .font_weight(FontWeight::SEMIBOLD);
+    let digit = SharedString::from(number.to_string());
+    match number.cmp(&current) {
+        std::cmp::Ordering::Less => {
+            mark.bg(z.success.opacity(0.16)).child(icon(IconName::Check).size(px(14.)).text_color(z.success))
+        }
+        std::cmp::Ordering::Equal => mark.bg(z.accent_fill).text_color(z.on_accent_fill).child(digit),
+        std::cmp::Ordering::Greater => mark.bg(z.element_selected).text_color(z.text_muted).child(digit),
+    }
+}
+
+/// Дія поруч із головною або в рядку списку: тонований акцент. Залита кнопка на екрані має бути одна —
+/// [`accent_button`].
+pub fn tinted_button(
     id: impl Into<ElementId>,
     icon_name: IconName,
     label: impl Into<SharedString>,
@@ -427,6 +474,42 @@ pub fn accent_button(
             } else {
                 d.border_color(z.border_variant)
                     .text_color(z.text_placeholder)
+            }
+        })
+        .child(icon(icon_name))
+        .child(translated(label))
+        .when(enabled, dialog_button)
+}
+
+/// Головна дія діалогу чи сторінки: залита акцентом, як «Нарізати» в нижній смузі.
+pub fn accent_button(
+    id: impl Into<ElementId>,
+    icon_name: IconName,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Stateful<gpui::Div> {
+    let z = zed();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .px(px(12.))
+        .rounded(crate::theme::radius())
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .map(|d| {
+            if enabled {
+                d.cursor_pointer()
+                    .bg(z.accent_fill)
+                    .shadow(crate::theme::fill_shadow())
+                    .text_color(z.on_accent_fill)
+                    .hover(|s| s.bg(z.accent_fill.opacity(0.88)))
+                    .active(|s| s.bg(z.accent_fill.opacity(0.76)))
+            } else {
+                d.bg(z.element_hover).text_color(z.text_placeholder)
             }
         })
         .child(icon(icon_name))

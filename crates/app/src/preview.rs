@@ -1129,6 +1129,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .border_1()
         .border_color(z.border_variant)
         .raised(ui::Layer::Bar)
+        .child(ui::halo(8., true))
         .text_sm()
         .child(crate::photo_mode::mode_switch(ws, row < LayerRow::Icons, cx))
         .when(row < LayerRow::ModeOnly, |d| d.child(div().flex_none().child(layers)))
@@ -1172,6 +1173,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .border_1()
         .border_color(z.border_variant)
         .raised(ui::Layer::Bar)
+        .child(ui::halo(6., true))
         .child(mono(div()).text_color(z.text).child(format!("{to}")))
         .child(
             div()
@@ -1233,6 +1235,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .border_1()
         .border_color(z.border_variant)
         .raised(ui::Layer::Bar)
+        .child(ui::halo(6., true))
         .children(readout)
         .child(
             div()
@@ -1887,7 +1890,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     let Some(preview) = &ws.preview else {
         // Шари нової пластини ще читаються: зведення проєкту те саме, решта з’явиться з ними.
         let photo = ws.photo_memory.as_ref().is_some_and(|m| m.resume);
-        return crate::theme::bottom_corners(ui::dock(), true, false)
+        return ui::dock()
             .child(ui::panel_header(if photo { "Фото" } else { "Нарізка" }, Vec::new()))
             .child(
                 div()
@@ -1938,7 +1941,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     if photo {
         legend = crate::photo_mode::panel(ws, cx);
     }
-    crate::theme::bottom_corners(ui::dock(), true, false)
+    ui::dock()
         .child(ui::panel_header(if photo { "Фото" } else { "Нарізка" }, Vec::new()))
         .child(
             div()
@@ -2224,7 +2227,7 @@ fn failure_card(
                         .gap(px(6.))
                         .when_some(fallback, |d, fallback| match fallback {
                             crate::engines::SliceFallback::Switch { engine, name } => d.child(
-                                ui::accent_button(
+                                ui::tinted_button(
                                     "failed-slice-other-engine",
                                     IconName::Scissors,
                                     crate::tr_format!("Нарізати в {name}", name = name.as_str()),
@@ -2241,7 +2244,7 @@ fn failure_card(
                                 })),
                             ),
                             crate::engines::SliceFallback::Install { name } => d.child(
-                                ui::accent_button(
+                                ui::tinted_button(
                                     "failed-slice-install-engine",
                                     IconName::Download,
                                     crate::tr_format!("Встановити {name}", name = name.as_str()),
@@ -2252,7 +2255,7 @@ fn failure_card(
                         })
                         .when(newer_file, |d| {
                             d.child(
-                                ui::accent_button("failed-slice-newer", IconName::Scissors, "Дозволити новіші 3MF і нарізати", true)
+                                ui::tinted_button("failed-slice-newer", IconName::Scissors, "Дозволити новіші 3MF і нарізати", true)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.allow_newer_file = true;
                                         this.start_slice(window, cx);
@@ -2261,7 +2264,7 @@ fn failure_card(
                         })
                         .when(settings_problem, |d| {
                             d.child(
-                                ui::accent_button("failed-slice-compat", IconName::FileCheck, "Перевірити сумісність", true)
+                                ui::tinted_button("failed-slice-compat", IconName::FileCheck, "Перевірити сумісність", true)
                                     .on_click(cx.listener(|this, _, window, cx| this.open_migration(window, cx))),
                             )
                             .child(

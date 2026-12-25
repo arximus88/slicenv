@@ -726,6 +726,7 @@ pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
         .border_1()
         .border_color(z.border)
         .raised(ui::Layer::Bar)
+        .child(ui::halo(if crate::theme::gnome() { 20. } else { 10. }, true))
         .child(crate::history::buttons(ws, cx))
         .child(separator())
         .child(

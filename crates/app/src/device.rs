@@ -2126,7 +2126,7 @@ fn printers_panel(
     let mut context = lan::context_lines(cloud, cx);
     context.extend(klipper::context_lines(cloud));
 
-    crate::theme::bottom_corners(ui::dock(), true, false)
+    ui::dock()
         .child(ui::panel_header(
             "Принтери",
             vec![
@@ -3585,7 +3585,8 @@ impl Workspace {
                         .border_1()
                         .map(|d| {
                             if selected {
-                                d.bg(z.accent_bg).border_color(z.accent_border)
+                                // Єдиний маршрут — не вибір: акцент лишається кнопці «Друкувати».
+                                d.bg(z.editor).border_color(if pick { z.accent } else { z.border_variant })
                             } else {
                                 d.border_color(z.border_variant)
                                     .cursor_pointer()
@@ -3602,7 +3603,7 @@ impl Workspace {
                                 .items_center()
                                 .gap(px(8.))
                                 .when(pick, |d| d.child(crate::widgets::radio((id, 0usize), selected, false)))
-                                .child(ui::icon(icon).flex_none().text_color(if selected { z.accent } else { z.text_muted }))
+                                .child(ui::icon(icon).flex_none().text_color(z.text_muted))
                                 .child(
                                     div()
                                         .flex_1()
@@ -3694,7 +3695,7 @@ impl Workspace {
                                 }),
                             _ => d.child(
                                 div().flex().child(
-                                    ui::accent_button(
+                                    ui::tinted_button(
                                         "print-get-connect",
                                         IconName::ExternalLink,
                                         "Завантажити Bambu Connect",

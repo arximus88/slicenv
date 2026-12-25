@@ -1257,7 +1257,7 @@ pub fn panel(
         } else {
             "Відкрийте STL або 3MF — тут з’являться пластини й об’єкти."
         };
-        return crate::theme::bottom_corners(ui::dock(), true, false)
+        return ui::dock()
             .child(header)
             .child(
                 div()
@@ -1606,7 +1606,7 @@ pub fn panel(
         }
     }
 
-    let mut dock = crate::theme::bottom_corners(ui::dock(), true, false).child(header).child(
+    let mut dock = ui::dock().child(header).child(
         div()
             .id("objects-tree")
             .flex_1()

@@ -9,7 +9,7 @@ use crate::{
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
-use gpui::{Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, Entity, FontWeight, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
 use std::{cell::Cell, rc::Rc};
 
@@ -309,7 +309,7 @@ impl Workspace {
                         .gap(px(6.))
                         .child(retry)
                         .child(
-                            ui::accent_button("mcp-free-port", IconName::Check, "Узяти вільний порт", true).on_click(
+                            ui::tinted_button("mcp-free-port", IconName::Check, "Узяти вільний порт", true).on_click(
                                 cx.listener(move |ws, _, window, cx| {
                                     let Some(port) = mcp::http::free_port() else {
                                         let text = crate::i18n::tr("Вільного порту не знайшлося");
@@ -446,22 +446,7 @@ impl Workspace {
     /// Нумерований крок: пройдений — з галочкою, теперішній — виділений.
     pub(crate) fn step(number: usize, current: usize, title: &str) -> (gpui::Div, gpui::Div) {
         let z = theme::zed();
-        let badge = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(20.))
-            .rounded_full()
-            .border_1()
-            .text_xs();
-        let badge = if number < current {
-            badge.border_color(z.success).child(ui::icon(IconName::Check).size(px(12.)).text_color(z.success))
-        } else if number == current {
-            badge.bg(z.accent_bg).border_color(z.accent).text_color(z.accent).child(SharedString::from(number.to_string()))
-        } else {
-            badge.border_color(z.border).text_color(z.text_muted).child(SharedString::from(number.to_string()))
-        };
+        let badge = ui::step_mark(number, current);
         let title = div()
             .min_h(px(20.))
             .whitespace_normal()

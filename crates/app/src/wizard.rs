@@ -3151,7 +3151,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 };
                 let action = match &s.nickname {
                     None => ui::spinner(("wizard-nick", i)),
-                    Some(Ok(nick)) => ui::accent_button(
+                    Some(Ok(nick)) => ui::tinted_button(
                         ("wizard-adopt", i),
                         IconName::LogIn,
                         if nick.is_empty() {
@@ -3163,7 +3163,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                     )
                     .on_click(cx.listener(move |ws, _, _, cx| ws.wizard_adopt(i, cx)))
                     .into_any_element(),
-                    Some(Err(_)) => ui::accent_button(("wizard-session-browser", i), IconName::ExternalLink, "Увійти через браузер", !c.busy)
+                    Some(Err(_)) => ui::tinted_button(("wizard-session-browser", i), IconName::ExternalLink, "Увійти через браузер", !c.busy)
                         .when(!c.busy, |d| {
                             d.on_click(cx.listener(|ws, _, window, cx| {
                                 if let Some(w) = &mut ws.wizard {

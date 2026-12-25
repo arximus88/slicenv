@@ -260,21 +260,16 @@ impl Swatch {
     /// Розводить поверхні на рівні: плаваюче світліше за панель, поле у світлій темі світліше за
     /// тло. Нових кольорів немає — лише змішування наявних, тож діє і для тем Omarchy. Фони
     /// зсуваються лише від тексту, тому його контраст не меншає.
-    pub fn with_depth(mut self, depth: Depth, light: bool) -> Self {
-        let (panel, raised, element) = match depth {
-            Depth::Flat => return self,
-            Depth::Soft => (0.35, 0.6, 0.4),
-            Depth::Strong => (0.7, 1., 0.8),
-        };
+    pub fn with_depth(mut self, light: bool) -> Self {
         self.raised = self.panel;
         if light {
-            self.raised = self.panel.mix(self.editor, raised);
+            self.raised = self.panel.mix(self.editor, 0.75);
             if self.editor.luminance() > self.element.luminance() {
-                self.element = self.element.mix(self.editor, element);
+                self.element = self.element.mix(self.editor, 0.6);
             }
         } else {
             // У темній темі світлішає не плаваюче (текст на ньому збляк би), а темнішає панель.
-            self.panel = self.panel.mix(self.editor, panel);
+            self.panel = self.panel.mix(self.editor, 0.35);
         }
         self
     }
@@ -397,25 +392,6 @@ impl Swatch {
     }
 }
 
-/// Ступінь об’єму.
-///
-/// ТИМЧАСОВО, до вибору власника: `SLICENV_DEPTH=soft|strong|flat`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Depth {
-    Flat,
-    Soft,
-    Strong,
-}
-
-pub fn depth() -> Depth {
-    static CHOSEN: std::sync::OnceLock<Depth> = std::sync::OnceLock::new();
-    *CHOSEN.get_or_init(|| match paths::env("SLICENV_DEPTH").as_deref().and_then(|v| v.to_str()) {
-        Some("flat") => Depth::Flat,
-        Some("strong") => Depth::Strong,
-        _ => Depth::Soft,
-    })
-}
-
 /// Як високо над вікном лежить поверхня: від цього залежать її тінь і заокруглення.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
@@ -439,70 +415,50 @@ fn top_light(alpha: f32) -> gpui::BoxShadow {
 }
 
 impl Layer {
-    /// Дві тіні, як у справжньої речі: вузька при краї й широка під нею. На темному тлі чорне
-    /// майже не видно, тож там вона густіша, а край підкреслює світла лінія.
+    /// Тінь впритул до краю: чітка лінія під нижньою межею й коротке згасання. Широкої розмитої
+    /// тіні немає — на світлому тлі вона лише бруднить; відрив від тла дають межа й [`halo`].
+    ///
+    /// [`halo`]: crate::ui::halo
     pub fn shadow(self) -> Vec<gpui::BoxShadow> {
         let ink = |light: f32, dark: f32| gpui::black().opacity(if is_light() { light } else { dark });
-        let strong = match depth() {
-            Depth::Flat => {
-                return vec![shadow(10., 15., -3., ink(0.1, 0.1)), shadow(4., 6., -4., ink(0.1, 0.1))];
-            }
-            Depth::Soft => false,
-            Depth::Strong => true,
+        let edge = shadow(1., 0., 0., ink(0.12, 0.4));
+        let fall = match self {
+            Layer::Bar => shadow(2., 4., 0., ink(0.09, 0.3)),
+            Layer::Menu | Layer::Dialog => shadow(3., 8., -1., ink(0.13, 0.4)),
         };
-        let mut out = match (self, strong) {
-            (Layer::Bar, false) => vec![shadow(1., 1.5, 0., ink(0.07, 0.24)), shadow(3., 6., -1., ink(0.09, 0.26))],
-            (Layer::Bar, true) => vec![shadow(1., 2., 0., ink(0.1, 0.3)), shadow(6., 12., -2., ink(0.16, 0.4))],
-            (Layer::Menu, false) => vec![shadow(1., 1.5, 0., ink(0.07, 0.26)), shadow(7., 13., -2., ink(0.14, 0.38))],
-            (Layer::Menu, true) => vec![shadow(2., 3., 0., ink(0.1, 0.32)), shadow(12., 22., -3., ink(0.24, 0.55))],
-            (Layer::Dialog, false) => vec![shadow(2., 3., 0., ink(0.07, 0.28)), shadow(16., 30., -4., ink(0.2, 0.46))],
-            (Layer::Dialog, true) => vec![shadow(2., 4., 0., ink(0.1, 0.34)), shadow(24., 44., -6., ink(0.34, 0.66))],
-        };
+        let mut out = vec![fall, edge];
         if !is_light() {
-            out.push(top_light(if strong { 0.08 } else { 0.05 }));
+            out.push(top_light(0.05));
         }
         out
     }
 
     /// Заокруглення меню й діалогів; смуги мають власні форми.
     pub fn radius(self) -> Option<gpui::Pixels> {
-        let (menu, dialog) = match depth() {
-            Depth::Flat => return None,
-            Depth::Soft => (8., 10.),
-            Depth::Strong => (10., 12.),
-        };
         match self {
             Layer::Bar => None,
-            Layer::Menu => Some(gpui::px(menu)),
-            Layer::Dialog => Some(gpui::px(dialog)),
+            Layer::Menu => Some(gpui::px(8.)),
+            Layer::Dialog => Some(gpui::px(DIALOG_RADIUS)),
         }
     }
+}
+
+pub const DIALOG_RADIUS: f32 = 10.;
+
+/// Тло під діалогом: трохи приглушує вікно, щоб головна кнопка на екрані була одна.
+pub fn scrim() -> Hsla {
+    gpui::black().opacity(if is_light() { 0.22 } else { 0.42 })
 }
 
 /// Поле чи звичайна кнопка з рамкою: ледь помітна тінь під нижнім краєм. Фон має бути
 /// непрозорий, інакше тінь видно крізь нього.
 pub fn control_shadow() -> Vec<gpui::BoxShadow> {
-    let light = is_light();
-    match depth() {
-        Depth::Flat => Vec::new(),
-        Depth::Soft => vec![shadow(1., 1., 0., gpui::black().opacity(if light { 0.06 } else { 0.18 }))],
-        Depth::Strong => {
-            let mut out = vec![shadow(1., 1.5, 0., gpui::black().opacity(if light { 0.12 } else { 0.32 }))];
-            if !light {
-                out.push(top_light(0.05));
-            }
-            out
-        }
-    }
+    vec![shadow(1., 0., 0., gpui::black().opacity(if is_light() { 0.05 } else { 0.18 }))]
 }
 
-/// Залита головна кнопка: світла верхня лінія й тінь під нею.
+/// Залита головна кнопка: світла верхня лінія й чітка тінь під нею.
 pub fn fill_shadow() -> Vec<gpui::BoxShadow> {
-    match depth() {
-        Depth::Flat => Vec::new(),
-        Depth::Soft => vec![top_light(0.16), shadow(1., 1.5, 0., gpui::black().opacity(0.16))],
-        Depth::Strong => vec![top_light(0.28), shadow(2., 3., 0., gpui::black().opacity(0.26))],
-    }
+    vec![top_light(0.18), shadow(1., 0., 0., gpui::black().opacity(0.18))]
 }
 
 /// Поточна палітра (і чи вона світла). `None` — ще не застосована: One Dark.
@@ -565,7 +521,7 @@ pub fn window_corners<E: gpui::Styled>(el: E, window: &gpui::Window, top: bool, 
 /// Які нижні кути вікна заокруглені в цьому кадрі: лівий і правий біт.
 static BOTTOM_CORNERS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Запам’ятовує нижні кути вікна для [`bottom_corners`]; викликати на початку кадру.
+/// Запам’ятовує нижні кути вікна для [`window_bottom`]; викликати на початку кадру.
 pub fn sync_bottom_corners(window: &gpui::Window) {
     let mut round = 0;
     if let gpui::Decorations::Client { tiling } = window.window_decorations()
@@ -579,23 +535,14 @@ pub fn sync_bottom_corners(window: &gpui::Window) {
     BOTTOM_CORNERS.store(round, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Заокруглює нижні кути фону, що торкається лівого чи правого краю низу вікна: док, смуга під
-/// сценою (див. [`window_corners`]). Коли смуга внизу на всю ширину, доки до кутів не сягають.
-pub fn bottom_corners<E: gpui::Styled>(el: E, left: bool, right: bool) -> E {
-    if crate::panels::buttons() == crate::panels::Buttons::Bottom {
-        return el;
-    }
-    window_bottom(el, left, right)
-}
-
-/// Те саме для фону, що завжди лежить на самому низу вікна.
-pub fn window_bottom<E: gpui::Styled>(mut el: E, left: bool, right: bool) -> E {
+/// Заокруглює нижні кути смуги, що лежить на самому низу вікна (див. [`window_corners`]).
+pub fn window_bottom<E: gpui::Styled>(mut el: E) -> E {
     let round = BOTTOM_CORNERS.load(std::sync::atomic::Ordering::Relaxed);
     let r = gpui::px(GNOME_WINDOW_RADIUS - 1.);
-    if left && round & 1 != 0 {
+    if round & 1 != 0 {
         el = el.rounded_bl(r);
     }
-    if right && round & 2 != 0 {
+    if round & 2 != 0 {
         el = el.rounded_br(r);
     }
     el
@@ -1135,7 +1082,7 @@ pub fn resolve(choice: ThemeChoice, omarchy_font: bool, sys: &SystemState) -> Re
 static APPLIED: Mutex<Option<Resolved>> = Mutex::new(None);
 
 fn apply_resolved(r: &Resolved, cx: &mut App) {
-    let r = &Resolved { swatch: r.swatch.with_depth(depth(), r.light), ..r.clone() };
+    let r = &Resolved { swatch: r.swatch.with_depth(r.light), ..r.clone() };
     if let Ok(mut c) = CURRENT.write() {
         *c = Some((r.swatch, r.light, r.omarchy));
     }
@@ -1335,18 +1282,15 @@ mod tests {
             palettes.push((name, Swatch::from_omarchy(&t), t.light));
         }
         for (name, flat, light) in palettes {
-            for depth in [Depth::Soft, Depth::Strong] {
-                let s = flat.with_depth(depth, light);
-                let texts = |s: &Swatch| [s.text, s.text_muted, s.text_placeholder, s.accent, s.success, s.warning, s.error];
-                for (i, text) in texts(&s).into_iter().enumerate() {
-                    assert_eq!(text, texts(&flat)[i], "{name}: кольори тексту ті самі");
-                    for (now, was) in s.text_surfaces().into_iter().zip(flat.text_surfaces()) {
-                        assert!(contrast(text, now) >= contrast(text, was) - 0.01, "{name} {depth:?}: текст {i} на {now:?}");
-                    }
+            let s = flat.with_depth(light);
+            let texts = |s: &Swatch| [s.text, s.text_muted, s.text_placeholder, s.accent, s.success, s.warning, s.error];
+            for (i, text) in texts(&s).into_iter().enumerate() {
+                assert_eq!(text, texts(&flat)[i], "{name}: кольори тексту ті самі");
+                for (now, was) in s.text_surfaces().into_iter().zip(flat.text_surfaces()) {
+                    assert!(contrast(text, now) >= contrast(text, was) - 0.01, "{name}: текст {i} на {now:?}");
                 }
-                assert!(s.raised.luminance() > s.panel.luminance(), "{name} {depth:?}");
             }
-            assert_eq!(flat.with_depth(Depth::Flat, light), flat);
+            assert!(s.raised.luminance() > s.panel.luminance(), "{name}");
         }
     }
 

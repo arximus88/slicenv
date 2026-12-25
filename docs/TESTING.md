@@ -299,8 +299,6 @@ PNG без вікна: `cargo run --release -p viewer --example gcode_preview --
 | `SLICENV_FAKE_PREFLIGHT=1` | разом із `SLICENV_FAKE_PRINTER`: діалог друку з усіма порадами перед відправкою (`device/preflight.rs`) на вигаданих даних — сопло 0.6 проти 0.4, Cool Plate 65 °C проти вибраного Textured PEI, PETG проти котушки PLA; зайнятий принтер — зі стану фіктивного |
 | `SLICENV_WIZARD_DEMO=login\|session\|plugin` | стани форми входу в майстрі |
 | `SLICENV_SKIN=gnome\|zed` | форми й палітра незалежно від середовища: `gnome` — заголовок, вкладки й плаваючі панелі як у libadwaita з палітрою Adwaita (типово лише коли `XDG_CURRENT_DESKTOP` містить `GNOME`), `zed` — щільний вигляд Zed |
-| `SLICENV_PANEL_BUTTONS=a\|b\|v` | тимчасово, до вибору: де кнопки панелей — разом біля кнопок вікна, по краях нижньої смуги, кожна над своєю панеллю (типово) |
-| `SLICENV_DEPTH=flat\|soft\|strong` | тимчасово, до вибору: ступінь об’єму — без нього, легкий (типово), помітніший (`theme::Depth`) |
 
 ## Швидкий перегляд шарів
 

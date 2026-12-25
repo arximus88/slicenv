@@ -33,7 +33,7 @@ import zipfile
 DISCARD, SAVE, CONFIRM = (826, 181), (945, 181), (943, 177)
 CLOSE_CROSS = (996, 90)
 EXIT_DISCARD, EXIT_SAVE = (826, 240), (945, 240)
-TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 858), (198, 858)
+TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 811), (198, 811)
 LAYER_HEIGHT, BED = (1428, 456), (1428, 174)
 
 BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -908,7 +908,7 @@ def add_printer_enter(app):
     """Enter outside the fields must not close «Додати принтер» and lose what was typed."""
     app.clean_pair()
     app.key('ctrl+4')
-    app.click((915, 580))
+    app.click((915, 563))
     assert app.settle()['shell']['wizard'], 'no dialog'
     app.click((780, 430))
     app.type('192.0.2.5')
@@ -917,7 +917,7 @@ def add_printer_enter(app):
     assert app.settle()['shell']['wizard'], 'Enter closed the dialog'
     app.key('Escape')
     assert not app.settle()['shell']['wizard'], 'Escape does nothing'
-    app.click((915, 580))
+    app.click((915, 563))
     app.key('Return')
     assert not app.settle()['shell']['wizard'], 'nothing typed: Enter is «Готово»'
 

@@ -678,6 +678,7 @@ impl Workspace {
                 .border_1()
                 .border_color(z.border)
                 .raised(ui::Layer::Bar)
+                .child(ui::halo(6., true))
                 .child(line)
                 .into_any_element(),
         )
@@ -780,8 +781,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
     let z = zed();
     let step = ws.ready_step();
     let view = ws.ready_view(step);
-    let whole = crate::panels::buttons() == crate::panels::Buttons::Bottom;
-    let width = if whole { ws.project_bar.window.get() } else { ws.project_bar.room() };
+    let width = ws.project_bar.window.get();
     let progress = (step == Step::Slicing).then(|| ws.slice_progress()).flatten();
     let several = ws.can_slice_others();
 
@@ -881,7 +881,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         .gap(px(8.))
         .min_h(px(46.))
         .py(px(6.))
-        .pl(px(if whole { 8. } else { 14. }))
+        .pl(px(8.))
         .pr(px(8.))
         .bg(z.panel)
         .border_t_1()
@@ -894,18 +894,14 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
                 None => crate::widgets::progress_indeterminate("ready-progress"),
             }))
         })
-        .children(whole.then(|| ws.dock_toggle(false, cx)))
+        .child(ws.dock_toggle(false, cx))
         .child(left)
         .children(debug_line(ws))
         .children(dismiss)
         .children(all)
         .child(button)
-        .children(whole.then(|| ws.dock_toggle(true, cx)));
-    if whole {
-        return crate::theme::window_bottom(bar, true, true).into_any_element();
-    }
-    let (left_open, right_open) = (ws.left_dock_shown(), ws.right_dock_shown());
-    crate::theme::bottom_corners(bar, !left_open, !right_open).into_any_element()
+        .child(ws.dock_toggle(true, cx));
+    crate::theme::window_bottom(bar).into_any_element()
 }
 
 #[cfg(test)]
