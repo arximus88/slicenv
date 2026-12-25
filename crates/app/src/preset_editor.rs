@@ -316,6 +316,44 @@ fn split_text(old: Option<&Value>, text: &str, separator: char) -> Value {
     )
 }
 
+/// Десяткова кома в числовому полі — крапка: «0,3» → `0.3`, «15,5 %» → `15.5%`, «0,5x1,2» →
+/// `0.5x1.2`. Лише ввід людини; профілі й значення рушія сюди не потрапляють. Де кома може
+/// розділяти елементи («0.4,0.6», «0,4,0,6», полігони), текст лишається як є.
+fn decimal_input(schema: &Schema, key: &str, text: &str) -> String {
+    let Some(def) = schema.options.get(key) else {
+        return text.to_owned();
+    };
+    if text_kind(schema, key) != TextKind::Line {
+        return text.to_owned();
+    }
+    let number = |part: &str| -> Option<String> {
+        let part = part.trim();
+        let digits = part.strip_prefix(['-', '+']).unwrap_or(part);
+        let (whole, fraction) = digits.split_once(',')?;
+        let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        (all_digits(whole) && all_digits(fraction) && !(whole.is_empty() && fraction.is_empty()))
+            .then(|| part.replace(',', "."))
+    };
+    let trimmed = text.trim();
+    let converted = match def.kind.scalar() {
+        OptionType::Float => number(trimmed),
+        OptionType::Percent | OptionType::FloatOrPercent => match trimmed.strip_suffix('%') {
+            Some(value) => number(value).map(|n| format!("{n}%")),
+            None => number(trimmed),
+        },
+        // Координати розділяє «x», тож кома всередині кожної — десяткова.
+        OptionType::Point | OptionType::Point3 if trimmed.contains('x') => Some(
+            trimmed
+                .split('x')
+                .map(|part| number(part).unwrap_or_else(|| part.to_owned()))
+                .collect::<Vec<_>>()
+                .join("x"),
+        ),
+        _ => None,
+    };
+    converted.unwrap_or_else(|| text.to_owned())
+}
+
 /// Значення опції з тексту поля, у формі попереднього значення `old`.
 fn value_from_text(kind: TextKind, old: Option<&Value>, text: &str) -> Value {
     match kind {
@@ -473,8 +511,13 @@ impl Workspace {
         let Some(editor) = self.editor(kind) else {
             return;
         };
-        let value = value_from_text(text_kind(schema, key), editor.preset.shown_value(key), text);
+        let decimal = decimal_input(schema, key, text);
+        let value = value_from_text(text_kind(schema, key), editor.preset.shown_value(key), &decimal);
         self.commit_json(kind, key, value, window, cx);
+        // Поле показує записане: інакше наступна втрата фокуса взяла б «0,3» за нову правку.
+        if decimal != text {
+            self.sync_controls(kind, key, window, cx);
+        }
     }
 
     /// Записує значення; помилку перевірки показує й повертає поле до чинного значення.
@@ -1854,6 +1897,49 @@ mod tests {
         assert_eq!(text, "«Висота шару»: потрібне число, а введено «abc». Лишилося попереднє значення.");
         assert!(refused_value(schema(), "wall_loops", "2.5").contains("ціле число"));
         assert!(!refused_value(schema(), "layer_height", &"x".repeat(500)).contains(&"x".repeat(25)));
+    }
+
+    /// Українська розкладка дає кому; там, де вона розділяє елементи, текст не міняється.
+    #[test]
+    fn a_decimal_comma_is_accepted_where_it_is_unambiguous() {
+        let schema = Schema::load_orca().unwrap();
+        let read = |key: &str, text: &str| decimal_input(&schema, key, text);
+        for (key, text, expected) in [
+            ("layer_height", "0,3", "0.3"),
+            ("layer_height", " 0,3 ", "0.3"),
+            ("layer_height", "-0,05", "-0.05"),
+            ("layer_height", ",3", ".3"),
+            ("sparse_infill_density", "15,5%", "15.5%"),
+            ("sparse_infill_density", "15,5 %", "15.5%"),
+            ("line_width", "0,42", "0.42"),
+            ("line_width", "105,5%", "105.5%"),
+            ("nozzle_diameter", "0,4", "0.4"),
+            ("extruder_offset", "0,5x1,2", "0.5x1.2"),
+            ("extruder_offset", "0,5x2", "0.5x2"),
+        ] {
+            assert_eq!(read(key, text), expected, "{key}: {text}");
+            let old = schema.options[key].vector.then(|| json!(["0"]));
+            let value = value_from_text(TextKind::Line, old.as_ref(), &read(key, text));
+            assert!(schema.parse(key, &value).is_ok(), "{key}: {value}");
+        }
+        for (key, text) in [
+            ("layer_height", "0.3"),
+            ("layer_height", "1,000.5"),
+            ("layer_height", "a,b"),
+            ("layer_height", ","),
+            ("nozzle_diameter", "0.4,0.6"),
+            ("nozzle_diameter", "0,4,0,6"),
+            ("extruder_offset", "0,5"),
+            ("wall_loops", "2,5"),
+            ("printable_area", "0x0,256x0,256x256,0x256"),
+            ("extruder_printable_area", "0x0,1x0,1x1#0x0,2x0,2x2"),
+            ("filament_notes", "0,3"),
+            ("compatible_printers", "0,3"),
+        ] {
+            assert_eq!(read(key, text), text, "{key}");
+        }
+        // Файл профілю з комою, як і раніше, — помилка: послаблено лише ввід.
+        assert!(schema.parse("layer_height", &json!("0,3")).is_err());
     }
 
     #[test]

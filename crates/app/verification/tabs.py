@@ -867,11 +867,22 @@ def background_bed(app):
     assert changed < 700 * 480 * .02, f'the bed looks different: {changed:.0f} pixels'
 
 
+def decimal_comma(app):
+    """«0,3» is 0.3; leaving the field again is not another edit."""
+    app.clean_pair()
+    app.click(LAYER_HEIGHT)
+    app.type('0,3')
+    app.key('Tab')
+    state = app.settle()
+    assert state['process_dirty'] and not state['shell']['toasts'], state['shell']['toasts']
+    assert '0,3' in state['shell']['ready'][1], state['shell']['ready']
+
+
 SCENARIOS = [cold_gcode, drop_on_preview, close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
              dialog_enter, enter_keeps, page_keys, tool_panel, thumbnails,
              save_as, save_and_close, typed_position, dock_fields, failed_reload, exit_asks, exit_title_bar, exit_title_bar_zed, exit_saves, exit_save_fails, exit_typed,
              exit_clean, session_ends, display_lost, background_keeps, background_draft_fails]
-WITH_ENGINE = [typed_setting, bed_type, background_bed]
+WITH_ENGINE = [decimal_comma, typed_setting, bed_type, background_bed]
 
 
 def run(scenario, args):
