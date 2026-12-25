@@ -3470,7 +3470,8 @@ impl Workspace {
                 });
 
                 // Поради перед відправкою — стиль попередження про матеріал: іконка й
-                // текст без рамки; зайнятий принтер — іконка годинника, а не тривоги.
+                // текст без рамки; зайнятий принтер — іконка годинника, а не тривоги. Кілька
+                // порад про файл — один блок у спокійній рамці, як повідомлення під «Як надіслати».
                 // Стан принтера береться з останнього знімка при кожному малюванні.
                 let advice_inputs = preflight::Inputs {
                     status: ws.cloud.status.as_ref(),
@@ -3483,8 +3484,51 @@ impl Workspace {
                     bed_temp: advice_bed_temp,
                     filament_types: &advice_filament_types,
                 };
-                let advices = preflight::preflight(&advice_inputs)
+                let found_advices = preflight::preflight(&advice_inputs);
+                let rows = preflight::block(&found_advices);
+                let advice_block = (!rows.is_empty()).then(|| {
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(6.))
+                        .p(px(8.))
+                        .rounded(crate::theme::radius())
+                        .border_1()
+                        .border_color(z.border_variant)
+                        .text_xs()
+                        .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(4.))
+                                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(tr(preflight::TITLE)))
+                                .children(rows.iter().map(|row| {
+                                    div()
+                                        .flex()
+                                        .items_start()
+                                        .gap(px(8.))
+                                        .child(div().flex_none().w(px(84.)).text_color(z.text_muted).child(tr(row.label)))
+                                        .child(div().flex_1().min_w_0().whitespace_normal().child(row.fact.clone()))
+                                }))
+                                .child(
+                                    div().whitespace_normal().text_color(z.text_muted).child(
+                                        std::iter::once(preflight::FIX)
+                                            .chain(rows.iter().filter_map(|row| row.also))
+                                            .map(tr)
+                                            .collect::<Vec<_>>()
+                                            .join(" "),
+                                    ),
+                                ),
+                        )
+                });
+                let grouped = advice_block.is_some();
+                let has_advices = !found_advices.is_empty();
+                let advices = found_advices
                     .into_iter()
+                    .filter(|a| !grouped || a.row.is_none())
                     .map(|a| {
                         let icon = match a.kind {
                             preflight::Kind::Busy => IconName::Clock,
@@ -3499,7 +3543,7 @@ impl Workspace {
                     })
                     .collect::<Vec<_>>();
 
-                let show_summary = !advices.is_empty() || material_warning.is_some();
+                let show_summary = has_advices || material_warning.is_some();
 
                 // Як: усі маршрути видно одразу, кожен зі станом. Вибраний розгорнуто: що
                 // станеться або чого бракує й одна дія. Порядок рядків не змінюється.
@@ -3693,6 +3737,7 @@ impl Workspace {
                         .child(target)
                         .children(mismatch_note)
                         .children(advices)
+                        .children(advice_block)
                         // Під неактивною кнопкою ця фраза суперечила б їй: там своя причина.
                         .when(show_summary && ready, |d| d.child(
                             div().text_xs().text_color(z.text_muted).child(tr("Ці поради не блокують друк."))
