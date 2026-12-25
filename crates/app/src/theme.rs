@@ -439,8 +439,16 @@ pub fn sync_bottom_corners(window: &gpui::Window) {
 }
 
 /// Заокруглює нижні кути фону, що торкається лівого чи правого краю низу вікна: док, смуга під
-/// сценою (див. [`window_corners`]).
-pub fn bottom_corners<E: gpui::Styled>(mut el: E, left: bool, right: bool) -> E {
+/// сценою (див. [`window_corners`]). Коли смуга внизу на всю ширину, доки до кутів не сягають.
+pub fn bottom_corners<E: gpui::Styled>(el: E, left: bool, right: bool) -> E {
+    if crate::panels::buttons() == crate::panels::Buttons::Bottom {
+        return el;
+    }
+    window_bottom(el, left, right)
+}
+
+/// Те саме для фону, що завжди лежить на самому низу вікна.
+pub fn window_bottom<E: gpui::Styled>(mut el: E, left: bool, right: bool) -> E {
     let round = BOTTOM_CORNERS.load(std::sync::atomic::Ordering::Relaxed);
     let r = gpui::px(GNOME_WINDOW_RADIUS - 1.);
     if left && round & 1 != 0 {

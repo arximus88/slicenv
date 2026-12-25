@@ -179,7 +179,8 @@ impl Workspace {
             None
         };
         // Власний вид: спінер і поступ у смузі не перебудовують решту вікна.
-        let strip = self.shows_ready_strip().then(|| self.viewport_view("ready-strip", crate::ready::strip, cx));
+        let under_scene = crate::panels::buttons() != crate::panels::Buttons::Bottom;
+        let strip = (under_scene && self.shows_ready_strip()).then(|| self.viewport_view("ready-strip", crate::ready::strip, cx));
         div()
             .relative()
             .flex()

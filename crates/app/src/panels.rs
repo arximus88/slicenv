@@ -12,6 +12,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::workspace::{Page, Workspace};
 
+/// ТИМЧАСОВО, до вибору власника: де стоять кнопки панелей. `SLICENV_PANEL_BUTTONS=a|b|v`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Buttons {
+    /// Вгорі праворуч, біля кнопок вікна, окремо від принтера й налаштувань.
+    Together,
+    /// Унизу, по краях смуги на всю ширину вікна, як у Zed.
+    Bottom,
+    /// Вгорі, кожна над своєю панеллю.
+    Sides,
+}
+
+pub fn buttons() -> Buttons {
+    static CHOSEN: std::sync::OnceLock<Buttons> = std::sync::OnceLock::new();
+    *CHOSEN.get_or_init(|| match paths::env("SLICENV_PANEL_BUTTONS").as_deref().and_then(|v| v.to_str()) {
+        Some("a") => Buttons::Together,
+        Some("b") => Buttons::Bottom,
+        _ => Buttons::Sides,
+    })
+}
+
 /// Вужчою сцену панелі не роблять.
 pub const SCENE_MIN: f32 = 420.;
 /// Ширина вікна, від якої на «Перегляді» вистачає місця на обидва доки й сцену.

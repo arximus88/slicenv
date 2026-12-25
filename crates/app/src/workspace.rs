@@ -1506,6 +1506,8 @@ impl Workspace {
             if gnome { d.size(px(34.)).rounded(px(9.)) } else { d }
         };
         let (printer, printer_color, live) = self.cloud.summary();
+        use crate::panels::Buttons;
+        let place = crate::panels::buttons();
         let separator = || {
             div()
                 .flex_none()
@@ -1524,6 +1526,7 @@ impl Workspace {
                 .gap(px(if gnome { 4. } else { 2. }))
                 .h_full()
                 .pr(px(6.))
+                .children((place == Buttons::Sides).then(|| self.dock_toggle(false, cx)))
                 .child(
                     roomy(ui::icon_button("home-page", Page::Home.icon(), Page::Home.hint()))
                         .no_window_drag()
@@ -1609,7 +1612,6 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
-                .children(self.dock_toggles(cx))
                 .child(
                     roomy(ui::icon_button(
                         "open-preferences",
@@ -1618,7 +1620,19 @@ impl Workspace {
                     ))
                     .no_window_drag()
                     .on_click(cx.listener(|this, _, window, cx| this.open_preferences(window, cx))),
-                );
+                )
+                // Кнопки панелей — про вигляд вікна, тож стоять при кнопках вікна, а не в ряді з
+                // принтером і налаштуваннями.
+                .when(place != Buttons::Bottom, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .ml(px(10.))
+                            .children((place == Buttons::Together).then(|| self.dock_toggle(false, cx)))
+                            .child(self.dock_toggle(true, cx)),
+                    )
+                });
         if gnome {
             gnome_title_bar(content, window)
         } else {
@@ -1641,23 +1655,42 @@ impl Workspace {
         }
     }
 
-    /// Перемикачі доків у заголовку: на всіх сторінках на тому самому місці.
-    fn dock_toggles(&self, cx: &mut Context<Self>) -> [gpui::Stateful<gpui::Div>; 2] {
+    /// Кнопка бічної панелі. На всіх сторінках на тому самому місці; відкриту панель показує
+    /// зафарбована частина іконки, сховану — сам контур.
+    pub(crate) fn dock_toggle(&self, right: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let gnome = crate::theme::gnome();
-        let (left, right) = self.docks_here();
-        let shape = move |d: gpui::Stateful<gpui::Div>| {
-            d.no_window_drag().when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
+        let (has_left, has_right) = self.docks_here();
+        let (id, outline, filled, tip) = if right {
+            ("toggle-right", IconName::PanelRight, "window/panel-right-open.svg", "Права панель (Ctrl+Alt+B)")
+        } else {
+            ("toggle-left", IconName::PanelLeft, "window/panel-left-open.svg", "Ліва панель (Ctrl+B)")
         };
-        [
-            shape(ui::icon_button("toggle-left", IconName::PanelLeft, "Ліва панель (Ctrl+B)"))
-                .toggled(self.left_dock_shown())
-                .inert(!left)
-                .when(left, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_dock(false, cx)))),
-            shape(ui::icon_button("toggle-right", IconName::PanelRight, "Права панель (Ctrl+Alt+B)"))
-                .toggled(self.right_dock_shown())
-                .inert(!right)
-                .when(right, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_dock(true, cx)))),
-        ]
+        let here = if right { has_right } else { has_left };
+        let open = here && if right { self.right_dock_shown() } else { self.left_dock_shown() };
+        let icon = if open { ui::icon_file(filled) } else { ui::icon(outline) };
+        ui::icon_button_content(id, icon.size(px(16.)), tip)
+            .no_window_drag()
+            .when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
+            .inert(!here)
+            .when(here, |d| d.on_click(cx.listener(move |this, _, _, cx| this.toggle_dock(right, cx))))
+    }
+
+    /// Нижня смуга сторінок без «Готово до друку» — лише кнопки панелей (варіант `Bottom`).
+    fn dock_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let z = zed();
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .h(px(34.))
+            .px(px(8.))
+            .bg(z.panel)
+            .border_t_1()
+            .border_color(z.border_variant)
+            .child(self.dock_toggle(false, cx))
+            .child(self.dock_toggle(true, cx));
+        crate::theme::window_bottom(bar, true, true)
     }
 
     /// Помилка фонової роботи (файл не відкрився, 3D не малюється) — сповіщення, що чекає на людину.
@@ -1746,6 +1779,14 @@ impl Render for Workspace {
         crate::theme::sync_window_radius();
         crate::theme::sync_bottom_corners(window);
         let overlays = self.overlays(window, cx);
+        let bottom = (crate::panels::buttons() == crate::panels::Buttons::Bottom).then(|| {
+            if self.shows_ready_strip() {
+                let strip = self.viewport_view("ready-strip", crate::ready::strip, cx);
+                div().flex_none().w_full().child(strip)
+            } else {
+                self.dock_bar(cx)
+            }
+        });
         // Рамку вікна (тінь, смуга зміни розміру) малює `Root` gpui-component 0.8 — один раз.
         // Друга рамка тут із іншою тінню (0 замість 20 px) щокадру перемикала
         // `set_client_inset` 20 ↔ 0: на X11 це `_GTK_FRAME_EXTENTS`, mutter двічі
@@ -1956,6 +1997,7 @@ impl Render for Workspace {
                         .child(content)
                         .children(self.activity_pill(cx)),
                 )
+                .children(bottom)
                 .children(overlays)
                 .when(self.scrub.is_some(), |d| {
                     d.child(div().absolute().inset_0().cursor_ew_resize())

@@ -163,6 +163,11 @@ pub fn icon(name: IconName) -> Icon {
     Icon::new(name).size(px(14.))
 }
 
+/// Іконка з файлу застосунку (`assets.rs`), розміром як [`icon`].
+pub fn icon_file(path: &'static str) -> Icon {
+    Icon::empty().path(path).size(px(14.))
+}
+
 /// Кнопка в заголовку вікна: натискання не віддається заголовку. Інакше заголовок
 /// на найменшому русі миші запускає перетягування вікна, композитор забирає вказівник,
 /// відпускання не доходить і клік губиться (кнопка лишається «натиснутою»).
@@ -182,7 +187,7 @@ pub fn icon_button(
     icon_button_content(id, icon(name), tooltip)
 }
 
-fn icon_button_content(
+pub(crate) fn icon_button_content(
     id: impl Into<ElementId>,
     content: impl IntoElement,
     tooltip: impl Into<SharedString>,
