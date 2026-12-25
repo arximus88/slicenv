@@ -3047,11 +3047,8 @@
   "Скасувати код": "Cancel the code",
   "Підключено {date}, {used}": "Connected {date}, {used}",
   "Відключити": "Disconnect",
-  "бачити відкритий проєкт, змінювати й нарізати його": "see the open project, change it and slice it",
-  "бачити відкритий проєкт і нарізати його; редагування вимкнено": "see the open project and slice it; editing is off",
   "{app} хоче працювати зі Slicenv на цьому комп’ютері.": "{app} wants to work with Slicenv on this computer.",
   "Таке саме число має бути на сторінці, де ви ввели код.": "The page where you entered the code must show the same number.",
-  "Зможе": "It will be able to",
   "Дозвіл отримає": "Access goes to",
   "Сторінку відкрито": "Page opened from",
   "Запит діє ще": "Request expires in",
@@ -3075,5 +3072,12 @@
   "цей Slicenv вичерпав денну межу спільного сервера, вона оновиться о 00:00 UTC": "this Slicenv has used up its daily limit on the shared server, it resets at 00:00 UTC",
   "спільний сервер не приймає цю версію Slicenv: оновіть програму": "the shared server does not accept this version of Slicenv: update the app",
   "Slicenv на зв’язку. Claude ще не підключено": "Slicenv is connected to the server. Claude is not connected yet",
-  "Claude ще не підключено": "Claude is not connected yet"
+  "Claude ще не підключено": "Claude is not connected yet",
+  "Дозвіл не збережено: {err}": "Permission not saved: {err}",
+  "Дивитися й нарізати": "View and slice",
+  "Бачить відкритий проєкт і результат нарізки, але нічого не змінює.": "Sees the open project and the slicing result, but changes nothing.",
+  "Дивитися, нарізати й редагувати": "View, slice and edit",
+  "Ще й додає моделі, рухає об’єкти та змінює налаштування. Зміни можна скасувати.": "Also adds models, moves objects and changes settings. You can undo the changes.",
+  "Що дозволити цьому чату": "What this chat may do",
+  "До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.": "The chat has no access to files or the printer. You can change this later in Settings."
 }

@@ -13,7 +13,7 @@ use crate::{
     workspace::Workspace,
 };
 use gpui::{Context, FontWeight, Task, Window, div, prelude::*, px};
-use mcp::oauth::{AccessRequest, Account, Code, Grant};
+use mcp::oauth::{AccessRequest, Account, Answer, Code, Grant};
 use std::{
     rc::Rc,
     sync::Arc,
@@ -29,6 +29,8 @@ pub struct State {
 
 struct Dialog {
     request: String,
+    /// Вибір людини. Типово чат лише дивиться й нарізає.
+    edit: bool,
     /// Діалог, поверх якого стоїть запит, і його документ.
     previous: Option<Under>,
 }
@@ -122,7 +124,7 @@ impl Workspace {
             let previous = self.modal.take().map(|modal| (modal, self.modal_document));
             let shown = request.clone();
             self.open_app_modal(Rc::new(move |ws, _, cx| access_dialog(ws, &shown, cx)), window, cx);
-            self.access.dialog = Some(Dialog { request: request.id.clone(), previous });
+            self.access.dialog = Some(Dialog { request: request.id.clone(), edit: false, previous });
         }
         if (request.is_some() || code.is_some()) && self.access.tick.is_none() {
             self.access.tick = Some(cx.spawn_in(window, async move |this, cx| {
@@ -154,7 +156,7 @@ impl Workspace {
     pub(crate) fn dismiss_access(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.access.dialog.as_ref().map(|d| d.request.clone()) else { return false };
         if let Some(account) = self.claude_account(cx) {
-            let _ = account.answer(&id, false);
+            let _ = account.answer(&id, Answer::Deny);
         }
         self.restore_after_access(cx);
         true
@@ -162,7 +164,9 @@ impl Workspace {
 
     fn allow_access(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(account) = self.claude_account(cx) else { return };
-        let result = account.answer(id, true);
+        let edit = self.access.dialog.as_ref().is_some_and(|d| d.edit);
+        let result = account.answer(id, if edit { Answer::Edit } else { Answer::View });
+        self.apply_rights(cx);
         self.restore_after_access(cx);
         match result {
             Ok(()) => self.toast(ToastKind::Success, crate::i18n::tr("Доступ дозволено. Поверніться до Claude"), cx),
@@ -183,9 +187,26 @@ impl Workspace {
         self.toast(ToastKind::Error, error, cx);
     }
 
+    fn apply_rights(&self, cx: &Context<Self>) {
+        background::agent(cx).read(cx).apply_rights(&self.preferences);
+    }
+
+    fn let_claude_edit(&mut self, id: &str, edit: bool, cx: &mut Context<Self>) {
+        let Some(account) = self.claude_account(cx) else { return };
+        let result = account.set_edit(id, edit);
+        self.apply_rights(cx);
+        if let Err(err) = result {
+            let err = crate::i18n::tr_error(&err);
+            self.toast(ToastKind::Error, crate::tr_format!("Дозвіл не збережено: {err}"), cx);
+        }
+        cx.notify();
+    }
+
     fn disconnect_claude(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(account) = self.claude_account(cx) else { return };
-        match account.disconnect(id) {
+        let result = account.disconnect(id);
+        self.apply_rights(cx);
+        match result {
             Ok(()) => self.toast(ToastKind::Success, crate::i18n::tr("Claude відключено: доступу більше немає"), cx),
             Err(err) => {
                 let err = crate::i18n::tr_error(&err);
@@ -267,11 +288,6 @@ impl Workspace {
         body = body.child(step.child(self.code_step(content, connected, code, cx)));
 
         body.child(ui::divider())
-            .child(row(
-                "Дозволити чату редагувати проєкт",
-                Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
-                self.relay_edit_switch(cx),
-            ))
             .child(background::settings::rows(self, "relay-background", cx))
             .child(page.disclosure("relay-own", "Свій сервер", Details::OwnServer, cx))
             .when(page.is_open(Details::OwnServer), |d| {
@@ -366,17 +382,14 @@ fn value_line(value: String) -> gpui::Div {
 
 fn grant_row(index: usize, grant: &Grant, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = theme::zed();
-    let id = grant.id.clone();
+    let (id, for_edit) = (grant.id.clone(), grant.id.clone());
+    let edit = grant.edit;
     let date = crate::library::format_date(UNIX_EPOCH + Duration::from_secs(grant.created));
     let used = last_used(grant.used);
-    div()
+    let head = div()
         .flex()
         .items_center()
         .gap(px(10.))
-        .p(px(10.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(z.border_variant)
         .child(ui::icon(IconName::CircleCheck).flex_none().text_color(z.success))
         .child(
             div()
@@ -390,7 +403,69 @@ fn grant_row(index: usize, grant: &Grant, cx: &mut Context<Workspace>) -> gpui::
         .child(
             ui::danger_button(("claude-disconnect", index), IconName::Unplug, "Відключити")
                 .on_click(cx.listener(move |ws, _, _, cx| ws.disconnect_claude(&id, cx))),
-        )
+        );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .p(px(10.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(z.border_variant)
+        .child(head)
+        .child(row(
+            "Дозволити чату редагувати проєкт",
+            Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
+            widgets::switch(("claude-edit", index), edit)
+                .on_click(cx.listener(move |ws, _, _, cx| ws.let_claude_edit(&for_edit, !edit, cx))),
+        ))
+}
+
+/// Що зможе чат: два видимі варіанти, обидва пояснено.
+fn access_choice(edit: bool, cx: &mut Context<Workspace>) -> gpui::Div {
+    let z = theme::zed();
+    let options = [
+        (false, "Дивитися й нарізати", "Бачить відкритий проєкт і результат нарізки, але нічого не змінює."),
+        (true, "Дивитися, нарізати й редагувати", "Ще й додає моделі, рухає об’єкти та змінює налаштування. Зміни можна скасувати."),
+    ];
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr("Що дозволити цьому чату")))
+        .children(options.map(|(value, title, details)| {
+            let selected = value == edit;
+            widgets::radio(("access-choice", usize::from(value)), selected, false)
+                .w_full()
+                .gap(px(10.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .map(|d| {
+                    if selected {
+                        d.bg(z.accent_bg).border_color(z.accent_border)
+                    } else {
+                        d.border_color(z.border_variant).hover(|d| d.bg(z.element_hover))
+                    }
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().whitespace_normal().font_weight(FontWeight::MEDIUM).child(crate::i18n::tr(title)))
+                        .child(hint(details).whitespace_normal()),
+                )
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    if let Some(dialog) = &mut ws.access.dialog {
+                        dialog.edit = value;
+                    }
+                    cx.notify();
+                }))
+        }))
+        .child(hint("До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.").whitespace_normal())
 }
 
 fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<Workspace>) -> gpui::AnyElement {
@@ -404,11 +479,7 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
             .child(div().flex_none().w(px(150.)).text_color(z.text_muted).child(crate::i18n::tr(label)))
             .child(div().flex_1().min_w_0().whitespace_normal().child(value))
     };
-    let edit = if ws.preferences.mcp_relay_allow_edit {
-        "бачити відкритий проєкт, змінювати й нарізати його"
-    } else {
-        "бачити відкритий проєкт і нарізати його; редагування вимкнено"
-    };
+    let edit = ws.access.dialog.as_ref().is_some_and(|d| d.edit);
     let left = countdown(request.until);
     let body = div()
         .flex()
@@ -441,12 +512,12 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                         .child(crate::i18n::tr("Таке саме число має бути на сторінці, де ви ввели код.")),
                 ),
         )
+        .child(access_choice(edit, cx))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(fact("Зможе", crate::i18n::tr(edit)))
                 .child(fact("Дозвіл отримає", receiver(request)))
                 .when(!request.country.is_empty(), |d| d.child(fact("Сторінку відкрито", request.country.clone())))
                 .child(fact("Запит діє ще", left)),
@@ -503,7 +574,7 @@ mod tests {
     fn other_dialogs_come_and_go_under_a_request() {
         let mut state = State::default();
         assert!(!state.put_under(None));
-        state.dialog = Some(Dialog { request: "a".into(), previous: None });
+        state.dialog = Some(Dialog { request: "a".into(), edit: false, previous: None });
         let builder: ModalBuilder = Rc::new(|_, _, _| gpui::Empty.into_any_element());
         // Рушій закінчив перемикатися й закрив «свій» діалог: запит лишається без відповіді.
         assert!(state.put_under(Some((builder, Some(7)))));

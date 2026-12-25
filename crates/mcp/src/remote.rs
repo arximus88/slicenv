@@ -671,7 +671,6 @@ struct Slicing {
 /// Спільний стан зв’язку: запити stateless, тож усе, що живе довше за виклик, — тут.
 pub struct Remote {
     host: Arc<dyn Host>,
-    allow_edit: bool,
     pub(crate) uploads: Uploads,
     /// Адреса, до якої дописується ключ: `https://…/u/<пристрій>/`.
     upload_base: String,
@@ -682,10 +681,9 @@ pub struct Remote {
 }
 
 impl Remote {
-    pub fn new(host: Arc<dyn Host>, allow_edit: bool, cache: &std::path::Path, upload_base: String, client: [u8; 32]) -> Result<Self> {
+    pub fn new(host: Arc<dyn Host>, cache: &std::path::Path, upload_base: String, client: [u8; 32]) -> Result<Self> {
         Ok(Self {
             host,
-            allow_edit,
             uploads: Uploads::new(cache, client)?,
             upload_base,
             slicing: Mutex::default(),
@@ -699,7 +697,8 @@ impl Remote {
     }
 
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value> {
-        ensure!(allows(name, self.allow_edit), "інструмент недоступний");
+        // Право редагувати — в дозволу, не в зв’язку: його вже перевірив `RemoteServer::call_tool`.
+        ensure!(allows(name, true), "інструмент недоступний");
         self.host.call(name, operation)
     }
 
@@ -847,15 +846,17 @@ fn closed_setting(key: &str) -> anyhow::Error {
 #[derive(Clone)]
 pub struct RemoteServer {
     remote: Arc<Remote>,
+    /// Чи може редагувати той, від кого цей запит.
+    allow_edit: bool,
     /// Локальний сервер над тим самим хостом: виконує інструменти `shared`.
     local: Server,
     tool_router: ToolRouter<Self>,
 }
 
 impl RemoteServer {
-    pub fn new(remote: Arc<Remote>) -> Self {
+    pub fn new(remote: Arc<Remote>, allow_edit: bool) -> Self {
         // Перелік повний і без дозволу редагування: claude.ai запам’ятовує його й після ввімкнення не
-        // перечитує. Самі правки зупиняють `call_tool`, [`Remote::call`] і міст застосунку.
+        // перечитує. Самі правки зупиняють `call_tool` і міст застосунку.
         let local = Server::with_host(true, remote.host.clone());
         let mut own = Self::tool_router();
         let mut tool_router = ToolRouter::new();
@@ -870,7 +871,7 @@ impl RemoteServer {
                 tool_router.add_route(route);
             }
         }
-        Self { remote, local, tool_router }
+        Self { remote, allow_edit, local, tool_router }
     }
 
     /// Виклик інструмента локального сервера: аргументи — лише з його схеми й без закритих
@@ -1220,7 +1221,7 @@ impl RemoteServer {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for RemoteServer {
     fn get_info(&self) -> ServerConfig {
-        let edit = if self.remote.allow_edit {
+        let edit = if self.allow_edit {
             "If the open project is about something else, call new_project first: it opens a new tab. \
              To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
              After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
@@ -1244,7 +1245,7 @@ impl ServerHandler for RemoteServer {
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         // Інструменти редагування видно завжди (див. `RemoteServer::new`), а працюють лише з дозволом.
         let access = entry(&request.name).map(|t| t.access);
-        if !self.remote.allow_edit && access.is_some_and(|a| a != Read) {
+        if !self.allow_edit && access.is_some_and(|a| a != Read) {
             let text = "редагування вимкнено: попросіть людину ввімкнути в Slicenv Налаштування → «Claude й інші AI» → «Claude у вебі» → «Дозволити чату редагувати проєкт» і повторіть виклик";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
         }
@@ -1252,7 +1253,7 @@ impl ServerHandler for RemoteServer {
             self.remote.edits.fetch_add(1, Ordering::SeqCst);
         }
         let mut response = self.tool_router.call(ToolCallContext::new(self, request, context)).await?;
-        if !self.remote.allow_edit
+        if !self.allow_edit
             && let CallToolResponse::Complete(result) = &mut response
             && result.is_error == Some(true)
             && result.content.iter().filter_map(|c| c.as_text()).any(|t| t.text.starts_with("проєкт не відкрито"))
@@ -1311,7 +1312,7 @@ mod tests {
         // Усі рядки таблиці справді відкрилися: жоден не має закритих аргументів чи помилки в назві.
         let dir = tempfile::tempdir().unwrap();
         let host: Arc<dyn Host> = Arc::new(Mutex::new(Session::new(true)));
-        let server = RemoteServer::new(Arc::new(Remote::new(host, true, dir.path(), String::new(), [0; 32]).unwrap()));
+        let server = RemoteServer::new(Arc::new(Remote::new(host, dir.path(), String::new(), [0; 32]).unwrap()), true);
         assert_eq!(server.tool_router.map.len(), TOOLS.len());
         // Локальні інструменти з файлами рядком `shared` не відкрити.
         const CLOSED: [Entry; 7] = [
@@ -1440,7 +1441,7 @@ mod tests {
         config.json_response = true;
         let shared = remote.clone();
         let service: StreamableHttpService<_, LocalSessionManager> =
-            StreamableHttpService::new(move || Ok(RemoteServer::new(shared.clone())), Default::default(), config);
+            StreamableHttpService::new(move || Ok(RemoteServer::new(shared.clone(), true)), Default::default(), config);
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "slice_plate", "arguments": {"plate": plate}}});
         let request = axum::http::Request::post("/mcp")
@@ -1466,7 +1467,7 @@ mod tests {
             started: Default::default(),
             token: Default::default(),
         });
-        let mut remote = Remote::new(host.clone(), true, dir.path(), String::new(), [0; 32]).unwrap();
+        let mut remote = Remote::new(host.clone(), dir.path(), String::new(), [0; 32]).unwrap();
         remote.slice_wait = Duration::from_millis(100);
         let remote = Arc::new(remote);
 
@@ -1508,7 +1509,7 @@ mod tests {
             started: Default::default(),
             token: Default::default(),
         });
-        let remote = Arc::new(Remote::new(host.clone(), true, dir.path(), String::new(), [0; 32]).unwrap());
+        let remote = Arc::new(Remote::new(host.clone(), dir.path(), String::new(), [0; 32]).unwrap());
         let call = || {
             let remote = remote.clone();
             tokio::spawn(async move { slice_once(&remote, 1).await })

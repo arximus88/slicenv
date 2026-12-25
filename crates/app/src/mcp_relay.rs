@@ -86,7 +86,7 @@ impl State {
         if preferences.mcp_relay_enabled {
             let changed = self.watch(cx);
             let cache = paths::cache_dir().join("relay");
-            self.link = Some(mcp::relay::start_shared(address, account, preferences.mcp_relay_allow_edit, host, &cache, changed)?);
+            self.link = Some(mcp::relay::start_shared(address, account, host, &cache, changed)?);
         }
         Ok(())
     }
@@ -121,6 +121,15 @@ impl State {
             changed,
         )?);
         Ok(())
+    }
+
+    /// Чи може редагувати хоч хтось: далі межу кожного чату тримає `mcp::relay`.
+    pub fn may_edit(&self, preferences: &Preferences) -> bool {
+        if preferences.mcp_relay_own {
+            preferences.mcp_relay_allow_edit
+        } else {
+            self.account.as_ref().is_some_and(|a| a.any_edit())
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -247,7 +256,8 @@ impl Workspace {
         self.restart_relay(cx);
     }
 
-    pub(crate) fn relay_edit_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Перемикач редагування для власного сервера; на спільному він свій у кожного підключення.
+    fn relay_edit_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         widgets::switch("relay-edit", self.preferences.mcp_relay_allow_edit).on_click(cx.listener(|ws, _, _, cx| {
             ws.preferences.mcp_relay_allow_edit = !ws.preferences.mcp_relay_allow_edit;
             ws.save_preferences(cx);

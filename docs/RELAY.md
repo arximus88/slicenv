@@ -93,7 +93,9 @@ Claude ─ /authorize (client_id = адреса документа, PKCE S256, r
    жодного скрипта: чекання — через `<meta refresh>`. CSP `default-src 'none'`, `frame-ancestors 'none'`,
    `no-referrer`. CSRF: `Origin`/`Sec-Fetch-Site`, cookie `__Host-` із `SameSite=Strict` і печатка форми.
    `Cross-Origin-Opener-Policy` свідомо немає: claude.ai відкриває вхід спливним вікном і чекає на нього.
-3. **Підтвердження у Slicenv**: хто просить, домен, що зможе, куди піде дозвіл, країна сторінки й число. Esc,
+3. **Підтвердження у Slicenv**: хто просить, домен, число, вибір прав, куди піде дозвіл і країна сторінки. Права —
+   «Дивитися й нарізати» (типово) або ще й редагувати. Вони свої в кожного підключення, лежать лише в Slicenv
+   (`mcp-claude.json`), змінюються перемикачем на картці й діють з наступного виклику. Сервер про них не знає. Esc,
    хрестик і клік повз — відмова; Enter нічого не дозволяє. Діалоги, які відкриває чи закриває сама
    програма, запиту не зачіпають. Без вікна приходить сповіщення: доступ дає лише клік у вікні.
 4. **Токени.** Access — 1 год, refresh — з ротацією; без оновлення 90 діб дозвіл зникає. Повтор старого refresh
@@ -200,7 +202,8 @@ Claude ─ /authorize (client_id = адреса документа, PKCE S256, r
 
 * Читання: `project_summary`, `list_profiles`, `get_profile`, `explain_setting`, `get_overrides`,
   `list_faces`, `render_plate`, `render_view`, `render_layers`, `pick`, `slice_plate`.
-* З окремим дозволом редагування: `new_project` (нова вкладка), `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
+* З дозволом редагування (на спільному сервері — окремо для кожного підключення, на своєму — один перемикач):
+  `new_project` (нова вкладка), `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
   `transform_object`, `arrange_plate`, `orient_plate`, `lay_on_face`, `update_plates`, `move_to_plate`,
   `duplicate_object`, `rename_object`, `redo`; з позначкою destructive — `delete_objects`, `delete_plate`,
   `set_layer_ranges`, `select_profiles`, `set_overrides`, `undo`.

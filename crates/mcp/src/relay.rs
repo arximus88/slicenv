@@ -239,11 +239,17 @@ impl Drop for Relay {
     }
 }
 
+type Service = StreamableHttpService<RemoteServer, LocalSessionManager>;
+
 struct Link {
     address: Address,
     credentials: Credentials,
     remote: Arc<Remote>,
-    service: StreamableHttpService<RemoteServer, LocalSessionManager>,
+    /// Той самий набір інструментів без права редагувати й з ним.
+    view: Service,
+    edit: Service,
+    /// Власний воркер: чи може чат редагувати. На спільному сервері це вирішує кожен дозвіл.
+    allow_edit: bool,
     cancel: CancellationToken,
     timing: Timing,
     /// Спільний сервер: дозволи OAuth замість токена клієнта.
@@ -263,16 +269,16 @@ pub fn start(
     start_with(address, credentials, None, allow_edit, host, cache, TIMING, changed)
 }
 
-/// Те саме для спільного сервера: доступ дають дозволи з `account`, а не токен клієнта.
+/// Те саме для спільного сервера: доступ і право редагувати дають дозволи з `account`, а не токен
+/// клієнта.
 pub fn start_shared(
     address: Address,
     account: Arc<Account>,
-    allow_edit: bool,
     host: Arc<dyn Host>,
     cache: &Path,
     changed: impl Fn() + Send + Sync + 'static,
 ) -> Result<Relay> {
-    start_with(address, account.credentials(), Some(account), allow_edit, host, cache, TIMING, changed)
+    start_with(address, account.credentials(), Some(account), false, host, cache, TIMING, changed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -290,7 +296,7 @@ fn start_with(
         paths::offline::ensure_online()?;
     }
     let upload_base = format!("{}/u/{}/", address.http(), credentials.device_id);
-    let remote = Arc::new(Remote::new(host, allow_edit, cache, upload_base, sha256(&credentials.client_token))?);
+    let remote = Arc::new(Remote::new(host, cache, upload_base, sha256(&credentials.client_token))?);
     let cancel = CancellationToken::new();
     let mut config = StreamableHttpServerConfig::default();
     // Без сесій: кожен запит самодостатній, тож перезапуск застосунку чату не заважає.
@@ -299,17 +305,18 @@ fn start_with(
     // Тишу заповнює воркер.
     config.sse_keep_alive = None;
     config.cancellation_token = cancel.clone();
-    let service = {
+    let service = |allow_edit: bool| {
         let remote = remote.clone();
-        StreamableHttpService::new(move || Ok(RemoteServer::new(remote.clone())), Default::default(), config)
+        StreamableHttpService::new(move || Ok(RemoteServer::new(remote.clone(), allow_edit)), Default::default(), config.clone())
     };
+    let (view, edit) = (service(false), service(true));
     let state = Arc::new(Mutex::new(State::Connecting));
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let changed: Arc<dyn Fn() + Send + Sync> = Arc::new(changed);
     if let Some(account) = &account {
         account.on_change(changed.clone());
     }
-    let link = Link { address, credentials, remote, service, cancel: cancel.clone(), timing, account };
+    let link = Link { address, credentials, remote, view, edit, allow_edit, cancel: cancel.clone(), timing, account };
     let set = {
         let state = state.clone();
         move |next: State| {
@@ -336,6 +343,15 @@ enum Ended {
 }
 
 impl Link {
+    /// Сервер інструментів для запиту з дозволом `grant`; `None` — такого дозволу немає.
+    fn service(&self, grant: Option<&str>) -> Option<&Service> {
+        let edit = match &self.account {
+            Some(account) => account.access(grant)?,
+            None => self.allow_edit,
+        };
+        Some(if edit { &self.edit } else { &self.view })
+    }
+
     async fn run(self, set: &impl Fn(State)) {
         let tls = tls_config();
         let backoff = self.timing.backoff;
@@ -624,6 +640,8 @@ impl Session<'_> {
 
     /// Готові відповіді, які воркер дає, поки застосунку немає: конектор лишається з інструментами.
     async fn hello(&self) {
+        // Ці відповіді — для всіх чатів одразу. Кому редагувати не можна, той дізнається з відмови.
+        let service = if self.link.account.is_some() || self.link.allow_edit { &self.link.edit } else { &self.link.view };
         let mut offline = Map::new();
         for (method, version, params) in [
             ("initialize", None, json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "relay", "version": "1"}})),
@@ -636,7 +654,7 @@ impl Session<'_> {
             let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
             let headers = version.map(|v| [("mcp-protocol-version", v), ("mcp-method", method)]);
             let request = mcp_request(headers.into_iter().flatten(), body);
-            let response = self.link.service.handle(request).await;
+            let response = service.handle(request).await;
             let Ok(bytes) = axum::body::to_bytes(Body::new(response.into_body()), MAX_MESSAGE).await else { continue };
             let result = String::from_utf8_lossy(&bytes)
                 .lines()
@@ -653,13 +671,15 @@ impl Session<'_> {
         while self.tasks.try_join_next().is_some() {}
         self.calls.retain(|_, c| !c.abort.is_finished());
         match frame {
-            Frame::Req { id, grant, .. } if self.link.account.as_ref().is_some_and(|a| !a.allows(grant.as_deref())) => {
-                // Сервер помилився або ще не знає, що цей дозвіл відключено.
-                self.send(json!({"t": "ack", "id": id})).await;
-                self.send(json!({"t": "head", "id": id, "status": 403, "type": "text/plain"})).await;
-                self.send(json!({"t": "end", "id": id})).await;
-            }
-            Frame::Req { id, session, headers, body, .. } => self.request(id, session, headers, body).await,
+            Frame::Req { id, session, headers, body, grant } => match self.link.service(grant.as_deref()).cloned() {
+                Some(service) => self.request(service, id, session, headers, body).await,
+                None => {
+                    // Сервер помилився або ще не знає, що цей дозвіл відключено.
+                    self.send(json!({"t": "ack", "id": id})).await;
+                    self.send(json!({"t": "head", "id": id, "status": 403, "type": "text/plain"})).await;
+                    self.send(json!({"t": "end", "id": id})).await;
+                }
+            },
             Frame::Cancel { id } => self.stop(id),
             Frame::UpBegin { id, key, size } => {
                 let uploads = &self.link.remote.uploads;
@@ -741,7 +761,7 @@ impl Session<'_> {
         }
     }
 
-    async fn request(&mut self, id: u32, session: String, headers: HashMap<String, String>, body: String) {
+    async fn request(&mut self, service: Service, id: u32, session: String, headers: HashMap<String, String>, body: String) {
         self.send(json!({"t": "ack", "id": id})).await;
         let rpc: Value = serde_json::from_str(&body).unwrap_or_default();
         if rpc["method"] == "notifications/cancelled" {
@@ -760,7 +780,7 @@ impl Session<'_> {
             self.send(json!({"t": "head", "id": id, "status": 429, "type": "text/plain"})).await;
             return self.send(json!({"t": "end", "id": id})).await;
         }
-        let (service, out) = (self.link.service.clone(), self.out.clone());
+        let out = self.out.clone();
         let abort = self.tasks.spawn(async move {
             let headers = headers.iter().filter(|(k, _)| k.starts_with("mcp-")).map(|(k, v)| (k.as_str(), v.as_str()));
             let response = service.handle(mcp_request(headers, body)).await;

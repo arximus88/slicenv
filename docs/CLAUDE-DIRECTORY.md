@@ -67,8 +67,8 @@
 > No test account is needed, and no printer. Every installation of Slicenv is its own account.
 >
 > 1. Install Slicenv from https://slicenv.borys.app and start it. The setup wizard offers to download a slicing engine; pick any printer model, for example Bambu Lab A1, and skip connecting a printer.
-> 2. Open Settings (Ctrl+,) → "Claude and other AI" → "Claude on the web". Turn on the connection and "Allow editing from the chat".
-> 3. In Claude add the connector and click Connect. In Slicenv click "Get a code", type the code on the sign-in page, check that both show the same number, and click "Allow".
+> 2. Open Settings (Ctrl+,) → "Claude and other AI" → "Claude on the web". Turn on the connection.
+> 3. In Claude add the connector and click Connect. In Slicenv click "Get a code", type the code on the sign-in page, check that both show the same number, choose "View, slice and edit", and click "Allow".
 > 4. Ask: "Create a 20 mm cube as an STL, send it to Slicenv, show me the plate and slice it."
 > 5. Tools that need an object work after step 4. `redo` needs a previous `undo`, and `delete_plate` needs a second plate (`move_to_plate` with `create_plates: true` makes one).
 > 6. To check revocation, click "Disconnect" in Slicenv: the next call gets 401.

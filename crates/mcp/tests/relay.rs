@@ -595,14 +595,14 @@ async fn a_chat_can_start_a_project() {
 #[tokio::test]
 async fn the_shared_server_reaches_only_confirmed_chats() {
     use mcp::{
-        oauth::{Account, Code},
+        oauth::{Account, Answer, Code},
         relay::{Address, start_shared},
     };
     let dir = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
     let account = Arc::new(Account::open(&dir.path().join("mcp-claude.json"), &address).unwrap());
-    let link = start_shared(address, account.clone(), false, host(dir.path(), false), &dir.path().join("u"), || {}).unwrap();
+    let link = start_shared(address, account.clone(), host(dir.path(), true), &dir.path().join("u"), || {}).unwrap();
     let (socket, headers) = accept(&listener).await;
     assert_eq!(headers["x-slicenv-mode"], "oauth");
     let credentials = mcp::relay::Credentials::load_or_create(&dir.path().join("own"), &Address::parse("wss://x.example").unwrap()).unwrap();
@@ -626,13 +626,26 @@ async fn the_shared_server_reaches_only_confirmed_chats() {
         assert_eq!(worker.frame().await["status"], 403);
         assert_eq!(worker.frame().await["t"], "end");
     }
-    account.answer("r1", true).unwrap();
+    account.answer("r1", Answer::View).unwrap();
     let grant = worker.frame().await["grant"].clone();
     worker.send(json!({"t": "grants", "ids": [grant]})).await;
     worker.send(call(grant.clone())).await;
     assert_eq!(worker.frame().await["t"], "ack");
     assert_eq!(names(&worker.finish(9).await[0]["result"]).len(), READ.len() + EDIT.len());
     assert_eq!(account.grants()[0].host, "claude.ai");
+
+    // Право редагувати — саме цього дозволу й діє з наступного виклику; читати можна завжди.
+    let tool = |name: &str| json!({"t": "req", "id": 9, "session": "", "headers": {}, "grant": grant,
+        "body": json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": {}}}).to_string()});
+    for (edit, name, refused) in [(false, "new_project", true), (false, "project_summary", false), (true, "new_project", false), (false, "new_project", true)] {
+        account.set_edit(grant.as_str().unwrap(), edit).unwrap();
+        worker.send(tool(name)).await;
+        assert_eq!(worker.frame().await["t"], "ack");
+        let reply = worker.finish(9).await.pop().unwrap()["result"].take();
+        assert_eq!(reply["isError"] == true, refused, "{edit} {name}: {reply}");
+        assert_eq!(reply.to_string().contains("Дозволити чату редагувати"), refused);
+    }
 
     account.disconnect(grant.as_str().unwrap()).unwrap();
     assert_eq!(worker.frame().await, json!({"t": "revoke", "ids": [grant]}));
@@ -651,7 +664,7 @@ async fn the_shared_server_explains_a_refusal() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
         let account = Arc::new(Account::open(&dir.path().join("a"), &address).unwrap());
-        let link = start_shared(address, account, false, host(dir.path(), false), &dir.path().join("u"), || {}).unwrap();
+        let link = start_shared(address, account, host(dir.path(), false), &dir.path().join("u"), || {}).unwrap();
         let (mut stream, _) = listener.accept().await.unwrap();
         let _ = stream.read(&mut [0; 4096]).await.unwrap();
         let reply = format!("HTTP/1.1 503 X\r\nx-slicenv-reason: {reason}\r\ncontent-length: 0\r\n\r\n");

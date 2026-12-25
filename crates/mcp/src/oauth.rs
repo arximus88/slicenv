@@ -50,6 +50,19 @@ pub struct Grant {
     pub used: Option<u64>,
     /// Сервер підтвердив, що вхід завершено.
     pub active: bool,
+    /// Чи може цей чат змінювати проєкт. Сервер про це не знає й змінити не може.
+    #[serde(default)]
+    pub edit: bool,
+}
+
+/// Відповідь людини на запит доступу.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Deny,
+    /// Дивитися й нарізати.
+    View,
+    /// Ще й редагувати.
+    Edit,
 }
 
 /// Хтось увів код і просить доступ.
@@ -228,7 +241,8 @@ impl Account {
     }
 
     /// Відповідь людини. Дозвіл записується до відповіді серверу: невдалий запис — це відмова.
-    pub fn answer(&self, id: &str, allow: bool) -> Result<()> {
+    pub fn answer(&self, id: &str, answer: Answer) -> Result<()> {
+        let allow = answer != Answer::Deny;
         let mut inner = self.inner();
         let request = inner.request.take_if(|r| r.id == id).filter(|r| r.until > Instant::now());
         let request = request.context("запит на доступ застарів: почніть підключення ще раз")?;
@@ -242,6 +256,7 @@ impl Account {
                 created: now(),
                 used: None,
                 active: false,
+                edit: answer == Answer::Edit,
             };
             inner.saved.grants.push(new.clone());
             saved = save(&self.path, &inner.saved);
@@ -255,6 +270,26 @@ impl Account {
         saved?;
         ensure!(sent || !allow, "немає зв’язку із сервером: почніть підключення ще раз");
         Ok(())
+    }
+
+    /// Дозволяє чи забороняє цьому чату редагувати, з наступного ж виклику. Заборона діє, навіть коли
+    /// не записалася; дозвіл без запису не діє.
+    pub fn set_edit(&self, id: &str, edit: bool) -> Result<()> {
+        let mut inner = self.inner();
+        let Some(grant) = inner.saved.grants.iter_mut().find(|g| g.id == id) else { return Ok(()) };
+        grant.edit = edit;
+        let saved = save(&self.path, &inner.saved);
+        if saved.is_err()
+            && let Some(grant) = inner.saved.grants.iter_mut().find(|g| g.id == id)
+        {
+            grant.edit = false;
+        }
+        saved
+    }
+
+    /// Чи може редагувати хоч один підключений чат.
+    pub fn any_edit(&self) -> bool {
+        self.inner().saved.grants.iter().any(|g| g.edit)
     }
 
     /// Дозвіл зникає тут одразу; сервер дізнається зараз або щойно з’явиться зв’язок.
@@ -283,13 +318,14 @@ impl Account {
         (inner.out, inner.code, inner.pending, inner.request) = (None, None, None, None);
     }
 
-    /// Чи має цей дозвіл право звертатися.
-    pub(crate) fn allows(&self, grant: Option<&str>) -> bool {
+    /// Чи може цей дозвіл редагувати; `None` — такого дозволу немає, і звертатися не можна.
+    pub(crate) fn access(&self, grant: Option<&str>) -> Option<bool> {
         let mut inner = self.inner();
-        let Some(found) = inner.saved.grants.iter_mut().find(|g| Some(g.id.as_str()) == grant) else { return false };
+        let found = inner.saved.grants.iter_mut().find(|g| Some(g.id.as_str()) == grant)?;
         let now = now();
         let stale = found.used.is_none_or(|used| now.saturating_sub(used) >= USED_STEP);
         let first = !std::mem::replace(&mut found.active, true);
+        let edit = found.edit;
         if stale || first {
             found.used = Some(now);
             // Час останнього запиту — лише для показу.
@@ -297,7 +333,7 @@ impl Account {
             drop(inner);
             self.notify();
         }
-        true
+        Some(edit)
     }
 
     fn notify(&self) {
@@ -447,22 +483,22 @@ mod tests {
         let (account, mut sent) = account(dir.path());
         ask(&account, "a");
         assert_eq!(account.request().unwrap().client, "Claude");
-        account.answer("a", false).unwrap();
+        account.answer("a", Answer::Deny).unwrap();
         assert_eq!(sent.try_recv().unwrap(), json!({"t": "auth_reply", "id": "a", "grant": null}));
-        assert!(account.answer("a", true).is_err(), "на запит відповідають раз");
+        assert!(account.answer("a", Answer::View).is_err(), "на запит відповідають раз");
         ask(&account, "b");
-        assert!(account.answer("a", true).is_err(), "застарілий діалог не схвалює нового запиту");
-        account.answer("b", true).unwrap();
+        assert!(account.answer("a", Answer::View).is_err(), "застарілий діалог не схвалює нового запиту");
+        account.answer("b", Answer::View).unwrap();
         let grant = sent.try_recv().unwrap()["grant"].as_str().unwrap().to_owned();
         assert!(account.grants().is_empty(), "вхід ще не завершено");
         account.synced(std::slice::from_ref(&grant));
         assert_eq!(account.grants().len(), 1);
-        assert!(account.allows(Some(&grant)));
-        assert!(!account.allows(Some("чужий")) && !account.allows(None));
+        assert_eq!(account.access(Some(&grant)), Some(false));
+        assert_eq!((account.access(Some("чужий")), account.access(None)), (None, None));
 
         account.disconnected();
         account.disconnect(&grant).unwrap();
-        assert!(!account.allows(Some(&grant)));
+        assert_eq!(account.access(Some(&grant)), None);
         // Після перезапуску — той самий пристрій, а сервер дізнається про відключення.
         let id = account.credentials().device_id().to_owned();
         let (account, mut sent) = self::account(dir.path());
@@ -475,12 +511,47 @@ mod tests {
     }
 
     #[test]
+    fn editing_is_a_choice_for_each_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, mut sent) = account(dir.path());
+        let mut connect = |id: &str, answer| {
+            ask(&account, id);
+            account.answer(id, answer).unwrap();
+            sent.try_recv().unwrap()["grant"].as_str().unwrap().to_owned()
+        };
+        let view = connect("a", Answer::View);
+        assert!(!account.any_edit());
+        let edit = connect("b", Answer::Edit);
+        assert_eq!((account.access(Some(&view)), account.access(Some(&edit))), (Some(false), Some(true)));
+        account.set_edit(&view, true).unwrap();
+        account.set_edit(&edit, false).unwrap();
+        account.set_edit("чужий", true).unwrap();
+        // Вибір переживає перезапуск, а файл попередньої версії без нього — це «лише дивитися».
+        let (account, _sent) = self::account(dir.path());
+        assert_eq!((account.access(Some(&view)), account.access(Some(&edit))), (Some(true), Some(false)));
+        let path = dir.path().join("mcp-claude.json");
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for grant in saved["grants"].as_array_mut().unwrap() {
+            grant.as_object_mut().unwrap().remove("edit");
+        }
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let (account, _sent) = self::account(dir.path());
+        assert_eq!(account.access(Some(&view)), Some(false));
+        // Диск не пише: дозволити не вийде, а заборонити — так.
+        account.set_edit(&edit, true).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(account.set_edit(&view, true).is_err() && account.set_edit(&edit, false).is_err());
+        assert!(!account.any_edit());
+    }
+
+    #[test]
     fn an_expired_request_cannot_be_allowed() {
         let dir = tempfile::tempdir().unwrap();
         let (account, _sent) = account(dir.path());
         ask(&account, "a");
         account.inner().request.as_mut().unwrap().until = Instant::now();
-        assert!(account.answer("a", true).is_err());
+        assert!(account.answer("a", Answer::View).is_err());
         assert_eq!(account.request(), None);
         ask(&account, "b");
         account.gone("b");

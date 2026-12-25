@@ -711,10 +711,15 @@ impl Agent {
 
     /// Перезапускає зв’язок за налаштуваннями; вимкнено — лише зупиняє.
     pub fn start_relay(&mut self, preferences: &Preferences, cx: &mut Context<Self>) {
-        self.switch.set_edit(preferences.mcp_relay_allow_edit);
         self.relay.restart(preferences, self.switch.clone(), cx);
+        self.apply_rights(preferences);
         self.refresh_tray(cx);
         cx.notify();
+    }
+
+    /// Права мосту — за тими дозволами, що є зараз.
+    pub fn apply_rights(&self, preferences: &Preferences) {
+        self.switch.set_edit(self.relay.may_edit(preferences));
     }
 
     /// Вікно відкрилося: зв’язок, який уже працює, не чіпати.
@@ -726,6 +731,10 @@ impl Agent {
 
     pub fn relay_changed(&mut self, cx: &mut Context<Self>) {
         self.relay.note_connected();
+        // Сервер міг забути дозвіл, з яким ішло й право редагувати.
+        if let Some(account) = &self.relay.account {
+            self.switch.set_edit(account.any_edit());
+        }
         self.notice_access(cx);
         self.refresh_tray(cx);
         cx.notify();
