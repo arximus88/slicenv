@@ -1197,7 +1197,7 @@ impl Workspace {
                             "Цей рушій аварійно завершувався навіть у сумісному режимі. Якщо нарізка не вдається, спробуйте іншу або новішу версію рушія."
                         })));
                     if let Some((target, target_version)) = better.clone() {
-                        warning = warning.child(ui::accent_button("engine-switch-better", IconName::ArrowRight,
+                        warning = warning.child(ui::tinted_button("engine-switch-better", IconName::ArrowRight,
                             crate::tr_format!("Перейти на {name}", name = engine_name(target.kind, &target_version).as_str()), !ws.engine_loading)
                             .when(!ws.engine_loading, |d| d.on_click(cx.listener(move |this,_,window,cx| this.activate_engine(Ok(target.clone()),window,cx)))));
                     }

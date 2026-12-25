@@ -13,6 +13,7 @@ use gpui::{
     AnyElement, Context, DragMoveEvent, Image, ObjectFit, Pixels, Point, SharedString, Window,
     div, img, prelude::*, px,
 };
+use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 
 use crate::{
@@ -83,10 +84,9 @@ impl Render for LibraryDrag {
             .w(px(264.))
             .p(px(6.))
             .rounded(px(6.))
-            .bg(z.panel)
             .border_1()
             .border_color(z.accent_border)
-            .shadow_lg()
+            .raised(ui::Layer::Menu)
             .opacity(0.94)
             .text_color(z.text)
             .child(
@@ -754,7 +754,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
         .min_h_0()
         .overflow_y_scroll()
         .child(content);
-    Some(crate::theme::bottom_corners(ui::dock(), false, true).child(header).child(body).into_any_element())
+    Some(ui::dock().child(header).child(body).into_any_element())
 }
 
 #[cfg(test)]

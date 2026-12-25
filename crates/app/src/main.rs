@@ -43,6 +43,7 @@ mod plate_slice;
 mod plate_strip;
 mod packages;
 mod panel_cache;
+mod panels;
 mod pattern_icons;
 mod preferences;
 mod mcp;

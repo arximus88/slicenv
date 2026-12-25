@@ -5,6 +5,7 @@ use gpui::{Context, Pixels, Point, SharedString, Window, div, prelude::*, px};
 use project::{DAffine3, DQuat, InstanceRef};
 use viewer::{Gizmo, GizmoKind, Handle, Screen};
 
+use crate::ui::Raised as _;
 use crate::{
     theme::zed,
     ui::{self, IconName, Toggle as _},
@@ -722,10 +723,10 @@ pub fn toolbar(ws: &Workspace, cx: &mut Context<Workspace>) -> impl IntoElement 
         .gap(px(3.))
         .p(px(6.))
         .rounded(px(if crate::theme::gnome() { 20. } else { 10. }))
-        .bg(z.panel.opacity(0.97))
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Bar)
+        .child(ui::halo(if crate::theme::gnome() { 20. } else { 10. }, true))
         .child(crate::history::buttons(ws, cx))
         .child(separator())
         .child(

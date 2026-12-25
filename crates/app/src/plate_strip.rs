@@ -14,6 +14,7 @@ use std::{
 };
 
 use gpui::{Context, Image, ImageFormat, ObjectFit, SharedString, Task, div, img, prelude::*, px};
+use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 
 use crate::{
@@ -984,10 +985,9 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
                     .p(px(STRIP_PAD))
                     .gap(px(6.))
                     .rounded(px(8.))
-                    .bg(z.panel.opacity(0.92))
                     .border_1()
                     .border_color(z.border_variant)
-                    .shadow_sm()
+                    .raised(ui::Layer::Bar)
                     .child(
                         div()
                             .id("plate-strip-list")

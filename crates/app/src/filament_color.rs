@@ -32,6 +32,7 @@ use gpui_component::{
 use serde_json::{Map, Value};
 use settings::PresetType;
 
+use crate::ui::Raised as _;
 use crate::{
     plate_strip::SlotColours,
     preset_editor::PresetEditor,
@@ -733,10 +734,9 @@ pub(crate) fn popover(ws: &Workspace, window: &mut Window, cx: &mut Context<Work
         .flex()
         .flex_col()
         .rounded(px(6.))
-        .bg(z.panel)
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Menu)
         .text_color(z.text)
         .font_family(crate::theme::UI_FONT)
         .on_mouse_down_out(cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {

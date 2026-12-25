@@ -34,7 +34,7 @@ Two parts make this work:
   and shadow follow the radius.
 - GPUI clips children to a rectangle only, so the app rounds every background that touches
   a corner itself: the workspace surface, the title bar, the wizard layer (`theme::window_corners`),
-  and whatever ends at the bottom — docks and the strip under the scene (`theme::bottom_corners`). The `Root` surface background is transparent and the window
+  the dimming layer under a dialog, and the strip at the bottom of the window (`theme::window_bottom`). The `Root` surface background is transparent and the window
   uses `WindowBackgroundAppearance::Transparent` on Linux.
 
 Corners next to a tiled edge, and all corners of a maximized or fullscreen window, stay

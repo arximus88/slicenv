@@ -485,7 +485,12 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
             .w(px(SIZE))
             .h(px(SIZE)),
         )
-        .child(
+        .child({
+            // Студія «Фото» темна в обох темах: іконки світлої теми на ній губилися б.
+            let on_dark = crate::theme::is_light()
+                && ws.page == crate::workspace::Page::Preview
+                && ws.preview.as_ref().is_some_and(|p| p.photo_on());
+            let icon_color = if on_dark { gpui::white() } else { crate::theme::zed().text_muted };
             div()
                 .absolute()
                 .bottom_0()
@@ -495,7 +500,7 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    ui::icon_button("navigation-home", IconName::Box, "Ізометрія (0)").on_click(
+                    ui::icon_button("navigation-home", IconName::Box, "Ізометрія (0)").text_color(icon_color).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.set_view(-100., 35.);
                             this.navigation.tween = None;
@@ -504,14 +509,14 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                     ),
                 )
                 .child(
-                    ui::icon_button("navigation-fit", IconName::Focus, "Вписати (Z)").on_click(
+                    ui::icon_button("navigation-fit", IconName::Focus, "Вписати (Z)").text_color(icon_color).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.zoom_to_fit();
                             cx.notify();
                         }),
                     ),
-                ),
-        )
+                )
+        })
         .into_any_element()
 }
 

@@ -33,7 +33,7 @@ import zipfile
 DISCARD, SAVE, CONFIRM = (826, 181), (945, 181), (943, 177)
 CLOSE_CROSS = (996, 90)
 EXIT_DISCARD, EXIT_SAVE = (826, 240), (945, 240)
-TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 858), (198, 858)
+TOOL_X, DOCK_X, DOCK_Y = (418, 183), (68, 811), (198, 811)
 LAYER_HEIGHT, BED = (1428, 456), (1428, 174)
 
 BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -867,11 +867,77 @@ def background_bed(app):
     assert changed < 700 * 480 * .02, f'the bed looks different: {changed:.0f} pixels'
 
 
-SCENARIOS = [cold_gcode, drop_on_preview, close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
+def dock_widths(app):
+    """A dragged width and a hidden panel outlive the page and the process; the scene keeps 420 px."""
+    app.clean_pair()
+    docks = lambda: (lambda shell: (shell['docks'], shell['dock_widths']))(app.settle()['shell'])
+    prefs = app.home / 'c/slicenv/preferences.json'
+
+    def drag(start, end):
+        app.xdotool('windowmove', app.window, 0, 30)
+        app.xdotool('mousemove', start, 430)
+        time.sleep(.2)
+        app.xdotool('mousedown', 1)
+        for step in range(1, 11):
+            app.xdotool('mousemove', start + (end - start) * step // 10, 430)
+            time.sleep(.02)
+        app.settle()
+        before = prefs.read_text() if prefs.exists() else ''
+        app.xdotool('mouseup', 1)
+        app.settle()
+        return before
+    assert docks() == ([True, True], [272, 380]), docks()
+    assert '"panels"' not in drag(272, 440), 'written to disk while dragging'
+    assert docks() == ([True, True], [440, 380]), docks()
+    app.key('ctrl+3', 'ctrl+2')
+    assert docks()[1] == [440, 380], f'the width is lost between pages: {docks()}'
+    app.key('ctrl+b')
+    drag(1, 300)
+    app.key('ctrl+4')
+    assert docks()[0] == [True, False], 'hidden objects hid the printers too'
+    app.key('ctrl+2', 'ctrl+b')
+    assert docks()[1] == [440, 380], f'the edge of a hidden panel moved: {docks()}'
+    drag(1180, 100)
+    app.xdotool('windowsize', app.window, 1280, 800)
+    app.wait(lambda s: s['shell']['project_bar_room'] == 420, 'scene of 420 px')
+    app.xdotool('windowsize', app.window, 960, 600)
+    app.wait(lambda s: s['shell']['dock_widths'] == [240, 300], 'both panels narrowed')
+
+
+def add_printer_enter(app):
+    """Enter outside the fields must not close «Додати принтер» and lose what was typed."""
+    app.clean_pair()
+    app.key('ctrl+4')
+    app.click((915, 563))
+    assert app.settle()['shell']['wizard'], 'no dialog'
+    app.click((780, 430))
+    app.type('192.0.2.5')
+    app.click((700, 690))
+    app.key('Return')
+    assert app.settle()['shell']['wizard'], 'Enter closed the dialog'
+    app.key('Escape')
+    assert not app.settle()['shell']['wizard'], 'Escape does nothing'
+    app.click((915, 563))
+    app.key('Return')
+    assert not app.settle()['shell']['wizard'], 'nothing typed: Enter is «Готово»'
+
+
+def decimal_comma(app):
+    """«0,3» is 0.3; leaving the field again is not another edit."""
+    app.clean_pair()
+    app.click(LAYER_HEIGHT)
+    app.type('0,3')
+    app.key('Tab')
+    state = app.settle()
+    assert state['process_dirty'] and not state['shell']['toasts'], state['shell']['toasts']
+    assert '0,3' in state['shell']['ready'][1], state['shell']['ready']
+
+
+SCENARIOS = [dock_widths, add_printer_enter, cold_gcode, drop_on_preview, close_dialog, close_dialog_other_project, app_dialog_stays, dialog_keys, dialog_exits,
              dialog_enter, enter_keeps, page_keys, tool_panel, thumbnails,
              save_as, save_and_close, typed_position, dock_fields, failed_reload, exit_asks, exit_title_bar, exit_title_bar_zed, exit_saves, exit_save_fails, exit_typed,
              exit_clean, session_ends, display_lost, background_keeps, background_draft_fails]
-WITH_ENGINE = [typed_setting, bed_type, background_bed]
+WITH_ENGINE = [decimal_comma, typed_setting, bed_type, background_bed]
 
 
 def run(scenario, args):

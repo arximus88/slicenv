@@ -3079,5 +3079,19 @@
   "Дивитися, нарізати й редагувати": "View, slice and edit",
   "Ще й додає моделі, рухає об’єкти та змінює налаштування. Зміни можна скасувати.": "Also adds models, moves objects and changes settings. You can undo the changes.",
   "Що дозволити цьому чату": "What this chat may do",
-  "До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.": "The chat has no access to files or the printer. You can change this later in Settings."
+  "До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.": "The chat has no access to files or the printer. You can change this later in Settings.",
+  "Типовий вигляд панелей": "Default panel layout",
+  "Повертає початкову ширину бічних панелей і показує приховані.": "Restores the original width of the side panels and shows the hidden ones.",
+  "Панелі мають типовий вигляд": "Panels are back to the default layout",
+  "Відновити": "Restore",
+  "Нарізка може не підійти до принтера": "This slice may not suit the printer",
+  "Нагрів столу": "Bed heating",
+  "Перевірте, що стоїть на принтері, виберіть те саме в програмі й наріжте заново.": "Check what is on the printer, select the same in the app and slice again.",
+  "у файлі {sliced} мм, у програмі вибрано {selected} мм": "{sliced} mm in the file, {selected} mm selected in the app",
+  "у файлі {sliced}, у програмі вибрано {selected}": "{sliced} in the file, {selected} selected in the app",
+  "у файлі до {temp:.0} °C — забагато для {plate}": "up to {temp:.0} °C in the file — too hot for {plate}",
+  "у файлі {types}, на зовнішній котушці — {loaded}": "{types} in the file, {loaded} on the external spool",
+  "Друк піде із зовнішньої котушки: можна замінити й саму котушку.": "The print uses the external spool: you can swap it instead.",
+  "у файлі {types}, в AMS — {loaded}": "{types} in the file, {loaded} in the AMS",
+  "Друк піде із зовнішньої котушки, не з AMS: перевірте, який філамент на ній.": "The print uses the external spool, not the AMS: check what’s on it."
 }

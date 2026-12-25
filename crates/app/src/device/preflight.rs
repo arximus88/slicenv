@@ -11,7 +11,29 @@ use super::{bed_type_label, job, print_paths};
 /// Одна порада: про що вона й готовий текст для показу.
 pub struct Advice {
     pub kind: Kind,
+    /// Повна порада: сама в діалозі.
     pub text: String,
+    /// Те саме рядком спільного блоку, коли порад про файл кілька. `None` — не про файл.
+    pub row: Option<Row>,
+}
+
+/// Рядок блоку: лише факт. Що робити, блок каже один раз ([`FIX`]).
+pub struct Row {
+    pub label: &'static str,
+    pub fact: String,
+    /// Що ще зробити саме з цим, крім спільного.
+    pub also: Option<&'static str>,
+}
+
+/// Заголовок спільного блоку порад про файл.
+pub const TITLE: &str = "Нарізка може не підійти до принтера";
+/// Спільна порада блоку.
+pub const FIX: &str = "Перевірте, що стоїть на принтері, виберіть те саме в програмі й наріжте заново.";
+
+/// Поради про файл, зібрані в один блок. Одна порада — не блок: її видно окремим рядком.
+pub fn block(advices: &[Advice]) -> Vec<&Row> {
+    let rows: Vec<_> = advices.iter().filter_map(|a| a.row.as_ref()).collect();
+    if rows.len() > 1 { rows } else { Vec::new() }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,15 +75,11 @@ pub struct Inputs<'a> {
 pub fn preflight(i: &Inputs) -> Vec<Advice> {
     let mut out = Vec::new();
     if let Some(text) = busy_text(i.status) {
-        out.push(Advice { kind: Kind::Busy, text });
+        out.push(Advice { kind: Kind::Busy, text, row: None });
     }
-    if let Some(text) = nozzle_text(i) {
-        out.push(Advice { kind: Kind::Nozzle, text });
-    }
-    out.extend(bed_texts(i).map(|text| Advice { kind: Kind::Bed, text }));
-    if let Some(text) = filament_text(i) {
-        out.push(Advice { kind: Kind::Filament, text });
-    }
+    out.extend(nozzle_advice(i));
+    out.extend(bed_advices(i));
+    out.extend(filament_advice(i));
     out
 }
 
@@ -105,7 +123,7 @@ fn busy_text(status: Option<&PrinterStatus>) -> Option<String> {
 
 /// Сопло нарізки проти вибраного профілю принтера. Інша модель принтера вже має своє
 /// попередження в діалозі (і блокує прямі маршрути) — тоді сопло не дублюємо.
-fn nozzle_text(i: &Inputs) -> Option<String> {
+fn nozzle_advice(i: &Inputs) -> Option<Advice> {
     if i
         .sliced_model
         .is_some_and(|m| print_paths::model_mismatch(m, i.printer_model))
@@ -117,31 +135,54 @@ fn nozzle_text(i: &Inputs) -> Option<String> {
         return None;
     }
     let (sliced, selected) = (crate::i18n::decimal(&sliced.to_string()), crate::i18n::decimal(&selected.to_string()));
-    Some(crate::tr_format!(
-        "Нарізано для сопла {sliced} мм, а вибрано {selected} мм. Виберіть профіль сопла, що стоїть на принтері, і наріжте заново."
-    ))
+    Some(Advice {
+        kind: Kind::Nozzle,
+        text: crate::tr_format!(
+            "Нарізано для сопла {sliced} мм, а вибрано {selected} мм. Виберіть профіль сопла, що стоїть на принтері, і наріжте заново."
+        ),
+        row: Some(Row {
+            label: "Сопло",
+            fact: crate::tr_format!("у файлі {sliced} мм, у програмі вибрано {selected} мм"),
+            also: None,
+        }),
+    })
 }
 
 /// Тип столу нарізки проти вибраного на «Підготовці» і температура столу проти
 /// пластини. Про фізичну пластину на принтері прошивка не повідомляє, тож порівнюємо
 /// з вибором користувача.
-fn bed_texts(i: &Inputs) -> impl Iterator<Item = String> {
+fn bed_advices(i: &Inputs) -> impl Iterator<Item = Advice> {
     let type_note = (!i.sliced_bed.is_empty() && !i.selected_bed.is_empty() && !same_bed(i.sliced_bed, i.selected_bed)).then(|| {
-        crate::tr_format!(
-            "Нарізано для столу {sliced}, а вибрано {selected}. Перевірте, який стоїть на принтері: якщо не {sliced}, наріжте заново.",
-            sliced = bed_type_label(i.sliced_bed),
-            selected = bed_type_label(i.selected_bed)
-        )
+        let (sliced, selected) = (bed_type_label(i.sliced_bed), bed_type_label(i.selected_bed));
+        Advice {
+            kind: Kind::Bed,
+            text: crate::tr_format!(
+                "Нарізано для столу {sliced}, а вибрано {selected}. Перевірте, який стоїть на принтері: якщо не {sliced}, наріжте заново."
+            ),
+            row: Some(Row {
+                label: "Стіл",
+                fact: crate::tr_format!("у файлі {sliced}, у програмі вибрано {selected}"),
+                also: None,
+            }),
+        }
     });
     // Cool Plate — низькотемпературна (PLA, ~35–40 °C): 60 °C і вище — точно не для неї.
     let temp_note = (i.sliced_bed == "cool_plate" || i.sliced_bed == "textured_cool_plate")
         .then(|| i.bed_temp.filter(|t| *t >= 60.))
         .flatten()
         .map(|temp| {
-            crate::tr_format!(
-                "Стіл грітиметься до {temp:.0} °C — для «{plate}» це забагато. Перевірте, який стіл на принтері, і наріжте заново.",
-                plate = bed_type_label(i.sliced_bed)
-            )
+            let plate = bed_type_label(i.sliced_bed);
+            Advice {
+                kind: Kind::Bed,
+                text: crate::tr_format!(
+                    "Стіл грітиметься до {temp:.0} °C — для «{plate}» це забагато. Перевірте, який стіл на принтері, і наріжте заново."
+                ),
+                row: Some(Row {
+                    label: "Нагрів столу",
+                    fact: crate::tr_format!("у файлі до {temp:.0} °C — забагато для {plate}"),
+                    also: None,
+                }),
+            }
         });
     type_note.into_iter().chain(temp_note)
 }
@@ -149,7 +190,7 @@ fn bed_texts(i: &Inputs) -> impl Iterator<Item = String> {
 /// Філамент нарізки проти того, що завантажено в принтер. Завдання завжди надсилається
 /// без AMS-мапінгу — з зовнішньої котушки, тому вирішальна зовнішня котушка; про неї
 /// й порада. Відома лише AMS — м’якша порада перевірити.
-fn filament_text(i: &Inputs) -> Option<String> {
+fn filament_advice(i: &Inputs) -> Option<Advice> {
     if i.filament_types.is_empty() {
         return None;
     }
@@ -169,11 +210,18 @@ fn filament_text(i: &Inputs) -> Option<String> {
         Some(loaded) => {
             let known = i.filament_types.iter().any(|t| material_matches(t, &loaded));
             (!known).then(|| {
-                crate::tr_format!(
-                    "Нарізано для {types}, а на зовнішній котушці — {loaded}. Друк піде саме з неї: замініть котушку або наріжте заново.",
-                    types = types(),
-                    loaded = material_label(&loaded)
-                )
+                let (types, loaded) = (types(), material_label(&loaded));
+                Advice {
+                    kind: Kind::Filament,
+                    text: crate::tr_format!(
+                        "Нарізано для {types}, а на зовнішній котушці — {loaded}. Друк піде саме з неї: замініть котушку або наріжте заново."
+                    ),
+                    row: Some(Row {
+                        label: "Філамент",
+                        fact: crate::tr_format!("у файлі {types}, на зовнішній котушці — {loaded}"),
+                        also: Some("Друк піде із зовнішньої котушки: можна замінити й саму котушку."),
+                    }),
+                }
             })
         }
         None => {
@@ -192,11 +240,18 @@ fn filament_text(i: &Inputs) -> Option<String> {
                 ams.iter().any(|l| material_matches(t, l))
             });
             (!ams.is_empty() && !known).then(|| {
-                crate::tr_format!(
-                    "Нарізано для {types}, а в AMS — {loaded}. Друк піде із зовнішньої котушки, не з AMS: перевірте, який філамент на ній.",
-                    types = types(),
-                    loaded = ams.join(", ")
-                )
+                let (types, loaded) = (types(), ams.join(", "));
+                Advice {
+                    kind: Kind::Filament,
+                    text: crate::tr_format!(
+                        "Нарізано для {types}, а в AMS — {loaded}. Друк піде із зовнішньої котушки, не з AMS: перевірте, який філамент на ній."
+                    ),
+                    row: Some(Row {
+                        label: "Філамент",
+                        fact: crate::tr_format!("у файлі {types}, в AMS — {loaded}"),
+                        also: Some("Друк піде із зовнішньої котушки, не з AMS: перевірте, який філамент на ній."),
+                    }),
+                }
             })
         }
     }
@@ -385,6 +440,65 @@ mod tests {
         // Багато сопел у рядку — береться перше.
         i.sliced_nozzle = Some("0.4;0.6");
         assert_eq!(kinds(&preflight(&i)), ["nozzle"]);
+    }
+
+    /// Усі поєднання порад: одна лишається рядком, від двох — блок з усіма фактами, де «наріжте
+    /// заново» сказано один раз, а зайнятий принтер стоїть окремо.
+    #[test]
+    fn several_file_advices_make_one_block_without_losing_facts() {
+        let petg = types(&["PETG"]);
+        for bits in 0..64u32 {
+            let on = |bit: u32| bits & (1 << bit) != 0;
+            let (busy, nozzle, bed, hot, spool, ams) = (on(0), on(1), on(2), on(3), on(4), on(5));
+            if spool && ams {
+                continue;
+            }
+            let pla = || Some(cloud::Tray { tray_type: Some("PLA".into()), ..Default::default() });
+            let s = PrinterStatus {
+                gcode_state: Some(if busy { "RUNNING" } else { "IDLE" }.into()),
+                vt_tray: spool.then(pla).flatten(),
+                ams: ams.then(|| cloud::AmsStatus {
+                    units: vec![cloud::AmsUnit { trays: pla().into_iter().collect(), ..Default::default() }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut i = inputs();
+            i.status = Some(&s);
+            i.filament_types = &petg;
+            i.sliced_nozzle = Some("0.6");
+            i.selected_nozzle = Some(if nozzle { "0.4" } else { "0.6" });
+            i.sliced_bed = "cool_plate";
+            i.selected_bed = if bed { "textured_plate" } else { "cool_plate" };
+            i.bed_temp = Some(if hot { 65. } else { 35. });
+            let out = preflight(&i);
+            let count = [nozzle, bed, hot, spool || ams].into_iter().filter(|x| *x).count();
+            assert_eq!(out.len(), count + usize::from(busy), "{bits:b}");
+            assert_eq!(out.iter().filter(|a| a.row.is_none()).count(), usize::from(busy), "{bits:b}");
+            let rows = block(&out);
+            assert_eq!(rows.len(), if count > 1 { count } else { 0 }, "{bits:b}");
+            if rows.is_empty() {
+                continue;
+            }
+            let text = rows
+                .iter()
+                .map(|r| format!("{}: {} {}", r.label, r.fact, r.also.unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!text.contains("наріжте заново"), "{text}");
+            for (shown, facts) in [
+                (nozzle, vec!["у файлі 0,6 мм", "у програмі вибрано 0,4 мм"]),
+                (bed, vec!["у файлі Cool Plate", "у програмі вибрано Textured PEI Plate"]),
+                (hot, vec!["до 65 °C", "забагато для Cool Plate"]),
+                (spool, vec!["у файлі PETG", "на зовнішній котушці — PLA", "замінити й саму котушку"]),
+                (ams, vec!["у файлі PETG", "в AMS — PLA", "не з AMS", "перевірте"]),
+            ] {
+                for fact in facts {
+                    assert!(!shown || text.contains(fact), "{fact}: {text}");
+                }
+            }
+        }
+        assert!(FIX.contains("стоїть на принтері") && FIX.contains("наріжте заново"));
     }
 
     #[test]

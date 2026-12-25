@@ -47,8 +47,7 @@ pub fn render(
 pub const SETTINGS_PANEL: &str = "prepare-settings";
 
 /// Три колонки Zed зі змінною шириною; доки ховаються із заголовка вікна або Ctrl+B / Ctrl+Alt+B.
-/// Правий док — панель «Друк» (однакова ширина на обох сторінках), лівий у Preview —
-/// статистика нарізки: таблиця на кілька колонок, їй треба ширше.
+/// Ширини, видимість і межа сцени — `crate::panels`.
 pub fn docked(
     id: &'static str,
     ws: &mut Workspace,
@@ -59,9 +58,18 @@ pub fn docked(
 ) -> impl IntoElement {
     // Панель режимів і дій проєкту плаває поверх сцени вгорі центру.
     let center = ws.with_project_bar(center, cx);
-    let (left_shown, right_shown) = (ws.left_dock_shown(), ws.right_dock_shown());
-    let mut group = h_resizable(id);
-    if left.is_some() && !left_shown {
+    let fit = ws.dock_fit();
+    let state = ws.dock_state(id, &fit, cx);
+    let (has_left, has_right) = (left.is_some(), right.is_some());
+    let edge_hidden = has_left && fit.left.is_none();
+    let workspace = cx.entity().downgrade();
+    let mut group = h_resizable(id).with_state(&state).on_resize(move |state, _, cx| {
+        let sizes: Vec<f32> = state.read(cx).sizes().iter().map(|s| f32::from(*s)).collect();
+        let left = sizes.first().copied().filter(|_| has_left);
+        let right = sizes.last().copied().filter(|_| has_right);
+        workspace.update(cx, |ws, cx| ws.docks_resized(left, right, cx)).ok();
+    });
+    if edge_hidden {
         // Роздільник перед сценою gpui-base малює й тоді, коли лівий док схований: лінія стояла б
         // краєм вікна й вилазила за його заокруглений кут. Роздільники малюються зліва направо.
         let first = std::cell::Cell::new(true);
@@ -70,33 +78,27 @@ pub fn docked(
             if first.replace(false) { Some(div().into_any_element()) } else { line(handle, window, cx) }
         }));
     }
+    let dock = |content: AnyElement, shown: Option<crate::panels::Shown>| {
+        let panel = resizable_panel().fixed().visible(shown.is_some()).child(content);
+        match shown {
+            Some(s) => panel.size(px(s.width)).size_range(px(s.min)..px(s.max)),
+            None => panel,
+        }
+    };
     if let Some(left) = left {
-        let (size, range) = if id == "preview-docks" {
-            (460., 380.0..640.)
-        } else {
-            (272., 200.0..480.)
-        };
-        group = group.child(
-            resizable_panel()
-                .size(px(size))
-                .size_range(px(range.start)..px(range.end))
-                .fixed()
-                .visible(left_shown)
-                .child(left),
-        );
+        group = group.child(dock(left, fit.left));
     }
-    group = group.child(resizable_panel().child(center));
+    // Вікно, вужче за панель зі сценою, лишає сцені решту, а не виштовхує панель за край.
+    let taken = [fit.left, fit.right].into_iter().flatten().map(|d| d.width).sum::<f32>();
+    let scene = crate::panels::SCENE_MIN.min((ws.dock_room() - taken).max(100.));
+    group = group.child(resizable_panel().size_range(px(scene)..gpui::Pixels::MAX).child(center));
     if let Some(right) = right {
-        group = group.child(
-            resizable_panel()
-                .size(px(380.))
-                .size_range(px(300.)..px(640.))
-                .fixed()
-                .visible(right_shown)
-                .child(right),
-        );
+        group = group.child(dock(right, fit.right));
     }
-    group
+    // Невидимий край схованої лівої панелі не тягнеться: смужка забирає вказівник собі.
+    div().size_full().relative().child(group).when(edge_hidden, |d| {
+        d.child(div().absolute().left_0().top_0().bottom_0().w(px(5.)).occlude())
+    })
 }
 
 /// Ракурси Bambu Studio: клавіша, іконка, назва, азимут і кут над столом.
@@ -552,7 +554,7 @@ pub(crate) fn settings_panel(
     let process_title = title(ws, PresetType::Process, "Процес");
     let control = |el: AnyElement| div().px(px(10.)).pb(px(6.)).child(el);
 
-    crate::theme::bottom_corners(ui::dock(), false, true)
+    ui::dock()
         .child(ui::panel_header("Друк", Vec::new()))
         .child(engine_button(ws, cx))
         .children(status_strip(ws, cx))

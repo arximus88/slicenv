@@ -78,7 +78,9 @@ impl Role {
             Role::TopSolidInfill => [240.0, 64.0, 64.0],
             Role::BottomSurface => [102.0, 92.0, 199.0],
             Role::Ironing => [255.0, 140.0, 105.0],
-            Role::BridgeInfill | Role::InternalBridgeInfill => [77.0, 128.0, 186.0],
+            Role::BridgeInfill => [77.0, 128.0, 186.0],
+            // В OrcaSlicer — той самий синій, що й «Міст»; тут світліший, щоб їх розрізняти.
+            Role::InternalBridgeInfill => [130.0, 170.0, 255.0],
             Role::GapFill => [255.0, 255.0, 255.0],
             Role::Skirt => [0.0, 135.0, 110.0],
             Role::Brim => [0.0, 59.0, 110.0],
@@ -356,7 +358,19 @@ impl Toolpath {
 
 #[cfg(test)]
 mod tests {
-    use super::Segment;
+    use super::{Role, Segment};
+
+    /// Два типи з одним кольором у легенді не розрізнити.
+    #[test]
+    fn every_line_type_has_its_own_colour() {
+        for (i, a) in Role::ALL.iter().enumerate() {
+            for b in &Role::ALL[i + 1..] {
+                let (x, y) = (a.color_srgb(), b.color_srgb());
+                let distance: f32 = (0..3).map(|k| (x[k] - y[k]).abs()).sum();
+                assert!(distance > 0.08, "{a:?} і {b:?}: {x:?} {y:?}");
+            }
+        }
+    }
 
     /// Перегляд тримає мільйони сегментів: `accel: u16` вписано в наявне вирівнювання,
     /// тож розмір лишився 52 байти (замір до додавання поля — теж 52). Нове поле мало б

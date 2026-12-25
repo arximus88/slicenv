@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, Window, div, prelude::*, px};
+use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 use mcp::plate_fit::NoWork;
 use settings::guard::{Issue, Severity};
@@ -674,10 +675,9 @@ impl Workspace {
                 .px(px(10.))
                 .py(px(5.))
                 .rounded(px(6.))
-                .bg(z.panel)
                 .border_1()
                 .border_color(z.border)
-                .shadow_md()
+                .raised(ui::Layer::Bar)
                 .child(line)
                 .into_any_element(),
         )
@@ -750,11 +750,14 @@ fn button_element(id: impl Into<gpui::ElementId>, button: Button, width: f32, cx
                 .font_weight(FontWeight::SEMIBOLD)
                 .border_color(gpui::transparent_black())
                 .bg(z.accent_fill)
+                .shadow(crate::theme::fill_shadow())
                 .text_color(z.on_accent_fill)
                 .hover(|s| s.bg(z.accent_fill.opacity(0.88)))
                 .active(|s| s.bg(z.accent_fill.opacity(0.76))),
             (false, true) => d
                 .cursor_pointer()
+                .bg(z.element)
+                .control()
                 .border_color(z.border)
                 .text_color(z.text)
                 .hover(|s| s.bg(z.element_hover))
@@ -777,7 +780,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
     let z = zed();
     let step = ws.ready_step();
     let view = ws.ready_view(step);
-    let width = ws.project_bar.room();
+    let width = ws.project_bar.window.get();
     let progress = (step == Step::Slicing).then(|| ws.slice_progress()).flatten();
     let several = ws.can_slice_others();
 
@@ -877,7 +880,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         .gap(px(8.))
         .min_h(px(46.))
         .py(px(6.))
-        .pl(px(14.))
+        .pl(px(8.))
         .pr(px(8.))
         .bg(z.panel)
         .border_t_1()
@@ -890,13 +893,14 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
                 None => crate::widgets::progress_indeterminate("ready-progress"),
             }))
         })
+        .child(ws.dock_toggle(false, cx))
         .child(left)
         .children(debug_line(ws))
         .children(dismiss)
         .children(all)
-        .child(button);
-    let (left_open, right_open) = (ws.left_dock_shown(), ws.right_dock_shown());
-    crate::theme::bottom_corners(bar, !left_open, !right_open).into_any_element()
+        .child(button)
+        .child(ws.dock_toggle(true, cx));
+    crate::theme::window_bottom(bar).into_any_element()
 }
 
 #[cfg(test)]

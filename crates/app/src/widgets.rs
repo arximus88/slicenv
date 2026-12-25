@@ -16,6 +16,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
 };
 
+use crate::ui::Raised as _;
 use crate::{
     theme::zed,
     ui::{self, IconName, PrimaryAction as _},
@@ -475,6 +476,7 @@ impl Render for Dropdown {
                 } else {
                     d.cursor_pointer()
                         .bg(z.element)
+                        .control()
                         .border_color(if self.open || (self.focus.is_focused(window) && window.last_input_was_keyboard()) {
                             z.border_focused
                         } else {
@@ -614,10 +616,9 @@ impl Render for Dropdown {
                             .flex()
                             .flex_col()
                             .rounded(px(6.))
-                            .bg(z.panel)
                             .border_1()
                             .border_color(z.border)
-                            .shadow_lg()
+                            .raised(ui::Layer::Menu)
                             .text_color(z.text)
                             .font_family(crate::theme::UI_FONT)
                             .capture_key_down(cx.listener(Self::on_key))
@@ -1138,6 +1139,7 @@ fn field_with(state: &Entity<InputState>, input: Input, window: &Window, cx: &Ap
         .px(px(2.))
         .rounded(px(4.))
         .bg(z.element)
+        .control()
         .border_1()
         .border_color(if focused {
             z.border_focused
@@ -1212,7 +1214,7 @@ pub type ModalBuilder = Rc<
     ) -> AnyElement,
 >;
 
-/// Каркас модалки Zed: заголовок, тіло, дії; без затемнення, зверху по центру.
+/// Каркас модалки: заголовок, тіло, дії; зверху по центру, вікно під нею приглушене (`theme::scrim`).
 pub fn modal(
     title: impl Into<SharedString>,
     width: f32,
@@ -1220,16 +1222,15 @@ pub fn modal(
     footer: Option<AnyElement>,
 ) -> AnyElement {
     let z = zed();
-    div()
+    let surface = div()
         .w(px(width))
         .max_h(px(720.))
         .flex()
         .flex_col()
         .rounded(px(6.))
-        .bg(z.panel)
         .border_1()
         .border_color(z.border)
-        .shadow_lg()
+        .raised(ui::Layer::Dialog)
         .overflow_hidden()
         .child(
             div()
@@ -1272,8 +1273,9 @@ pub fn modal(
                 .border_t_1()
                 .border_color(z.border_variant)
                 .child(f)
-        }))
-        .into_any_element()
+        }));
+    // Обідок — поруч, а не всередині: поверхня обрізає свій вміст.
+    div().relative().child(ui::halo(crate::theme::DIALOG_RADIUS, false)).child(surface).into_any_element()
 }
 
 // ---- тости ----
@@ -1587,6 +1589,8 @@ impl crate::workspace::Workspace {
                             div()
                                 .absolute()
                                 .inset_0()
+                                .bg(crate::theme::scrim())
+                                .map(|d| crate::theme::window_corners(d, window, true, true))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| this.dismiss_modal(cx)),
@@ -1632,10 +1636,9 @@ impl crate::workspace::Workspace {
                     .pr(px(4.))
                     .py(px(6.))
                     .rounded(px(6.))
-                    .bg(z.panel)
                     .border_1()
                     .border_color(z.border)
-                    .shadow_lg()
+                    .raised(ui::Layer::Menu)
                     .text_sm()
                     .child(div().pt(px(3.)).child(ui::icon(icon).text_color(color)))
                     .child(div().flex_1().min_w_0().pt(px(1.)).child(t.text.clone()))

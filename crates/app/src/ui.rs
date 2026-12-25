@@ -15,6 +15,7 @@ use gpui::{
 use gpui_component::Icon;
 pub use gpui_kit_assets::IconName;
 
+pub use crate::theme::Layer;
 use crate::theme::{MONO_FONT, zed};
 
 fn translated(value: impl Into<SharedString>) -> String {
@@ -163,6 +164,11 @@ pub fn icon(name: IconName) -> Icon {
     Icon::new(name).size(px(14.))
 }
 
+/// Іконка з файлу застосунку (`assets.rs`), розміром як [`icon`].
+pub fn icon_file(path: &'static str) -> Icon {
+    Icon::empty().path(path).size(px(14.))
+}
+
 /// Кнопка в заголовку вікна: натискання не віддається заголовку. Інакше заголовок
 /// на найменшому русі миші запускає перетягування вікна, композитор забирає вказівник,
 /// відпускання не доходить і клік губиться (кнопка лишається «натиснутою»).
@@ -182,7 +188,7 @@ pub fn icon_button(
     icon_button_content(id, icon(name), tooltip)
 }
 
-fn icon_button_content(
+pub(crate) fn icon_button_content(
     id: impl Into<ElementId>,
     content: impl IntoElement,
     tooltip: impl Into<SharedString>,
@@ -277,6 +283,29 @@ pub fn danger_button(
         .map(dialog_button)
 }
 
+/// Об’єм: поверхня поверх іншої, поле, залита кнопка. Кольори, тіні й заокруглення — у
+/// [`crate::theme`]; викликати після власних `bg` і `rounded`.
+pub trait Raised: Sized + Styled {
+    /// Плаваюча смуга, меню чи діалог.
+    fn raised(mut self, layer: Layer) -> Self {
+        let z = zed();
+        self.style().box_shadow = Some(layer.shadow());
+        let raised = self.bg(z.raised);
+        match layer.radius() {
+            Some(radius) => raised.rounded(radius),
+            None => raised,
+        }
+    }
+
+    /// Поле вводу, список, кнопка з рамкою.
+    fn control(mut self) -> Self {
+        self.style().box_shadow = Some(crate::theme::control_shadow());
+        self
+    }
+}
+
+impl<E: Styled> Raised for E {}
+
 pub trait Toggle: Sized + Styled {
     /// Увімкнений перемикач: фон вибраного, як у кнопок доків Zed.
     fn toggled(self, on: bool) -> Self {
@@ -366,8 +395,60 @@ pub fn ghost_button_bare(id: impl Into<ElementId>, icon_name: IconName) -> State
         .map(dialog_button)
 }
 
-/// Головна дія — «тонований» стиль Zed: напівпрозорий акцент, акцентний текст.
-pub fn accent_button(
+/// Ширина обідка [`halo`] разом із його тонкою зовнішньою лінією.
+const HALO: f32 = 5.;
+
+/// Обідок мають лише першорядні поверхні: панель проєкту, панель інструментів і діалоги. Решта
+/// плаваючих смуг обходиться межею й тінню.
+///
+/// Напівпрозорий обідок навколо плаваючої поверхні: смуга 4 px і ледь помітна лінія зовні
+/// (виразна читалася б як друга рамка). Дитина
+/// поверхні з рамкою 1 px (`border`) або її обгортки без рамки; `radius` — заокруглення поверхні.
+pub fn halo(radius: f32, border: bool) -> gpui::Div {
+    let z = zed();
+    div()
+        .absolute()
+        .inset(px(-HALO - if border { 1. } else { 0. }))
+        .rounded(px(radius + HALO))
+        .border_1()
+        .border_color(z.border.opacity(0.22))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius + HALO - 1.))
+                .border(px(HALO - 1.))
+                .border_color(z.panel.opacity(0.6)),
+        )
+}
+
+/// Позначка кроку: пройдений — галочка, теперішній — залите коло з номером, наступний — тихий номер.
+/// Без контурів: на колі 20 px лінія в піксель разом із тонкою галочкою читається як шум.
+pub fn step_mark(number: usize, current: usize) -> gpui::Div {
+    let z = zed();
+    let mark = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded_full()
+        .text_size(px(12.))
+        .line_height(px(20.))
+        .font_weight(FontWeight::SEMIBOLD);
+    let digit = SharedString::from(number.to_string());
+    match number.cmp(&current) {
+        std::cmp::Ordering::Less => {
+            mark.bg(z.success.opacity(0.16)).child(icon(IconName::Check).size(px(14.)).text_color(z.success))
+        }
+        std::cmp::Ordering::Equal => mark.bg(z.accent_fill).text_color(z.on_accent_fill).child(digit),
+        std::cmp::Ordering::Greater => mark.bg(z.element_selected).text_color(z.text_muted).child(digit),
+    }
+}
+
+/// Дія поруч із головною або в рядку списку: тонований акцент. Залита кнопка на екрані має бути одна —
+/// [`accent_button`].
+pub fn tinted_button(
     id: impl Into<ElementId>,
     icon_name: IconName,
     label: impl Into<SharedString>,
@@ -397,6 +478,42 @@ pub fn accent_button(
             } else {
                 d.border_color(z.border_variant)
                     .text_color(z.text_placeholder)
+            }
+        })
+        .child(icon(icon_name))
+        .child(translated(label))
+        .when(enabled, dialog_button)
+}
+
+/// Головна дія діалогу чи сторінки: залита акцентом, як «Нарізати» в нижній смузі.
+pub fn accent_button(
+    id: impl Into<ElementId>,
+    icon_name: IconName,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Stateful<gpui::Div> {
+    let z = zed();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .px(px(12.))
+        .rounded(crate::theme::radius())
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .map(|d| {
+            if enabled {
+                d.cursor_pointer()
+                    .bg(z.accent_fill)
+                    .shadow(crate::theme::fill_shadow())
+                    .text_color(z.on_accent_fill)
+                    .hover(|s| s.bg(z.accent_fill.opacity(0.88)))
+                    .active(|s| s.bg(z.accent_fill.opacity(0.76)))
+            } else {
+                d.bg(z.element_hover).text_color(z.text_placeholder)
             }
         })
         .child(icon(icon_name))

@@ -343,12 +343,8 @@ pub struct Workspace {
     /// Грань під курсором для «покласти на грань»: інстанс, частина, трикутник.
     pub face_hover: Option<(project::InstanceRef, usize, usize)>,
 
-    /// Видимість лівого й правого доків (Ctrl+B / Ctrl+Alt+B, як у Zed).
-    pub left_dock: bool,
-    /// Правий док усіх сторінок, крім «Перегляду»: там своє правило (`right_dock_shown`).
-    pub right_dock: bool,
-    /// Вибір людини для правого дока «Перегляду»; `None` — за шириною вікна.
-    pub(crate) preview_right_dock: Option<bool>,
+    /// Ширина й видимість бічних панелей (Ctrl+B / Ctrl+Alt+B, як у Zed).
+    pub(crate) docks: crate::panels::Docks,
     /// Панель режимів і дій проєкту над центром сторінки: виміряна ширина, стиснення.
     pub(crate) project_bar: crate::project_bar::BarState,
 
@@ -570,7 +566,7 @@ impl Workspace {
                 cx.notify();
             },
         ));
-        let preview_right_dock = preferences.preview_right_dock;
+        let docks = crate::panels::Docks::new(&preferences.panels);
         let mut this = Self {
             mcp: Default::default(),
             access: Default::default(),
@@ -725,9 +721,7 @@ impl Workspace {
             panning: None,
             pan_grab: None,
             focus: cx.focus_handle(),
-            left_dock: true,
-            right_dock: true,
-            preview_right_dock,
+            docks,
             project_bar: Default::default(),
             frame: None,
             frame_size: (0, 0),
@@ -1615,7 +1609,6 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
-                .children(self.dock_toggles(cx))
                 .child(
                     roomy(ui::icon_button(
                         "open-preferences",
@@ -1629,6 +1622,7 @@ impl Workspace {
             gnome_title_bar(content, window)
         } else {
             TitleBar::new()
+                .h(px(TITLE_BAR_HEIGHT))
                 .on_close_window(|_, window, cx| crate::background::close_window(window, cx))
                 .child(content)
                 .into_any_element()
@@ -1636,7 +1630,7 @@ impl Workspace {
     }
 
     /// Чи є на сторінці лівий і правий доки, які можна сховати.
-    fn docks_here(&self) -> (bool, bool) {
+    pub(crate) fn docks_here(&self) -> (bool, bool) {
         match self.page {
             // Без бібліотеки й без вибраної моделі бічних панелей на «Головній» немає (`home::render`).
             Page::Home => (!self.library_roots.is_empty(), self.library_panel),
@@ -1646,67 +1640,42 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn left_dock_shown(&self) -> bool {
-        self.left_dock && self.docks_here().0
-    }
-
-    /// Правий док показано. На «Перегляді» дивляться на шари, а статистика ліворуч уже широка:
-    /// у вікні вужчому за [`WIDE_WINDOW`] панель «Друк» згорнута, доки людина її не відкриє.
-    pub(crate) fn right_dock_shown(&self) -> bool {
-        if self.page == Page::Preview {
-            preview_dock(self.preview_right_dock, self.project_bar.window.get())
-        } else {
-            self.right_dock && self.docks_here().1
-        }
-    }
-
-    fn toggle_left_dock(&mut self, cx: &mut Context<Self>) {
-        self.left_dock = !self.left_dock;
-        cx.notify();
-    }
-
-    fn toggle_right_dock(&mut self, cx: &mut Context<Self>) {
-        let open = !self.right_dock_shown();
-        if self.page == Page::Preview {
-            // Вибір, що збігається з типовим, — це «як типово»: він не прив’язує інші ширини вікна.
-            let auto = preview_dock(None, self.project_bar.window.get());
-            self.preview_right_dock = (open != auto).then_some(open);
-            self.preferences.preview_right_dock = self.preview_right_dock;
-            self.save_preferences(cx);
-        } else {
-            self.right_dock = open;
-        }
-        cx.notify();
-    }
-
-    /// Показує панель «Друк», щоб довести людину до параметра; збережений вибір не міняється.
-    pub(crate) fn reveal_right_dock(&mut self) {
-        if self.page == Page::Preview {
-            if !self.right_dock_shown() {
-                self.preview_right_dock = Some(true);
-            }
-        } else {
-            self.right_dock = true;
-        }
-    }
-
-    /// Перемикачі доків у заголовку: на всіх сторінках на тому самому місці.
-    fn dock_toggles(&self, cx: &mut Context<Self>) -> [gpui::Stateful<gpui::Div>; 2] {
+    /// Кнопка бічної панелі. На всіх сторінках на тому самому місці; відкриту панель показує
+    /// зафарбована частина іконки, сховану — сам контур.
+    pub(crate) fn dock_toggle(&self, right: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let gnome = crate::theme::gnome();
-        let (left, right) = self.docks_here();
-        let shape = move |d: gpui::Stateful<gpui::Div>| {
-            d.no_window_drag().when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
+        let (has_left, has_right) = self.docks_here();
+        let (id, outline, filled, tip) = if right {
+            ("toggle-right", IconName::PanelRight, "window/panel-right-open.svg", "Права панель (Ctrl+Alt+B)")
+        } else {
+            ("toggle-left", IconName::PanelLeft, "window/panel-left-open.svg", "Ліва панель (Ctrl+B)")
         };
-        [
-            shape(ui::icon_button("toggle-left", IconName::PanelLeft, "Ліва панель (Ctrl+B)"))
-                .toggled(self.left_dock_shown())
-                .inert(!left)
-                .when(left, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_left_dock(cx)))),
-            shape(ui::icon_button("toggle-right", IconName::PanelRight, "Права панель (Ctrl+Alt+B)"))
-                .toggled(self.right_dock_shown())
-                .inert(!right)
-                .when(right, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_right_dock(cx)))),
-        ]
+        let here = if right { has_right } else { has_left };
+        let open = here && if right { self.right_dock_shown() } else { self.left_dock_shown() };
+        let icon = if open { ui::icon_file(filled) } else { ui::icon(outline) };
+        ui::icon_button_content(id, icon.size(px(16.)), tip)
+            .no_window_drag()
+            .when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
+            .inert(!here)
+            .when(here, |d| d.on_click(cx.listener(move |this, _, _, cx| this.toggle_dock(right, cx))))
+    }
+
+    /// Нижня смуга сторінок без «Готово до друку» — лише кнопки панелей (варіант `Bottom`).
+    fn dock_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let z = zed();
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .h(px(34.))
+            .px(px(8.))
+            .bg(z.panel)
+            .border_t_1()
+            .border_color(z.border_variant)
+            .child(self.dock_toggle(false, cx))
+            .child(self.dock_toggle(true, cx));
+        crate::theme::window_bottom(bar)
     }
 
     /// Помилка фонової роботи (файл не відкрився, 3D не малюється) — сповіщення, що чекає на людину.
@@ -1717,13 +1686,6 @@ impl Workspace {
             self.toast_until_closed(crate::widgets::ToastKind::Error, text, cx);
         }
     }
-}
-
-/// Ширина вікна, від якої на «Перегляді» вистачає місця на обидва доки й сцену.
-const WIDE_WINDOW: f32 = 1500.;
-
-fn preview_dock(chosen: Option<bool>, window: f32) -> bool {
-    chosen.unwrap_or(window >= WIDE_WINDOW)
 }
 
 #[cfg(test)]
@@ -1765,20 +1727,6 @@ mod open_tests {
     }
 }
 
-#[cfg(test)]
-mod dock_tests {
-    use super::preview_dock;
-
-    #[test]
-    fn a_narrow_preview_hides_the_print_panel_until_asked() {
-        assert!(!preview_dock(None, 1280.));
-        assert!(preview_dock(None, 1920.));
-        // Вибір людини важливіший за ширину вікна.
-        assert!(preview_dock(Some(true), 1280.));
-        assert!(!preview_dock(Some(false), 1920.));
-    }
-}
-
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         ui::forget_menus();
@@ -1789,6 +1737,7 @@ impl Render for Workspace {
         let _profile = paths::profile::Span::new("Workspace::render");
         let z = zed();
         self.project_bar.window.set(f32::from(window.viewport_size().width));
+        self.measure_docks(f32::from(window.viewport_size().width), cx);
         self.sync_source_watch(cx);
         self.show_document_fields(window, cx);
         self.sync_window_title(window);
@@ -1815,6 +1764,12 @@ impl Render for Workspace {
         crate::theme::sync_window_radius();
         crate::theme::sync_bottom_corners(window);
         let overlays = self.overlays(window, cx);
+        let bottom = if self.shows_ready_strip() {
+            let strip = self.viewport_view("ready-strip", crate::ready::strip, cx);
+            div().flex_none().w_full().child(strip)
+        } else {
+            self.dock_bar(cx)
+        };
         // Рамку вікна (тінь, смуга зміни розміру) малює `Root` gpui-component 0.8 — один раз.
         // Друга рамка тут із іншою тінню (0 замість 20 px) щокадру перемикала
         // `set_client_inset` 20 ↔ 0: на X11 це `_GTK_FRAME_EXTENTS`, mutter двічі
@@ -2005,8 +1960,8 @@ impl Render for Workspace {
                         this.wizard_back(window, cx)
                     }
                 }))
-                .on_action(cx.listener(|this, _: &crate::ToggleLeftDock, _, cx| this.toggle_left_dock(cx)))
-                .on_action(cx.listener(|this, _: &crate::ToggleRightDock, _, cx| this.toggle_right_dock(cx)))
+                .on_action(cx.listener(|this, _: &crate::ToggleLeftDock, _, cx| this.toggle_dock(false, cx)))
+                .on_action(cx.listener(|this, _: &crate::ToggleRightDock, _, cx| this.toggle_dock(true, cx)))
                 .size_full()
                 .flex()
                 .flex_col()
@@ -2025,6 +1980,7 @@ impl Render for Workspace {
                         .child(content)
                         .children(self.activity_pill(cx)),
                 )
+                .child(bottom)
                 .children(overlays)
                 .when(self.scrub.is_some(), |d| {
                     d.child(div().absolute().inset_0().cursor_ew_resize())
@@ -2133,6 +2089,10 @@ mod package_tests {
         }
     }
 }
+
+/// Висота заголовка поза GNOME: по 8 px над і під кнопками 24 px. Кнопки вікна бібліотека
+/// розтягує на всю висоту, тож вони натискаються й біля самого верхнього краю.
+const TITLE_BAR_HEIGHT: f32 = 40.;
 
 /// Чи почато перетягування вікна за заголовок GNOME (між натисканням і першим рухом миші).
 static TITLE_DRAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
