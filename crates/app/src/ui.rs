@@ -398,7 +398,8 @@ pub fn ghost_button_bare(id: impl Into<ElementId>, icon_name: IconName) -> State
 /// Ширина обідка [`halo`] разом із його тонкою зовнішньою лінією.
 const HALO: f32 = 5.;
 
-/// Напівпрозорий обідок навколо плаваючої поверхні: смуга 4 px і тонка лінія зовні. Дитина
+/// Напівпрозорий обідок навколо плаваючої поверхні: смуга 4 px і ледь помітна лінія зовні
+/// (виразна читалася б як друга рамка). Дитина
 /// поверхні з рамкою 1 px (`border`) або її обгортки без рамки; `radius` — заокруглення поверхні.
 pub fn halo(radius: f32, border: bool) -> gpui::Div {
     let z = zed();
@@ -407,7 +408,7 @@ pub fn halo(radius: f32, border: bool) -> gpui::Div {
         .inset(px(-HALO - if border { 1. } else { 0. }))
         .rounded(px(radius + HALO))
         .border_1()
-        .border_color(z.border.opacity(0.55))
+        .border_color(z.border.opacity(0.22))
         .child(
             div()
                 .absolute()

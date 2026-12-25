@@ -1057,9 +1057,9 @@ impl LayerRow {
     fn width(self, modes: &[&str; 2], layers: &str, z: &str, h: &str) -> f32 {
         use crate::project_bar::CHAR;
         let text = |s: &str| s.chars().count() as f32 * CHAR;
-        // Дві кнопки режиму: поля, іконка, проміжок, підпис; рамка й поля перемикача.
+        // Дві кнопки режиму: поля, іконка, проміжок, підпис; проміжок між ними й відступ до тексту.
         let mode = |s: &str| if self >= LayerRow::Icons { 30. } else { 34. + text(s) };
-        let mut width = mode(modes[0]) + mode(modes[1]) + 8.;
+        let mut width = mode(modes[0]) + mode(modes[1]) + 6.;
         if self < LayerRow::ModeOnly {
             width += 8. + text(layers);
         }
@@ -1131,7 +1131,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .raised(ui::Layer::Bar)
         .child(ui::halo(8., true))
         .text_sm()
-        .child(crate::photo_mode::mode_switch(ws, row < LayerRow::Icons, cx))
+        .child(div().flex_none().mr(px(4.)).child(crate::photo_mode::mode_switch(ws, row < LayerRow::Icons, cx)))
         .when(row < LayerRow::ModeOnly, |d| d.child(div().flex_none().child(layers)))
         .when(row < LayerRow::NoHeight, |d| {
             d.child(

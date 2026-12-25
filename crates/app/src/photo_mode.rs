@@ -680,6 +680,7 @@ fn new_state(
 }
 
 /// Перемикач вигляду в тулбарі Preview: «Шари / Фото»; без `labels` — лише іконки з підказками.
+/// Власної рамки не має: край смуги, у якій він лежить, уже є, друга поруч — зайвий контур.
 pub fn mode_switch(ws: &Workspace, labels: bool, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let z = zed();
     let on = ws
@@ -717,10 +718,6 @@ pub fn mode_switch(ws: &Workspace, labels: bool, cx: &mut Context<Workspace>) ->
         .flex()
         .items_center()
         .gap(px(2.))
-        .p(px(2.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(z.border_variant)
         .child(segment("preview-mode-layers", IconName::Layers, "Шари", !on, false))
         .child(segment("preview-mode-photo", IconName::Camera, "Фото", on, true))
         .into_any_element()
