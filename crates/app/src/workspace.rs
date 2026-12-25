@@ -1623,6 +1623,7 @@ impl Workspace {
             gnome_title_bar(content, window)
         } else {
             TitleBar::new()
+                .h(px(TITLE_BAR_HEIGHT))
                 .on_close_window(|_, window, cx| crate::background::close_window(window, cx))
                 .child(content)
                 .into_any_element()
@@ -2063,6 +2064,10 @@ mod package_tests {
         }
     }
 }
+
+/// Висота заголовка поза GNOME: по 8 px над і під кнопками 24 px. Кнопки вікна бібліотека
+/// розтягує на всю висоту, тож вони натискаються й біля самого верхнього краю.
+const TITLE_BAR_HEIGHT: f32 = 40.;
 
 /// Чи почато перетягування вікна за заголовок GNOME (між натисканням і першим рухом миші).
 static TITLE_DRAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
