@@ -5,16 +5,23 @@ description: Send a 3D model to the Slicenv slicer running on the user's compute
 
 # Send a model to Slicenv
 
-This needs the Slicenv connector (tools such as `project_summary` and `create_upload`). If those tools are missing, tell the user to add the connector as the plugin README describes. Never ask the user to paste the connector token into the chat, and never print it: it belongs only in the connector's settings.
+This needs the Slicenv connector (tools such as `project_summary` and `create_upload`), which comes with this plugin. If those tools are missing or ask for sign-in, tell the user how to connect:
+
+1. In Slicenv: Settings (Ctrl+,) → Claude and other AI → Claude on the web, turn the connection on and click "Get a code".
+2. In Claude: connect the Slicenv connector and type the code on the sign-in page at `mcp.slicenv.borys.app`.
+3. In Slicenv: click "Allow" if the number is the same as on the page.
+
+The code belongs only on that page. Never ask the user to send the code or a token to the chat, and if they do, do not use or repeat it: ask them to click "Another code" in Slicenv.
 
 ## Steps
 
 1. **Check the connection.** Call `project_summary`.
    - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → Claude and other AI → Claude on the web. Stop until they have.
+   - The server says it is paused or that today's limit is used up: pass that on in plain words and stop. Retrying does not help.
    - "No project is open" is fine when you can edit: `add_model` creates one.
    - A project about something else is open: call `new_project`. It opens a new tab and leaves the user's project as it is. Add to the open project only when the user asks for that or it already holds this model.
    - `render_layers` missing: the same, the tool list is out of date.
-   - "Editing is off": ask the user to turn on "Allow editing from the chat" in the same place, then call the tool again.
+   - "Editing is off": ask the user to turn on "Allow editing from the chat" for this connection in the same place, then call the tool again.
    - `create_upload` missing: the tool list is out of date. Ask the user to refresh the connector in claude.ai (or remove and add it) and to open a new chat.
 2. **Export the model as 3MF** to a file in your sandbox, in millimetres, one object per printed part. Give every part a short unique name and keep the names between versions: they are how a changed part finds its place later. STL and OBJ also work but lose part names and colors. The limit is 30 MB: if the file is larger, reduce the triangle count instead of splitting it.
 3. **Get an upload address.** Call `create_upload`. The address works once and for 10 minutes.

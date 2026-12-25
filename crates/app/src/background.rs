@@ -144,6 +144,8 @@ pub(crate) struct Agent {
     autosave: Option<Task<()>>,
     /// Чернетки перед виходом уже записано.
     finished: bool,
+    /// Запит на доступ, про який уже сказано.
+    asked: Option<String>,
 }
 
 struct Handle(Entity<Agent>);
@@ -175,6 +177,7 @@ pub(crate) fn start(launch: Launch, requests: Option<Requests>, cloud: Rc<RefCel
         saving: None,
         autosave: None,
         finished: false,
+        asked: None,
     });
     cx.set_global(Handle(agent.clone()));
     cx.on_window_closed(window_closed).detach();
@@ -271,7 +274,7 @@ fn run_command(command: Command, cx: &mut App) {
 fn toggle_relay(cx: &mut App) -> bool {
     let agent = agent(cx);
     let flip = |preferences: &mut Preferences| {
-        let ready = !preferences.mcp_relay_url.is_empty();
+        let ready = crate::mcp_relay::is_set_up(preferences);
         if ready {
             preferences.mcp_relay_enabled = !preferences.mcp_relay_enabled;
         }
@@ -708,10 +711,15 @@ impl Agent {
 
     /// Перезапускає зв’язок за налаштуваннями; вимкнено — лише зупиняє.
     pub fn start_relay(&mut self, preferences: &Preferences, cx: &mut Context<Self>) {
-        self.switch.set_edit(preferences.mcp_relay_allow_edit);
         self.relay.restart(preferences, self.switch.clone(), cx);
+        self.apply_rights(preferences);
         self.refresh_tray(cx);
         cx.notify();
+    }
+
+    /// Права мосту — за тими дозволами, що є зараз.
+    pub fn apply_rights(&self, preferences: &Preferences) {
+        self.switch.set_edit(self.relay.may_edit(preferences));
     }
 
     /// Вікно відкрилося: зв’язок, який уже працює, не чіпати.
@@ -723,8 +731,22 @@ impl Agent {
 
     pub fn relay_changed(&mut self, cx: &mut Context<Self>) {
         self.relay.note_connected();
+        // Сервер міг забути дозвіл, з яким ішло й право редагувати.
+        if let Some(account) = &self.relay.account {
+            self.switch.set_edit(account.any_edit());
+        }
+        self.notice_access(cx);
         self.refresh_tray(cx);
         cx.notify();
+    }
+
+    /// Запит на доступ видно лише у вікні. Немає його чи людина в браузері — покликати сповіщенням.
+    fn notice_access(&mut self, cx: &mut Context<Self>) {
+        let request = self.relay.account.as_ref().and_then(|a| a.request()).map(|r| r.id);
+        if request.is_some() && request != self.asked && cx.active_window().is_none() {
+            notify("access", "Claude просить доступ до Slicenv", "Клацніть, щоб дозволити або відхилити.", cx);
+        }
+        self.asked = request;
     }
 
     /// Іконка є, лише коли людина дозволила працювати у фоні.
@@ -815,6 +837,7 @@ impl Agent {
             return;
         }
         if let Ok(mut preferences) = Preferences::load()
+            && preferences.mcp_relay_own
             && !preferences.mcp_relay_used
         {
             preferences.mcp_relay_used = true;

@@ -9,17 +9,37 @@
   // Файли віддаються до воркера; решта шляхів іде в `src/index.ts`.
   "assets": { "directory": "./public" },
   "durable_objects": {
-    "bindings": [{ "name": "DEVICE", "class_name": "Device" }]
+    "bindings": [
+      { "name": "DEVICE", "class_name": "Device" },
+      { "name": "HUB", "class_name": "Hub" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Device"] }],
+  // Лише додавати нові записи: зміна старих загубила б пристрої.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Device"] },
+    { "tag": "v2", "new_sqlite_classes": ["Hub"] }
+  ],
   "ratelimits": [
     // Груба межа на IP до звернення до Durable Object; точні межі — у самому об’єкті.
-    { "name": "IP_LIMIT", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } }
+    { "name": "IP_LIMIT", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } },
+    // `/mcp` і завантаження: запити всіх людей ідуть зі спільних адрес Claude, тож межа — на пристрій,
+    { "name": "DEVICE_LIMIT", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
+    // а на адресу — лише від потоку вигаданих пристроїв.
+    { "name": "FLOOD_LIMIT", "namespace_id": "1003", "simple": { "limit": 6000, "period": 60 } }
   ],
   "vars": {
     // Ідентифікатори пристроїв через кому. Порожньо — підключитися може будь-хто, хто знає адресу
     // воркера (його трафік іде у ваш рахунок). Для особистого воркера впишіть свій.
-    "ALLOWED_DEVICES": ""
+    "ALLOWED_DEVICES": "",
+    // Спільний сервер для всіх (docs/RELAY.md): "on" — відкрито, "off" — призупинено для всіх, крім
+    // ALLOWED_DEVICES. Порожньо — власний воркер, як раніше.
+    "SHARED": "",
+    // Межі спільного сервера на добу: на один пристрій і на всіх разом (безплатний план Cloudflare).
+    // Ключі: requests, uploads, mb, seconds (скільки тривали виклики). Чого не названо — без межі.
+    "DEVICE_DAILY": "requests=600 uploads=100 mb=1000 seconds=3600",
+    "SHARED_DAILY": "requests=50000 uploads=5000 mb=100000 seconds=80000",
+    // Чиїм застосункам можна просити доступ: домени їхніх client_id й адрес повернення.
+    "OAUTH_CLIENT_HOSTS": "claude.ai,claude.com"
   },
   // Журнали запитів Cloudflare містять URL, а в адресі завантаження є одноразовий ключ.
   "observability": {

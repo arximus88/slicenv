@@ -63,6 +63,8 @@ type Check = fn(&Session, &Value) -> Result<()>;
 
 struct Entry {
     name: &'static str,
+    /// Назва для людини: Claude показує її, коли питає дозволу. Обов’язкова в каталозі Claude.
+    title: &'static str,
     access: Access,
     /// Аргументи локального інструмента, яких віддалений клієнт не має.
     hidden: &'static [&'static str],
@@ -72,12 +74,12 @@ struct Entry {
     shared: Option<Filter>,
 }
 
-const fn own(name: &'static str, access: Access) -> Entry {
-    Entry { name, access, hidden: &[], check: None, shared: None }
+const fn own(name: &'static str, title: &'static str, access: Access) -> Entry {
+    Entry { name, title, access, hidden: &[], check: None, shared: None }
 }
 
-const fn shared(name: &'static str, access: Access, filter: Filter) -> Entry {
-    Entry { name, access, hidden: &[], check: None, shared: Some(filter) }
+const fn shared(name: &'static str, title: &'static str, access: Access, filter: Filter) -> Entry {
+    Entry { name, title, access, hidden: &[], check: None, shared: Some(filter) }
 }
 
 impl Entry {
@@ -94,45 +96,45 @@ impl Entry {
 
 /// Увесь віддалений перелік. Чого тут немає — закрито.
 ///
-/// Відкрити інструмент локального сервера — один рядок `shared(назва, доступ, |v| keep(v, поля))`
+/// Відкрити інструмент локального сервера — один рядок `shared(назва, заголовок, доступ, |v| keep(v, поля))`
 /// і його назва в тесті `the_tool_list_is_explicit`. Решту робить [`RemoteServer::call_shared`]:
 /// зайві аргументи, рядкові параметри рушія й шляхи не проходять у жоден бік. Інструмент, у схемі
 /// якого є шлях, URL чи вміст файлу ([`CLOSED_ARGS`]), так не відкрити — йому потрібна власна
 /// реалізація, як `add_model`.
 const TOOLS: &[Entry] = &[
     // Читання.
-    shared("explain_setting", Read, Value::clone),
-    shared("get_overrides", Read, overrides),
-    shared("get_profile", Read, profile),
-    shared("list_faces", Read, |v| keep(v, &["object", "instance", "total", "faces"])),
-    shared("list_profiles", Read, |v| keep(v, &["kind", "machine", "count", "names"])),
-    shared("project_summary", Read, summary),
-    own("pick", Read),
-    own("render_layers", Read),
-    own("render_plate", Read),
-    own("render_view", Read),
-    own("slice_plate", Read),
+    shared("explain_setting", "Explain a slicer setting", Read, Value::clone),
+    shared("get_overrides", "Show changed settings", Read, overrides),
+    shared("get_profile", "Read a profile", Read, profile),
+    shared("list_faces", "List flat faces of an object", Read, |v| keep(v, &["object", "instance", "total", "faces"])),
+    shared("list_profiles", "List profiles", Read, |v| keep(v, &["kind", "machine", "count", "names"])),
+    shared("project_summary", "Summarize the open project", Read, summary),
+    own("pick", "Identify a point in a render", Read),
+    own("render_layers", "Show sliced layers", Read),
+    own("render_plate", "Show a plate", Read),
+    own("render_view", "Show a plate from any side", Read),
+    own("slice_plate", "Slice a plate", Read),
     // Правки.
-    shared("arrange_plate", Edit, plate_objects),
-    shared("delete_objects", Destructive, plates),
-    shared("delete_plate", Destructive, plates),
-    shared("duplicate_object", Edit, plates).check(few_copies),
-    shared("lay_on_face", Edit, |v| keep(v, INSTANCE)),
-    shared("move_to_plate", Edit, plates).check(few_plates),
-    shared("new_project", Edit, summary),
-    shared("orient_plate", Edit, plate_objects),
-    shared("redo", Edit, |v| keep(v, &["applied", "label"])),
-    shared("rename_object", Edit, |v| keep(v, &["object", "name"])),
+    shared("arrange_plate", "Arrange a plate", Edit, plate_objects),
+    shared("delete_objects", "Delete objects", Destructive, plates),
+    shared("delete_plate", "Delete a plate", Destructive, plates),
+    shared("duplicate_object", "Duplicate an object", Edit, plates).check(few_copies),
+    shared("lay_on_face", "Lay an object on a face", Edit, |v| keep(v, INSTANCE)),
+    shared("move_to_plate", "Move objects to plates", Edit, plates).check(few_plates),
+    shared("new_project", "Start a new project", Edit, summary),
+    shared("orient_plate", "Auto-orient a plate", Edit, plate_objects),
+    shared("redo", "Redo the last undone change", Edit, |v| keep(v, &["applied", "label"])),
+    shared("rename_object", "Rename an object", Edit, |v| keep(v, &["object", "name"])),
     // Правки профілів, яких немає у файлі, відкидає лише людина.
-    shared("select_profiles", Destructive, |v| keep(v, &["selected", "previous", "undoable"])).hide(&["discard_edits"]),
-    shared("set_layer_ranges", Destructive, layer_ranges).check(no_hidden_ranges),
-    shared("transform_object", Edit, |v| keep(v, INSTANCE)),
-    shared("undo", Destructive, |v| keep(v, &["applied", "label"])),
-    shared("update_plates", Edit, plates).check(few_plates),
-    own("add_model", Edit),
-    own("create_upload", Edit),
-    own("replace_model", Edit),
-    own("set_overrides", Destructive),
+    shared("select_profiles", "Select profiles", Destructive, |v| keep(v, &["selected", "previous", "undoable"])).hide(&["discard_edits"]),
+    shared("set_layer_ranges", "Set height range settings", Destructive, layer_ranges).check(no_hidden_ranges),
+    shared("transform_object", "Move, rotate or scale an object", Edit, |v| keep(v, INSTANCE)),
+    shared("undo", "Undo the last change", Destructive, |v| keep(v, &["applied", "label"])),
+    shared("update_plates", "Add or edit plates", Edit, plates).check(few_plates),
+    own("add_model", "Add an uploaded model", Edit),
+    own("create_upload", "Get an upload address", Edit),
+    own("replace_model", "Replace a model with a new version", Edit),
+    own("set_overrides", "Change settings", Destructive),
 ];
 
 fn entry(name: &str) -> Option<&'static Entry> {
@@ -669,7 +671,6 @@ struct Slicing {
 /// Спільний стан зв’язку: запити stateless, тож усе, що живе довше за виклик, — тут.
 pub struct Remote {
     host: Arc<dyn Host>,
-    allow_edit: bool,
     pub(crate) uploads: Uploads,
     /// Адреса, до якої дописується ключ: `https://…/u/<пристрій>/`.
     upload_base: String,
@@ -680,10 +681,9 @@ pub struct Remote {
 }
 
 impl Remote {
-    pub fn new(host: Arc<dyn Host>, allow_edit: bool, cache: &std::path::Path, upload_base: String, client: [u8; 32]) -> Result<Self> {
+    pub fn new(host: Arc<dyn Host>, cache: &std::path::Path, upload_base: String, client: [u8; 32]) -> Result<Self> {
         Ok(Self {
             host,
-            allow_edit,
             uploads: Uploads::new(cache, client)?,
             upload_base,
             slicing: Mutex::default(),
@@ -697,7 +697,8 @@ impl Remote {
     }
 
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value> {
-        ensure!(allows(name, self.allow_edit), "інструмент недоступний");
+        // Право редагувати — в дозволу, не в зв’язку: його вже перевірив `RemoteServer::call_tool`.
+        ensure!(allows(name, true), "інструмент недоступний");
         self.host.call(name, operation)
     }
 
@@ -845,15 +846,17 @@ fn closed_setting(key: &str) -> anyhow::Error {
 #[derive(Clone)]
 pub struct RemoteServer {
     remote: Arc<Remote>,
+    /// Чи може редагувати той, від кого цей запит.
+    allow_edit: bool,
     /// Локальний сервер над тим самим хостом: виконує інструменти `shared`.
     local: Server,
     tool_router: ToolRouter<Self>,
 }
 
 impl RemoteServer {
-    pub fn new(remote: Arc<Remote>) -> Self {
+    pub fn new(remote: Arc<Remote>, allow_edit: bool) -> Self {
         // Перелік повний і без дозволу редагування: claude.ai запам’ятовує його й після ввімкнення не
-        // перечитує. Самі правки зупиняють `call_tool`, [`Remote::call`] і міст застосунку.
+        // перечитує. Самі правки зупиняють `call_tool` і міст застосунку.
         let local = Server::with_host(true, remote.host.clone());
         let mut own = Self::tool_router();
         let mut tool_router = ToolRouter::new();
@@ -862,11 +865,13 @@ impl RemoteServer {
                 None => own.map.remove(tool.name),
                 Some(filter) => local.tool_router.get(tool.name).and_then(|t| shared_route(t.clone(), tool, filter)),
             };
-            if let Some(route) = route {
+            if let Some(mut route) = route {
+                route.attr.title = Some(tool.title.into());
+                route.attr.annotations.get_or_insert_default().title = Some(tool.title.into());
                 tool_router.add_route(route);
             }
         }
-        Self { remote, local, tool_router }
+        Self { remote, allow_edit, local, tool_router }
     }
 
     /// Виклик інструмента локального сервера: аргументи — лише з його схеми й без закритих
@@ -1065,9 +1070,9 @@ impl RemoteServer {
         .await
     }
 
-    /// Get a one-time address (valid 10 minutes, 30 MB) for sending a 3MF, STL or OBJ file from your
-    /// sandbox to Slicenv. Run the returned curl command with your file; the response has the
-    /// `upload_id` for add_model. The address works once: call this again after a failed upload.
+    /// Create a one-time address (valid 10 minutes, 30 MB) that accepts a 3MF, STL or OBJ file for this
+    /// Slicenv. Returns the address and an equivalent curl command; the answer to the upload has the
+    /// `upload_id` for add_model and replace_model. An address works once: a failed upload needs a new one.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn create_upload(&self) -> CallToolResult {
         let remote = &self.remote;
@@ -1216,7 +1221,7 @@ impl RemoteServer {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for RemoteServer {
     fn get_info(&self) -> ServerConfig {
-        let edit = if self.remote.allow_edit {
+        let edit = if self.allow_edit {
             "If the open project is about something else, call new_project first: it opens a new tab. \
              To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
              After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
@@ -1240,7 +1245,7 @@ impl ServerHandler for RemoteServer {
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         // Інструменти редагування видно завжди (див. `RemoteServer::new`), а працюють лише з дозволом.
         let access = entry(&request.name).map(|t| t.access);
-        if !self.remote.allow_edit && access.is_some_and(|a| a != Read) {
+        if !self.allow_edit && access.is_some_and(|a| a != Read) {
             let text = "редагування вимкнено: попросіть людину ввімкнути в Slicenv Налаштування → «Claude й інші AI» → «Claude у вебі» → «Дозволити чату редагувати проєкт» і повторіть виклик";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
         }
@@ -1248,7 +1253,7 @@ impl ServerHandler for RemoteServer {
             self.remote.edits.fetch_add(1, Ordering::SeqCst);
         }
         let mut response = self.tool_router.call(ToolCallContext::new(self, request, context)).await?;
-        if !self.remote.allow_edit
+        if !self.allow_edit
             && let CallToolResponse::Complete(result) = &mut response
             && result.is_error == Some(true)
             && result.content.iter().filter_map(|c| c.as_text()).any(|t| t.text.starts_with("проєкт не відкрито"))
@@ -1307,14 +1312,14 @@ mod tests {
         // Усі рядки таблиці справді відкрилися: жоден не має закритих аргументів чи помилки в назві.
         let dir = tempfile::tempdir().unwrap();
         let host: Arc<dyn Host> = Arc::new(Mutex::new(Session::new(true)));
-        let server = RemoteServer::new(Arc::new(Remote::new(host, true, dir.path(), String::new(), [0; 32]).unwrap()));
+        let server = RemoteServer::new(Arc::new(Remote::new(host, dir.path(), String::new(), [0; 32]).unwrap()), true);
         assert_eq!(server.tool_router.map.len(), TOOLS.len());
         // Локальні інструменти з файлами рядком `shared` не відкрити.
         const CLOSED: [Entry; 7] = [
-            shared("open_project", Read, Value::clone), shared("save_project", Edit, Value::clone),
-            shared("gcode_stats", Read, Value::clone), shared("compare_engines", Read, Value::clone),
-            shared("add_model", Edit, Value::clone), shared("replace_model", Edit, Value::clone),
-            shared("render_view", Read, Value::clone),
+            shared("open_project", "", Read, Value::clone), shared("save_project", "", Edit, Value::clone),
+            shared("gcode_stats", "", Read, Value::clone), shared("compare_engines", "", Read, Value::clone),
+            shared("add_model", "", Edit, Value::clone), shared("replace_model", "", Edit, Value::clone),
+            shared("render_view", "", Read, Value::clone),
         ];
         static ENTRIES: [Entry; 7] = CLOSED;
         let select = &server.tool_router.get("select_profiles").unwrap().input_schema["properties"];
@@ -1436,7 +1441,7 @@ mod tests {
         config.json_response = true;
         let shared = remote.clone();
         let service: StreamableHttpService<_, LocalSessionManager> =
-            StreamableHttpService::new(move || Ok(RemoteServer::new(shared.clone())), Default::default(), config);
+            StreamableHttpService::new(move || Ok(RemoteServer::new(shared.clone(), true)), Default::default(), config);
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "slice_plate", "arguments": {"plate": plate}}});
         let request = axum::http::Request::post("/mcp")
@@ -1462,7 +1467,7 @@ mod tests {
             started: Default::default(),
             token: Default::default(),
         });
-        let mut remote = Remote::new(host.clone(), true, dir.path(), String::new(), [0; 32]).unwrap();
+        let mut remote = Remote::new(host.clone(), dir.path(), String::new(), [0; 32]).unwrap();
         remote.slice_wait = Duration::from_millis(100);
         let remote = Arc::new(remote);
 
@@ -1504,7 +1509,7 @@ mod tests {
             started: Default::default(),
             token: Default::default(),
         });
-        let remote = Arc::new(Remote::new(host.clone(), true, dir.path(), String::new(), [0; 32]).unwrap());
+        let remote = Arc::new(Remote::new(host.clone(), dir.path(), String::new(), [0; 32]).unwrap());
         let call = || {
             let remote = remote.clone();
             tokio::spawn(async move { slice_once(&remote, 1).await })

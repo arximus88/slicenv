@@ -53,6 +53,13 @@ impl Worker {
         worker
     }
 
+    /// Застосунок, що підключився до спільного сервера; `credentials` тут не використовуються.
+    pub async fn shared(listener: TcpListener, socket: WebSocketStream<TcpStream>, headers: HeaderMap, credentials: Credentials, link: Relay) -> Self {
+        let mut worker = Self { listener, socket, headers, offline: Value::Null, credentials, link, next: 1 };
+        worker.hello().await;
+        worker
+    }
+
     pub async fn hello(&mut self) {
         let hello = self.frame().await;
         assert_eq!(hello["t"], "hello");

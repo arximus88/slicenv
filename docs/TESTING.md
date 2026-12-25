@@ -7,7 +7,7 @@
 |---|---|---|---|
 | Unit- та інтеграційні тести | `cargo test --workspace` | — (GPU-тести без адаптера пропускаються) | ~2 хв збірки, секунди прогону |
 | Те саме, GPU обов’язковий | `SLICENV_REQUIRE_GPU=1 cargo test --workspace` | wgpu-адаптер | |
-| Воркер claude.ai | `cd relay && bun install && bun run check && bun test` ([RELAY.md](RELAY.md)) | bun, node | ~25 с |
+| Воркер claude.ai | `cd relay && bun install && bun run check && bun test` ([RELAY.md](RELAY.md)) | bun, node | ~60 с |
 | Переклади | `python3 -I crates/app/tools/check_translations.py` | python3 | <1 с |
 | Clippy, як у CI | див. [CI](#ci) | | |
 | Бюджети без вікна | `cargo run --release -p perf` | для GPU-частини — адаптер | ~10 с |

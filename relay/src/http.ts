@@ -1,23 +1,36 @@
+import type { Refusal } from "./access";
+import { REFUSED } from "./rpc";
+
 const encoder = new TextEncoder();
 
 export function fail(status: number, error: string, headers: Record<string, string> = {}): Response {
-  if (status === 401) headers["www-authenticate"] = "Bearer";
+  if (status === 401) headers["www-authenticate"] ??= "Bearer";
   if (status === 429) headers["retry-after"] = "60";
   return Response.json({ error }, { status, headers: { "cache-control": "no-store", ...headers } });
 }
 
+/** Відмова спільного сервера: застосунок упізнає її за заголовком. */
+export const refuse = (reason: Refusal) => fail(reason === "device-limit" ? 429 : 503, REFUSED[reason], { "x-slicenv-reason": reason });
+
 /** SHA-256 секрету з `Authorization: Bearer …`; `null` — заголовка немає або він не такий. */
 export async function bearerHash(request: Request): Promise<Uint8Array | null> {
   const secret = /^Bearer ([0-9a-f]{64})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-  return secret ? new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(secret))) : null;
+  return secret ? sha256(secret) : null;
 }
+
+export async function sha256(text: string): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
+}
+
+export const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+export const randomHex = (bytes: number) => toHex(crypto.getRandomValues(new Uint8Array(bytes)));
 
 export function sameHash(a: Uint8Array, b: Uint8Array): boolean {
   return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
 }
 
 /** `content-length` запиту: `null` — не заявлено, `undefined` — некоректний (`-1`, `1.5`, `1e9`). */
-export function declaredLength(request: Request): number | null | undefined {
+export function declaredLength(request: Request | Response): number | null | undefined {
   const text = request.headers.get("content-length");
   if (text === null) return null;
   return /^\d{1,15}$/.test(text) ? Number(text) : undefined;
@@ -45,7 +58,7 @@ export function fromHex(hex: string): Uint8Array | null {
 }
 
 /** Тіло як текст, не більше `limit` байтів; `null` — завелике. */
-export async function readText(request: Request, limit: number): Promise<string | null> {
+export async function readText(request: Request | Response, limit: number): Promise<string | null> {
   if ((declaredLength(request) ?? 0) > limit) return null;
   if (!request.body) return "";
   const decoder = new TextDecoder();

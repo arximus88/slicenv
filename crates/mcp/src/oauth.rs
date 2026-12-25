@@ -1,0 +1,560 @@
+//! Спільний сервер: код для входу, підтвердження людини й видані дозволи (docs/RELAY.md).
+//!
+//! Токени OAuth видає й перевіряє воркер, але дозвіл існує, лише коли його підтвердили тут:
+//! ідентифікатор вигадує застосунок, а запит із невідомим ідентифікатором відхиляє сам, хоч би що
+//! вирішив сервер. Тож помилка сервера не приведе сюди чужого чату, а «Відключити» діє й без зв’язку.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context as _, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::{
+    relay::{Address, Credentials, sha256_hex},
+    uploads::random_hex,
+};
+
+/// Спільний сервер. Єдине місце в коді; та сама адреса — у плагіні `integrations/claude-plugin`.
+pub const SHARED_SERVER: &str = "https://mcp.slicenv.borys.app";
+
+/// Адреса спільного сервера. `SLICENV_SHARED_RELAY` — для локальної перевірки, лише 127.0.0.1.
+pub fn shared_server() -> Address {
+    paths::env("SLICENV_SHARED_RELAY")
+        .and_then(|text| Address::parse(&text.to_string_lossy()).ok())
+        .filter(Address::is_local)
+        .unwrap_or_else(|| Address::parse(SHARED_SERVER).expect("стала адреса"))
+}
+
+/// Без схожих на вигляд символів: 0/O, 1/I/L, 2/Z, 5/S, 8/B, U/V. Те саме — у relay/src/oauth.ts.
+const ALPHABET: &[u8; 24] = b"34679ACDEFGHJKMNPQRTVWXY";
+/// Схвалений вхід, який Claude так і не завершив.
+const UNFINISHED: u64 = 10 * 60;
+/// Як часто час останнього запиту пишеться на диск.
+const USED_STEP: u64 = 10 * 60;
+
+/// Підключений Claude.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    pub id: String,
+    /// Як назвався застосунок, і домен, якому він належить.
+    pub client: String,
+    pub host: String,
+    /// Секунди від 1970.
+    pub created: u64,
+    pub used: Option<u64>,
+    /// Сервер підтвердив, що вхід завершено.
+    pub active: bool,
+    /// Чи може цей чат змінювати проєкт. Сервер про це не знає й змінити не може.
+    #[serde(default)]
+    pub edit: bool,
+}
+
+/// Відповідь людини на запит доступу.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Deny,
+    /// Дивитися й нарізати.
+    View,
+    /// Ще й редагувати.
+    Edit,
+}
+
+/// Хтось увів код і просить доступ.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessRequest {
+    pub id: String,
+    pub client: String,
+    pub host: String,
+    /// Куди піде дозвіл: домен або `localhost`.
+    pub redirect: String,
+    /// Дві літери країни, з якої відкрито сторінку входу; порожньо — невідомо.
+    pub country: String,
+    /// Те саме число показує сторінка входу.
+    pub number: u32,
+    pub until: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// Сервер ще не відповів.
+    Requested,
+    /// `text` — `XXXX-XXXX`.
+    Ready { text: String, until: Instant },
+    Refused,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Saved {
+    relay: String,
+    device_secret: String,
+    /// Ним лише запечатано адреси завантажень: назовні не показується й доступу не дає.
+    upload_secret: String,
+    grants: Vec<Grant>,
+}
+
+struct Inner {
+    saved: Saved,
+    code: Option<Code>,
+    /// Код, про який сервер ще не відповів: хеш і текст.
+    pending: Option<(String, String)>,
+    request: Option<AccessRequest>,
+    /// Є, доки є зв’язок.
+    out: Option<UnboundedSender<Value>>,
+    changed: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// Цей Slicenv на спільному сервері. Файл 0600, окремий від секретів власного воркера.
+pub struct Account {
+    path: PathBuf,
+    inner: Mutex<Inner>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+fn is_hex(text: &str, len: usize) -> bool {
+    text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Слова сервера, які побачить людина: один короткий рядок без керуючих символів.
+fn plain(text: &str) -> String {
+    // U+202A…U+202E, U+2066…U+2069 перевертають напрям тексту.
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars().filter(|c| !hidden(*c)).take(60).collect::<String>().trim().to_owned()
+}
+
+fn new_code() -> Result<String> {
+    let mut code = String::new();
+    while code.len() < 8 {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("генерація токена: {e}"))?;
+        // 240 ділиться на 24: кожен символ однаково ймовірний.
+        code.extend(bytes.iter().filter(|b| **b < 240).map(|b| char::from(ALPHABET[usize::from(b % 24)])).take(8 - code.len()));
+    }
+    Ok(code)
+}
+
+impl Account {
+    pub fn open(path: &Path, address: &Address) -> Result<Self> {
+        let read = |bytes: &[u8]| {
+            serde_json::from_slice::<Saved>(bytes)
+                .ok()
+                .filter(|s| is_hex(&s.device_secret, 64) && is_hex(&s.upload_secret, 64))
+        };
+        let saved = match std::fs::read(path) {
+            Ok(bytes) => read(&bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // Файл є, але зараз не читається: нові секрети мовчки від’єднали б Claude.
+            Err(e) => return Err(e.into()),
+        };
+        let saved = match saved.filter(|s| s.relay == address.origin()) {
+            Some(saved) => {
+                paths::fs_mode::set_mode(path, 0o600)?;
+                saved
+            }
+            None => {
+                paths::atomic::keep_unreadable(path, |bytes| read(bytes).is_some())?;
+                let saved = Saved {
+                    relay: address.origin(),
+                    device_secret: random_hex::<32>()?,
+                    upload_secret: random_hex::<32>()?,
+                    grants: Vec::new(),
+                };
+                save(path, &saved)?;
+                saved
+            }
+        };
+        let inner = Inner { saved, code: None, pending: None, request: None, out: None, changed: None };
+        Ok(Self { path: path.to_owned(), inner: Mutex::new(inner) })
+    }
+
+    /// Чи є вже підключення, без створення файлу.
+    pub fn exists(path: &Path) -> bool {
+        let saved = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Saved>(&b).ok());
+        saved.is_some_and(|s| s.grants.iter().any(|g| g.active))
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Ідентифікатор — хеш секрету: сервер перевіряє це сам, тож чужого не зайняти.
+    pub(crate) fn credentials(&self) -> Credentials {
+        let saved = &self.inner().saved;
+        let device_id = sha256_hex(&format!("slicenv-device:{}", saved.device_secret))[..32].to_owned();
+        Credentials::shared(saved.relay.clone(), device_id, saved.device_secret.clone(), saved.upload_secret.clone())
+    }
+
+    // ---------- для інтерфейсу ----------
+
+    /// Завершені підключення, найновіше перше.
+    pub fn grants(&self) -> Vec<Grant> {
+        let mut grants: Vec<_> = self.inner().saved.grants.iter().filter(|g| g.active).cloned().collect();
+        grants.sort_by_key(|g| std::cmp::Reverse(g.created));
+        grants
+    }
+
+    /// Код, що діє зараз.
+    pub fn code(&self) -> Option<Code> {
+        let mut inner = self.inner();
+        if matches!(&inner.code, Some(Code::Ready { until, .. }) if *until <= Instant::now()) {
+            inner.code = None;
+        }
+        inner.code.clone()
+    }
+
+    /// Новий код замість попереднього. `false` — немає зв’язку із сервером.
+    pub fn request_code(&self) -> Result<bool> {
+        let code = new_code()?;
+        let hash = sha256_hex(&format!("slicenv-code:{code}"));
+        let mut inner = self.inner();
+        let sent = inner.out.as_ref().is_some_and(|out| out.send(json!({"t": "code", "hash": hash})).is_ok());
+        if sent {
+            inner.code = Some(Code::Requested);
+            inner.pending = Some((hash, code));
+        }
+        Ok(sent)
+    }
+
+    /// Код більше не потрібен: він перестає діяти.
+    pub fn cancel_code(&self) {
+        let mut inner = self.inner();
+        inner.pending = None;
+        if inner.code.take().is_some()
+            && let Some(out) = &inner.out
+        {
+            let _ = out.send(json!({"t": "code", "hash": null}));
+        }
+    }
+
+    pub fn request(&self) -> Option<AccessRequest> {
+        let mut inner = self.inner();
+        inner.request.take_if(|r| r.until <= Instant::now());
+        inner.request.clone()
+    }
+
+    /// Відповідь людини. Дозвіл записується до відповіді серверу: невдалий запис — це відмова.
+    pub fn answer(&self, id: &str, answer: Answer) -> Result<()> {
+        let allow = answer != Answer::Deny;
+        let mut inner = self.inner();
+        let request = inner.request.take_if(|r| r.id == id).filter(|r| r.until > Instant::now());
+        let request = request.context("запит на доступ застарів: почніть підключення ще раз")?;
+        let mut grant = None;
+        let mut saved = Ok(());
+        if allow {
+            let new = Grant {
+                id: random_hex::<16>()?,
+                client: request.client,
+                host: request.host,
+                created: now(),
+                used: None,
+                active: false,
+                edit: answer == Answer::Edit,
+            };
+            inner.saved.grants.push(new.clone());
+            saved = save(&self.path, &inner.saved);
+            if saved.is_ok() {
+                grant = Some(new.id);
+            } else {
+                inner.saved.grants.pop();
+            }
+        }
+        let sent = inner.out.as_ref().is_some_and(|out| out.send(json!({"t": "auth_reply", "id": request.id, "grant": grant})).is_ok());
+        saved?;
+        ensure!(sent || !allow, "немає зв’язку із сервером: почніть підключення ще раз");
+        Ok(())
+    }
+
+    /// Дозволяє чи забороняє цьому чату редагувати, з наступного ж виклику. Заборона діє, навіть коли
+    /// не записалася; дозвіл без запису не діє.
+    pub fn set_edit(&self, id: &str, edit: bool) -> Result<()> {
+        let mut inner = self.inner();
+        let Some(grant) = inner.saved.grants.iter_mut().find(|g| g.id == id) else { return Ok(()) };
+        grant.edit = edit;
+        let saved = save(&self.path, &inner.saved);
+        if saved.is_err()
+            && let Some(grant) = inner.saved.grants.iter_mut().find(|g| g.id == id)
+        {
+            grant.edit = false;
+        }
+        saved
+    }
+
+    /// Чи може редагувати хоч один підключений чат.
+    pub fn any_edit(&self) -> bool {
+        self.inner().saved.grants.iter().any(|g| g.edit)
+    }
+
+    /// Дозвіл зникає тут одразу; сервер дізнається зараз або щойно з’явиться зв’язок.
+    pub fn disconnect(&self, id: &str) -> Result<()> {
+        let mut inner = self.inner();
+        inner.saved.grants.retain(|g| g.id != id);
+        if let Some(out) = &inner.out {
+            let _ = out.send(json!({"t": "revoke", "ids": [id]}));
+        }
+        save(&self.path, &inner.saved)
+    }
+
+    // ---------- для зв’язку ----------
+
+    pub(crate) fn on_change(&self, changed: Arc<dyn Fn() + Send + Sync>) {
+        self.inner().changed = Some(changed);
+    }
+
+    pub(crate) fn connected(&self, out: UnboundedSender<Value>) {
+        self.inner().out = Some(out);
+    }
+
+    /// Разом зі зв’язком зникають код і запит: відповісти на них уже нікому. Запит сервер повторить.
+    pub(crate) fn disconnected(&self) {
+        let mut inner = self.inner();
+        (inner.out, inner.code, inner.pending, inner.request) = (None, None, None, None);
+    }
+
+    /// Чи може цей дозвіл редагувати; `None` — такого дозволу немає, і звертатися не можна.
+    pub(crate) fn access(&self, grant: Option<&str>) -> Option<bool> {
+        let mut inner = self.inner();
+        let found = inner.saved.grants.iter_mut().find(|g| Some(g.id.as_str()) == grant)?;
+        let now = now();
+        let stale = found.used.is_none_or(|used| now.saturating_sub(used) >= USED_STEP);
+        let first = !std::mem::replace(&mut found.active, true);
+        let edit = found.edit;
+        if stale || first {
+            found.used = Some(now);
+            // Час останнього запиту — лише для показу.
+            let _ = save(&self.path, &inner.saved);
+            drop(inner);
+            self.notify();
+        }
+        Some(edit)
+    }
+
+    fn notify(&self) {
+        let changed = self.inner().changed.clone();
+        if let Some(changed) = changed {
+            changed();
+        }
+    }
+
+    pub(crate) fn code_reply(&self, hash: &str, expires_in: Option<u64>) {
+        {
+            let mut inner = self.inner();
+            let Some((_, code)) = inner.pending.take_if(|(h, _)| h == hash) else { return };
+            inner.code = Some(match expires_in {
+                Some(seconds) => Code::Ready {
+                    text: format!("{}-{}", &code[..4], &code[4..]),
+                    until: Instant::now() + Duration::from_secs(seconds.min(3600)),
+                },
+                None => Code::Refused,
+            });
+        }
+        self.notify();
+    }
+
+    pub(crate) fn asked(&self, request: AccessRequest) {
+        {
+            let mut inner = self.inner();
+            // Код уже використано.
+            (inner.code, inner.pending) = (None, None);
+            inner.request = Some(AccessRequest {
+                client: plain(&request.client),
+                host: plain(&request.host),
+                redirect: plain(&request.redirect),
+                country: Some(request.country).filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase())).unwrap_or_default(),
+                until: request.until.min(Instant::now() + Duration::from_secs(600)),
+                ..request
+            });
+        }
+        self.notify();
+    }
+
+    /// Вхід на сервері вже застарів.
+    pub(crate) fn gone(&self, id: &str) {
+        self.inner().request.take_if(|r| r.id == id);
+        self.notify();
+    }
+
+    /// Дозволи, чинні на сервері. Невідомі тут — відключені без зв’язку або чужі: їх треба відкликати.
+    pub(crate) fn synced(&self, ids: &[String]) {
+        {
+            let mut inner = self.inner();
+            let before = inner.saved.grants.clone();
+            let now = now();
+            for grant in &mut inner.saved.grants {
+                grant.active |= ids.contains(&grant.id);
+            }
+            inner.saved.grants.retain(|g| {
+                ids.contains(&g.id) || (!g.active && now.saturating_sub(g.created) < UNFINISHED)
+            });
+            let unknown: Vec<_> = ids.iter().filter(|id| !inner.saved.grants.iter().any(|g| g.id == **id)).collect();
+            if !unknown.is_empty()
+                && let Some(out) = &inner.out
+            {
+                let _ = out.send(json!({"t": "revoke", "ids": unknown}));
+            }
+            if inner.saved.grants != before {
+                let _ = save(&self.path, &inner.saved);
+            }
+        }
+        self.notify();
+    }
+}
+
+fn save(path: &Path, saved: &Saved) -> Result<()> {
+    let parent = path.parent().context("немає каталогу конфігурації")?;
+    std::fs::create_dir_all(parent)?;
+    Ok(paths::atomic::write_private(path, &serde_json::to_vec_pretty(saved)?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+    fn account(dir: &Path) -> (Account, UnboundedReceiver<Value>) {
+        let account = Account::open(&dir.join("mcp-claude.json"), &Address::parse("wss://a.example").unwrap()).unwrap();
+        let (out, sent) = unbounded_channel();
+        account.connected(out);
+        (account, sent)
+    }
+
+    fn ask(account: &Account, id: &str) {
+        account.asked(AccessRequest {
+            id: id.into(),
+            client: "Claude\u{202e}\n".into(),
+            host: "claude.ai".into(),
+            redirect: "claude.ai".into(),
+            country: "UA".into(),
+            number: 42,
+            until: Instant::now() + Duration::from_secs(60),
+        });
+    }
+
+    #[test]
+    fn the_plugin_uses_the_same_server() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/claude-plugin/.mcp.json");
+        let config: Value = serde_json::from_slice(&std::fs::read(root).unwrap()).unwrap();
+        assert_eq!(config["mcpServers"]["slicenv"]["url"], format!("{SHARED_SERVER}/mcp"));
+        assert_eq!(Address::parse(SHARED_SERVER).unwrap().connector_url(), format!("{SHARED_SERVER}/mcp"));
+    }
+
+    #[test]
+    fn codes_have_no_lookalikes_and_do_not_repeat() {
+        let codes: std::collections::HashSet<_> = (0..500).map(|_| new_code().unwrap()).collect();
+        assert_eq!(codes.len(), 500);
+        assert!(codes.iter().all(|c| c.len() == 8 && c.bytes().all(|b| ALPHABET.contains(&b))));
+        let used: std::collections::HashSet<_> = codes.iter().flat_map(|c| c.chars()).collect();
+        assert_eq!(used.len(), ALPHABET.len());
+    }
+
+    #[test]
+    fn a_code_is_shown_only_after_the_server_took_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, mut sent) = account(dir.path());
+        assert!(account.request_code().unwrap());
+        assert_eq!(account.code(), Some(Code::Requested));
+        let hash = sent.try_recv().unwrap()["hash"].as_str().unwrap().to_owned();
+        account.code_reply("інший", Some(300));
+        assert_eq!(account.code(), Some(Code::Requested));
+        account.code_reply(&hash, Some(300));
+        let Some(Code::Ready { text, .. }) = account.code() else { panic!() };
+        // Сервер отримує лише хеш.
+        assert_eq!(sha256_hex(&format!("slicenv-code:{}", text.replace('-', ""))), hash);
+        account.cancel_code();
+        assert_eq!((account.code(), sent.try_recv().unwrap()["hash"].clone()), (None, Value::Null));
+        account.request_code().unwrap();
+        let hash = sent.try_recv().unwrap()["hash"].as_str().unwrap().to_owned();
+        account.code_reply(&hash, Some(0));
+        assert_eq!(account.code(), None);
+        account.disconnected();
+        assert!(!account.request_code().unwrap());
+    }
+
+    #[test]
+    fn only_a_person_grants_access_and_disconnecting_works_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, mut sent) = account(dir.path());
+        ask(&account, "a");
+        assert_eq!(account.request().unwrap().client, "Claude");
+        account.answer("a", Answer::Deny).unwrap();
+        assert_eq!(sent.try_recv().unwrap(), json!({"t": "auth_reply", "id": "a", "grant": null}));
+        assert!(account.answer("a", Answer::View).is_err(), "на запит відповідають раз");
+        ask(&account, "b");
+        assert!(account.answer("a", Answer::View).is_err(), "застарілий діалог не схвалює нового запиту");
+        account.answer("b", Answer::View).unwrap();
+        let grant = sent.try_recv().unwrap()["grant"].as_str().unwrap().to_owned();
+        assert!(account.grants().is_empty(), "вхід ще не завершено");
+        account.synced(std::slice::from_ref(&grant));
+        assert_eq!(account.grants().len(), 1);
+        assert_eq!(account.access(Some(&grant)), Some(false));
+        assert_eq!((account.access(Some("чужий")), account.access(None)), (None, None));
+
+        account.disconnected();
+        account.disconnect(&grant).unwrap();
+        assert_eq!(account.access(Some(&grant)), None);
+        // Після перезапуску — той самий пристрій, а сервер дізнається про відключення.
+        let id = account.credentials().device_id().to_owned();
+        let (account, mut sent) = self::account(dir.path());
+        assert_eq!(account.credentials().device_id(), id);
+        account.synced(std::slice::from_ref(&grant));
+        assert_eq!(sent.try_recv().unwrap(), json!({"t": "revoke", "ids": [grant]}));
+        assert!(account.grants().is_empty());
+        #[cfg(unix)]
+        assert_eq!(paths::fs_mode::mode(&std::fs::metadata(dir.path().join("mcp-claude.json")).unwrap()), Some(0o600));
+    }
+
+    #[test]
+    fn editing_is_a_choice_for_each_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, mut sent) = account(dir.path());
+        let mut connect = |id: &str, answer| {
+            ask(&account, id);
+            account.answer(id, answer).unwrap();
+            sent.try_recv().unwrap()["grant"].as_str().unwrap().to_owned()
+        };
+        let view = connect("a", Answer::View);
+        assert!(!account.any_edit());
+        let edit = connect("b", Answer::Edit);
+        assert_eq!((account.access(Some(&view)), account.access(Some(&edit))), (Some(false), Some(true)));
+        account.set_edit(&view, true).unwrap();
+        account.set_edit(&edit, false).unwrap();
+        account.set_edit("чужий", true).unwrap();
+        // Вибір переживає перезапуск, а файл попередньої версії без нього — це «лише дивитися».
+        let (account, _sent) = self::account(dir.path());
+        assert_eq!((account.access(Some(&view)), account.access(Some(&edit))), (Some(true), Some(false)));
+        let path = dir.path().join("mcp-claude.json");
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for grant in saved["grants"].as_array_mut().unwrap() {
+            grant.as_object_mut().unwrap().remove("edit");
+        }
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let (account, _sent) = self::account(dir.path());
+        assert_eq!(account.access(Some(&view)), Some(false));
+        // Диск не пише: дозволити не вийде, а заборонити — так.
+        account.set_edit(&edit, true).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(account.set_edit(&view, true).is_err() && account.set_edit(&edit, false).is_err());
+        assert!(!account.any_edit());
+    }
+
+    #[test]
+    fn an_expired_request_cannot_be_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, _sent) = account(dir.path());
+        ask(&account, "a");
+        account.inner().request.as_mut().unwrap().until = Instant::now();
+        assert!(account.answer("a", Answer::View).is_err());
+        assert_eq!(account.request(), None);
+        ask(&account, "b");
+        account.gone("b");
+        assert_eq!(account.request(), None);
+    }
+}

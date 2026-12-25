@@ -6,6 +6,7 @@
 //! * [`render`] — CPU-растеризатор для `render_view` / `pick` (без GPU);
 //! * `layers` — шари нарізки для `render_layers` (без GPU);
 //! * [`relay`] — вихідний WebSocket до воркера (docs/RELAY.md), щоб чат claude.ai бачив застосунок;
+//! * [`oauth`] — вхід на спільний сервер: код, підтвердження, видані дозволи;
 //! * [`remote`] — окремий перелік інструментів для нього;
 //! * [`status`] — стан принтера з хмари (лише читання).
 
@@ -14,6 +15,7 @@ mod layers;
 pub mod server;
 pub mod session;
 mod status;
+pub mod oauth;
 pub mod relay;
 pub mod remote;
 pub mod plate_fit;

@@ -8,12 +8,31 @@ export const PROTOCOL = "1";
 
 export type ToApp =
   /** HTTP-запит MCP: тіло — один JSON-RPC, `headers` — лише `mcp-*`. */
-  | { t: "req"; id: number; session: string; headers: Record<string, string>; body: string }
+  /** `grant` — який дозвіл OAuth звертається; без нього — токен клієнта власного воркера. */
+  | { t: "req"; id: number; session: string; headers: Record<string, string>; body: string; grant?: string }
   /** Клієнт пішов або час вийшов: зупинити роботу. */
   | { t: "cancel"; id: number }
   | { t: "up_begin"; id: number; key: string; size: number | null }
   | { t: "up_end"; id: number }
-  | { t: "up_abort"; id: number };
+  | { t: "up_abort"; id: number }
+  // Далі — лише для застосунку, що підключився з `x-slicenv-mode: oauth`.
+  /** Хеш коду прийнято; `expires_in` — секунди. `null` — ні, спробувати пізніше. */
+  | { t: "code"; hash: string; expires_in: number | null }
+  /** Хтось увів код: спитати людину. Те саме число — на сторінці входу. */
+  | {
+      t: "auth_request";
+      id: string;
+      client: string;
+      host: string;
+      redirect: string;
+      country: string;
+      number: number;
+      expires_in: number;
+    }
+  /** Відповідь запізнилася: входу вже немає. */
+  | { t: "auth_gone"; id: string }
+  /** Усі чинні дозволи пристрою. */
+  | { t: "grants"; ids: string[] };
 
 export type FromApp =
   /** Готові відповіді на час, коли застосунок не підключено. */
@@ -26,7 +45,12 @@ export type FromApp =
   /** Скільки байтів передачі вже на диску: рухає вікно. */
   | { t: "up_ack"; id: number; bytes: number }
   | { t: "up_done"; id: number; result: Record<string, unknown> }
-  | { t: "up_fail"; id: number; status: number; error: string };
+  | { t: "up_fail"; id: number; status: number; error: string }
+  /** SHA-256 коду, який показує застосунок; `null` — код більше не потрібен. */
+  | { t: "code"; hash: string | null }
+  /** `grant` — ідентифікатор нового дозволу, який вигадав застосунок; `null` — відмова. */
+  | { t: "auth_reply"; id: string; grant: string | null }
+  | { t: "revoke"; ids: string[] };
 
 export const MB = 1024 * 1024;
 export const LIMITS = {
@@ -48,6 +72,8 @@ export const LIMITS = {
   failedAuthRate: 30,
   /** Вигадані ключі завантаження: своєї межі, щоб не займати `uploadRate` справжніх. */
   badKeyRate: 30,
+  /** Нових кодів для входу. */
+  codeRate: 6,
 } as const;
 
 export const TIMES = {
@@ -61,6 +87,8 @@ export const TIMES = {
   requestMs: 230_000,
   uploadIdleMs: 60_000,
   uploadFinishMs: 60_000,
+  /** Пристрій спільного сервера, що стільки не підключався, забувається разом із дозволами. */
+  abandonedMs: 90 * 24 * 3600_000,
 } as const;
 
 /** Застосунок, якого замінило нове підключення: сам не перепідключається. */
