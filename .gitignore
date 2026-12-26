@@ -6,6 +6,8 @@ __pycache__/
 # Ресурси застосунку вшиваються в бінарник
 !crates/app/assets/**/*.png
 !packaging/screenshots/*.png
+# Іконка плагіна Claude: на неї посилається docs/CLAUDE-DIRECTORY.md
+!integrations/claude-plugin/.claude-plugin/icon.png
 # Службові файли Orca CLI, що з'являються в теці запуску
 /[0-9][0-9][0-9][0-9][0-9].log
 /result.json

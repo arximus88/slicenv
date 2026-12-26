@@ -20,7 +20,22 @@ pub(crate) enum Details {
     Port,
     Config,
     Tools,
-    OwnServer,
+    /// Перехід на інший сервер: спільний ↔ свій.
+    OtherServer,
+    AddChat,
+    /// Адреса власного сервера, яку змінюють посеред налаштування.
+    EditAddress,
+}
+
+/// Що людина вже зробила під час налаштування; про це знає лише вона.
+#[derive(Clone, Copy)]
+pub(crate) enum Mark {
+    /// Адресу спільного сервера скопійовано.
+    AddressCopied,
+    /// І додано в Claude: далі — код.
+    AddressAdded,
+    /// Адресу конектора власного сервера скопійовано: далі — токен.
+    ConnectorCopied,
 }
 
 /// Що вибрано й розгорнуто, доки відкрите вікно налаштувань.
@@ -28,25 +43,35 @@ pub(crate) enum Details {
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
     web: Cell<bool>,
-    open: Cell<[bool; 5]>,
-    /// Адресу спільного сервера вже скопійовано.
-    copied: Cell<bool>,
+    open: Cell<[bool; 7]>,
+    marks: Cell<[bool; 3]>,
     scroll: gpui::ScrollHandle,
 }
 impl Page {
-    pub(crate) fn new(preferences: &Preferences, scroll: gpui::ScrollHandle) -> Self {
+    /// `code` — код для входу вже видано: показати його одразу.
+    pub(crate) fn new(preferences: &Preferences, code: bool, scroll: gpui::ScrollHandle) -> Self {
         // Одразу те, чим людина вже користується; ще нічим — простіший, локальний шлях.
         let web = preferences.mcp_relay_enabled;
-        Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), copied: Cell::default(), scroll }))
+        let page = Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), marks: Cell::default(), scroll }));
+        page.set_open(Details::AddChat, code);
+        page.mark(Mark::AddressAdded, code);
+        page
     }
     pub(crate) fn is_open(&self, details: Details) -> bool {
         self.0.open.get()[details as usize]
     }
-    pub(crate) fn copied(&self) -> bool {
-        self.0.copied.get()
+    pub(crate) fn set_open(&self, details: Details, on: bool) {
+        let mut open = self.0.open.get();
+        open[details as usize] = on;
+        self.0.open.set(open);
     }
-    pub(crate) fn set_copied(&self) {
-        self.0.copied.set(true);
+    pub(crate) fn marked(&self, mark: Mark) -> bool {
+        self.0.marks.get()[mark as usize]
+    }
+    pub(crate) fn mark(&self, mark: Mark, on: bool) {
+        let mut marks = self.0.marks.get();
+        marks[mark as usize] = on;
+        self.0.marks.set(marks);
     }
     /// Рядок, що розгортає подробиці під собою.
     pub(crate) fn disclosure(
@@ -63,15 +88,13 @@ impl Page {
             .ml(px(-8.))
             .self_start()
             .on_click(cx.listener(move |_, _, _, cx| {
-                let mut open = page.0.open.get();
-                open[details as usize] ^= true;
-                page.0.open.set(open);
+                page.set_open(details, !page.is_open(details));
                 cx.notify();
             }))
     }
 }
 
-/// Стан підключення: іконка й колір — для картки, повний текст — на її сторінці.
+/// Стан підключення: іконка, колір і `short` — для картки, `text` — на її сторінці.
 pub(crate) struct Status {
     pub icon: IconName,
     pub color: gpui::Hsla,
@@ -81,7 +104,7 @@ pub(crate) struct Status {
 }
 
 /// Рядок стану з іконкою і, коли це має сенс, кнопкою «Повторити».
-pub(crate) fn status_line(status: Status, retry: gpui::Stateful<gpui::Div>) -> gpui::Div {
+fn status_line(status: Status, retry: gpui::Stateful<gpui::Div>) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -443,7 +466,7 @@ impl Workspace {
             )
     }
 
-    /// Нумерований крок: пройдений — з галочкою, теперішній — виділений.
+    /// Нумерований крок: теперішній — виділений, наступний — тихий. Пройдений — `claude_view::step_line`.
     pub(crate) fn step(number: usize, current: usize, title: &str) -> (gpui::Div, gpui::Div) {
         let z = theme::zed();
         let badge = ui::step_mark(number, current);
@@ -451,9 +474,8 @@ impl Workspace {
             .min_h(px(20.))
             .whitespace_normal()
             .map(|d| match number.cmp(&current) {
-                std::cmp::Ordering::Equal => d.font_weight(FontWeight::SEMIBOLD),
                 std::cmp::Ordering::Greater => d.text_color(z.text_muted),
-                std::cmp::Ordering::Less => d,
+                _ => d.font_weight(FontWeight::SEMIBOLD),
             })
             .child(crate::i18n::tr(title));
         let content = div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).child(title);

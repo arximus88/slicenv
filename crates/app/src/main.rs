@@ -49,6 +49,7 @@ mod preferences;
 mod mcp;
 mod mcp_preferences;
 mod claude_access;
+mod claude_view;
 mod mcp_relay;
 mod mcp_slice;
 mod prepare;

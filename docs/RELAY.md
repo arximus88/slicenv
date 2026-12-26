@@ -378,7 +378,7 @@ http://127.0.0.1:8787/mcp` з тимчасовим `CLAUDE_CONFIG_DIR` і `claud
 3. `bunx wrangler deploy` → адреса `https://slicenv-relay.<піддомен>.workers.dev`. Свій домен — `routes` з
    `custom_domain: true` у `wrangler.jsonc`.
 4. У Slicenv: Ctrl+, → «Claude й інші AI» → «Claude у вебі» → «Свій сервер» — вставити адресу й увімкнути зв’язок. Скопіювати
-   «Ідентифікатор пристрою» (32 символи, що стоять в адресі після `/mcp/`), вписати в `ALLOWED_DEVICES` і
+   «Ідентифікатор пристрою» (32 символи, що стоять в адресі після `/mcp/`; після підключення — у «Дані підключення»), вписати в `ALLOWED_DEVICES` і
    розгорнути ще раз.
 5. claude.ai: Customize → Connectors → Add custom connector → адреса, **Sign-in method** — **API key**,
    **Send as** — **Authorization: Bearer**, ключ — скопійований токен (слово `Bearer` claude.ai додає сам).
