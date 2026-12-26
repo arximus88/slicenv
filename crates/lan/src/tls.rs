@@ -12,6 +12,7 @@
 //! розривається з `TlsProblem::UnknownIssuer`, і це видно в помилці, а не ховається.
 use std::{
     fmt,
+    path::Path,
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -121,10 +122,26 @@ fn anchors_from(certs: &[CertificateDer<'_>]) -> Vec<Anchor> {
         .collect()
 }
 
-fn bundled() -> Arc<Vec<Anchor>> {
+/// Файл із додатковими довіреними CA користувача в теці конфігурації (PEM, один чи кілька
+/// сертифікатів). Для емуляторів принтера з власним CA (наприклад, віртуальні принтери
+/// Bambuddy), які Bambu Studio / OrcaSlicer приймають через дописаний `printer.cer`.
+pub const USER_CA_FILE: &str = "lan-ca.pem";
+
+/// Вбудовані корені плюс CA з `path`. Немає файлу чи він не читається — лише вбудовані.
+/// Решта перевірки (підписи, терміни, `CN == SN`) для таких CA та сама.
+fn anchors_with_user_file(path: &Path) -> Vec<Anchor> {
+    let mut anchors = anchors_from(&parse_pem(BBL_CA_PEM));
+    if let Ok(pem) = std::fs::read(path) {
+        anchors.extend(anchors_from(&parse_pem(&pem)));
+    }
+    anchors
+}
+
+/// Довірені корені для справжніх з’єднань: читаються один раз за запуск.
+fn trusted() -> Arc<Vec<Anchor>> {
     static ANCHORS: OnceLock<Arc<Vec<Anchor>>> = OnceLock::new();
     ANCHORS
-        .get_or_init(|| Arc::new(anchors_from(&parse_pem(BBL_CA_PEM))))
+        .get_or_init(|| Arc::new(anchors_with_user_file(&paths::config_dir().join(USER_CA_FILE))))
         .clone()
 }
 
@@ -381,7 +398,7 @@ impl ServerCertVerifier for PrinterVerifier {
 /// Конфігурація TLS-клієнта для принтера `serial`. Один `Arc<ClientConfig>` на принтер
 /// спільний для керувального й даних з’єднань FTPS: так rustls відновлює TLS-сесію.
 pub fn client_config(serial: &str) -> (Arc<ClientConfig>, ProblemSlot) {
-    config_with(serial, bundled(), shared_cache())
+    config_with(serial, trusted(), shared_cache())
 }
 
 /// Те саме з власними коренями (PEM) — для тестів на синтетичних сертифікатах.
@@ -450,7 +467,33 @@ mod tests {
     #[test]
     fn bundled_bambu_roots_parse() {
         assert_eq!(parse_pem(BBL_CA_PEM).len(), 5);
-        assert_eq!(bundled().len(), 5);
+        assert_eq!(anchors_from(&parse_pem(BBL_CA_PEM)).len(), 5);
+    }
+
+    #[test]
+    fn user_ca_file_adds_anchors_and_missing_file_adds_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(USER_CA_FILE);
+        let leaf = one(LEAF);
+        // Без файлу — лише вбудовані корені, тестовий CA не довірений.
+        let anchors = anchors_with_user_file(&path);
+        assert_eq!(anchors.len(), 5);
+        assert_eq!(
+            verify_chain("TESTSERIAL0001", &anchors, &leaf, &[], NOW).map(|_| ()),
+            Err(TlsProblem::UnknownIssuer)
+        );
+        // З файлом — CA довірений, але серійний номер перевіряється так само.
+        std::fs::write(&path, CA).unwrap();
+        let anchors = anchors_with_user_file(&path);
+        assert_eq!(anchors.len(), 6);
+        assert_eq!(verify_chain("TESTSERIAL0001", &anchors, &leaf, &[], NOW).map(|_| ()), Ok(()));
+        assert_eq!(
+            verify_chain("TESTSERIAL0009", &anchors, &leaf, &[], NOW).map(|_| ()),
+            Err(TlsProblem::SerialMismatch)
+        );
+        // Сміття у файлі довіри не додає.
+        std::fs::write(&path, b"not a certificate").unwrap();
+        assert_eq!(anchors_with_user_file(&path).len(), 5);
     }
 
     #[test]
