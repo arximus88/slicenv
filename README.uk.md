@@ -51,7 +51,7 @@ Slicenv — незалежний проєкт, не пов’язаний з Bam
 - **MCP для AI-агентів:**
   - сервер `slicenv-mcp` (stdio);
   - HTTP-сервер у самому застосунку, що редагує відкритий проєкт наживо зі спільним undo ([docs/MCP.md](docs/MCP.md)).
-- **Claude у вебі (Experimental):** чат claude.ai додає моделі, розкладає пластини, змінює параметри, нарізає й дивиться шари, зокрема коли Slicenv працює в треї (Linux і Windows). Адреса одна для всіх, вхід — за кодом зі Slicenv; замість спільного сервера можна взяти власний воркер Cloudflare. Друкує лише людина ([docs/RELAY.md](docs/RELAY.md)).
+- **Claude у вебі (Experimental, з’явиться у 0.2.0; спільний сервер ще не відкрито):** чат claude.ai додає моделі, розкладає пластини, змінює параметри, нарізає й дивиться шари, зокрема коли Slicenv працює в треї (Linux і Windows). Адреса одна для всіх, вхід — за кодом зі Slicenv; замість спільного сервера можна взяти власний воркер Cloudflare. Друкує лише людина ([docs/RELAY.md](docs/RELAY.md)).
 
 ## Навіщо Slicenv
 
@@ -92,6 +92,8 @@ Slicenv 0.2.0, виміри 24 грудня 2026 року на Ryzen 7 7840HS / 
 | **macOS** (Apple Silicon / Intel) | Експериментально: код портовано, але на справжньому Mac ще не запускався. Без Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
 
 ## Встановлення
+
+Ця сторінка описує гілку `main`, яка випереджає останній реліз: 0.2.0 готується.
 
 Останній реліз — на [slicenv.borys.app](https://slicenv.borys.app/uk/) або в [GitHub Releases](https://github.com/arximus88/slicenv/releases/latest).
 
