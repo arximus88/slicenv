@@ -51,6 +51,7 @@
 |---|---|
 | [LAN.md](LAN.md) | Bambu Lab у локальній мережі без плагіна: протоколи, TLS |
 | [research/bambuddy-live-check.md](research/bambuddy-live-check.md) | Віртуальний принтер Bambuddy наживо: `lan-ca.pem`, пошук, надсилання файлу, знахідки |
+| [research/skip-objects.md](research/skip-objects.md) | Пропуск об’єктів під час друку: протокол, вади номерів у файлах, план |
 | [CLOUD.md](CLOUD.md) | Bambu Cloud: плагін за згодою, сесії, вхід через браузер |
 | [OFFLINE.md](OFFLINE.md) | Режим «Повністю офлайн»: що вимикається, де перевірки, що лишається (LAN, Klipper); `curl` і проксі |
 | [LINUX-CLOUD-PRINT.md](LINUX-CLOUD-PRINT.md) | Друк через інтернет на Linux: Bambu Studio, відкритий плагін, LAN — заміри |
