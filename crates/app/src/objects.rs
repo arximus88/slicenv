@@ -78,6 +78,9 @@ impl TransformInputs {
                         if let Ok(value) = text.trim_end_matches(['%', '°']).parse::<f64>() {
                             this.apply_field(field, value, window, cx);
                         }
+                        // Відхилене чи нечислове не лишається в полі: інакше Blur після Enter
+                        // повторив би ту саму помилку.
+                        this.sync_transform_inputs(window, cx);
                     }
                 },
             ));
@@ -238,6 +241,11 @@ impl Workspace {
     pub fn sync_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_highlight();
         self.refresh_tool_panel(window, cx);
+        self.sync_transform_inputs(window, cx);
+    }
+
+    /// Поля трансформації — зі справжнього стану вибраного об’єкта.
+    fn sync_transform_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let bounds = self.selected_bounds();
         if let (Some(b), Some(inputs)) = (bounds, &self.transform_inputs) {
             let center = b.center();
@@ -382,8 +390,8 @@ impl Workspace {
                 }
                 Field::Scale => {
                     anyhow::ensure!(
-                        value > 0.1 && value < 10_000.0,
-                        "масштаб має бути від 0,1 до 10000 %"
+                        (0.1..=10_000.0).contains(&value),
+                        "Масштаб має бути від 0,1 до 10000 %"
                     );
                     let current = project.instance(key)?.transform.matrix3.x_axis.length();
                     let factor = value / 100.0 / current;

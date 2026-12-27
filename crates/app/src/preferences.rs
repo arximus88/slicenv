@@ -348,8 +348,13 @@ pub(crate) fn fast_preview_row(ws: &Workspace, cx: &mut Context<Workspace>) -> g
         } else {
             "Показує контури шарів до завершення нарізки. Потребує завантаження з GitHub (близько 100 КБ)."
         }),
-        widgets::switch("fast-preview", ws.fast_preview_on())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))),
+        {
+            // Рушій ще треба завантажити, а мережу вимкнено — вмикати нічого.
+            let blocked = ui::offline() && !ws.fast_preview_on() && crate::fast_preview::executable().is_none();
+            widgets::switch("fast-preview", ws.fast_preview_on())
+                .when(blocked, |d| ui::offline_blocked(d.opacity(0.5)))
+                .when(!blocked, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))))
+        },
     )
 }
 /// Картка групи: рядки одного рівня в спільній рамці, між ними — лінія.

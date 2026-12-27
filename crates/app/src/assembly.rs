@@ -401,6 +401,7 @@ impl Workspace {
         } else {
             "Налаштування об’єкта"
         };
+        let first = fields.first().map(|(_, _, input)| input.clone());
         self.open_modal(
             Rc::new(move |_, window, cx| {
                 let mut body = div()
@@ -419,7 +420,7 @@ impl Workspace {
                 }
                 let save_fields = fields.clone();
                 let footer = ui::accent_button("scoped-save", IconName::Save, "Застосувати", true)
-                    .on_primary(cx.listener(move |this, _, _window, cx| {
+                    .on_primary(cx.listener(move |this, _, window, cx| {
                         let Some(p) = &this.project else { return };
                         let Ok(o) = p.object(key.object) else { return };
                         let mut ranges = p
@@ -443,8 +444,9 @@ impl Workspace {
                                 continue;
                             }
                             let json = serde_json::Value::String(text.clone());
-                            if let Err(err) = this.settings_schema.validate(key, &json) {
-                                this.toast(ToastKind::Error, crate::i18n::tr_rendered(&err.to_string()), cx);
+                            if this.settings_schema.validate(key, &json).is_err() {
+                                this.toast(ToastKind::Error, crate::preset_editor::refusal(this.settings_schema, key, &text), cx);
+                                crate::widgets::focus_selected(input, window, cx);
                                 return;
                             }
                             config.insert(key.to_string(), text);
@@ -474,13 +476,21 @@ impl Workspace {
                             }
                             Err(err) => this.toast(ToastKind::Error, crate::i18n::tr_rendered(&err.to_string()), cx),
                         }
-                    }))
+                    }));
+                let footer = div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(ui::ghost_button("scoped-cancel", None, "Скасувати").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                    .child(footer)
                     .into_any_element();
                 crate::widgets::modal(title, 540., body, Some(footer))
             }),
             window,
             cx,
         );
+        if let Some(first) = first {
+            crate::widgets::focus_selected(&first, window, cx);
+        }
     }
 }
 

@@ -23,7 +23,7 @@ use slicer::{PrinterCatalog, PrinterModel};
 use crate::{
     i18n::tr,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
@@ -722,7 +722,7 @@ impl Workspace {
                             )
                             .child(
                                 ui::accent_button("my-printers-save", IconName::Check, "Зберегти вибір", true)
-                                    .on_click(cx.listener(move |ws, _, _, cx| {
+                                    .on_primary(cx.listener(move |ws, _, _, cx| {
                                         let chosen = save.read(cx).chosen().to_vec();
                                         ws.set_my_printers(chosen, cx);
                                         ws.close_modal(cx);
