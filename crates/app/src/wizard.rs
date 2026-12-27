@@ -863,7 +863,8 @@ impl Workspace {
         match lan::LanPrinter::new(&serial, &ip, &code) {
             Ok(mut printer) => {
                 printer.name = name;
-                // Для ручного вводу модель — з профілю, вибраного на кроці «Принтер».
+                // Для ручного вводу — модель профілю з кроку «Принтер», запасна: робітник спершу
+                // бере її з анонсу чи відповіді самого принтера (`resolve_model`).
                 printer.model = if model.is_empty() {
                     self.presets
                         .as_ref()

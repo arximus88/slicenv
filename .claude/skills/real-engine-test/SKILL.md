@@ -53,6 +53,8 @@ echo "PID $!"     # зупиняти: kill <PID>, ніколи pkill -f
 ```
 `SLICENV_CLOUD_OFF=1` — без Bambu Cloud, `SLICENV_LAN_OFF=1` — без LAN-пошуку принтерів, `SLICENV_FAKE_PRINTER=1` (або `=idle`) — фіктивний принтер, команди нікуди не йдуть. З тимчасовим HOME керованих рушіїв не видно: встанови рушій у тимчасовий HOME через менеджер або скопіюй теку версії в `$T/d/slicenv/engines/<family>/`.
 
+**Xvfb в ізольованій мережі — лише з власною `/tmp/.X11-unix`.** З іншого netns не видно абстрактних сокетів хоста, тому `Xvfb -displayfd` вважає `:0` вільним, замінює файли сокетів робочого столу, а на виході стирає їх. Безпечно: `bwrap --dev-bind / / --tmpfs /tmp/.X11-unix --unshare-net --die-with-parent -- <скрипт із Xvfb і slicenv>`.
+
 ## Чого знати про рушії
 - OrcaSlicer пише лог у `00000.log` у робочій теці запуску. Прогрес і номер шару — з `--debug 4`: рядки `default_status_callback: percent=…, message=Generating G-code: layer N` (`crates/slicer/src/cli.rs`); `--pipe` не використовується.
 - Рушій падає на 3MF → сумісний режим зі стадіями (`cli.rs`, `safe_mode.rs`); результат запам’ятовується в `cache_dir()/engine-compat.json`. OrcaSlicer 2.3.0 CLI на Windows падає з 0xC0000005 на багатьох 3MF ([docs/PORTING.md](../../../docs/PORTING.md)).

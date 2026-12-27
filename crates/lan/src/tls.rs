@@ -12,7 +12,7 @@
 //! розривається з `TlsProblem::UnknownIssuer`, і це видно в помилці, а не ховається.
 use std::{
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -127,31 +127,66 @@ fn anchors_from(certs: &[CertificateDer<'_>]) -> Vec<Anchor> {
 /// Bambuddy), які Bambu Studio / OrcaSlicer приймають через дописаний `printer.cer`.
 pub const USER_CA_FILE: &str = "lan-ca.pem";
 
-/// Вбудовані корені плюс CA з `path`. Немає файлу чи він не читається — лише вбудовані.
-/// Решта перевірки (підписи, терміни, `CN == SN`) для таких CA та сама.
-/// Такий CA діє для всіх принтерів. Чому файл не спрацював — у stderr.
-fn anchors_with_user_file(path: &Path) -> Vec<Anchor> {
-    let mut anchors = anchors_from(&parse_pem(BBL_CA_PEM));
-    match std::fs::read(path) {
-        Ok(pem) => {
-            let user = anchors_from(&parse_pem(&pem));
-            if user.is_empty() {
-                eprintln!("[lan] {USER_CA_FILE}: жодного сертифіката PEM не прочитано, діють лише вбудовані CA");
-            }
-            anchors.extend(user);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => eprintln!("[lan] {USER_CA_FILE} не прочитано: {error}"),
-    }
-    anchors
+/// Повний шлях до [`USER_CA_FILE`] — його показує помилка з’єднання.
+pub fn user_ca_path() -> PathBuf {
+    paths::config_dir().join(USER_CA_FILE)
 }
 
-/// Довірені корені для справжніх з’єднань: читаються один раз за запуск.
+/// Що вийшло з [`USER_CA_FILE`]: помилка з’єднання пояснює за цим, що зробити.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UserCa {
+    Missing,
+    Loaded,
+    /// Файл є, але жодного сертифіката PEM у ньому не розібрано.
+    NoCertificates,
+    Unreadable(String),
+}
+
+fn read_user_ca(path: &Path) -> (Vec<Anchor>, UserCa) {
+    match std::fs::read(path) {
+        Ok(pem) => {
+            let anchors = anchors_from(&parse_pem(&pem));
+            let state = if anchors.is_empty() { UserCa::NoCertificates } else { UserCa::Loaded };
+            (anchors, state)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), UserCa::Missing),
+        Err(error) => (Vec::new(), UserCa::Unreadable(error.to_string())),
+    }
+}
+
+/// Стан файлу користувача просто зараз — для тексту помилки.
+pub(crate) fn user_ca_state() -> UserCa {
+    read_user_ca(&user_ca_path()).1
+}
+
+/// Вбудовані корені плюс CA з `path`. Немає файлу чи він не читається — лише вбудовані.
+/// Решта перевірки (підписи, терміни, `CN == SN`) для таких CA та сама.
+/// Такий CA діє для всіх принтерів.
+fn anchors_with_user_file(path: &Path) -> (Vec<Anchor>, UserCa) {
+    let mut anchors = anchors_from(&parse_pem(BBL_CA_PEM));
+    let (user, state) = read_user_ca(path);
+    anchors.extend(user);
+    (anchors, state)
+}
+
+/// Довірені корені для справжніх з’єднань. Файл читається на кожне з’єднання: доданий CA
+/// діє одразу, без перезапуску. У stderr — лише коли стан файлу змінився.
 fn trusted() -> Arc<Vec<Anchor>> {
-    static ANCHORS: OnceLock<Arc<Vec<Anchor>>> = OnceLock::new();
-    ANCHORS
-        .get_or_init(|| Arc::new(anchors_with_user_file(&paths::config_dir().join(USER_CA_FILE))))
-        .clone()
+    static LOGGED: Mutex<UserCa> = Mutex::new(UserCa::Missing);
+    let (anchors, state) = anchors_with_user_file(&user_ca_path());
+    if let Ok(mut logged) = LOGGED.lock()
+        && *logged != state
+    {
+        match &state {
+            UserCa::NoCertificates => {
+                eprintln!("[lan] {USER_CA_FILE}: жодного сертифіката PEM не прочитано, діють лише вбудовані CA");
+            }
+            UserCa::Unreadable(error) => eprintln!("[lan] {USER_CA_FILE} не прочитано: {error}"),
+            UserCa::Missing | UserCa::Loaded => {}
+        }
+        *logged = state;
+    }
+    Arc::new(anchors)
 }
 
 fn provider() -> Arc<CryptoProvider> {
@@ -485,16 +520,16 @@ mod tests {
         let path = dir.path().join(USER_CA_FILE);
         let leaf = one(LEAF);
         // Без файлу — лише вбудовані корені, тестовий CA не довірений.
-        let anchors = anchors_with_user_file(&path);
-        assert_eq!(anchors.len(), 5);
+        let (anchors, state) = anchors_with_user_file(&path);
+        assert_eq!((anchors.len(), state), (5, UserCa::Missing));
         assert_eq!(
             verify_chain("TESTSERIAL0001", &anchors, &leaf, &[], NOW).map(|_| ()),
             Err(TlsProblem::UnknownIssuer)
         );
         // З файлом — CA довірений, але серійний номер перевіряється так само.
         std::fs::write(&path, CA).unwrap();
-        let anchors = anchors_with_user_file(&path);
-        assert_eq!(anchors.len(), 6);
+        let (anchors, state) = anchors_with_user_file(&path);
+        assert_eq!((anchors.len(), state), (6, UserCa::Loaded));
         assert_eq!(verify_chain("TESTSERIAL0001", &anchors, &leaf, &[], NOW).map(|_| ()), Ok(()));
         assert_eq!(
             verify_chain("TESTSERIAL0009", &anchors, &leaf, &[], NOW).map(|_| ()),
@@ -502,7 +537,12 @@ mod tests {
         );
         // Сміття у файлі довіри не додає.
         std::fs::write(&path, b"not a certificate").unwrap();
-        assert_eq!(anchors_with_user_file(&path).len(), 5);
+        let (anchors, state) = anchors_with_user_file(&path);
+        assert_eq!((anchors.len(), state), (5, UserCa::NoCertificates));
+        // Тека замість файлу: не читається, причина відома.
+        let (anchors, state) = anchors_with_user_file(dir.path());
+        assert_eq!(anchors.len(), 5);
+        assert!(matches!(state, UserCa::Unreadable(_)), "{state:?}");
     }
 
     #[test]

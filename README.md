@@ -39,7 +39,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - Layers and toolpaths, layer and move sliders, colour schemes (line type, speed, acceleration, flow, fan, temperature and more), time and filament estimates.
   - **Photo mode** renders the sliced plate as the finished print. The material comes from your filament profile (Matte, Silk, PETG, Marble, CF and more), with studio lighting and visible layer lines. You can save a PNG up to 3840 px ([docs/PHOTO-MODE.md](docs/PHOTO-MODE.md)).
 - **Printer (Bambu Lab)**
-  - **LAN mode:** discovery, status, camera and printing in pure Rust, without the Bambu plugin or an account ([docs/LAN.md](docs/LAN.md)).
+  - **LAN mode:** discovery, status, camera and printing in pure Rust, without the Bambu plugin or an account ([docs/LAN.md](docs/LAN.md)). Works with [Bambuddy](https://github.com/maziggy/bambuddy) virtual printers after you [add their CA certificate](docs/LAN.md#bambuddy).
   - **Bambu Connect:** one click hands the sliced file to the official Bambu Connect app.
   - **Bambu Cloud:** status, temperatures, print history and camera. You can sign in through the browser or reuse an existing Bambu Studio session. This works on Linux x86_64 and Windows x64 only, and needs Bambu Lab's closed-source network plugin. Slicenv does not ship the plugin; it downloads it only with your consent ([docs/CLOUD.md](docs/CLOUD.md)).
 - **Printer (Klipper)**
