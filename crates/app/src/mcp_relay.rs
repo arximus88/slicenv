@@ -172,6 +172,7 @@ impl State {
             offline: !local && paths::offline::active(),
             connected: self.connected(),
             failed: self.error.is_some() || matches!(self.link_state(), Some(Link::Retrying { .. } | Link::Stopped(_))),
+            refused: matches!(self.link_state(), Some(Link::Retrying { refused: true, .. })),
             ..Default::default()
         }
     }
@@ -183,11 +184,11 @@ impl State {
         let status = |icon, color, short, text| Status { icon, color, short: tr(short), text, retry: false };
         let server = || {
             if !preferences.mcp_relay_own {
-                return tr("Спільний сервер Slicenv");
+                return tr("Сервер Slicenv");
             }
             let url = &preferences.mcp_relay_url;
             let host = url.split_once("://").map_or(url.as_str(), |(_, host)| host).trim_end_matches('/');
-            crate::tr_format!("Свій сервер · {host}")
+            crate::tr_format!("Власний сервер · {host}")
         };
         if preferences.mcp_relay_enabled && preferences.mcp_relay_own && preferences.mcp_relay_url.is_empty() {
             return status(IconName::TriangleAlert, z.warning, "Потрібна адреса воркера", server());
@@ -312,15 +313,103 @@ impl Workspace {
             .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_relay(address.as_ref(), cx)))
     }
 
-    /// Головна кнопка кроку «Увімкніть зв’язок». Увімкнено — про зв’язок каже вже смуга стану.
-    pub(crate) fn relay_enable_button(&self, address: Option<&Entity<InputState>>, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let address = address.cloned();
-        (!self.preferences.mcp_relay_enabled).then(|| {
-            div().flex().child(
-                step_button("relay-enable", IconName::Plug, "Увімкнути зв’язок", true)
-                    .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_relay(address.as_ref(), cx))),
+    /// Чи є з теперішнім сервером робоче підключення, яке перехід обірве.
+    fn server_in_use(&self, cx: &Context<Self>) -> bool {
+        if self.preferences.mcp_relay_own {
+            !self.preferences.mcp_relay_url.is_empty() && self.preferences.mcp_relay_used
+        } else {
+            background::agent(cx).read(cx).relay.account.as_ref().is_some_and(|a| !a.grants().is_empty())
+        }
+    }
+
+    /// Вибір сервера. Обидва варіанти видно завжди; робоче підключення обриває лише підтвердження.
+    pub(crate) fn server_choice(&self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::preferences::hint;
+        let z = theme::zed();
+        let own_now = self.preferences.mcp_relay_own;
+        let url = &self.preferences.mcp_relay_url;
+        let own_about = if url.is_empty() {
+            crate::i18n::tr("Працює у вашому обліковому записі Cloudflare. Розгортання виконується в терміналі.")
+        } else {
+            let host = url.split_once("://").map_or(url.as_str(), |(_, host)| host).trim_end_matches('/');
+            crate::tr_format!("Працює у вашому обліковому записі Cloudflare. Збережена адреса: {host}")
+        };
+        let options = [
+            (false, "Сервер Slicenv", crate::i18n::tr("Налаштування не потрібне. З’єднання захищене, моделі на сервері не зберігаються.")),
+            (true, "Власний сервер", own_about),
+        ];
+        let mut body = div().flex().flex_col().child(div().text_sm().pb(px(2.)).child(crate::i18n::tr("З’єднання із чатом")));
+        for (i, (own, label, about)) in options.into_iter().enumerate() {
+            let page = page.clone();
+            body = body.child(
+                widgets::radio(("relay-server", i), own == own_now, false)
+                    .items_start()
+                    .py(px(3.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(div().text_sm().line_height(px(16.)).child(crate::i18n::tr(label)))
+                            .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(about)),
+                    )
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        let other = own != ws.preferences.mcp_relay_own;
+                        let ask = other && ws.server_in_use(cx);
+                        page.set_open(Details::ServerSwitch, ask);
+                        if other && !ask {
+                            ws.use_own_relay(own, cx);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        if !page.is_open(Details::ServerSwitch) {
+            return body;
+        }
+        let (title, text) = if own_now {
+            (
+                "Перейти на сервер Slicenv?",
+                "Чати, підключені через власний сервер, втратять доступ до проєкту, доки ви не повернетеся до нього. Адреса й токен залишаться збереженими.",
             )
-        })
+        } else {
+            (
+                "Перейти на власний сервер?",
+                "Підключені чати втратять доступ до проєкту, доки ви не повернетеся до сервера Slicenv. Надані їм дозволи залишаться збереженими.",
+            )
+        };
+        let (cancel, go) = (page.clone(), page.clone());
+        body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .mt(px(6.))
+                .p(px(12.))
+                .rounded(px(6.))
+                .bg(z.warning.opacity(0.12))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::tr(title)))
+                .child(hint(text).text_color(z.text).whitespace_normal())
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .pt(px(4.))
+                        .child(ui::ghost_button("relay-switch-cancel", None, "Скасувати").on_click(cx.listener(move |_, _, _, cx| {
+                            cancel.set_open(Details::ServerSwitch, false);
+                            cx.notify();
+                        })))
+                        .child(plain_button("relay-switch", None, "Перейти").border_color(z.text_muted.opacity(0.5)).on_click(cx.listener(
+                            move |ws, _, _, cx| {
+                                go.set_open(Details::ServerSwitch, false);
+                                ws.use_own_relay(!own_now, cx);
+                            },
+                        ))),
+                ),
+        )
     }
 
     pub(crate) fn relay_strip(&self, view: View, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -362,7 +451,11 @@ impl Workspace {
         let view = claude_view::view(facts);
         let credentials = agent.read(cx).relay.credentials.clone();
 
-        let mut body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
+        let mut body = div().flex().flex_col().gap(px(8.)).child(self.server_choice(page, cx)).children(self.relay_strip(view, cx));
+        // Доки перемикач картки вимкнено й нічого не налаштовано, підключати нічого.
+        if view.step.is_some() && !self.preferences.mcp_relay_enabled {
+            return body;
+        }
         if let Some(current) = view.step {
             body = body.child(self.relay_steps(page, current, address, credentials.as_ref(), window, cx)).child(ui::divider());
         }
@@ -371,8 +464,7 @@ impl Workspace {
                 "Дозволити чату редагувати проєкт",
                 Some("Дозволяє чату додавати моделі, переміщувати об’єкти та змінювати числові параметри. Без цього дозволу доступні лише перегляд проєкту й нарізка."),
                 self.relay_edit_switch(cx),
-            ))
-            ;
+            ));
         if view.step.is_none() || credentials.is_some() {
             body = body.child(page.disclosure("relay-details", "Дані підключення", Details::Relay, cx));
             if page.is_open(Details::Relay) {
@@ -394,17 +486,7 @@ impl Workspace {
                     });
             }
         }
-        body.child(page.disclosure("relay-shared", "Спільний сервер", Details::OtherServer, cx)).when(
-            page.is_open(Details::OtherServer),
-            |d| {
-                d.child(row(
-                    "Підключатися через спільний сервер",
-                    Some("Простіше: без акаунта Cloudflare й ключів. Адреса й токен свого збережуться."),
-                    plain_button("relay-use-shared", None, "Перейти")
-                        .on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(false, cx))),
-                ))
-            },
-        )
+        body
     }
 
     /// Поле адреси. `main` — «Застосувати» тут головна дія.
@@ -492,9 +574,9 @@ impl Workspace {
         let steps = if current > 2 {
             steps.child(step_line(2, current, "Зв’язок із claude.ai", crate::i18n::tr("Підключено"), div()))
         } else {
-            let (step, content) = Self::step(2, current, "Увімкніть зв’язок");
+            let (step, content) = Self::step(2, current, "Зв’язок із воркером");
             steps.child(step.child(content.when(current == 2, |d| {
-                d.children(self.relay_enable_button(Some(address), cx)).children(credentials.map(device_lines))
+                d.children(credentials.map(device_lines))
             })))
         };
 

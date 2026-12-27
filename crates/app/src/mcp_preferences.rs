@@ -19,8 +19,9 @@ pub(crate) enum Details {
     Relay,
     Port,
     Tools,
-    /// Перехід на інший сервер: спільний ↔ свій.
-    OtherServer,
+    /// Питання перед переходом на інший сервер: Slicenv ↔ власний.
+    ServerSwitch,
+    Privacy,
     AddChat,
     /// Адреса власного сервера, яку змінюють посеред налаштування.
     EditAddress,
@@ -39,7 +40,7 @@ pub(crate) enum Mark {
 #[derive(Clone)]
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
-    open: Cell<[bool; 6]>,
+    open: Cell<[bool; 7]>,
     marks: Cell<[bool; 2]>,
     /// Програма, для якої показано команду локального сервера.
     agent: Cell<Agent>,

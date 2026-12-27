@@ -586,6 +586,10 @@ test("вимикач: нових не пускає, у чаті пояснює, 
     },
   });
   expect([refused.status, refused.headers.get("x-slicenv-reason")]).toEqual([503, "paused"]);
+  // Сторінка входу каже про це ще до коду, якого програма не видасть.
+  const login = new Login();
+  const page = await login.request(`/authorize?${new URLSearchParams(login.params)}`, { headers: { "accept-language": "uk" } });
+  expect(await page.text()).toContain("тимчасово не приймає нових підключень");
   // Старий шлях із ключем — без змін.
   owner.onFrame = (f) => f.t === "req" && owner.answer(f, { ok: true });
   await owner.connect();

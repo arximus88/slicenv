@@ -17,6 +17,8 @@ pub(crate) struct Facts {
     pub connected: bool,
     /// Помилка або очікування наступної спроби.
     pub failed: bool,
+    /// Сервер відповів, але зараз нікого не приймає: кроки підключення нічого не дадуть.
+    pub refused: bool,
     /// Скільки чатів підключено. Власний сервер чатів не розрізняє: 1 — до нього вже зверталися.
     pub chats: usize,
     /// Перший непройдений крок налаштування, від 1.
@@ -128,7 +130,7 @@ pub(crate) fn step_button(id: &'static str, icon: IconName, label: &'static str,
 mod tests {
     use super::*;
 
-    const ON: Facts = Facts { enabled: true, offline: false, connected: false, failed: false, chats: 0, step: 1 };
+    const ON: Facts = Facts { enabled: true, offline: false, connected: false, failed: false, refused: false, chats: 0, step: 1 };
 
     #[test]
     fn a_working_page_has_the_strip_and_no_steps() {

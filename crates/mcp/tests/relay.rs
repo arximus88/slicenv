@@ -659,7 +659,7 @@ async fn the_shared_server_reaches_only_confirmed_chats() {
 async fn the_shared_server_explains_a_refusal() {
     use mcp::{oauth::Account, relay::{Address, State, start_shared}};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    for (reason, words) in [("paused", "призупинено"), ("busy", "перевантажено"), ("device-limit", "денну межу")] {
+    for (reason, words) in [("paused", "тимчасово не приймає"), ("busy", "вичерпав денну межу"), ("device-limit", "денну межу")] {
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
@@ -670,7 +670,7 @@ async fn the_shared_server_explains_a_refusal() {
         let reply = format!("HTTP/1.1 503 X\r\nx-slicenv-reason: {reason}\r\ncontent-length: 0\r\n\r\n");
         stream.write_all(reply.as_bytes()).await.unwrap();
         wait(|| matches!(link.state(), State::Retrying { .. })).await;
-        let State::Retrying { error, after } = link.state() else { unreachable!() };
+        let State::Retrying { error, after, refused: true } = link.state() else { unreachable!() };
         assert!(error.contains(words) && after.as_secs() > 400, "{error} {after:?}");
     }
 }

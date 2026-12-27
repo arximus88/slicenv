@@ -213,7 +213,8 @@ pub enum State {
     Connecting,
     Connected,
     /// Зв’язку немає, наступна спроба за `after`.
-    Retrying { error: String, after: Duration },
+    /// `refused` — сервер відповів, але зараз нікого не приймає: призупинено чи вичерпано межу.
+    Retrying { error: String, after: Duration, refused: bool },
     /// Повторювати немає сенсу: потрібна дія людини.
     Stopped(String),
 }
@@ -366,6 +367,7 @@ impl Link {
             if let Some(account) = &self.account {
                 account.disconnected();
             }
+            let refused = matches!(ended, Ended::Refused(_));
             let error = match ended {
                 Ended::Cancelled => return,
                 Ended::Fatal(error) => return set(State::Stopped(error)),
@@ -381,7 +383,7 @@ impl Link {
             }
             let after = delay.mul_f64(0.75 + 0.5 * random_unit());
             delay = (delay * 2).min(backoff.1);
-            set(State::Retrying { error, after });
+            set(State::Retrying { error, after, refused });
             tokio::select! {
                 _ = self.cancel.cancelled() => return,
                 _ = tokio::time::sleep(after) => {}
@@ -501,19 +503,19 @@ impl Link {
     }
 }
 
-const NO_SERVER: &str = "спільний сервер не відповідає";
+const NO_SERVER: &str = "сервер Slicenv не відповідає";
 
 /// Те саме від спільного сервера: людина ним не керує, тож лише що сталося й коли минеться.
 fn refused_by_shared(err: tungstenite::Error) -> Ended {
     let tungstenite::Error::Http(response) = err else { return Ended::Lost(NO_SERVER.into()) };
     match (response.headers().get("x-slicenv-reason").and_then(|v| v.to_str().ok()), response.status().as_u16()) {
-        (Some("paused"), _) => Ended::Refused("спільний сервер призупинено, спробуйте пізніше".into()),
-        (Some("busy"), _) => Ended::Refused("спільний сервер перевантажено, на сьогодні його межу вичерпано".into()),
+        (Some("paused"), _) => Ended::Refused("сервер Slicenv тимчасово не приймає підключень".into()),
+        (Some("busy"), _) => Ended::Refused("сервер Slicenv вичерпав денну межу запитів".into()),
         (Some("device-limit"), _) => {
-            Ended::Refused("цей Slicenv вичерпав денну межу спільного сервера, вона оновиться о 00:00 UTC".into())
+            Ended::Refused("денну межу запитів для цього комп’ютера вичерпано, вона оновиться о 00:00 UTC".into())
         }
         // Воркер, що ще не знає OAuth, не приймає пристрою або версія протоколу інша.
-        (_, 401 | 403 | 404 | 409 | 426) => Ended::Fatal("спільний сервер не приймає цю версію Slicenv: оновіть програму".into()),
+        (_, 401 | 403 | 404 | 409 | 426) => Ended::Fatal("сервер Slicenv не приймає цю версію програми, її потрібно оновити".into()),
         _ => Ended::Lost(NO_SERVER.into()),
     }
 }
