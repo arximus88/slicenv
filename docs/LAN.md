@@ -58,6 +58,12 @@ TLS-рукостискання, без коду) або з кодом у фай�
   `verified_intermediate_is_cached_for_connections_without_it`). Якщо камеру P2S відкрити
   до будь-якого іншого з’єднання, вона не пройде перевірку — це очікувано.
 - Невідомий CA → `LanError::UntrustedCertificate`, чужий серійник → `SerialMismatch`.
+- Власні CA користувача: `~/.config/slicenv/lan-ca.pem` (`$XDG_CONFIG_HOME/slicenv`, PEM, один чи
+  кілька сертифікатів) додається до вбудованих коренів під час запуску. Потрібно для емуляторів
+  принтера з власним CA — наприклад, віртуальних принтерів Bambuddy, які Bambu Studio й OrcaSlicer
+  приймають через дописаний `resources/cert/printer.cer`. Решта перевірки не змінюється: підписи,
+  терміни, `CN == SN`. Без файлу поведінка та сама, що й раніше (тест
+  `user_ca_file_adds_anchors_and_missing_file_adds_none`).
 
 ### MQTT (8883)
 - `bblp` / код доступу, keep-alive 30 с, clean session. Звіти — `device/<SN>/report`,
