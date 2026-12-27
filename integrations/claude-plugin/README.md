@@ -15,7 +15,7 @@ You need Slicenv 0.2.0 or newer on Linux, Windows or macOS. No account is needed
    ```
 
    In claude.ai: Customize → Plugins. The plugin brings the Slicenv connector with it. To add only the connector: Customize → Connectors → Add custom connector, address `https://mcp.slicenv.borys.app/mcp`.
-2. In Slicenv open Settings (Ctrl+,) → **Claude and other AI** → **Claude 3D Builds** and turn the connection on.
+2. In Slicenv open Settings (Ctrl+,) → **Claude and MCP** → **Claude 3D Builds** and turn the connection on.
 3. Click **Connect** in Claude. A sign-in page opens and asks for a code. In Slicenv click **Get a code** and type it on that page.
 4. Slicenv shows who asks for access and a two-digit number. If the page shows the same number, choose what Claude may do and click **Allow**. **View and slice** changes nothing in your project; **View, slice and edit** also lets Claude add models, move parts and change settings. You can switch **Allow editing from the chat** on or off later for each connection.
 

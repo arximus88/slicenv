@@ -20,7 +20,7 @@ pub trait Host: Send + Sync + 'static {
     /// не залежить від wgpu/GPUI, тож stdio-хост відповідає зрозумілою помилкою.
     fn render_plate(&self, _args: RenderArgs) -> Result<(Vec<u8>, Value)> {
         anyhow::bail!(
-            "render_plate доступний лише в застосунку Slicenv: увімкніть сервер у Налаштування → «Claude й інші AI» і підключіться по HTTP. slicenv-mcp (stdio) не має 3D-рендерера; розкладку описують project_summary і transform_object"
+            "render_plate доступний лише в застосунку Slicenv: увімкніть сервер у Налаштування → «Claude і MCP» і підключіться по HTTP. slicenv-mcp (stdio) не має 3D-рендерера; розкладку описують project_summary і transform_object"
         )
     }
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value>;

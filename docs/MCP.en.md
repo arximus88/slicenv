@@ -368,7 +368,7 @@ a faster engine.
 
 ## Connecting to the open window
 
-Ctrl+, → **Claude and other AI** → the **Apps on this computer** card → turn the server on. The status shows the
+Ctrl+, → **Claude and MCP** → the **Local MCP server** card → turn the server on. The status shows the
 actual port. (The **Claude 3D Builds** card is the connection to claude.ai, [RELAY.md](RELAY.md).) A separate
 switch allows editing; changing the port, the permission or the token restarts the HTTP sessions. Buttons copy
 the Claude Code command and the JSON with the token; the port (0 means random) and the token itself are under
@@ -526,7 +526,7 @@ the engine refused (−61, ABS on Cool Plate) — just as it would refuse the Sl
 In an isolated `XDG_CONFIG_HOME` (only a copy of `engines.json`, `SLICENV_CLOUD_OFF=1`), display `:94`:
 
 ```text
-Settings → “Claude and other AI” → turn the server on: Listening on 127.0.0.1:17357
+Settings → “Claude and MCP” → turn the server on: Listening on 127.0.0.1:17357
 curl without Authorization → HTTP 401
 initialize → notifications/initialized → tools/call project_summary
 object 2 size_mm: [95.23, 106.64, 79.8]

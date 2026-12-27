@@ -7,7 +7,7 @@ use crate::{
     background,
     claude_view::{self, plain_button, step_button, step_line, surface},
     mcp_preferences::{Details, Mark, Page, copy_button},
-    preferences::{hint, pref_title, row},
+    preferences::{hint, nested, pref_title, row},
     theme,
     ui::{self, IconName},
     widgets::{self, ModalBuilder, ToastKind},
@@ -59,7 +59,9 @@ fn current_step(connected: bool, added: bool) -> usize {
 }
 
 /// Про довіру до спільного сервера.
-const PRIVACY: &str = "Моделі та відповіді передаються через сервер Slicenv і не зберігаються на ньому. Наскрізного шифрування немає, тому адміністратор сервера має технічну можливість переглянути ці дані.";
+const PRIVACY: &str = "Моделі передаються захищеним з’єднанням через сервер Slicenv, який їх не зберігає.";
+/// Подробиці про довіру — на вимогу, поруч зі способом обійтися без спільного сервера.
+const PRIVACY_DETAILS: &str = "З’єднання зашифроване на обох відрізках: від Claude до сервера й від сервера до Slicenv. На сервері дані розшифровуються для передавання, тому адміністратор сервера має технічну можливість їх переглянути. Щоб не використовувати спільний сервер, підключіть власний.";
 
 fn countdown(until: Instant) -> String {
     let left = until.saturating_duration_since(Instant::now()).as_secs();
@@ -234,7 +236,7 @@ impl Workspace {
         facts.step = current_step(facts.connected, page.marked(Mark::AddressAdded));
         let view = claude_view::view(facts);
 
-        let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, None, cx));
+        let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
         let body = match view.step {
             Some(current) => body.child(self.shared_steps(page, current, code, cx)),
             None => body
@@ -259,42 +261,36 @@ impl Workspace {
                     )
                 }),
         };
-        body.child(ui::divider())
-            .child(background::settings::rows(self, "relay-background", cx))
-            .child(page.disclosure("relay-own", "Свій сервер", Details::OtherServer, cx))
+        body.when(view.step.is_none(), |d| d.child(hint(PRIVACY).whitespace_normal()))
+            .child(page.disclosure("relay-own", "Приватність і власний сервер", Details::OtherServer, cx))
             .when(page.is_open(Details::OtherServer), |d| {
-                // Під час налаштування це сказано в першому кроці.
-                d.when(view.step != Some(1), |d| d.child(hint(PRIVACY).whitespace_normal())).child(row(
-                    "Підключатися через власний сервер",
-                    Some("Моделі передаються через ваш сервер, а не через сервер Slicenv. Для налаштування потрібні обліковий запис Cloudflare, термінал і bun. У Claude потрібно вказати адресу сервера й API key."),
-                    plain_button("relay-use-own", None, "Перейти").on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(true, cx))),
-                ))
+                d.child(nested(vec![
+                    hint(PRIVACY_DETAILS).whitespace_normal().into_any_element(),
+                    row(
+                        "Власний сервер",
+                        Some("Для налаштування потрібні обліковий запис Cloudflare, термінал і bun."),
+                        plain_button("relay-use-own", None, "Налаштувати…").on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(true, cx))),
+                    )
+                    .into_any_element(),
+                ]))
             })
     }
 
     fn shared_steps(&self, page: &Page, current: usize, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
         let steps = div().flex().flex_col().gap(px(4.));
 
-        // 1. Зв’язок.
-        let steps = if current > 1 {
-            let switch = self.relay_switch(None, cx);
-            steps.child(step_line(1, current, "Зв’язок із claude.ai", crate::i18n::tr("Підключено"), switch))
-        } else {
-            let (step, content) = Self::step(1, current, "Увімкніть зв’язок");
-            steps.child(step.child(
-                content
-                    .child(hint("Після підключення Claude зможе переглядати відкритий у Slicenv проєкт і запускати нарізку. Розпочати друк із чату неможливо.").whitespace_normal())
-                    .child(hint(PRIVACY).whitespace_normal())
-                    .children(self.relay_enable_button(None, cx)),
-            ))
-        };
+        // Зв’язок вмикає перемикач картки; кроки — лише те, що роблять у Claude.
+        if current == 1 {
+            return steps.child(hint(PRIVACY).whitespace_normal());
+        }
+        let current = current - 1;
 
-        // 2. Адреса.
+        // 1. Адреса.
         let url = mcp::oauth::shared_server().connector_url();
-        let steps = if current > 2 {
+        let steps = if current > 1 {
             let page = page.clone();
             steps.child(step_line(
-                2,
+                1,
                 current,
                 "Адреса в Claude",
                 url,
@@ -304,8 +300,8 @@ impl Workspace {
                 })),
             ))
         } else {
-            let (step, content) = Self::step(2, current, "Додайте Slicenv у Claude");
-            steps.child(step.child(content.when(current == 2, |d| {
+            let (step, content) = Self::step(1, current, "Додайте Slicenv у Claude");
+            steps.child(step.child(content.when(current == 1, |d| {
                 let copied = page.marked(Mark::AddressCopied);
                 let (copy, next, text) = (page.clone(), page.clone(), url.clone());
                 d.child(hint(ADD_CONNECTOR).whitespace_normal()).child(value_line(url)).child(
@@ -330,9 +326,9 @@ impl Workspace {
             })))
         };
 
-        // 3. Код.
-        let (step, content) = Self::step(3, current, "Введіть код на сторінці входу");
-        steps.child(step.child(if current == 3 { self.code_step(content, true, code, cx) } else { content }))
+        // 2. Код.
+        let (step, content) = Self::step(2, current, "Введіть код на сторінці входу");
+        steps.child(step.child(if current == 2 { self.code_step(content, true, code, cx) } else { content }))
     }
 
     fn code_step(&self, content: gpui::Div, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {

@@ -9,7 +9,7 @@ Open Bamboo Networking (OBN) від persano. Цей форк друкує з **D
 - `crates/cloud/native/shim.cpp` — `cloud_print`, режим 1 = `start_local_print`;
 - `crates/app/src/open_plugin.rs` — модалка й дочірній процес `--obn-local-print`;
 - точки входу:
-  - Налаштування → «Плагіни й хмара»;
+  - Налаштування → «Принтери»;
   - «Додати принтер» → «Bambu Cloud» (вікно `Scope::AddPrinter` майстра);
   - діалог друку на Linux без плагіна.
 
@@ -230,7 +230,7 @@ Open Bamboo Networking (OBN) від persano. Цей форк друкує з **D
 
 ## Чек-лист для дизайнера (A1, справжній друк)
 
-1. Відкрити Slicenv. У Налаштуваннях → «Плагіни й хмара» → «Відкритий плагін (Open Bamboo
+1. Відкрити Slicenv. У Налаштуваннях → «Принтери» → «Відкритий плагін (Open Bamboo
    Networking)» натиснути «Налаштувати…».
    - Має бути: попередження і дві копії з «OrcaSlicer (Flatpak) · 0.2.48 — збірка persano».
 2. Поставити галочку «Я розумію ризики…», потім «Використати» на першій копії.

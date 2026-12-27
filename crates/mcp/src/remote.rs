@@ -508,7 +508,7 @@ fn overrides(value: &Value) -> Value {
 }
 
 /// Помилка `project_summary` та інших, коли проєкту немає, а створити його чат не може.
-const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попросіть людину відкрити проєкт у Slicenv або ввімкнути Налаштування → «Claude й інші AI» → «Claude 3D Builds» → «Дозволити чату редагувати проєкт»: тоді модель додадуть create_upload і add_model";
+const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попросіть людину відкрити проєкт у Slicenv або ввімкнути Налаштування → «Claude і MCP» → «Claude 3D Builds» → «Дозволити чату редагувати проєкт»: тоді модель додадуть create_upload і add_model";
 
 /// Текст помилки: без шляхів і без порад про недоступні тут інструменти.
 fn error_text(err: &anyhow::Error) -> String {
@@ -1226,7 +1226,7 @@ impl ServerHandler for RemoteServer {
              To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
              After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
         } else {
-            "Editing is off: create_upload, add_model and the other editing tools refuse. To add or change models the person turns on Settings (Ctrl+,) → “Claude and other AI” → “Claude 3D Builds” → “Allow editing from the chat”; after that just call the tool again."
+            "Editing is off: create_upload, add_model and the other editing tools refuse. To add or change models the person turns on Settings (Ctrl+,) → “Claude and MCP” → “Claude 3D Builds” → “Allow editing from the chat”; after that just call the tool again."
         };
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(format!(
             "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
@@ -1246,7 +1246,7 @@ impl ServerHandler for RemoteServer {
         // Інструменти редагування видно завжди (див. `RemoteServer::new`), а працюють лише з дозволом.
         let access = entry(&request.name).map(|t| t.access);
         if !self.allow_edit && access.is_some_and(|a| a != Read) {
-            let text = "редагування вимкнено: попросіть людину ввімкнути в Slicenv Налаштування → «Claude й інші AI» → «Claude 3D Builds» → «Дозволити чату редагувати проєкт» і повторіть виклик";
+            let text = "редагування вимкнено: попросіть людину ввімкнути в Slicenv Налаштування → «Claude і MCP» → «Claude 3D Builds» → «Дозволити чату редагувати проєкт» і повторіть виклик";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
         }
         if access.is_some_and(|a| a != Read) {

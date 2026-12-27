@@ -238,7 +238,7 @@ fn import(path: &Path, transform: DAffine3) -> Result<Volume> {
 fn generate(project: Project, key: InstanceRef, options: Vec<(String, String)>) -> Result<Volume> {
     ensure!(
         installed(),
-        "Спочатку встановіть Support Fins у налаштуваннях плагінів"
+        "Спочатку встановіть Support Fins: Налаштування → «Нарізка»"
     );
     ensure!(
         !project
@@ -290,69 +290,51 @@ use gpui_component::input::{Input, InputState};
 use std::rc::Rc;
 
 impl Workspace {
-    pub(crate) fn open_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let runtime = runtime().unwrap_or_else(|| crate::i18n::tr("Не знайдено"));
-        self.open_app_modal(
-            Rc::new(move |ws, _, cx| {
-                let body = div()
-                    .p(px(16.))
+    /// Support Fins у налаштуваннях: що це, чи встановлено, одна головна дія й видалення.
+    pub(crate) fn support_fins_row(&mut self, runtime: Option<&str>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::preferences::{action, row};
+        let z = crate::theme::zed();
+        let installed = installed();
+        let busy = self.jobs.is_running(JobKind::Fins);
+        let blocked = ui::offline();
+        let install = action("fins-install", None, if installed { "Оновити" } else { "Встановити" })
+            .when(blocked, ui::offline_blocked)
+            .when(!blocked, |d| d.on_click(cx.listener(|this, _, _, cx| this.fins_operation(None, 0, Vec::new(), cx))));
+        let remove = installed.then(|| {
+            ui::icon_button("fins-uninstall", ui::IconName::Trash, "Видалити Support Fins")
+                .on_click(cx.listener(|this, _, _, cx| this.fins_operation(None, 1, Vec::new(), cx)))
+        });
+        let state = if installed { crate::i18n::tr("Встановлено, версія 0.7.0.") } else { crate::i18n::tr("Не встановлено.") };
+        let needs = match runtime {
+            Some(name) => crate::tr_format!("Середовище виконання: {name}."),
+            None => crate::i18n::tr("Для роботи потрібно встановити bun, Node.js 20.10+ або Deno 2."),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(row(
+                "Support Fins",
+                Some("Додає ребра підтримки до високих тонких моделей."),
+                div().flex().items_center().gap(px(6.)).when(busy, |d| d.child(ui::spinner("plugin-progress"))).children(remove).child(install),
+            ))
+            .child(
+                div()
                     .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child("Support Fins · MIT")
-                    .child(format!(
-                        "{}: {}",
-                        crate::i18n::tr("Версія"),
-                        if installed() {
-                            "0.7.0 · a6c9fa2c667d"
-                        } else {
-                            "—"
-                        }
-                    ))
-                    .child(crate::tr_format!("Середовище: {runtime}"))
-                    .child(crate::i18n::tr("Потрібен bun, Node.js 20.10+ або Deno 2"))
+                    .items_center()
+                    .gap(px(8.))
+                    .mt(px(-4.))
+                    .pb(px(5.))
                     .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(
-                                ui::ghost_button(
-                                    "fins-install",
-                                    None,
-                                    if installed() {
-                                        "Оновити"
-                                    } else {
-                                        "Встановити"
-                                    },
-                                )
-                                .when(ui::offline(), ui::offline_blocked)
-                                .when(!ui::offline(), |d| {
-                                    d.on_click(cx.listener(|this, _, _, cx| {
-                                        this.fins_operation(None, 0, Vec::new(), cx)
-                                    }))
-                                }),
-                            )
-                            .child(
-                                ui::ghost_button("fins-uninstall", None, "Видалити плагін")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.fins_operation(None, 1, Vec::new(), cx)
-                                    })),
-                            ),
+                        div().flex_1().min_w_0().text_xs().whitespace_normal().text_color(if runtime.is_none() { z.warning } else { z.text_muted }).child(format!("{state} {needs}")),
                     )
-                    .child(
-                        ui::ghost_button("fins-calibration", None, "Калібрувальні моделі")
-                            .on_click(|_, _, cx| cx.open_url(CALIBRATION)),
-                    )
-                    .when(ws.jobs.is_running(JobKind::Fins), |d| {
-                        d.child(ui::spinner("plugin-progress"))
-                    });
-                let footer = ui::ghost_button("plugins-close", None, "Готово")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
-                widgets::modal("Плагіни", 540., body, Some(footer.into_any_element()))
-            }),
-            window,
-            cx,
-        );
+                    .when(installed, |d| {
+                        d.child(
+                            ui::ghost_button("fins-calibration", Some(ui::IconName::ExternalLink), "Калібрувальні моделі")
+                                .on_click(|_, _, cx| cx.open_url(CALIBRATION)),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
     pub(crate) fn open_support_fins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.selected else { return };
@@ -521,7 +503,7 @@ impl Workspace {
                 if !installed() {
                     body = body.child(
                         ui::ghost_button("fins-settings", None, "Встановити плагін…").on_click(
-                            cx.listener(|this, _, window, cx| this.open_plugins(window, cx)),
+                            cx.listener(|this, _, window, cx| this.open_preferences_at(crate::preferences::Section::Slicing, window, cx)),
                         ),
                     );
                 }

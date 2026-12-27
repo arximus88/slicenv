@@ -273,8 +273,8 @@ const PREFS_WIDTH: f32 = 820.;
 pub(crate) enum Section {
     General,
     Viewport,
-    Engines,
-    Plugins,
+    Files,
+    Slicing,
     Printers,
     Mcp,
     About,
@@ -283,8 +283,8 @@ impl Section {
     const ALL: [Section; 7] = [
         Section::General,
         Section::Viewport,
-        Section::Engines,
-        Section::Plugins,
+        Section::Files,
+        Section::Slicing,
         Section::Printers,
         Section::Mcp,
         Section::About,
@@ -292,31 +292,31 @@ impl Section {
     fn title(self) -> &'static str {
         match self {
             Section::General => "Загальні",
-            Section::Viewport => "3D і миша",
-            Section::Engines => "Рушій нарізки",
-            Section::Plugins => "Плагіни й хмара",
-            Section::Printers => "Принтери й з’єднання",
-            Section::Mcp => "Claude й інші AI",
+            Section::Viewport => "3D-вікно",
+            Section::Files => "Файли",
+            Section::Slicing => "Нарізка",
+            Section::Printers => "Принтери",
+            Section::Mcp => "Claude і MCP",
             Section::About => "Про програму",
         }
     }
     fn summary(self) -> &'static str {
         match self {
-            Section::General => "Мова, вигляд і робота у фоні.",
-            Section::Viewport => "Керування камерою й об’єктами в 3D-вікні.",
-            Section::Engines => "Програма, що нарізає модель, і як відкривати чужі 3MF.",
-            Section::Plugins => "Додаткові інструменти й хмарні сервіси.",
-            Section::Printers => "Вибраний принтер і зв’язок з ним.",
-            Section::Mcp => "Підключення Claude та інших AI-програм до відкритого проєкту.",
-            Section::About => "Версія, ліцензія й де лежать файли.",
+            Section::General => "Мова, вигляд, робота у фоні та доступ до інтернету.",
+            Section::Viewport => "Керування камерою та об’єктами.",
+            Section::Files => "Відкриття проєктів і оновлення змінених моделей.",
+            Section::Slicing => "Рушій нарізки та додаткові інструменти.",
+            Section::Printers => "Підключення принтерів і профілі, доступні в панелі «Друк».",
+            Section::Mcp => "Доступ AI-програм до відкритого проєкту. Кожне підключення вмикається окремо.",
+            Section::About => "Версія, ліцензія та відомості про систему.",
         }
     }
     fn icon(self) -> IconName {
         match self {
             Section::General => IconName::Settings,
             Section::Viewport => IconName::Rotate3d,
-            Section::Engines => IconName::Cpu,
-            Section::Plugins => IconName::Plug,
+            Section::Files => IconName::FolderOpen,
+            Section::Slicing => IconName::Scissors,
             Section::Printers => IconName::Printer,
             Section::Mcp => IconName::Sparkles,
             Section::About => IconName::Info,
@@ -346,18 +346,38 @@ pub(crate) fn fast_preview_row(ws: &Workspace, cx: &mut Context<Workspace>) -> g
         Some(if ws.fast_preview_installing {
             "Завантажую рушій швидкого перегляду…"
         } else {
-            "Показує контури шарів, поки рушій ще нарізає. Друк і статистика — після повної нарізки. Потрібне завантаження з GitHub (~100 КБ)."
+            "Показує контури шарів до завершення нарізки. Потребує завантаження з GitHub (близько 100 КБ)."
         }),
         widgets::switch("fast-preview", ws.fast_preview_on())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))),
     )
 }
-fn section_gap() -> gpui::Div {
-    div().h(px(10.))
+/// Картка групи: рядки одного рівня в спільній рамці, між ними — лінія.
+pub(crate) fn card(rows: Vec<gpui::AnyElement>) -> gpui::Div {
+    let z = theme::zed();
+    div().flex().flex_col().rounded(px(8.)).border_1().border_color(z.border).bg(z.element.opacity(0.45))
+        .children(rows.into_iter().enumerate().map(|(i, row)| {
+            div().px(px(14.)).py(px(5.)).when(i > 0, |d| d.border_t_1().border_color(z.border_variant)).child(row)
+        }))
+}
+/// Група налаштувань: заголовок, за потреби пояснення до всієї групи, картка.
+fn group(title: &str, note: Option<&str>, rows: Vec<gpui::AnyElement>) -> gpui::Div {
+    div().flex().flex_col().gap(px(6.)).pb(px(16.))
+        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::tr(title)))
+        .children(note.map(|note| hint(note).whitespace_normal()))
+        .child(card(rows))
+}
+/// Налаштування, що діють лише разом із рядком над ними: відступ і лінія ліворуч.
+pub(crate) fn nested(rows: Vec<gpui::AnyElement>) -> gpui::Div {
+    div().flex().flex_col().ml(px(4.)).pl(px(14.)).mb(px(5.)).border_l_2().border_color(theme::zed().border).children(rows)
+}
+/// Кнопка дії в рядку: завжди з рамкою, щоб не читалася як текст.
+pub(crate) fn action(id: &'static str, icon: Option<IconName>, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    ui::ghost_button(id, icon, label).border_1().border_color(theme::zed().border)
 }
 
 /// Що робить «Повністю офлайн»: рядок у налаштуваннях, підказка в майстрі.
-pub(crate) const OFFLINE_HINT: &str = "Slicenv не звертається в інтернет: ні Bambu Cloud, ні завантажень. Принтери в локальній мережі працюють.";
+pub(crate) const OFFLINE_HINT: &str = "Вимикає Bambu Cloud, зв’язок із чатом Claude і завантаження з інтернету. Принтери в локальній мережі залишаються доступними.";
 
 /// Плагін Bambu Lab, завантажений за згодою, і кнопка, що її відкликає. `None` — нема чого.
 fn bambu_plugin_row(cx: &mut Context<Workspace>) -> Option<gpui::Div> {
@@ -368,8 +388,8 @@ fn bambu_plugin_row(cx: &mut Context<Workspace>) -> Option<gpui::Div> {
     };
     Some(row_owned(
         label,
-        Some("Завантажується за вашою згодою. Без нього не працює хмара Bambu; принтери в локальній мережі працюють."),
-        ui::ghost_button("prefs-revoke-plugin", None, "Відкликати згоду")
+        Some("Мережевий плагін Bambu Lab із закритим кодом, потрібний для Bambu Cloud. Видалення скасовує згоду на його завантаження."),
+        action("prefs-revoke-plugin", Some(IconName::Trash), "Видалити плагін")
             .on_click(cx.listener(|this, _, _, cx| this.revoke_bambu_plugin(cx))),
     ))
 }
@@ -589,7 +609,9 @@ impl Workspace {
                 .default_value(self.preferences.mcp_port.to_string())
         });
         let scroll = gpui::ScrollHandle::new();
-        let mcp_page = crate::mcp_preferences::Page::new(&self.preferences, self.has_access_code(cx), scroll.clone());
+        // Пошук bun / Node.js / Deno запускає їх: раз на відкриття вікна.
+        let fins_runtime = crate::support_fins::runtime();
+        let mcp_page = crate::mcp_preferences::Page::new(self.has_access_code(cx));
         let relay = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx)
                 .placeholder("wss://slicenv-relay.example.workers.dev")
@@ -618,15 +640,14 @@ impl Workspace {
                     .tooltip(|window, cx| crate::ui::Tooltip::new(crate::i18n::tr("Покроково вибрати рушій нарізки, принтер і профілі")).build(window, cx))
                     .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_wizard(window,cx); })));
 
-            let (pinned, content) = match section {
-                Section::Mcp => (Some(ws.mcp_choice(&mcp_page, cx)), ws.mcp_preferences(&mcp_page, &port, &relay, window, cx)),
-                _ => (None, ws.preferences_section(section, cx)),
+            let content = match section {
+                Section::Mcp => ws.mcp_preferences(&mcp_page, &port, &relay, window, cx),
+                _ => ws.preferences_section(section, fins_runtime.as_deref(), cx),
             };
             let content = div().flex().flex_col().flex_1().min_w_0()
                 .child(div().flex().flex_col().flex_none().gap(px(2.)).px(px(20.)).pt(px(16.)).pb(px(10.))
                     .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(crate::i18n::tr(section.title())))
                     .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(section.summary()))))
-                .children(pinned)
                 .child(widgets::scroll_area("prefs-content", &scroll, content));
             let body = div().flex().h(px(height)).child(nav).child(content);
             let footer = div().flex().items_center().gap(px(8.))
@@ -637,14 +658,15 @@ impl Workspace {
     }
 
     /// Вміст розділу (крім MCP — він у `mcp_preferences`).
-    fn preferences_section(&mut self, section: Section, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn preferences_section(&mut self, section: Section, fins_runtime: Option<&str>, cx: &mut Context<Self>) -> gpui::AnyElement {
         let z = theme::zed();
-        let mut body = div().flex().flex_col().px(px(20.)).pb(px(20.)).gap(px(6.)).text_sm();
+        let mut body = div().flex().flex_col().px(px(20.)).pt(px(4.)).pb(px(8.)).text_sm();
         match section {
             Section::General => {
                 let languages = crate::i18n::languages();
-                body = body.child(pref_title("Мова інтерфейсу"))
-                    .child(div().flex().flex_wrap().gap(px(6.)).children(languages.into_iter().enumerate().map(|(i,(code,name))|{
+                let mut look = vec![
+                    row("Мова", Some("Застосовується до інтерфейсу й назв параметрів, якщо рушій має переклад."),
+                    div().flex().flex_wrap().gap(px(4.)).children(languages.into_iter().enumerate().map(|(i,(code,name))|{
                         ui::ghost_button(("preferences-language",i),None,name).toggled(self.preferences.language==code)
                             .on_click(cx.listener(move|this,_,window,cx|{
                                 if let Err(e)=crate::i18n::set_language(&code) {this.toast(ToastKind::Error,e.to_string(),cx);return;}
@@ -656,132 +678,145 @@ impl Workspace {
                                 if let Some(e)=&mut this.filament_editor {e.clear_controls();}
                                 this.update_preferences(window,cx);
                             }))
-                    })))
-                    .child(hint("Назви параметрів рушія нарізки теж перекладаються, якщо рушій має переклад."))
-                    .child(section_gap())
-                    .child(pref_title("Вигляд"))
-                    .child(row("Тема", Some("«Наслідувати системну» — як у системі, зокрема тема Omarchy."),
+                    }))).into_any_element(),
+                    row("Тема", None,
                         div().flex().gap(px(4.)).children(theme_choices().into_iter().enumerate().map(|(i,(choice,label))|{
                             ui::ghost_button(("preferences-theme",i),None,label).toggled(shown_theme(self.preferences.theme, theme::omarchy_detected())==choice)
                                 .on_click(cx.listener(move|this,_,window,cx|{this.preferences.theme=choice;this.update_preferences(window,cx);} ))
-                        }))))
-                    .children(theme::omarchy_detected().then(|| row("Моноширинний шрифт Omarchy в інтерфейсі", None,
+                        }))).into_any_element(),
+                ];
+                look.extend(theme::omarchy_detected().then(|| row("Моноширинний шрифт Omarchy в інтерфейсі", None,
                         widgets::switch("omarchy-font",self.preferences.omarchy_font).on_click(cx.listener(|this,_,window,cx|{
                             this.preferences.omarchy_font=!this.preferences.omarchy_font;this.update_preferences(window,cx);
-                        })))));
-                body = body.child(row("Типовий вигляд панелей", Some("Повертає початкову ширину бічних панелей і показує приховані."),
-                    ui::ghost_button("prefs-reset-panels", None, "Відновити").border_1().border_color(z.border_variant)
+                        }))).into_any_element()));
+                look.push(row("Бічні панелі", Some("Відновлює початкову ширину панелей і показує приховані."),
+                    action("prefs-reset-panels", None, "Відновити")
                         .on_click(cx.listener(|this,_,_,cx| {
                             this.reset_docks(cx);
                             this.toast(ToastKind::Success, crate::i18n::tr("Панелі мають типовий вигляд"), cx);
-                        }))));
-                if crate::file_assoc::SUPPORTED {
-                    let (description, control) = crate::file_assoc::control("prefs-file-assoc", cx);
-                    body = body.child(section_gap())
-                        .child(pref_title("Файли"))
-                        .child(row("Відкривати файли в Slicenv", Some(&description), control));
-                }
-                body = body.child(section_gap())
-                    .child(pref_title("Робота у фоні"))
-                    .child(crate::background::settings::rows(self, "general-background", cx));
-            }
-            Section::Viewport => {
-                body = body.child(pref_title("Камера"));
-                let mut flags = vec![
-                    ("zoom-cursor","Масштабувати до курсора","Коліщатко наближає до точки під курсором, а не до центру вікна.",self.preferences.zoom_to_cursor,Flag::ZoomToCursor),
-                    ("reverse-zoom","Зворотний напрямок коліщатка","Прокрутка вгору віддаляє, як у деяких CAD.",self.preferences.reverse_zoom,Flag::ReverseZoom),
-                    ("navigation-cube","Показувати навігаційний куб","Куб у куті 3D-вікна для швидких ракурсів.",self.preferences.navigation_cube,Flag::Cube),
-                ];
-                let edit = vec![
-                    ("left-drag","Переміщувати об’єкти лівою кнопкою","Вимкнено — ліва кнопка обертає камеру; гізмо доступне завжди.",self.preferences.left_drag_moves,Flag::LeftDrag),
-                    ("section-plane","Показувати площину перерізу","Напівпрозора площина під час розрізання й перегляду перерізу.",self.preferences.section_plane,Flag::Plane),
-                    ("remember-scheme","Запам’ятовувати схему кольорів перегляду","«Перегляд» відкривається з останньою вибраною схемою.",self.preferences.remember_scheme,Flag::Scheme),
-                ];
-                let push = |body: gpui::Stateful<gpui::Div>, list: Vec<(&'static str,&'static str,&'static str,bool,Flag)>| {
-                    let mut body = body;
-                    for (id,label,description,value,flag) in list {
-                        body = body.child(row(label, Some(description), widgets::switch(id,value).on_click(cx.listener(move|this,_,window,cx|{
-                            let field=match flag {Flag::ZoomToCursor=>&mut this.preferences.zoom_to_cursor,Flag::ReverseZoom=>&mut this.preferences.reverse_zoom,Flag::LeftDrag=>&mut this.preferences.left_drag_moves,Flag::Cube=>&mut this.preferences.navigation_cube,Flag::Plane=>&mut this.preferences.section_plane,Flag::Scheme=>&mut this.preferences.remember_scheme};
-                            *field=!*field;this.update_preferences(window,cx);
-                        }))));
-                    }
-                    body
-                };
-                let mut b = push(body.id("prefs-viewport"), std::mem::take(&mut flags));
-                b = b.child(section_gap()).child(pref_title("Редагування"));
-                return push(b, edit).into_any_element();
-            }
-            Section::Engines => {
-                let engine = self.engine_label.clone();
-                body = body.child(pref_title("Активний рушій нарізки"))
-                    .child(row_owned(engine.to_string(), Some("Рушій нарізки перетворює модель на G-code. Bambu Studio й OrcaSlicer мають власні профілі."),
-                        ui::ghost_button("prefs-engines", Some(IconName::Settings), "Змінити рушій…").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_engines(window, cx); }))))
-                    .child(row("Перевірити сумісність проєкту", Some("Показує, чи завадять налаштування відкритого 3MF нарізці цим рушієм."),
-                        ui::ghost_button("prefs-migration", Some(IconName::FileCheck), "Перевірити…").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_migration(window, cx); }))))
-                    .child(row("Версії рушіїв", Some("Встановити, оновити чи видалити Bambu Studio й OrcaSlicer, якими керує Slicenv."),
-                        ui::ghost_button("prefs-packages", Some(IconName::Download), "Пакети…").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_packages(window, cx); }))))
-                    .when(crate::fast_preview::SUPPORTED, |d| d.child(fast_preview_row(self, cx)))
-                    .child(section_gap())
-                    .child(pref_title("Відкриття 3MF з іншого слайсера"))
-                    .child(hint("Коли файл створено в іншому слайсері чи версії, або його налаштування завадять нарізці."));
-                for (i, (mode, label, description)) in [
-                    (crate::geometry_import::OpenMode::Ask, "Питати щоразу", "Показати вибір під час відкриття."),
-                    (crate::geometry_import::OpenMode::Project, "Відкривати як проєкт (з налаштуваннями)", "Усе з файлу; несумісне можна виправити перевіркою сумісності."),
-                    (crate::geometry_import::OpenMode::Geometry, "Імпортувати лише геометрію", "Об’єкти, розміщення, пластини й назви; налаштування — з вибраних профілів."),
-                ].into_iter().enumerate() {
-                    body = body.child(widgets::radio(("prefs-open-mode", i), self.preferences.open_3mf == mode, false)
-                        .items_start().py(px(3.))
-                        .child(div().flex().flex_col().flex_1().min_w_0().child(div().text_sm().child(crate::i18n::tr(label)))
-                            .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
-                        .on_click(cx.listener(move |this,_,window,cx| { this.preferences.open_3mf = mode; this.update_preferences(window, cx); })));
-                }
-                body = body.child(section_gap())
-                    .child(pref_title("Змінені файли моделей"))
-                    .child(hint("Що робити, коли файл доданого об’єкта змінився на диску, наприклад після CAD. Положення й налаштування лишаються; Ctrl+Z повертає стару модель."));
-                for (i, (mode, label, description)) in [
-                    (crate::source_watch::ReloadMode::Ask, "Питати", "Сповіщення з кнопкою «Перезавантажити»."),
-                    (crate::source_watch::ReloadMode::Always, "Перезавантажувати одразу", "Сітка оновлюється сама, пластина стає ненарізаною."),
-                    (crate::source_watch::ReloadMode::Never, "Не стежити", "Лише вручну: «Перезавантажити з диска» в меню об’єкта. Файли, відкриті через «Редагувати в SolidCraft», оновлюються завжди."),
-                ].into_iter().enumerate() {
-                    body = body.child(widgets::radio(("prefs-reload-sources", i), self.preferences.reload_sources == mode, false)
-                        .items_start().py(px(3.))
-                        .child(div().flex().flex_col().flex_1().min_w_0().child(div().text_sm().child(crate::i18n::tr(label)))
-                            .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
-                        .on_click(cx.listener(move |this,_,window,cx| { this.preferences.reload_sources = mode; this.update_preferences(window, cx); })));
-                }
-                body = body.child(section_gap())
-                    .child(row("Дозволити новіші 3MF", Some("Експериментально: рушій відкриє файл, створений новішою версією. Діє до перезапуску."),
-                        widgets::switch("prefs-allow-newer", self.allow_newer_file).on_click(cx.listener(|this,_,_,cx| {
-                            if this.engine_loading || this.slicing() { return; }
-                            this.allow_newer_file = !this.allow_newer_file; this.cancel_slice(); this.preview = None; cx.notify();
-                        }))));
-            }
-            Section::Plugins => {
-                body = body.child(pref_title("Мережа"))
-                    .child(row("Повністю офлайн", Some(OFFLINE_HINT),
+                        }))).into_any_element());
+                body = body.child(group("Інтерфейс", None, look));
+                body = body
+                    .child(group("Робота у фоні", None, vec![crate::background::settings::rows(self, "general-background", cx).into_any_element()]))
+                    .child(group("Інтернет", None, vec![row("Режим офлайн", Some(OFFLINE_HINT),
                         widgets::switch("prefs-offline", self.preferences.offline).on_click(cx.listener(|this, _, _, cx| {
                             let on = !this.preferences.offline;
                             this.set_offline(on, cx);
-                        }))))
-                    .child(section_gap())
-                    .child(pref_title("Плагіни"))
-                    .child(row("Support Fins", Some("Ребра підтримки для високих тонких моделей. Потрібен bun, Node.js 20.10+ або Deno 2."),
-                        ui::ghost_button("prefs-plugins", Some(IconName::Plug), "Керувати…").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this,_,window,cx| this.open_plugins(window,cx)))))
-                    .child(section_gap())
-                    .child(pref_title("Хмара Bambu"))
-                    .child(if self.preferences.offline {
-                        // В офлайні плагін не вантажиться й вхід недоступний — не обіцяти цього.
-                        div().flex().items_center().gap(px(6.))
-                            .child(ui::icon(IconName::CloudOff).size(px(14.)).text_color(z.text_muted))
-                            .child(hint("Вимкнено в режимі офлайн: плагін Bambu не завантажується, вхід і друк через хмару недоступні.").flex_1().min_w_0().whitespace_normal())
-                    } else {
-                        hint("Вхід в акаунт Bambu — на сторінці «Пристрій». Плагін Bambu завантажується під час першого входу.")
-                    })
-                    .children(bambu_plugin_row(cx));
+                        }))).into_any_element()]));
+            }
+            Section::Viewport => {
+                let camera = vec![
+                    ("zoom-cursor","Масштабувати до курсора","Коліщатко наближає точку під курсором, а не центр вікна.",self.preferences.zoom_to_cursor,Flag::ZoomToCursor),
+                    ("reverse-zoom","Зворотний напрямок коліщатка","Прокручування вгору віддаляє модель, як у деяких CAD.",self.preferences.reverse_zoom,Flag::ReverseZoom),
+                    ("navigation-cube","Показувати навігаційний куб","Куб у куті вікна для швидкого вибору ракурсу.",self.preferences.navigation_cube,Flag::Cube),
+                ];
+                let edit = vec![
+                    ("left-drag","Переміщувати об’єкти лівою кнопкою","Якщо вимкнено, ліва кнопка обертає камеру.",self.preferences.left_drag_moves,Flag::LeftDrag),
+                    ("section-plane","Показувати площину перерізу","Напівпрозора площина під час розрізання та перегляду перерізу.",self.preferences.section_plane,Flag::Plane),
+                    ("remember-scheme","Запам’ятовувати схему кольорів перегляду","Режим «Перегляд» відкривається з останньою вибраною схемою.",self.preferences.remember_scheme,Flag::Scheme),
+                ];
+                let rows = |list: Vec<(&'static str,&'static str,&'static str,bool,Flag)>, cx: &mut Context<Self>| {
+                    list.into_iter().map(|(id,label,description,value,flag)| {
+                        row(label, Some(description), widgets::switch(id,value).on_click(cx.listener(move|this,_,window,cx|{
+                            let field=match flag {Flag::ZoomToCursor=>&mut this.preferences.zoom_to_cursor,Flag::ReverseZoom=>&mut this.preferences.reverse_zoom,Flag::LeftDrag=>&mut this.preferences.left_drag_moves,Flag::Cube=>&mut this.preferences.navigation_cube,Flag::Plane=>&mut this.preferences.section_plane,Flag::Scheme=>&mut this.preferences.remember_scheme};
+                            *field=!*field;this.update_preferences(window,cx);
+                        }))).into_any_element()
+                    }).collect::<Vec<_>>()
+                };
+                body = body.child(group("Камера", None, rows(camera, cx))).child(group("Об’єкти й перегляд", None, rows(edit, cx)));
+            }
+            Section::Files => {
+                let mut foreign = div().flex().flex_col().py(px(5.))
+                    .child(div().text_sm().child(crate::i18n::tr("Файли 3MF з іншого слайсера")))
+                    .child(hint("Діє для файлів, створених в іншому слайсері чи версії або несумісних із вибраним рушієм.").whitespace_normal().pb(px(4.)));
+                for (i, (mode, label, description)) in [
+                    (crate::geometry_import::OpenMode::Ask, "Запитувати щоразу", "Вибір пропонується під час відкриття файлу."),
+                    (crate::geometry_import::OpenMode::Project, "Відкривати з налаштуваннями", "Зберігаються всі параметри файлу. Несумісні параметри показує перевірка сумісності."),
+                    (crate::geometry_import::OpenMode::Geometry, "Відкривати без налаштувань", "Зберігаються об’єкти, їхнє розміщення, пластини й назви. Параметри друку беруться з вибраних профілів."),
+                ].into_iter().enumerate() {
+                    foreign = foreign.child(widgets::radio(("prefs-open-mode", i), self.preferences.open_3mf == mode, false)
+                        .items_start().py(px(3.))
+                        .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.))
+                            // Рядок заввишки з кружечок: інакше він стоїть вище за підпис.
+                            .child(div().text_sm().line_height(px(16.)).child(crate::i18n::tr(label)))
+                            .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
+                        .on_click(cx.listener(move |this,_,window,cx| { this.preferences.open_3mf = mode; this.update_preferences(window, cx); })));
+                }
+                let newer = row("Дозволити файли новіших версій", Some("Експериментальна можливість. Діє до перезапуску Slicenv."),
+                        widgets::switch("prefs-allow-newer", self.allow_newer_file).on_click(cx.listener(|this,_,_,cx| {
+                            if this.engine_loading || this.slicing() { return; }
+                            this.allow_newer_file = !this.allow_newer_file; this.cancel_slice(); this.preview = None; cx.notify();
+                        })));
+                let mut reload = div().flex().flex_col().py(px(5.))
+                    .child(div().text_sm().child(crate::i18n::tr("Модель змінено в іншій програмі")))
+                    .child(hint("Дія, коли файл доданої моделі змінився на диску, наприклад після редагування в CAD. Розміщення й параметри зберігаються.").whitespace_normal().pb(px(4.)));
+                for (i, (mode, label, description)) in [
+                    (crate::source_watch::ReloadMode::Ask, "Запитувати", "З’являється сповіщення з кнопкою «Перезавантажити»."),
+                    (crate::source_watch::ReloadMode::Always, "Оновлювати автоматично", "Пластину після оновлення потрібно нарізати знову."),
+                    (crate::source_watch::ReloadMode::Never, "Не оновлювати", "Модель можна оновити вручну командою «Перезавантажити з диска» в меню об’єкта. Файли, відкриті командою «Редагувати в SolidCraft», оновлюються завжди."),
+                ].into_iter().enumerate() {
+                    reload = reload.child(widgets::radio(("prefs-reload-sources", i), self.preferences.reload_sources == mode, false)
+                        .items_start().py(px(3.))
+                        .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.))
+                            // Рядок заввишки з кружечок: інакше він стоїть вище за підпис.
+                            .child(div().text_sm().line_height(px(16.)).child(crate::i18n::tr(label)))
+                            .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(description))))
+                        .on_click(cx.listener(move |this,_,window,cx| { this.preferences.reload_sources = mode; this.update_preferences(window, cx); })));
+                }
+                body = body.child(group("Відкриття проєктів", None, vec![foreign.into_any_element(), newer.into_any_element()]))
+                    .child(group("Оновлення моделей", None, vec![reload.into_any_element()]));
+                if crate::file_assoc::SUPPORTED {
+                    let (description, control) = crate::file_assoc::control("prefs-file-assoc", cx);
+                    body = body.child(group("Система", None, vec![row("Відкривати файли в Slicenv", Some(&description), control).into_any_element()]));
+                }
+            }
+            Section::Slicing => {
+                let engine = self.engine_label.clone();
+                let mut rows = vec![
+                    row_owned(engine.to_string(), Some("Рушій, яким нарізаються моделі. Кожен рушій має власні профілі."),
+                        action("prefs-engines", None, "Змінити…")
+                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_engines(window, cx); }))).into_any_element(),
+                    row("Встановлені версії", Some("Встановлення, оновлення й видалення Bambu Studio та OrcaSlicer."),
+                        action("prefs-packages", None, "Керувати…")
+                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_packages(window, cx); }))).into_any_element(),
+                ];
+                if crate::fast_preview::SUPPORTED {
+                    rows.push(fast_preview_row(self, cx).into_any_element());
+                }
+                body = body.child(group("Рушій", None, rows))
+                    .child(group("Додаткові інструменти", None, vec![self.support_fins_row(fins_runtime, cx)]));
+            }
+            Section::Printers => {
+                body = body.child(group("Підключення", None, vec![
+                    row("Додати принтер", Some("Bambu Lab у локальній мережі, Bambu Cloud або Klipper."),
+                        action("prefs-add-printer", Some(IconName::Plus), "Додати…")
+                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_add_printer(window, cx); }))).into_any_element(),
+                    row("Підключені принтери", Some("Стан, камера й керування — на сторінці «Пристрій»."),
+                        action("prefs-devices", None, "Відкрити «Пристрій»")
+                            .on_click(cx.listener(|this,_,_,cx| { this.close_modal(cx); this.enter_page(crate::workspace::Page::Device, cx); }))).into_any_element(),
+                ]));
+                let count = |n: usize| if n == 0 { crate::i18n::tr("усі") } else { n.to_string() };
+                let (printers, filaments) = (count(self.preferences.my_printers.len()), count(self.preferences.my_filaments.len()));
+                body = body.child(group("Профілі в панелі «Друк»", None, vec![
+                    row_owned(crate::tr_format!("Моделі принтерів: {printers}"), Some("Обмежує список принтерів вибраними моделями."),
+                        action("prefs-my-printers", None, "Вибрати…")
+                            .on_click(cx.listener(|this, _, window, cx| this.open_my_printers(window, cx)))).into_any_element(),
+                    row_owned(crate::tr_format!("Філаменти: {filaments}"), Some("Обмежує список філаментів вибраними."),
+                        action("prefs-my-filaments", None, "Вибрати…")
+                            .on_click(cx.listener(|this, _, window, cx| this.open_my_filaments(window, cx)))).into_any_element(),
+                    row("Власний профіль принтера", Some("Створюється на основі наявного: можна змінити назву, розміри стола, висоту й сопло."),
+                        action("prefs-create-printer", None, "Створити…")
+                            .on_click(cx.listener(|this, _, window, cx| { this.close_modal(cx); this.open_create_printer(window, cx); }))).into_any_element(),
+                ]));
+                let mut bambu = vec![if self.preferences.offline {
+                    // В офлайні плагін не вантажиться й вхід недоступний — не обіцяти цього.
+                    self.offline_note("prefs-cloud-offline", "Bambu Cloud недоступна в режимі офлайн.", cx).my(px(6.)).into_any_element()
+                } else {
+                    row("Обліковий запис Bambu Lab", Some("Стан друку, камера й історія через інтернет. Під час першого входу завантажується плагін Bambu Lab."),
+                        action("prefs-cloud", None, "Налаштувати…")
+                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_cloud_setup(window, cx); }))).into_any_element()
+                }];
+                bambu.extend(bambu_plugin_row(cx).map(|row| row.into_any_element()));
                 if cloud::obn::SUPPORTED {
                     let status = match cloud::obn::choice() {
                         Some(c) if cloud::obn::active().is_some() => crate::tr_format!(
@@ -791,54 +826,28 @@ impl Workspace {
                         ),
                         _ => crate::i18n::tr("Не вибрано"),
                     };
-                    body = body.child(section_gap())
-                        .child(pref_title("Відкритий плагін (Open Bamboo Networking)"))
-                        .child(row_owned(status, Some("Сторонній плагін за вашим вибором: друк на Bambu з Linux без Developer Mode. Не від Bambu Lab, ризик блокування."),
-                            ui::ghost_button("prefs-open-plugin", Some(IconName::Plug), "Налаштувати…").border_1().border_color(z.border_variant)
-                                .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_open_plugin(window, cx); }))));
+                    bambu.push(row_owned(crate::tr_format!("Відкритий плагін: {status}"),
+                        Some("Open Bamboo Networking — плагін сторонніх розробників для друку з Linux без Developer Mode. Не пов’язаний із Bambu Lab, можливе блокування облікового запису."),
+                        action("prefs-open-plugin", None, "Налаштувати…")
+                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_open_plugin(window, cx); }))).into_any_element());
                 }
-            }
-            Section::Printers => {
-                let printer = self.selection.machine.clone();
-                body = body.child(pref_title("Принтер"))
-                    .child(row_owned(if printer.is_empty() { crate::i18n::tr("Не вибрано") } else { printer }, Some("Профіль принтера вибирається в панелі «Друк» на «Підготовці»."), div()))
-                    .child(row_owned(
-                        match self.preferences.my_printers.len() {
-                            0 => crate::i18n::tr("Мої принтери: усі профілі рушія"),
-                            count => crate::tr_format!("Мої принтери — моделей: {count}"),
-                        },
-                        Some("У списку принтера — лише профілі вибраних моделей."),
-                        ui::ghost_button("prefs-my-printers", Some(IconName::ListChecks), "Вибрати принтери…").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this, _, window, cx| this.open_my_printers(window, cx)))))
-                    .child(row("Власний принтер", Some("На основі системного: свої назва, стіл, висота й сопло; G-code — від базового."),
-                        ui::ghost_button("prefs-create-printer", Some(IconName::CirclePlus), "Створити принтер…").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this, _, window, cx| { this.close_modal(cx); this.open_create_printer(window, cx); }))))
-                    .child(row_owned(
-                        match self.preferences.my_filaments.len() {
-                            0 => crate::i18n::tr("Мої філаменти: усі профілі рушія"),
-                            count => crate::tr_format!("Мої філаменти: {count} вибрано"),
-                        },
-                        Some("У списку філаменту — лише вибрані, у варіанті під поточний принтер."),
-                        ui::ghost_button("prefs-my-filaments", Some(IconName::Spool), "Вибрати філаменти…").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this, _, window, cx| this.open_my_filaments(window, cx)))))
-                    .child(section_gap())
-                    .child(pref_title("З’єднання"))
-                    .child(row("Принтери в мережі та хмарі", Some("Пошук у локальній мережі (LAN), код доступу, камера й надсилання на друк."),
-                        ui::ghost_button("prefs-devices", Some(IconName::Printer), "Відкрити «Пристрій»").border_1().border_color(z.border_variant)
-                            .on_click(cx.listener(|this,_,_,cx| { this.close_modal(cx); this.enter_page(crate::workspace::Page::Device, cx); }))));
+                body = body.child(group("Bambu Cloud", None, bambu));
             }
             Section::About => {
+                let value = |text: String| div().text_sm().text_color(z.text_muted).child(text);
                 body = body
-                    .child(div().flex().items_center().gap(px(10.)).py(px(4.))
+                    .child(div().flex().items_center().gap(px(10.)).pb(px(2.))
                         .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Slicenv"))
                         .child(div().text_sm().text_color(z.text_muted).child(env!("CARGO_PKG_VERSION"))))
-                    .child(hint("Слайсер для принтерів Bambu Lab і Klipper. Нарізає рушієм Bambu Studio або OrcaSlicer."))
-                    .child(section_gap())
-                    .child(row("Ліцензія", None, div().text_sm().child(env!("CARGO_PKG_LICENSE"))))
-                    .child(row_owned(crate::i18n::tr("Налаштування"), None, div().text_xs().font_family(theme::MONO_FONT).text_color(z.text_muted).child(Preferences::path().display().to_string())))
-                    .child(row_owned(crate::i18n::tr("Рушій нарізки"), None, div().text_sm().child(self.engine_label.clone())))
-                    .child(row("Відеокарта", None, div().text_sm().child(self.renderer.adapter_summary())))
-                    .child(hint("Налаштування редактора зберігаються окремо від проєктів і профілів рушія."));
+                    .child(hint("Слайсер для принтерів Bambu Lab і Klipper. Моделі нарізаються рушієм Bambu Studio або OrcaSlicer.").pb(px(14.)))
+                    .child(card(vec![
+                        row("Ліцензія", None, value(env!("CARGO_PKG_LICENSE").into())).into_any_element(),
+                        row("Рушій нарізки", None, value(self.engine_label.to_string())).into_any_element(),
+                        row("Відеокарта", None, value(self.renderer.adapter_summary().to_string())).into_any_element(),
+                        div().flex().flex_col().gap(px(1.)).py(px(5.))
+                            .child(div().text_sm().child(crate::i18n::tr("Файл налаштувань")))
+                            .child(div().text_xs().font_family(theme::MONO_FONT).whitespace_normal().text_color(z.text_muted).child(Preferences::path().display().to_string())).into_any_element(),
+                    ]));
             }
             Section::Mcp => {}
         }

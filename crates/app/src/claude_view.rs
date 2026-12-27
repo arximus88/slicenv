@@ -71,8 +71,8 @@ pub(crate) fn surface() -> gpui::Hsla {
     theme::zed().element_selected.opacity(0.55)
 }
 
-/// Смуга стану: що зі зв’язком, перемикач і, коли треба, причина з дією під нею.
-pub(crate) fn status_strip(phase: Phase, status: Status, switch: impl IntoElement, action: Option<AnyElement>) -> gpui::Div {
+/// Смуга стану: що зі зв’язком і, коли треба, причина з дією під нею. Перемикач — у заголовку картки.
+pub(crate) fn status_strip(phase: Phase, status: Status, action: Option<AnyElement>) -> gpui::Div {
     let z = theme::zed();
     let trouble = phase.is_trouble();
     div()
@@ -98,7 +98,6 @@ pub(crate) fn status_strip(phase: Phase, status: Status, switch: impl IntoElemen
                 }).child(status.text))
                 .children(action.map(|action| div().flex().pt(px(6.)).child(action))),
         )
-        .child(div().flex_none().when(trouble, |d| d.pt(px(2.))).child(switch))
 }
 
 /// Згорнутий крок: позначка, назва, значення й дія в одному рядку.

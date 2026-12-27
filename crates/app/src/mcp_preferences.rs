@@ -1,9 +1,8 @@
-//! Сторінка налаштувань MCP: спершу вибір, хто підключається — Claude 3D Builds чи програми на
-//! цьому комп’ютері, — далі подробиці лише вибраного. Картки вибору не гортаються, тож обидва
-//! варіанти зі станом видно завжди. Сторінка claude.ai — у `crate::claude_access`,
+//! Сторінка «Claude і MCP»: незалежні підключення одне під одним, кожне зі своїм перемикачем,
+//! станом і подробицями в тій самій картці. Сторінка claude.ai — у `crate::claude_access`,
 //! а власний сервер — у `crate::mcp_relay`.
 use crate::{
-    preferences::{Preferences, hint, pref_title, row},
+    preferences::{Preferences, card, hint, row},
     theme,
     ui::{self, IconName},
     widgets::{self, ToastKind},
@@ -42,17 +41,13 @@ pub(crate) enum Mark {
 #[derive(Clone)]
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
-    web: Cell<bool>,
     open: Cell<[bool; 7]>,
     marks: Cell<[bool; 3]>,
-    scroll: gpui::ScrollHandle,
 }
 impl Page {
     /// `code` — код для входу вже видано: показати його одразу.
-    pub(crate) fn new(preferences: &Preferences, code: bool, scroll: gpui::ScrollHandle) -> Self {
-        // Одразу те, чим людина вже користується; ще нічим — Claude 3D Builds.
-        let web = preferences.mcp_relay_enabled || !preferences.mcp_enabled;
-        let page = Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), marks: Cell::default(), scroll }));
+    pub(crate) fn new(code: bool) -> Self {
+        let page = Self(Rc::new(PageState { open: Cell::default(), marks: Cell::default() }));
         page.set_open(Details::AddChat, code);
         page.mark(Mark::AddressAdded, code);
         page
@@ -189,84 +184,37 @@ impl Workspace {
         }
     }
 
-    /// Дві картки вибору над прокруткою.
-    pub(crate) fn mcp_choice(&self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
+    /// Одне підключення: назва, для кого воно, стан і власний перемикач; під ними — його подробиці.
+    fn connection(title: &str, badge: Option<&str>, about: &str, status: Status, switch: gpui::AnyElement, details: gpui::Div) -> gpui::Div {
         let z = theme::zed();
-        let relay = crate::background::agent(cx).read(cx).relay.status(&self.preferences);
-        let mut cards = div().flex().flex_none().gap(px(8.)).px(px(20.)).pb(px(12.));
-        for (id, web, title, subtitle, status) in [
-            ("mcp-choice-web", true, "Claude 3D Builds", "Моделі з чату — одразу на пластину", relay),
-            ("mcp-choice-local", false, "Програми на цьому комп’ютері", "Claude Code, Claude Desktop", self.mcp_status()),
-        ] {
-            let selected = page.0.web.get() == web;
-            let page = page.clone();
-            cards = cards.child(
+        let head = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .py(px(6.))
+            .child(
                 div()
-                    .id(id)
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .p(px(10.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .cursor_pointer()
-                    .map(|d| {
-                        if selected {
-                            d.bg(z.accent_bg).border_color(z.accent)
-                        } else {
-                            d.border_color(z.border).hover(|s| s.bg(z.element_hover))
-                        }
-                    })
-                    .child(
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(crate::i18n::tr(title)))
+                    .children(badge.map(|badge| {
                         div()
-                            .flex()
-                            .items_start()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .whitespace_normal()
-                                    .child(crate::i18n::tr(title)),
-                            )
-                            .when(web, |d| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .px(px(6.))
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(z.border)
-                                        .text_xs()
-                                        .text_color(z.text_muted)
-                                        .child(crate::i18n::tr("Пробна")),
-                                )
-                            }),
-                    )
-                    .child(hint(subtitle).whitespace_normal())
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .pt(px(4.))
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(z.border)
                             .text_xs()
-                            .child(ui::icon(status.icon).flex_none().text_color(status.color))
-                            .child(div().flex_1().min_w_0().truncate().child(status.short)),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        page.0.web.set(web);
-                        page.0.scroll.set_offset(Default::default());
-                        cx.notify();
-                    })),
-            );
-        }
-        cards
+                            .text_color(z.text_muted)
+                            .child(crate::i18n::tr(badge))
+                    }))
+                    .child(div().flex_1())
+                    .child(ui::icon(status.icon).flex_none().text_color(status.color))
+                    .child(div().flex_none().text_xs().child(status.short))
+                    .child(div().flex_none().ml(px(4.)).child(switch)),
+            )
+            .child(hint(about).whitespace_normal());
+        card(vec![head.into_any_element(), details.py(px(6.)).into_any_element()])
     }
 
     pub(crate) fn mcp_preferences(
@@ -277,17 +225,52 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let body = div().flex().flex_col().px(px(20.)).pt(px(4.)).pb(px(20.)).gap(px(8.)).text_sm();
-        if page.0.web.get() {
-            if self.preferences.mcp_relay_own {
-                body.child(self.relay_preferences(page, relay_input, window, cx))
-            } else {
-                body.child(self.shared_relay_preferences(page, cx))
-            }
-        } else {
-            body.child(self.local_mcp_preferences(page, port_input, window, cx))
-        }
-        .into_any_element()
+        let own = self.preferences.mcp_relay_own;
+        let web_status = crate::background::agent(cx).read(cx).relay.status(&self.preferences);
+        let web_switch = self.relay_switch(own.then_some(relay_input), cx).into_any_element();
+        let web = if own { self.relay_preferences(page, relay_input, window, cx) } else { self.shared_relay_preferences(page, cx) };
+        let local_switch = widgets::switch("mcp-enabled", self.preferences.mcp_enabled)
+            .on_click(cx.listener(|ws, _, window, cx| {
+                ws.preferences.mcp_enabled = !ws.preferences.mcp_enabled;
+                ws.save_preferences(cx);
+                ws.restart_mcp(window, cx);
+            }))
+            .into_any_element();
+        let local_status = self.mcp_status();
+        let local = self.local_mcp_preferences(page, port_input, window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .px(px(20.))
+            .pt(px(4.))
+            .pb(px(20.))
+            .gap(px(12.))
+            .text_sm()
+            .child(Self::connection(
+                "Claude 3D Builds",
+                Some("Пробна"),
+                "Чат claude.ai переносить моделі на пластину, змінює параметри й запускає нарізку. Почати друк можна лише у Slicenv.",
+                web_status,
+                web_switch,
+                web,
+            ))
+            .child(Self::connection(
+                "Локальний MCP-сервер",
+                None,
+                "Для Claude Code та інших програм на цьому комп’ютері, які підтримують MCP через HTTP.",
+                local_status,
+                local_switch,
+                local,
+            ))
+            .child(card(vec![
+                row(
+                    "Claude Desktop",
+                    Some("Запускає власний MCP-сервер із копією проєкту, тому локальний сервер для нього не потрібен. Додайте JSON до файлу claude_desktop_config.json."),
+                    copy_button("mcp-stdio", "Копіювати JSON", stdio_config()),
+                )
+                .into_any_element(),
+            ]))
+            .into_any_element()
     }
 
     fn local_mcp_preferences(
@@ -308,17 +291,7 @@ impl Workspace {
         let stdio = stdio_config();
 
         let status = self.mcp_status();
-        let mut body = div().flex().flex_col().gap(px(8.)).child(row(
-            "Увімкнути сервер (MCP)",
-            None,
-            widgets::switch("mcp-enabled", self.preferences.mcp_enabled).on_click(cx.listener(
-                |ws, _, window, cx| {
-                    ws.preferences.mcp_enabled = !ws.preferences.mcp_enabled;
-                    ws.save_preferences(cx);
-                    ws.restart_mcp(window, cx);
-                },
-            )),
-        ));
+        let mut body = div().flex().flex_col().gap(px(6.));
         let retry = ui::ghost_button("mcp-retry", Some(IconName::RefreshCw), "Повторити")
             .on_click(cx.listener(|ws, _, window, cx| ws.restart_mcp(window, cx)));
         body = if self.mcp.port_error {
@@ -350,6 +323,10 @@ impl Workspace {
         } else {
             body
         };
+        // Вимкнений сервер налаштовувати нема чого.
+        if !self.preferences.mcp_enabled && self.mcp.error.is_none() {
+            return body.child(hint("Увімкніть сервер, щоб отримати команду підключення.").whitespace_normal());
+        }
         if self.mcp.reconnect && self.mcp.server.is_some() {
             body = body.child(notice(
                 IconName::Info,
@@ -369,7 +346,7 @@ impl Workspace {
                     },
                 )),
             ))
-            .child(pref_title("Підключити програму"));
+;
         // Адресу скопійовано наново — нагадування про змінений порт більше не потрібне.
         let copied = |id, label, text: String, cx: &mut Context<Self>| {
             copy_button_bare(id, label).on_click(cx.listener(move |ws, _, _, cx| {
@@ -385,16 +362,10 @@ impl Workspace {
                 copied("mcp-claude", "Копіювати команду", command.clone(), cx),
             ))
             .child(row(
-                "Claude Desktop",
-                Some("Додайте JSON до файлу claude_desktop_config.json. Claude Desktop працює з власною копією проєкту, тому вмикати сервер не потрібно."),
-                copy_button("mcp-stdio", "Копіювати JSON", stdio.clone()),
-            ))
-            .child(row(
                 "Інші програми",
                 Some("JSON для .mcp.json і програм, що підключаються через HTTP. Вони працюють із проєктом, відкритим у цьому вікні."),
                 copied("mcp-json", "Копіювати JSON", http.clone(), cx),
             ))
-            .child(ui::divider())
             .child(page.disclosure("mcp-details-port", "Порт і токен", Details::Port, cx));
         if page.is_open(Details::Port) {
             body = body.child(self.mcp_port_and_token(port_input, window, cx));

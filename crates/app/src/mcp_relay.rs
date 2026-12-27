@@ -323,7 +323,7 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn relay_strip(&self, view: View, address: Option<&Entity<InputState>>, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub(crate) fn relay_strip(&self, view: View, cx: &mut Context<Self>) -> Option<gpui::Div> {
         if !view.strip {
             return None;
         }
@@ -341,7 +341,7 @@ impl Workspace {
         };
         // На тонованій смузі тиху межу звичайної кнопки не видно.
         let action = action.map(|button| button.border_color(theme::zed().text_muted.opacity(0.5)).into_any_element());
-        Some(status_strip(view.phase, status, self.relay_switch(address, cx), action))
+        Some(status_strip(view.phase, status, action))
     }
 
     /// Сторінка «Claude 3D Builds» для власного сервера.
@@ -361,7 +361,7 @@ impl Workspace {
         let view = claude_view::view(facts);
         let credentials = agent.read(cx).relay.credentials.clone();
 
-        let mut body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, Some(address), cx));
+        let mut body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
         if let Some(current) = view.step {
             body = body.child(self.relay_steps(page, current, address, credentials.as_ref(), window, cx)).child(ui::divider());
         }
@@ -371,8 +371,7 @@ impl Workspace {
                 Some("Дозволяє чату додавати моделі, переміщувати об’єкти та змінювати числові параметри. Без цього дозволу доступні лише перегляд проєкту й нарізка."),
                 self.relay_edit_switch(cx),
             ))
-            .child(background::settings::rows(self, "relay-background", cx))
-            .child(ui::divider());
+            ;
         if view.step.is_none() || credentials.is_some() {
             body = body.child(page.disclosure("relay-details", "Дані підключення", Details::Relay, cx));
             if page.is_open(Details::Relay) {
@@ -490,8 +489,7 @@ impl Workspace {
 
         // 2. Зв’язок.
         let steps = if current > 2 {
-            let switch = self.relay_switch(Some(address), cx);
-            steps.child(step_line(2, current, "Зв’язок із claude.ai", crate::i18n::tr("Підключено"), switch))
+            steps.child(step_line(2, current, "Зв’язок із claude.ai", crate::i18n::tr("Підключено"), div()))
         } else {
             let (step, content) = Self::step(2, current, "Увімкніть зв’язок");
             steps.child(step.child(content.when(current == 2, |d| {

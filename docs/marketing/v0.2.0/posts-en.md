@@ -20,7 +20,7 @@ Claude 3D Builds (Anthropic's beta for paid Pro, Max, and Ultra plans) lets you 
 Only you can print. Editing from the chat is off until you allow it: when you connect, you choose **View and slice** or **View, slice and edit**, and you can toggle editing or disconnect at any time. Claude has no printer commands, does not see file paths or printer details, and cannot read or change custom G-code.
 
 Setup takes no account:
-1. Turn on the connection in Slicenv (**Claude and other AI** → **Claude 3D Builds**).
+1. Turn on the connection in Slicenv (**Claude and MCP** → **Claude 3D Builds**).
 2. Add `https://mcp.slicenv.borys.app/mcp` as a custom connector in Claude (or install the plugin from `arximus88/slicenv`).
 3. Enter the one-time code from Slicenv and confirm the matching two-digit number in the app.
 
@@ -60,7 +60,7 @@ In **Slicenv 0.2.0** (a free, open-source desktop app that works with your insta
 
 *(Attach the live recording of 3D Builds → Slicenv → tweak → replace part, plus a photo of a real printed part.)*
 
-**How to connect (no account needed):** turn on the connection in Slicenv (**Claude and other AI** → **Claude 3D Builds**), add `https://mcp.slicenv.borys.app/mcp` as a custom connector in Claude (or install the plugin), enter the code from Slicenv, and confirm access in the app. On Linux and Windows, Slicenv can keep running in the system tray with the window closed (not available on macOS).
+**How to connect (no account needed):** turn on the connection in Slicenv (**Claude and MCP** → **Claude 3D Builds**), add `https://mcp.slicenv.borys.app/mcp` as a custom connector in Claude (or install the plugin), enter the code from Slicenv, and confirm access in the app. On Linux and Windows, Slicenv can keep running in the system tray with the window closed (not available on macOS).
 
 **Caveats:** this is an **Experimental** feature with a **30 MB** model limit, and the shared server has daily limits and can be paused. Models pass through the Slicenv server — it does not store them, though the operator could technically see them. If you'd rather not use the shared server, you can run your own Cloudflare Worker from the `relay/` folder.
 
@@ -90,7 +90,7 @@ In **0.2.0**, I added **support for Claude 3D Builds (Experimental)** (Anthropic
 - When you revise one part, Slicenv replaces only that part — the rest of your layout and settings stay untouched.
 - **Only you print.** Editing from the chat is off until you turn it on. Claude has no printer commands, cannot see file paths or printer details, and cannot touch custom G-code. You inspect the sliced plate and send the job yourself over your local network or through Bambu Connect (Windows and macOS). Printing over Bambu Cloud is not possible from Slicenv.
 
-**Setup:** turn on the connection in Slicenv (**Claude and other AI** → **Claude 3D Builds**), add `https://mcp.slicenv.borys.app/mcp` as a custom connector in Claude, enter the code from Slicenv, and confirm in the app. On Linux and Windows, Slicenv can run in the system tray with the window closed (macOS does not support background mode).
+**Setup:** turn on the connection in Slicenv (**Claude and MCP** → **Claude 3D Builds**), add `https://mcp.slicenv.borys.app/mcp` as a custom connector in Claude, enter the code from Slicenv, and confirm in the app. On Linux and Windows, Slicenv can run in the system tray with the window closed (macOS does not support background mode).
 
 **Limits & privacy:** Experimental feature, **30 MB** model limit, shared server has daily limits and can be paused. Models pass through the Slicenv server: it does not store them, but the operator could technically see them (if you prefer, you can run your own Cloudflare Worker from `relay/`).
 
@@ -121,7 +121,7 @@ In **Slicenv 0.2.0** (a free, open-source desktop app that works with OrcaSlicer
 - **Strict permission boundary:** Editing from the chat is off until you allow it (**View and slice** vs **View, slice and edit**). Claude has no printer commands, does not see file paths or printer details, and cannot read or change custom G-code. Only you can start a print.
 
 **How to connect (no account needed):**
-1. Turn on the connection in Slicenv (**Claude and other AI** → **Claude 3D Builds**).
+1. Turn on the connection in Slicenv (**Claude and MCP** → **Claude 3D Builds**).
 2. In claude.ai, add `https://mcp.slicenv.borys.app/mcp` as a custom connector (Customize → Connectors → Add custom connector), or install the plugin via Customize → Plugins (in Claude Code: `/plugin install slicenv --marketplace arximus88/slicenv`).
 3. Click **Connect** in Claude, click **Get a code** in Slicenv, enter the 5-minute one-time code on `mcp.slicenv.borys.app`, and confirm the matching two-digit number in Slicenv.
 
@@ -196,7 +196,7 @@ In **Slicenv 0.2.0**, I added **support for Claude 3D Builds (Experimental)**:
 - When you modify one part, Slicenv replaces only that part — the rest of your layout and settings remain intact.
 - **Only a human can print.** Editing from the chat is disabled until you explicitly allow it. Claude has no printer commands, does not see file paths or printer details, and cannot read or modify custom G-code.
 
-Connecting takes no account: turn on the connection in Slicenv (**Claude and other AI** → **Claude 3D Builds**), add `https://mcp.slicenv.borys.app/mcp` as a custom connector in Claude, enter the one-time code from Slicenv, and confirm access in the app. On Linux and Windows, Slicenv can stay running in the system tray when the window is closed (background mode is not available on macOS).
+Connecting takes no account: turn on the connection in Slicenv (**Claude and MCP** → **Claude 3D Builds**), add `https://mcp.slicenv.borys.app/mcp` as a custom connector in Claude, enter the one-time code from Slicenv, and confirm access in the app. On Linux and Windows, Slicenv can stay running in the system tray when the window is closed (background mode is not available on macOS).
 
 A few transparent caveats: this is an **Experimental** feature with a **30 MB** model limit, and the shared server has daily limits and can be paused. Models pass through the Slicenv server — it forwards them and does not store them, though whoever runs the server could technically see them. If you prefer not to use the shared server, you can run your own Cloudflare Worker from the `relay/` folder.
 
