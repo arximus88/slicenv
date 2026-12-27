@@ -185,7 +185,7 @@ impl Workspace {
     }
 
     /// Одне підключення: назва, для кого воно, стан і власний перемикач; під ними — його подробиці.
-    fn connection(title: &str, badge: Option<&str>, about: &str, status: Status, switch: gpui::AnyElement, details: gpui::Div) -> gpui::Div {
+    fn connection(title: &str, badge: Option<&str>, about: &str, status: Status, switch: gpui::AnyElement, details: Option<gpui::Div>) -> gpui::Div {
         let z = theme::zed();
         let head = div()
             .flex()
@@ -214,7 +214,7 @@ impl Workspace {
                     .child(div().flex_none().ml(px(4.)).child(switch)),
             )
             .child(hint(about).whitespace_normal());
-        card(vec![head.into_any_element(), details.py(px(6.)).into_any_element()])
+        card(std::iter::once(head.into_any_element()).chain(details.map(|d| d.py(px(6.)).into_any_element())).collect())
     }
 
     pub(crate) fn mcp_preferences(
@@ -252,7 +252,7 @@ impl Workspace {
                 "Чат claude.ai переносить моделі на пластину, змінює параметри й запускає нарізку. Почати друк можна лише у Slicenv.",
                 web_status,
                 web_switch,
-                web,
+                Some(web),
             ))
             .child(Self::connection(
                 "Локальний MCP-сервер",
@@ -279,7 +279,7 @@ impl Workspace {
         port_input: &Entity<InputState>,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    ) -> Option<gpui::Div> {
         let z = theme::zed();
         let port = self.mcp.server.as_ref().map_or(self.preferences.mcp_port, |s| s.port);
         let url = format!("http://127.0.0.1:{port}/mcp");
@@ -319,7 +319,7 @@ impl Workspace {
         };
         // Вимкнений сервер налаштовувати нема чого.
         if !self.preferences.mcp_enabled && self.mcp.error.is_none() {
-            return body.child(hint("Увімкніть сервер, щоб отримати команду підключення.").whitespace_normal());
+            return None;
         }
         if self.mcp.reconnect && self.mcp.server.is_some() {
             body = body.child(notice(
@@ -350,7 +350,7 @@ impl Workspace {
         if page.is_open(Details::Tools) {
             body = body.children(TOOLS.iter().map(|label| hint(label).whitespace_normal()));
         }
-        body
+        Some(body)
     }
 
     /// Ряд програм і під ним — що саме вставити у вибрану.
