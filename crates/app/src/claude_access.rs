@@ -49,9 +49,10 @@ impl State {
     }
 }
 
-/// Крок, на якому людина: 1 — зв’язок, 2 — адреса в Claude, 3 — код.
-fn current_step(connected: bool, added: bool) -> usize {
-    match (connected, added) {
+/// Крок, на якому людина: 1 — зв’язок, 2 — адреса в Claude, 3 — код. Адресу можна додати й тоді,
+/// коли сервер ще не відповів: зв’язок потрібен лише для коду.
+fn current_step(enabled: bool, added: bool) -> usize {
+    match (enabled, added) {
         (false, _) => 1,
         (_, false) => 2,
         _ => 3,
@@ -233,12 +234,12 @@ impl Workspace {
         let code = account.as_ref().and_then(|a| a.code());
         let mut facts = background::agent(cx).read(cx).relay.facts(&self.preferences);
         facts.chats = grants.len();
-        facts.step = current_step(facts.connected, page.marked(Mark::AddressAdded));
+        facts.step = current_step(facts.enabled, page.marked(Mark::AddressAdded));
         let view = claude_view::view(facts);
 
         let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
         let body = match view.step {
-            Some(current) => body.child(self.shared_steps(page, current, code, cx)),
+            Some(current) => body.child(self.shared_steps(page, current, facts.connected, code, cx)),
             None => body
                 .child(pref_title("Підключені чати"))
                 .child(
@@ -256,7 +257,14 @@ impl Workspace {
                             .gap(px(6.))
                             .pl(px(20.))
                             .child(hint(ADD_CONNECTOR).whitespace_normal())
-                            .child(value_line(url.clone()).child(copy_button("relay-copy-shared", "Копіювати", url)))
+                            .child(
+                                value_line(url.clone())
+                                    .child(copy_button("relay-copy-shared", "Копіювати", url))
+                                    .child(
+                                        plain_button("relay-open-claude", Some(IconName::ExternalLink), "Відкрити Claude")
+                                            .on_click(|_, _, cx| cx.open_url(&add_connector_url())),
+                                    ),
+                            )
                             .child(self.code_step(div().flex().flex_col().gap(px(6.)), facts.connected, code, cx)),
                     )
                 }),
@@ -276,21 +284,23 @@ impl Workspace {
             })
     }
 
-    fn shared_steps(&self, page: &Page, current: usize, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
+    fn shared_steps(&self, page: &Page, current: usize, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
         let steps = div().flex().flex_col().gap(px(4.));
 
-        // Зв’язок вмикає перемикач картки; кроки — лише те, що роблять у Claude.
-        if current == 1 {
-            return steps.child(hint(PRIVACY).whitespace_normal());
-        }
-        let current = current - 1;
-
-        // 1. Адреса.
-        let url = mcp::oauth::shared_server().connector_url();
+        // 1. Зв’язок.
         let steps = if current > 1 {
+            steps.child(step_line(1, current, "Зв’язок із сервером Slicenv", crate::i18n::tr(if connected { "Підключено" } else { "Очікування відповіді сервера" }), div()))
+        } else {
+            let (step, content) = Self::step(1, current, "Увімкніть зв’язок");
+            steps.child(step.child(content.child(hint(PRIVACY).whitespace_normal()).children(self.relay_enable_button(None, cx))))
+        };
+
+        // 2. Адреса.
+        let url = mcp::oauth::shared_server().connector_url();
+        let steps = if current > 2 {
             let page = page.clone();
             steps.child(step_line(
-                1,
+                2,
                 current,
                 "Адреса в Claude",
                 url,
@@ -300,16 +310,23 @@ impl Workspace {
                 })),
             ))
         } else {
-            let (step, content) = Self::step(1, current, "Додайте Slicenv у Claude");
-            steps.child(step.child(content.when(current == 1, |d| {
+            let (step, content) = Self::step(2, current, "Додайте Slicenv у Claude");
+            steps.child(step.child(content.when(current == 2, |d| {
                 let copied = page.marked(Mark::AddressCopied);
-                let (copy, next, text) = (page.clone(), page.clone(), url.clone());
+                let (open, copy, next, text) = (page.clone(), page.clone(), page.clone(), url.clone());
                 d.child(hint(ADD_CONNECTOR).whitespace_normal()).child(value_line(url)).child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap(px(8.))
-                        .child(step_button("relay-copy-shared", IconName::Copy, "Копіювати адресу", !copied).on_click(
+                        .child(step_button("relay-open-claude", IconName::ExternalLink, "Відкрити Claude", !copied).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.open_url(&add_connector_url());
+                                open.mark(Mark::AddressCopied, true);
+                                cx.notify();
+                            }),
+                        ))
+                        .child(step_button("relay-copy-shared", IconName::Copy, "Копіювати адресу", false).on_click(
                             cx.listener(move |_, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
                                 copy.mark(Mark::AddressCopied, true);
@@ -326,9 +343,9 @@ impl Workspace {
             })))
         };
 
-        // 2. Код.
-        let (step, content) = Self::step(2, current, "Введіть код на сторінці входу");
-        steps.child(step.child(if current == 2 { self.code_step(content, true, code, cx) } else { content }))
+        // 3. Код.
+        let (step, content) = Self::step(3, current, "Введіть код на сторінці входу");
+        steps.child(step.child(if current == 3 { self.code_step(content, connected, code, cx) } else { content }))
     }
 
     fn code_step(&self, content: gpui::Div, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
@@ -342,7 +359,14 @@ impl Workspace {
                 .whitespace_normal(),
         );
         match code {
-            _ if !connected => content.child(hint("Щоб отримати код, увімкніть зв’язок.").whitespace_normal()),
+            _ if !connected => content.child(
+                hint(if self.preferences.mcp_relay_enabled {
+                    "Код можна отримати, коли з’явиться зв’язок із сервером."
+                } else {
+                    "Щоб отримати код, увімкніть зв’язок."
+                })
+                .whitespace_normal(),
+            ),
             None => content.child(div().flex().child(request("Отримати код", true))),
             Some(Code::Requested) => content.child(hint("Отримуємо код…")),
             Some(Code::Refused) => content
@@ -401,8 +425,15 @@ impl Workspace {
     }
 }
 
-/// Куди в Claude вставити адресу спільного сервера.
-const ADD_CONNECTOR: &str = "У claude.ai відкрийте Customize → Connectors → Add custom connector, вставте цю адресу й натисніть Connect:";
+/// Як додати адресу спільного сервера в Claude: посиланням або вручну.
+const ADD_CONNECTOR: &str = "Кнопка «Відкрити Claude» відкриває claude.ai із заповненою формою нового конектора. Підтвердьте додавання й натисніть Connect. Вручну адресу можна вставити в Customize → Connectors → Add custom connector.";
+
+/// Форма нового конектора на claude.ai, заповнена назвою й адресою
+/// (<https://claude.com/docs/connectors/custom/add-unlisted>).
+fn add_connector_url() -> String {
+    let address = mcp::oauth::shared_server().connector_url().replace(':', "%3A").replace('/', "%2F");
+    format!("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Slicenv&connectorUrl={address}")
+}
 
 /// Значення, яке копіюють, моноширинним рядком з «…».
 fn value_line(value: String) -> gpui::Div {
@@ -579,6 +610,12 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_claude_link_carries_the_encoded_address() {
+        let url = add_connector_url();
+        assert!(url.ends_with("&connectorUrl=https%3A%2F%2Fmcp.slicenv.borys.app%2Fmcp"), "{url}");
+    }
 
     #[test]
     fn the_current_step_is_the_first_unfinished_one() {

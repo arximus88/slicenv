@@ -651,7 +651,7 @@ impl Workspace {
                 .child(widgets::scroll_area("prefs-content", &scroll, content));
             let body = div().flex().h(px(height)).child(nav).child(content);
             let footer = div().flex().items_center().gap(px(8.))
-                .child(div().text_xs().text_color(z.text_placeholder).child(crate::i18n::tr("Зміни застосовуються одразу · Ctrl+,")))
+                .child(div().text_xs().text_color(z.text_placeholder).child(crate::i18n::tr("Зміни застосовуються одразу")))
                 .child(ui::ghost_button("preferences-close",Some(IconName::Check),"Готово").on_primary(cx.listener(|this,_,_,cx|this.close_modal(cx))));
             widgets::modal("Налаштування",PREFS_WIDTH,body,Some(footer.into_any_element())).into_any_element()
         }),window,cx);

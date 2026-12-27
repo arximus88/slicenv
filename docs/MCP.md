@@ -387,8 +387,8 @@ aligned, та сама пара:
 
 Ctrl+, → **Claude і MCP** → картка **Локальний MCP-сервер** → увімкни сервер. Статус показує
 фактичний порт. (Картка **Claude 3D Builds** — зв’язок із claude.ai, [RELAY.md](RELAY.md).) Окремий перемикач
-дозволяє редагування; зміни порту, дозволу й токена перезапускають HTTP-сесії. Кнопки копіюють команду
-Claude Code та JSON із токеном; сам порт (0 — випадковий) і токен — у згорнутому «Порт і токен».
+дозволяє редагування; зміни порту, дозволу й токена перезапускають HTTP-сесії. У ряді «Підключити програму»
+вибирають програму, і кнопка копіює для неї команду або фрагмент файлу з токеном; сам порт (0 — випадковий) і токен — у згорнутому «Порт і токен».
 
 Типовий порт нових установок — 17357: він поза діапазонами, з яких порти роздають Windows із Hyper-V
 (1024–15000 або 49152–65535) і Linux (32768–60999). Збережений раніше порт (до 0.2.0 типовим був 7357) не
@@ -396,9 +396,18 @@ Claude Code та JSON із токеном; сам порт (0 — випадко
 порт»; сам Slicenv порт не міняє, бо адресу вже можуть мати інші програми. Після зміни порту скопіюй команду
 підключення наново.
 
-```sh
-claude mcp add --transport http slicenv http://127.0.0.1:17357/mcp --header "Authorization: Bearer TOKEN"
-```
+URL — `http://127.0.0.1:17357/mcp`. Формати — у `crates/app/src/mcp_agents.rs`; 27.12.2026 їх перевірено на
+встановлених програмах, крім Cursor і VS Code у Windows (за документацією).
+
+| Програма | Що копіює кнопка |
+|---|---|
+| Claude Code | `claude mcp add --scope user --transport http slicenv URL --header "Authorization: Bearer TOKEN"` |
+| Antigravity | `agy mcp add --type http --header "Authorization: Bearer TOKEN" slicenv URL` |
+| OpenCode 2 | `opencode mcp add slicenv --global --url URL --header "Authorization=Bearer TOKEN"` |
+| VS Code (Linux, macOS) | `code --add-mcp '{"name":"slicenv","type":"http","url":"URL","headers":{"Authorization":"Bearer TOKEN"}}'` |
+| VS Code (Windows) | «MCP: Open User Configuration» → `{"servers":{"slicenv":{…}}}` |
+| Codex | `~/.codex/config.toml`: `[mcp_servers.slicenv]`, `url = "URL"`, `http_headers = { Authorization = "Bearer TOKEN" }` |
+| Cursor (Grok Build) | `~/.cursor/mcp.json` → `{"mcpServers":{"slicenv":{"url":"URL","headers":{…}}}}` |
 
 ```json
 {"mcpServers":{"slicenv":{"type":"http","url":"http://127.0.0.1:17357/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}

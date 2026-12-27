@@ -40,6 +40,8 @@ Bambu Studio (Bambu Lab) та OrcaSlicer (SoftFever і учасники).
 | `crates/viewer/assets/plate/*.svg` | OrcaSlicer v2.5.0-beta, `resources/images/plate_*.svg`, без змін | AGPL-3.0 |
 | `crates/app/assets/help/*.png` | Bambu Studio, `resources/tooltip/images/`, без змін | AGPL-3.0 |
 | `crates/app/assets/engines/bambu.png`, `orca.png` | іконки Bambu Studio й OrcaSlicer (`resources/images/*_32px.png`) | AGPL-3.0; назви й логотипи — торговельні марки їхніх власників, використані лише для позначення зовнішнього рушія |
+| `crates/app/assets/agents/*.svg`, крім `vscode.svg` | іконки AI-програм із [`@lobehub/icons-static-svg`](https://github.com/lobehub/lobe-icons) 1.107.0 | MIT, © LobeHub; назви й логотипи — торговельні марки їхніх власників, використані лише для позначення програми |
+| `crates/app/assets/agents/vscode.svg` | іконка VS Code з [`vscode-codicons`](https://github.com/microsoft/vscode-codicons) | CC BY 4.0, © Microsoft; торговельна марка Microsoft, використана лише для позначення програми |
 | `crates/lan/assets/bbl-ca.pem` | публічні кореневі/проміжні CA Bambu Lab з `resources/cert/printer.cer` Bambu Studio | публічні сертифікати (факти для перевірки TLS принтера) |
 | `crates/cloud/assets/slicer_base64.cer` | публічний сертифікат `resources/cert/slicer_base64.cer` Bambu Studio | публічний сертифікат |
 | `crates/app/assets/app/slicenv.svg` | власна іконка Slicenv | AGPL-3.0-or-later |

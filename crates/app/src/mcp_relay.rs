@@ -207,7 +207,7 @@ impl State {
             Phase::Failed => match (&self.error, self.link_state()) {
                 (None, Some(Link::Retrying { error, .. })) => {
                     let error = sentence(&crate::i18n::tr_rendered(&error));
-                    let text = crate::tr_format!("{error}. Slicenv спробує ще раз сам.");
+                    let text = crate::tr_format!("{error}. Slicenv повторює спроби автоматично.");
                     status(IconName::TriangleAlert, z.warning, "Немає зв’язку", text)
                 }
                 (error, link) => {
@@ -333,7 +333,8 @@ impl Workspace {
                 plain_button("relay-offline", None, "Вимкнути режим офлайн")
                     .on_click(cx.listener(|ws, _, _, cx| ws.set_offline(false, cx))),
             ),
-            Phase::Failed => Some(
+            // Після втрати зв’язку спроби йдуть самі; кнопка — лише коли вони припинилися.
+            Phase::Failed if !matches!(background::agent(cx).read(cx).relay.link_state(), Some(mcp::relay::State::Retrying { .. })) => Some(
                 plain_button("relay-retry", Some(IconName::RefreshCw), "Повторити")
                     .on_click(cx.listener(|ws, _, _, cx| ws.restart_relay(cx))),
             ),
