@@ -51,8 +51,8 @@ impl State {
 
 /// Крок, на якому людина: 1 — зв’язок, 2 — адреса в Claude, 3 — код. Адресу можна додати й тоді,
 /// коли сервер ще не відповів: зв’язок потрібен лише для коду.
-fn current_step(enabled: bool, added: bool) -> usize {
-    match (enabled, added) {
+fn current_step(enabled: bool, taken: bool) -> usize {
+    match (enabled, taken) {
         (false, _) => 1,
         (_, false) => 2,
         _ => 3,
@@ -234,7 +234,7 @@ impl Workspace {
         let code = account.as_ref().and_then(|a| a.code());
         let mut facts = background::agent(cx).read(cx).relay.facts(&self.preferences);
         facts.chats = grants.len();
-        facts.step = current_step(facts.enabled, page.marked(Mark::AddressAdded));
+        facts.step = current_step(facts.enabled, page.marked(Mark::AddressTaken));
         let view = claude_view::view(facts);
 
         let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
@@ -265,7 +265,7 @@ impl Workspace {
                                             .on_click(|_, _, cx| cx.open_url(&add_connector_url())),
                                     ),
                             )
-                            .child(self.code_step(div().flex().flex_col().gap(px(6.)), facts.connected, code, cx)),
+                            .child(self.code_step(div().flex().flex_col().gap(px(6.)), facts.connected, true, code, cx)),
                     )
                 }),
         };
@@ -295,63 +295,47 @@ impl Workspace {
             steps.child(step.child(content.child(hint(PRIVACY).whitespace_normal()).children(self.relay_enable_button(None, cx))))
         };
 
-        // 2. Адреса.
+        // 2. Адреса. Чи додано її в Claude, звідси не видно, тож крок із кодом відкрито поруч.
+        let (step, content) = Self::step(2, current, "Додайте Slicenv у Claude");
+        if current == 1 {
+            return steps.child(step.child(content)).child({
+                let (step, content) = Self::step(3, current, "Введіть код на сторінці входу");
+                step.child(content)
+            });
+        }
         let url = mcp::oauth::shared_server().connector_url();
-        let steps = if current > 2 {
-            let page = page.clone();
-            steps.child(step_line(
-                2,
-                current,
-                "Адреса в Claude",
-                url,
-                ui::ghost_button("relay-address-show", None, "Показати").on_click(cx.listener(move |_, _, _, cx| {
-                    page.mark(Mark::AddressAdded, false);
-                    cx.notify();
-                })),
-            ))
-        } else {
-            let (step, content) = Self::step(2, current, "Додайте Slicenv у Claude");
-            steps.child(step.child(content.when(current == 2, |d| {
-                let copied = page.marked(Mark::AddressCopied);
-                let (open, copy, next, text) = (page.clone(), page.clone(), page.clone(), url.clone());
-                d.child(hint(ADD_CONNECTOR).whitespace_normal()).child(value_line(url)).child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(step_button("relay-open-claude", IconName::ExternalLink, "Відкрити Claude", !copied).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.open_url(&add_connector_url());
-                                open.mark(Mark::AddressCopied, true);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(step_button("relay-copy-shared", IconName::Copy, "Копіювати адресу", false).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                                copy.mark(Mark::AddressCopied, true);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(step_button("relay-address-added", IconName::ChevronRight, "Додано, далі — код", copied).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                next.mark(Mark::AddressAdded, true);
-                                cx.notify();
-                            }),
-                        )),
-                )
-            })))
-        };
+        let (open, copy, text) = (page.clone(), page.clone(), url.clone());
+        let content = content.child(hint(ADD_CONNECTOR).whitespace_normal()).child(value_line(url)).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(step_button("relay-open-claude", IconName::ExternalLink, "Відкрити Claude", current == 2).on_click(
+                    cx.listener(move |_, _, _, cx| {
+                        cx.open_url(&add_connector_url());
+                        open.mark(Mark::AddressTaken, true);
+                        cx.notify();
+                    }),
+                ))
+                .child(step_button("relay-copy-shared", IconName::Copy, "Копіювати адресу", false).on_click(cx.listener(
+                    move |_, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                        copy.mark(Mark::AddressTaken, true);
+                        cx.notify();
+                    },
+                ))),
+        );
+        let steps = steps.child(step.child(content));
 
         // 3. Код.
         let (step, content) = Self::step(3, current, "Введіть код на сторінці входу");
-        steps.child(step.child(if current == 3 { self.code_step(content, connected, code, cx) } else { content }))
+        steps.child(step.child(self.code_step(content, connected, current == 3, code, cx)))
     }
 
-    fn code_step(&self, content: gpui::Div, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
+    fn code_step(&self, content: gpui::Div, connected: bool, main: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
         let z = theme::zed();
-        let request = |label, main| {
-            step_button("relay-code", if main { IconName::KeyRound } else { IconName::RefreshCw }, label, main)
+        let request = |label, icon, main| {
+            step_button("relay-code", icon, label, main)
                 .on_click(cx.listener(|ws, _, window, cx| ws.request_access_code(window, cx)))
         };
         let content = content.child(
@@ -367,7 +351,7 @@ impl Workspace {
                 })
                 .whitespace_normal(),
             ),
-            None => content.child(div().flex().child(request("Отримати код", true))),
+            None => content.child(div().flex().child(request("Отримати код", IconName::KeyRound, main))),
             Some(Code::Requested) => content.child(hint("Отримуємо код…")),
             Some(Code::Refused) => content
                 .child(
@@ -376,7 +360,7 @@ impl Workspace {
                         .whitespace_normal()
                         .child(crate::i18n::tr("Сервер зараз не видає кодів. Спробуйте за хвилину.")),
                 )
-                .child(div().flex().child(request("Отримати код", true))),
+                .child(div().flex().child(request("Отримати код", IconName::KeyRound, main))),
             Some(Code::Ready { text, until }) => {
                 let left = countdown(until);
                 let copied = text.clone();
@@ -410,7 +394,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(request("Інший код", false))
+                            .child(request("Інший код", IconName::RefreshCw, false))
                             .child(ui::ghost_button("relay-code-cancel", None, "Скасувати код").on_click(cx.listener(
                                 |ws, _, _, cx| {
                                     if let Some(account) = ws.claude_account(cx) {

@@ -29,10 +29,8 @@ pub(crate) enum Details {
 /// Що людина вже зробила під час налаштування; про це знає лише вона.
 #[derive(Clone, Copy)]
 pub(crate) enum Mark {
-    /// Адресу спільного сервера скопійовано.
-    AddressCopied,
-    /// І додано в Claude: далі — код.
-    AddressAdded,
+    /// Claude відкрито з адресою спільного сервера, або її скопійовано: далі — код.
+    AddressTaken,
     /// Адресу конектора власного сервера скопійовано: далі — токен.
     ConnectorCopied,
 }
@@ -42,7 +40,7 @@ pub(crate) enum Mark {
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
     open: Cell<[bool; 6]>,
-    marks: Cell<[bool; 3]>,
+    marks: Cell<[bool; 2]>,
     /// Програма, для якої показано команду локального сервера.
     agent: Cell<Agent>,
 }
@@ -51,7 +49,7 @@ impl Page {
     pub(crate) fn new(code: bool) -> Self {
         let page = Self(Rc::new(PageState { open: Cell::default(), marks: Cell::default(), agent: Cell::default() }));
         page.set_open(Details::AddChat, code);
-        page.mark(Mark::AddressAdded, code);
+        page.mark(Mark::AddressTaken, code);
         page
     }
     pub(crate) fn is_open(&self, details: Details) -> bool {
