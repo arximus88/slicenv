@@ -371,13 +371,13 @@ http://127.0.0.1:8787/mcp` з тимчасовим `CLAUDE_CONFIG_DIR` і `claud
 ## Власний сервер
 
 Для тих, хто не хоче, щоб трафік ішов через спільний. Потрібен власний акаунт Cloudflare. У Slicenv —
-«Власний сервер» у картці «Claude 3D Builds».
+картка «Claude 3D Builds» → «Додатково» → «Власний сервер».
 
 1. `cd relay && bun install && bunx wrangler login`
 2. `bun run check && bun test`
 3. `bunx wrangler deploy` → адреса `https://slicenv-relay.<піддомен>.workers.dev`. Свій домен — `routes` з
    `custom_domain: true` у `wrangler.jsonc`.
-4. У Slicenv: Ctrl+, → «Claude і MCP» → «Claude 3D Builds» → «Власний сервер» — вставити адресу й увімкнути зв’язок. Скопіювати
+4. У Slicenv: Ctrl+, → «Claude і MCP» → увімкнути «Claude 3D Builds» → «Додатково» → «Власний сервер» — вставити адресу. Скопіювати
    «Ідентифікатор пристрою» (32 символи, що стоять в адресі після `/mcp/`; після підключення — у «Дані підключення»), вписати в `ALLOWED_DEVICES` і
    розгорнути ще раз.
 5. claude.ai: Customize → Connectors → Add custom connector → адреса, **Sign-in method** — **API key**,
