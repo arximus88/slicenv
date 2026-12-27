@@ -632,6 +632,7 @@ impl Workspace {
                 self.edited = false;
                 self.untitled = false;
                 self.drop_draft();
+                self.file_replaced(self.project_epoch, &target);
             }
             Err(_) => self.save_target = None,
         }

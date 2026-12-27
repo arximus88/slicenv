@@ -2915,7 +2915,7 @@
   "Файлу «{name}» немає: його перенесли, перейменували або видалили.": "“{name}” is missing: it was moved, renamed or deleted.",
   "Немає дозволу читати «{name}». Перевірте права доступу до файлу.": "No permission to read “{name}”. Check the file’s access rights.",
   "Не вдалося прочитати «{name}» з диска. Спробуйте ще раз.": "Could not read “{name}” from disk. Try again.",
-  "Slicenv не відкриває файли такого типу: «{name}». Підходять 3MF і STL.": "Slicenv does not open this type of file: “{name}”. Use 3MF or STL.",
+  "Slicenv не відкриває файли такого типу: «{name}». Підходять 3MF, STL, OBJ і G-code.": "Slicenv does not open this type of file: “{name}”. Use 3MF, STL, OBJ or G-code.",
   "«{name}» пошкоджено або збережено в незнайомому форматі.": "“{name}” is damaged or saved in an unknown format.",
   "файл {}: {err:#}": "file {}: {err:#}",
   "G-code не прочитано: файл зник або пошкоджений. Наріжте модель ще раз.": "Could not read the G-code: the file is missing or damaged. Slice the model again.",

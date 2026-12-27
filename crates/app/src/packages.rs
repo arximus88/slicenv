@@ -423,7 +423,7 @@ impl Workspace {
                             this.packages.status = "Скасовано".into();
                         } else {
                             // Причину каже червоний рядок поруч.
-                            this.packages.status = String::new().into();
+                            this.packages.status = String::new();
                             let e = if !e.chain().any(|c| c.is::<cloud::http::Unreachable>()) {
                                 crate::i18n::tr_error(&e)
                             } else if installing {

@@ -1599,6 +1599,9 @@ enum ArchiveMode {
 }
 
 fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: ArchiveMode) -> Result<()> {
+    // Символічне посилання лишається посиланням: замінюємо файл, на який воно вказує.
+    let resolved = path.is_symlink().then(|| path.canonicalize().ok()).flatten();
+    let path = resolved.as_deref().unwrap_or(path);
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

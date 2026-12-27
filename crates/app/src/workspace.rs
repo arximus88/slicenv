@@ -1303,9 +1303,11 @@ impl Workspace {
         // Готовий G-code з файлу лишається: під час запуску профілі завантажуються вже після нього.
         self.preview.take_if(|p| !p.foreign);
         if self.page == Page::Preview {
+            // Сцену без G-code він складає сам; поверх шарів відкритого файлу моделям не місце.
             self.enter_page(Page::Preview, cx);
+        } else {
+            self.sync_plate_scene();
         }
-        self.sync_plate_scene();
         self.dirty = true;
         self.cancel_slice();
         cx.notify();
