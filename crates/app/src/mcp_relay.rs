@@ -368,7 +368,7 @@ impl Workspace {
         body = body
             .child(row(
                 "Дозволити чату редагувати проєкт",
-                Some("Додавати моделі, рухати об’єкти, змінювати числові налаштування. Без дозволу чат лише дивиться й нарізає."),
+                Some("Дозволяє чату додавати моделі, переміщувати об’єкти та змінювати числові параметри. Без цього дозволу доступні лише перегляд проєкту й нарізка."),
                 self.relay_edit_switch(cx),
             ))
             .child(background::settings::rows(self, "relay-background", cx))
@@ -387,7 +387,7 @@ impl Workspace {
                             })
                             .child(row(
                                 "Новий токен",
-                                Some("Якщо токен побачив хтось чужий, замініть його. Потім видаліть конектор у claude.ai і додайте знову з новим."),
+                                Some("Якщо токен став відомий іншим людям, замініть його. Після цього видаліть конектор у claude.ai і додайте його знову з новим токеном."),
                                 plain_button("relay-token-new", Some(IconName::RefreshCw), "Створити")
                                     .on_click(cx.listener(|ws, _, _, cx| ws.regenerate_relay_token(cx))),
                             ))
@@ -472,11 +472,11 @@ impl Workspace {
                 content
                     .child(self.relay_address_field(page, address, true, window, cx))
                     .child(
-                        hint("Чат на claude.ai бачитиме відкритий проєкт і нарізатиме його. Друкуєте лише ви. Знадобляться акаунт Cloudflare, термінал і bun.")
+                        hint("Після підключення Claude зможе переглядати відкритий у Slicenv проєкт і запускати нарізку. Розпочати друк із чату неможливо. Для налаштування потрібні обліковий запис Cloudflare, термінал і bun.")
                             .whitespace_normal(),
                     )
                     .child(
-                        hint("Воркер — маленька програма у вашому акаунті Cloudflare (досить безкоштовного плану), яка з’єднує claude.ai із цим комп’ютером. Чужий воркер беріть лише в того, кому довіряєте: він бачить усе, що ви передаєте.")
+                        hint("Воркер — це невелика програма у вашому обліковому записі Cloudflare, яка з’єднує claude.ai із цим комп’ютером. Для неї достатньо безкоштовного тарифу. Воркер має доступ до всіх переданих даних, тому не використовуйте воркери людей, яким не довіряєте.")
                             .whitespace_normal(),
                     )
                     .child(
@@ -515,11 +515,11 @@ impl Workspace {
             .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(token.clone())));
         steps.child(step.child(
             content
-                .child(hint("У claude.ai: Customize → Connectors → Add custom connector. Вставте адресу:").whitespace_normal())
+                .child(hint("У claude.ai відкрийте Customize → Connectors → Add custom connector і вставте цю адресу:").whitespace_normal())
                 .child(connector_line(credentials, copy_url))
                 .child(hint("У Sign-in method виберіть API key, у Send as — Authorization: Bearer. Вставте токен і не надсилайте його в чат:").whitespace_normal())
                 .child(token_line(copy_token))
-                .child(hint("Перевірте: запитайте в чаті «Що відкрито в Slicenv?». Крок позначиться сам, коли чат звернеться.").whitespace_normal()),
+                .child(hint("Щоб перевірити зв’язок, запитайте в чаті: «Що відкрито в Slicenv?». Після першого звернення чату цей крок буде позначено як виконаний.").whitespace_normal()),
         ))
     }
 
@@ -572,7 +572,7 @@ fn device_lines(credentials: &Credentials) -> gpui::Div {
         .gap(px(4.))
         .child(value_line("Ідентифікатор пристрою", id.clone(), copy_button("relay-copy-id", "Копіювати", id)))
         .child(
-            crate::preferences::hint("Не секрет. Впишіть його в ALLOWED_DEVICES свого воркера, щоб ним не користувалися чужі.")
+            crate::preferences::hint("Ідентифікатор не є секретним. Додайте його до ALLOWED_DEVICES свого воркера, щоб заборонити доступ іншим пристроям.")
                 .whitespace_normal(),
         )
 }

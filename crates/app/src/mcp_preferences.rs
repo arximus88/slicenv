@@ -360,7 +360,7 @@ impl Workspace {
         body = body
             .child(row(
                 "Дозволити програмам редагувати проєкт",
-                Some("Без дозволу програми лише дивляться й нарізають."),
+                Some("Без цього дозволу програми можуть лише переглядати проєкт і запускати нарізку."),
                 widgets::switch("mcp-edit", self.preferences.mcp_allow_edit).on_click(cx.listener(
                     |ws, _, window, cx| {
                         ws.preferences.mcp_allow_edit = !ws.preferences.mcp_allow_edit;
@@ -381,17 +381,17 @@ impl Workspace {
         body = body
             .child(row(
                 "Claude Code",
-                Some("Вставте команду в термінал. Програма бачить проєкт, відкритий у цьому вікні."),
+                Some("Вставте команду в термінал. Claude Code працюватиме з проєктом, відкритим у цьому вікні."),
                 copied("mcp-claude", "Копіювати команду", command.clone(), cx),
             ))
             .child(row(
                 "Claude Desktop",
-                Some("Додайте JSON у claude_desktop_config.json. Програма працює з власною копією проєкту; сервер вище для цього не потрібен."),
+                Some("Додайте JSON до файлу claude_desktop_config.json. Claude Desktop працює з власною копією проєкту, тому вмикати сервер не потрібно."),
                 copy_button("mcp-stdio", "Копіювати JSON", stdio.clone()),
             ))
             .child(row(
                 "Інші програми",
-                Some("JSON для .mcp.json і програм, що підключаються по HTTP. Бачать проєкт, відкритий у цьому вікні."),
+                Some("JSON для .mcp.json і програм, що підключаються через HTTP. Вони працюють із проєктом, відкритим у цьому вікні."),
                 copied("mcp-json", "Копіювати JSON", http.clone(), cx),
             ))
             .child(ui::divider())

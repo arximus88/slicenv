@@ -59,7 +59,7 @@ fn current_step(connected: bool, added: bool) -> usize {
 }
 
 /// Про довіру до спільного сервера.
-const PRIVACY: &str = "Моделі й відповіді проходять через сервер Slicenv. Він їх не зберігає, але той, хто ним керує, технічно міг би їх побачити.";
+const PRIVACY: &str = "Моделі та відповіді передаються через сервер Slicenv і не зберігаються на ньому. Наскрізного шифрування немає, тому адміністратор сервера має технічну можливість переглянути ці дані.";
 
 fn countdown(until: Instant) -> String {
     let left = until.saturating_duration_since(Instant::now()).as_secs();
@@ -240,7 +240,7 @@ impl Workspace {
             None => body
                 .child(pref_title("Підключені чати"))
                 .child(
-                    hint("З правом «Редагувати» чат додає моделі, рухає об’єкти й змінює числові налаштування. Без нього — лише дивиться й нарізає. Друкуєте лише ви.")
+                    hint("Дозвіл «Редагувати» дає чату змогу додавати моделі, переміщувати об’єкти та змінювати числові параметри. Без цього дозволу чат може лише переглядати проєкт і запускати нарізку. Розпочати друк із чату неможливо.")
                         .whitespace_normal(),
                 )
                 .children(grants.iter().enumerate().map(|(i, grant)| grant_row(i, grant, facts.connected, cx)))
@@ -266,7 +266,7 @@ impl Workspace {
                 // Під час налаштування це сказано в першому кроці.
                 d.when(view.step != Some(1), |d| d.child(hint(PRIVACY).whitespace_normal())).child(row(
                     "Підключатися через власний сервер",
-                    Some("Моделі не проходять через сервер Slicenv. Знадобляться акаунт Cloudflare, термінал і bun, а в Claude — адреса й API key."),
+                    Some("Моделі передаються через ваш сервер, а не через сервер Slicenv. Для налаштування потрібні обліковий запис Cloudflare, термінал і bun. У Claude потрібно вказати адресу сервера й API key."),
                     plain_button("relay-use-own", None, "Перейти").on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(true, cx))),
                 ))
             })
@@ -283,7 +283,7 @@ impl Workspace {
             let (step, content) = Self::step(1, current, "Увімкніть зв’язок");
             steps.child(step.child(
                 content
-                    .child(hint("Чат на claude.ai бачитиме відкритий проєкт і нарізатиме його. Друкуєте лише ви.").whitespace_normal())
+                    .child(hint("Після підключення Claude зможе переглядати відкритий у Slicenv проєкт і запускати нарізку. Розпочати друк із чату неможливо.").whitespace_normal())
                     .child(hint(PRIVACY).whitespace_normal())
                     .children(self.relay_enable_button(None, cx)),
             ))
@@ -342,11 +342,11 @@ impl Workspace {
                 .on_click(cx.listener(|ws, _, window, cx| ws.request_access_code(window, cx)))
         };
         let content = content.child(
-            hint("Claude відкриє сторінку входу. Код діє 5 хвилин і лише раз. Вводьте його тільки там і нікому не надсилайте.")
+            hint("Під час підключення Claude відкриє сторінку входу, на якій потрібно ввести код. Код одноразовий і діє 5 хвилин. Не вводьте його в чаті й не передавайте іншим людям.")
                 .whitespace_normal(),
         );
         match code {
-            _ if !connected => content.child(hint("Код можна отримати, щойно ввімкнете зв’язок.").whitespace_normal()),
+            _ if !connected => content.child(hint("Щоб отримати код, увімкніть зв’язок.").whitespace_normal()),
             None => content.child(div().flex().child(request("Отримати код", true))),
             Some(Code::Requested) => content.child(hint("Отримуємо код…")),
             Some(Code::Refused) => content
@@ -406,7 +406,7 @@ impl Workspace {
 }
 
 /// Куди в Claude вставити адресу спільного сервера.
-const ADD_CONNECTOR: &str = "У claude.ai: Customize → Connectors → Add custom connector. Вставте адресу й натисніть Connect. Адреса для всіх однакова:";
+const ADD_CONNECTOR: &str = "У claude.ai відкрийте Customize → Connectors → Add custom connector, вставте цю адресу й натисніть Connect:";
 
 /// Значення, яке копіюють, моноширинним рядком з «…».
 fn value_line(value: String) -> gpui::Div {
@@ -457,8 +457,8 @@ fn grant_row(index: usize, grant: &Grant, connected: bool, cx: &mut Context<Work
 fn access_choice(edit: bool, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = theme::zed();
     let options = [
-        (false, "Дивитися й нарізати", "Бачить відкритий проєкт і результат нарізки, але нічого не змінює."),
-        (true, "Дивитися, нарізати й редагувати", "Ще й додає моделі, рухає об’єкти та змінює налаштування. Зміни можна скасувати."),
+        (false, "Перегляд і нарізка", "Перегляд відкритого проєкту, запуск нарізки й перегляд її результатів. Проєкт не змінюється."),
+        (true, "Перегляд, нарізка й редагування", "Також додавання моделей, переміщення об’єктів і зміна числових параметрів друку."),
     ];
     div()
         .flex()
@@ -497,7 +497,7 @@ fn access_choice(edit: bool, cx: &mut Context<Workspace>) -> gpui::Div {
                     cx.notify();
                 }))
         }))
-        .child(hint("До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.").whitespace_normal())
+        .child(hint("Чат не має доступу до принтера й файлів на комп’ютері. Дозвіл можна змінити в налаштуваннях.").whitespace_normal())
 }
 
 fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<Workspace>) -> gpui::AnyElement {
@@ -541,7 +541,7 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                         .flex_1()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(crate::i18n::tr("Таке саме число має бути на сторінці, де ви ввели код.")),
+                        .child(crate::i18n::tr("Це число має збігатися з числом на сторінці, де ви ввели код.")),
                 ),
         )
         .child(access_choice(edit, cx))
@@ -561,7 +561,7 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                 .gap(px(8.))
                 .child(div().flex_none().pt(px(3.)).child(ui::icon(IconName::TriangleAlert).text_color(z.warning)))
                 .child(div().flex_1().min_w_0().whitespace_normal().child(crate::i18n::tr(
-                    "Число інше, код у вас хтось попросив або ви його не вводили? Натисніть «Відхилити».",
+                    "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не вводили код або якщо його у вас попросила інша людина.",
                 ))),
         );
     let id = request.id.clone();

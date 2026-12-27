@@ -97,7 +97,7 @@ def main():
 
     def check_bar(s, width, label):
         """The bar is whole, floats over the top of the scene, clear of the docks, and sits
-        on the window axis unless the centre is too narrow or off to one side for that."""
+        in the middle of the scene."""
         shell = s['shell']
         assert shell['project_bar'], f'{label}: no bar on {shell["mode"]}'
         x, y, w, h = bar(s)
@@ -109,16 +109,13 @@ def main():
             assert x >= vx + 3 and x + w <= vx + vw - 3, f'{label}: bar overlaps a dock: {bar(s)} vs {s["viewport"]}'
             assert vy <= y and y + h <= vy + 80, f'{label}: bar is not at the top of the scene: {bar(s)} vs {s["viewport"]}'
             mid = x + w / 2
-            on_axis = abs(mid - width / 2) <= 1.5
-            # Off the axis only when pushed against an edge of the centre or centred in it.
-            pushed = x - vx <= 40 or vx + vw - (x + w) <= 40 or abs(mid - (vx + vw / 2)) <= 1.5
-            assert on_axis or pushed, f'{label}: bar neither on the window axis nor against the centre edge: {bar(s)} vs {s["viewport"]}'
+            assert abs(mid - (vx + vw / 2)) <= 1.5, f'{label}: bar is not centred on the scene: {bar(s)} vs {s["viewport"]}'
         return x, y, w, h
 
     def strip(s):
-        """Centre of the main button of the strip: right end of the row under the scene."""
-        vx, vy, vw, vh = s['viewport']
-        return vx + vw - 26, vy + vh + STRIP / 2
+        """Main button of the strip: it spans the window and ends with the right dock switch."""
+        _, vy, _, vh = s['viewport']
+        return widths[-1] - 100, vy + vh + STRIP / 2
 
     def ready(s):
         step, text, button, enabled = s['shell']['ready']
@@ -186,25 +183,21 @@ def main():
     assert zoomed['shell']['project_bar'], 'bar moved with the camera'
     assert bar(settled()) == [x, y, w, h], 'bar moved with the camera'
 
-    # --- docks and modes: the centre changes, the bar stays where it was in the window ---
-    home = [x, y, w, h]
-    assert abs((x + w / 2) - widths[0] / 2) <= 1.5, f'bar off the window axis: {home}'
+    # --- docks and modes: the bar follows the middle of the scene (check_bar) ---
     key('ctrl+b')
     s = wait(lambda s: s['shell']['docks'] == [False, True], 'left dock closed')
     s = settled()
     check_bar(s, widths[0], 'left dock closed')
     assert s['shell']['project_bar_room'] > start['shell']['project_bar_room']
-    assert bar(s) == home, f'closing the left dock moved the bar: {home} -> {bar(s)}'
     key('ctrl+alt+b')
     s = wait(lambda s: s['shell']['docks'] == [False, False], 'both docks closed')
     s = settled()
     check_bar(s, widths[0], 'no docks')
-    assert bar(s) == home, f'closing both docks moved the bar: {home} -> {bar(s)}'
     shot('no-docks.png')
     key('ctrl+3')
     s = wait(lambda s: s['shell']['mode'] == 'preview', 'preview without docks')
     s = settled()
-    assert bar(s) == home, f'Preview moved the bar: {home} -> {bar(s)}'
+    check_bar(s, widths[0], 'preview without docks')
     key('ctrl+2')
     key('ctrl+b')
     key('ctrl+alt+b')

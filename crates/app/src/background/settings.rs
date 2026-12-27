@@ -18,13 +18,13 @@ pub(crate) fn rows(ws: &Workspace, place: &'static str, cx: &mut Context<Workspa
     let body = div().flex().flex_col().gap(px(8.));
     if !tray::SUPPORTED {
         return body.child(
-            hint("Робота у фоні є на Windows і Linux. На цій системі зв’язок діє, доки відкрите вікно.").whitespace_normal(),
+            hint("Робота у фоні доступна у Windows і Linux. У цій системі зв’язок працює, доки відкрите вікно.").whitespace_normal(),
         );
     }
     let on = ws.preferences.background;
     let mut body = body.child(row(
         "Працювати у фоні, коли вікно закрито",
-        Some("Slicenv лишається іконкою в треї: зв’язок із claude.ai діє, а чат може створити проєкт без вікна."),
+        Some("Після закриття вікна Slicenv продовжує працювати в системному треї та зберігає зв’язок із claude.ai. Чат може створювати проєкти без відкритого вікна."),
         widgets::switch((place, 0usize), on).on_click(cx.listener(|ws, _, _, cx| ws.toggle_background(cx))),
     ));
     if !on {
@@ -61,7 +61,7 @@ pub(crate) fn rows(ws: &Workspace, place: &'static str, cx: &mut Context<Workspa
     }
     body.child(row(
         "Вийти зі Slicenv",
-        Some("Завершує програму повністю, разом зі зв’язком."),
+        Some("Повністю завершує роботу Slicenv і розриває зв’язок із claude.ai."),
         ui::ghost_button((place, 3usize), None, "Завершити роботу")
             .border_1()
             .border_color(z.border_variant)
