@@ -2,7 +2,7 @@
   "name": "slicenv",
   "displayName": "Slicenv",
   "version": "0.2.0",
-  "description": "Send a 3D model from the chat to the Slicenv slicer on your computer, check how it looks on the plate and slice it. You review the settings and print yourself.",
+  "description": "Take a model from Claude 3D Builds straight to your print plate: send it to the Slicenv slicer on your computer, check how it looks on the plate and slice it. You review the settings and print yourself.",
   "author": { "name": "Slicenv", "url": "https://slicenv.borys.app" },
   "homepage": "https://slicenv.borys.app",
   "repository": "https://github.com/arximus88/slicenv",

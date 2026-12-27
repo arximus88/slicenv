@@ -5,9 +5,8 @@
 //! плаває поверх сцени вгорі центру сторінки — сцена видна довкола й крізь неї. Наступний крок
 //! (додати, нарізати, друкувати) — у смузі під сценою (`ready`), що стоїть у тому ж центрі.
 //!
-//! Панель стоїть на осі вікна, а не центру: згортання дока чи перехід між «Підготовкою»
-//! й «Переглядом» (у них різні ліві доки) її не зсуває; де центр для цього завузький,
-//! вона стає якнайближче до осі ([`place`]). Куб навігації, колонка пластин, повзунок
+//! Панель стоїть посередині сцени, як і панель інструментів унизу: за доків різної ширини вісь
+//! вікна зсувала її вбік від стола й нижньої панелі ([`place`]). Куб навігації, колонка пластин, повзунок
 //! шарів і панель інструмента починаються під нею ([`BELOW`]), тож вона їх не закриває.
 //! У вузькому центрі підписи режимів зникають, лишаються іконки ([`Density`]).
 
@@ -82,17 +81,17 @@ pub(crate) struct Slot {
     pub density: Density,
 }
 
-/// Вісь місця шириною `half * 2` у смузі `x..x + width`: вісь вікна (`window` — його ширина), а де
-/// вона не дає вміститися — якнайближче до неї.
-pub(crate) fn place(x: f32, width: f32, window: f32, half: f32) -> f32 {
-    if width <= half * 2. { x + width / 2. } else { (window / 2.).clamp(x + half, x + width - half) }
+/// Вісь місця шириною `half * 2` у смузі `x..x + width`: `axis` — середина сцени, а де вона не дає
+/// вміститися — якнайближче до неї.
+pub(crate) fn place(x: f32, width: f32, axis: f32, half: f32) -> f32 {
+    if width <= half * 2. { x + width / 2. } else { axis.clamp(x + half, x + width - half) }
 }
 
 /// Місце панелі: `x`, `width` — центр сторінки в координатах вікна.
-pub(crate) fn slot(x: f32, width: f32, window: f32, modes: &[&str; 2]) -> Slot {
+pub(crate) fn slot(x: f32, width: f32, modes: &[&str; 2]) -> Slot {
     let density = density_for(width, modes);
     let half = estimated_width(density, modes) / 2. + MARGIN;
-    Slot { centre: place(x, width, window, half), half, density }
+    Slot { centre: x + width / 2., half, density }
 }
 
 /// Верх панелі від верху центру і її висота.
@@ -150,12 +149,12 @@ impl BarState {
         })
     }
 
-    /// Ставить `child` шириною `width` якнайближче до осі вікна, лишаючи вільними `left` і `right` px
+    /// Ставить `child` шириною `width` якнайближче до середини сцени, лишаючи вільними `left` і `right` px
     /// з боків центру.
     pub(crate) fn between(&self, top: f32, width: f32, left: f32, right: f32, child: impl IntoElement) -> Option<gpui::Anchored> {
         let (x, _, room) = self.region.get();
         let half = width / 2.;
-        self.at(place(x + left, room - left - right, self.window.get(), half), half, top, child)
+        self.at(place(x + left, room - left - right, x + room / 2., half), half, top, child)
     }
 
     /// Сторінка без панелі («Головна», «Пристрій»).
@@ -226,7 +225,7 @@ impl Workspace {
         let has_project = self.project.is_some();
         let titles = Page::PROJECT_TABS.map(|p| crate::i18n::tr(p.title()));
         let (region_x, _, region_width) = self.project_bar.region.get();
-        let slot = slot(region_x, region_width, self.project_bar.window.get(), &[&titles[0], &titles[1]]);
+        let slot = slot(region_x, region_width, &[&titles[0], &titles[1]]);
         let density = slot.density;
         self.project_bar.shown.set(Some(density));
         self.project_bar.slot.set(Some(slot));
@@ -350,29 +349,23 @@ mod tests {
         assert!(estimated_width(Density::Icons, &MODES) <= centre);
     }
 
-    /// Панель стоїть на осі вікна, хоч який лівий док: «Підготовка» (док 272), «Перегляд»
-    /// до нарізки (без дока) і згорнуті доки дають ту саму позицію у вікні.
+    /// Панель стоїть посередині сцени за будь-якої ширини доків і завжди ціла в її межах.
     #[test]
-    fn docks_do_not_move_the_bar() {
-        let window = 1534.;
-        for (x, width) in [(272., 1534. - 272. - 380.), (0., 1534. - 380.), (0., 1534.), (272., 1534. - 272.)] {
-            let s = slot(x, width, window, &MODES);
-            assert_eq!(s.density, Density::Full);
-            assert_eq!(s.centre, window / 2., "док {x}, центр {width}");
+    fn bar_is_centred_on_the_scene() {
+        for (x, width) in [(272., 882.), (0., 1154.), (272., 640.), (1000., 400.), (20., 160.)] {
+            let s = slot(x, width, &MODES);
+            assert_eq!(s.density, density_for(width, &MODES));
+            assert_eq!(s.centre, x + width / 2., "{x}+{width}");
+            assert!(s.centre - s.half >= x - 0.01 && s.centre + s.half <= x + width + 0.01, "{x}+{width}: {s:?}");
         }
     }
 
-    /// Центр збоку від осі вікна: панель якнайближче до осі, але ціла в його межах.
+    /// Рядок під панеллю тримається тієї самої осі, доки його не відтісняє зайняте місце збоку.
     #[test]
-    fn bar_stays_inside_an_off_axis_centre() {
-        for (x, width) in [(1000., 400.), (460., 500.), (0., 300.), (20., 160.)] {
-            let s = slot(x, width, 1534., &MODES);
-            assert_eq!(s.density, density_for(width, &MODES));
-            assert!(s.centre - s.half >= x - 0.01 && s.centre + s.half <= x + width + 0.01, "{x}+{width}: {s:?}");
-        }
-        // Центр праворуч від осі: панель притиснута до його лівого краю.
-        let s = slot(1000., 400., 1534., &MODES);
-        assert!((s.centre - s.half - 1000.).abs() < 0.01);
+    fn row_below_leaves_the_axis_only_when_pushed() {
+        assert_eq!(place(100., 800., 500., 150.), 500.);
+        assert_eq!(place(300., 600., 400., 150.), 450.);
+        assert_eq!(place(100., 200., 500., 150.), 200.);
     }
 
     /// Невідома ширина (до першого кадру розкладки) не ховає підписів.

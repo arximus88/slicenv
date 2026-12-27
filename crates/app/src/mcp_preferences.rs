@@ -1,9 +1,9 @@
-//! Сторінка налаштувань MCP: спершу вибір, хто підключається — Claude у вебі чи програми на
-//! цьому комп’ютері, — далі подробиці лише вибраного. Картки вибору не гортаються, тож обидва
-//! варіанти зі станом видно завжди. Сторінка claude.ai — у `crate::claude_access`,
+//! Сторінка «Claude і MCP»: незалежні підключення одне під одним, кожне зі своїм перемикачем,
+//! станом і подробицями в тій самій картці. Сторінка claude.ai — у `crate::claude_access`,
 //! а власний сервер — у `crate::mcp_relay`.
 use crate::{
-    preferences::{Preferences, hint, pref_title, row},
+    mcp_agents::Agent,
+    preferences::{Preferences, card, hint, row},
     theme,
     ui::{self, IconName},
     widgets::{self, ToastKind},
@@ -18,7 +18,6 @@ use std::{cell::Cell, rc::Rc};
 pub(crate) enum Details {
     Relay,
     Port,
-    Config,
     Tools,
     /// Перехід на інший сервер: спільний ↔ свій.
     OtherServer,
@@ -30,10 +29,8 @@ pub(crate) enum Details {
 /// Що людина вже зробила під час налаштування; про це знає лише вона.
 #[derive(Clone, Copy)]
 pub(crate) enum Mark {
-    /// Адресу спільного сервера скопійовано.
-    AddressCopied,
-    /// І додано в Claude: далі — код.
-    AddressAdded,
+    /// Claude відкрито з адресою спільного сервера, або її скопійовано: далі — код.
+    AddressTaken,
     /// Адресу конектора власного сервера скопійовано: далі — токен.
     ConnectorCopied,
 }
@@ -42,19 +39,17 @@ pub(crate) enum Mark {
 #[derive(Clone)]
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
-    web: Cell<bool>,
-    open: Cell<[bool; 7]>,
-    marks: Cell<[bool; 3]>,
-    scroll: gpui::ScrollHandle,
+    open: Cell<[bool; 6]>,
+    marks: Cell<[bool; 2]>,
+    /// Програма, для якої показано команду локального сервера.
+    agent: Cell<Agent>,
 }
 impl Page {
     /// `code` — код для входу вже видано: показати його одразу.
-    pub(crate) fn new(preferences: &Preferences, code: bool, scroll: gpui::ScrollHandle) -> Self {
-        // Одразу те, чим людина вже користується; ще нічим — простіший, локальний шлях.
-        let web = preferences.mcp_relay_enabled;
-        let page = Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), marks: Cell::default(), scroll }));
+    pub(crate) fn new(code: bool) -> Self {
+        let page = Self(Rc::new(PageState { open: Cell::default(), marks: Cell::default(), agent: Cell::default() }));
         page.set_open(Details::AddChat, code);
-        page.mark(Mark::AddressAdded, code);
+        page.mark(Mark::AddressTaken, code);
         page
     }
     pub(crate) fn is_open(&self, details: Details) -> bool {
@@ -189,84 +184,37 @@ impl Workspace {
         }
     }
 
-    /// Дві картки вибору над прокруткою.
-    pub(crate) fn mcp_choice(&self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
+    /// Одне підключення: назва, для кого воно, стан і власний перемикач; під ними — його подробиці.
+    fn connection(title: &str, badge: Option<&str>, about: &str, status: Status, switch: gpui::AnyElement, details: Option<gpui::Div>) -> gpui::Div {
         let z = theme::zed();
-        let relay = crate::background::agent(cx).read(cx).relay.status(&self.preferences);
-        let mut cards = div().flex().flex_none().gap(px(8.)).px(px(20.)).pb(px(12.));
-        for (id, web, title, subtitle, status) in [
-            ("mcp-choice-web", true, "Claude у вебі", "Чат на сайті claude.ai", relay),
-            ("mcp-choice-local", false, "Програми на цьому комп’ютері", "Claude Code, Claude Desktop", self.mcp_status()),
-        ] {
-            let selected = page.0.web.get() == web;
-            let page = page.clone();
-            cards = cards.child(
+        let head = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .py(px(6.))
+            .child(
                 div()
-                    .id(id)
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .p(px(10.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .cursor_pointer()
-                    .map(|d| {
-                        if selected {
-                            d.bg(z.accent_bg).border_color(z.accent)
-                        } else {
-                            d.border_color(z.border).hover(|s| s.bg(z.element_hover))
-                        }
-                    })
-                    .child(
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(crate::i18n::tr(title)))
+                    .children(badge.map(|badge| {
                         div()
-                            .flex()
-                            .items_start()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .whitespace_normal()
-                                    .child(crate::i18n::tr(title)),
-                            )
-                            .when(web, |d| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .px(px(6.))
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(z.border)
-                                        .text_xs()
-                                        .text_color(z.text_muted)
-                                        .child(crate::i18n::tr("Пробна")),
-                                )
-                            }),
-                    )
-                    .child(hint(subtitle).whitespace_normal())
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .pt(px(4.))
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(z.border)
                             .text_xs()
-                            .child(ui::icon(status.icon).flex_none().text_color(status.color))
-                            .child(div().flex_1().min_w_0().truncate().child(status.short)),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        page.0.web.set(web);
-                        page.0.scroll.set_offset(Default::default());
-                        cx.notify();
-                    })),
-            );
-        }
-        cards
+                            .text_color(z.text_muted)
+                            .child(crate::i18n::tr(badge))
+                    }))
+                    .child(div().flex_1())
+                    .child(ui::icon(status.icon).flex_none().text_color(status.color))
+                    .child(div().flex_none().text_xs().child(status.short))
+                    .child(div().flex_none().ml(px(4.)).child(switch)),
+            )
+            .child(hint(about).whitespace_normal());
+        card(std::iter::once(head.into_any_element()).chain(details.map(|d| d.py(px(6.)).into_any_element())).collect())
     }
 
     pub(crate) fn mcp_preferences(
@@ -277,17 +225,52 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let body = div().flex().flex_col().px(px(20.)).pt(px(4.)).pb(px(20.)).gap(px(8.)).text_sm();
-        if page.0.web.get() {
-            if self.preferences.mcp_relay_own {
-                body.child(self.relay_preferences(page, relay_input, window, cx))
-            } else {
-                body.child(self.shared_relay_preferences(page, cx))
-            }
-        } else {
-            body.child(self.local_mcp_preferences(page, port_input, window, cx))
-        }
-        .into_any_element()
+        let own = self.preferences.mcp_relay_own;
+        let web_status = crate::background::agent(cx).read(cx).relay.status(&self.preferences);
+        let web_switch = self.relay_switch(own.then_some(relay_input), cx).into_any_element();
+        let web = if own { self.relay_preferences(page, relay_input, window, cx) } else { self.shared_relay_preferences(page, cx) };
+        let local_switch = widgets::switch("mcp-enabled", self.preferences.mcp_enabled)
+            .on_click(cx.listener(|ws, _, window, cx| {
+                ws.preferences.mcp_enabled = !ws.preferences.mcp_enabled;
+                ws.save_preferences(cx);
+                ws.restart_mcp(window, cx);
+            }))
+            .into_any_element();
+        let local_status = self.mcp_status();
+        let local = self.local_mcp_preferences(page, port_input, window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .px(px(20.))
+            .pt(px(4.))
+            .pb(px(20.))
+            .gap(px(12.))
+            .text_sm()
+            .child(Self::connection(
+                "Claude 3D Builds",
+                Some("Експериментально"),
+                "Чат claude.ai переносить моделі на пластину, змінює параметри й запускає нарізку. Почати друк можна лише у Slicenv.",
+                web_status,
+                web_switch,
+                Some(web),
+            ))
+            .child(Self::connection(
+                "Локальний MCP-сервер",
+                None,
+                "Для Claude Code та інших програм на цьому комп’ютері, які підтримують MCP через HTTP.",
+                local_status,
+                local_switch,
+                local,
+            ))
+            .child(card(vec![
+                row(
+                    "Claude Desktop",
+                    Some("Запускає власний MCP-сервер із копією проєкту, тому локальний сервер для нього не потрібен. Додайте JSON до файлу claude_desktop_config.json."),
+                    copy_button("mcp-stdio", "Копіювати JSON", stdio_config()),
+                )
+                .into_any_element(),
+            ]))
+            .into_any_element()
     }
 
     fn local_mcp_preferences(
@@ -296,29 +279,13 @@ impl Workspace {
         port_input: &Entity<InputState>,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    ) -> Option<gpui::Div> {
         let z = theme::zed();
         let port = self.mcp.server.as_ref().map_or(self.preferences.mcp_port, |s| s.port);
         let url = format!("http://127.0.0.1:{port}/mcp");
         let token = self.mcp.token.clone();
-        let command = format!(
-            "claude mcp add --transport http slicenv {url} --header \"Authorization: Bearer {token}\""
-        );
-        let http = serde_json::to_string_pretty(&serde_json::json!({"mcpServers":{"slicenv":{"type":"http","url":url,"headers":{"Authorization":format!("Bearer {token}")}}}})).unwrap();
-        let stdio = stdio_config();
-
         let status = self.mcp_status();
-        let mut body = div().flex().flex_col().gap(px(8.)).child(row(
-            "Увімкнути сервер (MCP)",
-            None,
-            widgets::switch("mcp-enabled", self.preferences.mcp_enabled).on_click(cx.listener(
-                |ws, _, window, cx| {
-                    ws.preferences.mcp_enabled = !ws.preferences.mcp_enabled;
-                    ws.save_preferences(cx);
-                    ws.restart_mcp(window, cx);
-                },
-            )),
-        ));
+        let mut body = div().flex().flex_col().gap(px(6.));
         let retry = ui::ghost_button("mcp-retry", Some(IconName::RefreshCw), "Повторити")
             .on_click(cx.listener(|ws, _, window, cx| ws.restart_mcp(window, cx)));
         body = if self.mcp.port_error {
@@ -350,6 +317,10 @@ impl Workspace {
         } else {
             body
         };
+        // Вимкнений сервер налаштовувати нема чого.
+        if !self.preferences.mcp_enabled && self.mcp.error.is_none() {
+            return None;
+        }
         if self.mcp.reconnect && self.mcp.server.is_some() {
             body = body.child(notice(
                 IconName::Info,
@@ -360,7 +331,7 @@ impl Workspace {
         body = body
             .child(row(
                 "Дозволити програмам редагувати проєкт",
-                Some("Без дозволу програми лише дивляться й нарізають."),
+                Some("Без цього дозволу програми можуть лише переглядати проєкт і запускати нарізку."),
                 widgets::switch("mcp-edit", self.preferences.mcp_allow_edit).on_click(cx.listener(
                     |ws, _, window, cx| {
                         ws.preferences.mcp_allow_edit = !ws.preferences.mcp_allow_edit;
@@ -368,49 +339,74 @@ impl Workspace {
                         ws.restart_mcp(window, cx);
                     },
                 )),
-            ))
-            .child(pref_title("Підключити програму"));
-        // Адресу скопійовано наново — нагадування про змінений порт більше не потрібне.
-        let copied = |id, label, text: String, cx: &mut Context<Self>| {
-            copy_button_bare(id, label).on_click(cx.listener(move |ws, _, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                ws.mcp.reconnect = false;
-                cx.notify();
-            }))
-        };
+            ));
         body = body
-            .child(row(
-                "Claude Code",
-                Some("Вставте команду в термінал. Програма бачить проєкт, відкритий у цьому вікні."),
-                copied("mcp-claude", "Копіювати команду", command.clone(), cx),
-            ))
-            .child(row(
-                "Claude Desktop",
-                Some("Додайте JSON у claude_desktop_config.json. Програма працює з власною копією проєкту; сервер вище для цього не потрібен."),
-                copy_button("mcp-stdio", "Копіювати JSON", stdio.clone()),
-            ))
-            .child(row(
-                "Інші програми",
-                Some("JSON для .mcp.json і програм, що підключаються по HTTP. Бачать проєкт, відкритий у цьому вікні."),
-                copied("mcp-json", "Копіювати JSON", http.clone(), cx),
-            ))
-            .child(ui::divider())
+            .child(Self::agent_picker(page, &url, &token, cx))
             .child(page.disclosure("mcp-details-port", "Порт і токен", Details::Port, cx));
         if page.is_open(Details::Port) {
             body = body.child(self.mcp_port_and_token(port_input, window, cx));
-        }
-        body = body.child(page.disclosure("mcp-details-config", "Показати команду й JSON", Details::Config, cx));
-        if page.is_open(Details::Config) {
-            for (label, text) in [("Claude Code", command), ("Claude Desktop", stdio), ("Інші програми", http)] {
-                let text = if token.is_empty() { text } else { text.replace(&token, "TOKEN") };
-                body = body.child(hint(label)).child(code_block(text));
-            }
         }
         body = body.child(page.disclosure("mcp-details-tools", "Що вміють програми", Details::Tools, cx));
         if page.is_open(Details::Tools) {
             body = body.children(TOOLS.iter().map(|label| hint(label).whitespace_normal()));
         }
-        body
+        Some(body)
+    }
+
+    /// Ряд програм і під ним — що саме вставити у вибрану.
+    fn agent_picker(page: &Page, url: &str, token: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let z = theme::zed();
+        let selected = page.0.agent.get();
+        let tiles = Agent::ALL.into_iter().enumerate().map(|(i, agent)| {
+            let page = page.clone();
+            let on = agent == selected;
+            div()
+                .id(("mcp-agent", i))
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(5.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(if on { z.accent } else { z.border_variant })
+                .cursor_pointer()
+                .map(|d| if on { d.bg(z.accent_bg) } else { d.text_color(z.text_muted).hover(|s| s.bg(z.element_hover).text_color(z.text)) })
+                .child(agent.icon().map_or_else(|| ui::icon(IconName::Ellipsis), ui::icon_file).size(px(20.)))
+                // Сім підписів у ряд: шрифти Windows ширші, тож із запасом.
+                .child(div().text_size(px(11.)).whitespace_nowrap().child(crate::i18n::tr(agent.name())))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    page.0.agent.set(agent);
+                    cx.notify();
+                }))
+        });
+        let text = selected.setup(url, token);
+        let shown = if token.is_empty() { text.clone() } else { text.replace(token, "••••••••") };
+        let copy = copy_button_bare("mcp-agent-copy", if selected.is_command() { "Копіювати команду" } else { "Копіювати" })
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                // Адресу скопійовано наново — нагадування про змінений порт більше не потрібне.
+                ws.mcp.reconnect = false;
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .py(px(6.))
+            .child(div().text_sm().child(crate::i18n::tr("Підключити програму")))
+            .child(div().flex().gap(px(4.)).children(tiles))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(hint(selected.about()).flex_1().min_w_0().whitespace_normal())
+                    .child(div().flex_none().child(copy)),
+            )
+            .child(code_block(shown))
     }
 
     fn mcp_port_and_token(

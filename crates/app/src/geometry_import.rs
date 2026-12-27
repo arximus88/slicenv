@@ -287,7 +287,7 @@ impl Workspace {
                     ))
                     .child(
                         widgets::checkbox("open-mode-remember", checked, false)
-                            .child(crate::i18n::tr("Запам’ятати вибір (змінити можна в «Налаштуваннях» → «Рушій нарізки»)"))
+                            .child(crate::i18n::tr("Запам’ятати вибір (змінити можна в «Налаштуваннях» → «Файли»)"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 toggle.set(!toggle.get());
                                 cx.notify();

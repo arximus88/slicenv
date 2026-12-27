@@ -5,9 +5,9 @@
 //! відповіді. Закрити діалог будь-як, крім «Дозволити», — це відмова.
 use crate::{
     background,
-    claude_view::{self, plain_button, step_button, step_line, surface},
+    claude_view::{self, plain_button, step_button, surface},
     mcp_preferences::{Details, Mark, Page, copy_button},
-    preferences::{hint, pref_title, row},
+    preferences::{hint, nested, pref_title, row},
     theme,
     ui::{self, IconName},
     widgets::{self, ModalBuilder, ToastKind},
@@ -49,17 +49,16 @@ impl State {
     }
 }
 
-/// Крок, на якому людина: 1 — зв’язок, 2 — адреса в Claude, 3 — код.
-fn current_step(connected: bool, added: bool) -> usize {
-    match (connected, added) {
-        (false, _) => 1,
-        (_, false) => 2,
-        _ => 3,
-    }
+/// Крок, на якому людина: 1 — адреса в Claude, 2 — код. Адресу можна додати й тоді, коли сервер ще
+/// не відповів: зв’язок потрібен лише для коду.
+fn current_step(taken: bool) -> usize {
+    if taken { 2 } else { 1 }
 }
 
 /// Про довіру до спільного сервера.
-const PRIVACY: &str = "Моделі й відповіді проходять через сервер Slicenv. Він їх не зберігає, але той, хто ним керує, технічно міг би їх побачити.";
+const PRIVACY: &str = "Моделі передаються захищеним з’єднанням через сервер Slicenv, який їх не зберігає.";
+/// Подробиці про довіру — на вимогу, поруч зі способом обійтися без спільного сервера.
+const PRIVACY_DETAILS: &str = "З’єднання зашифроване на обох відрізках: від Claude до сервера й від сервера до Slicenv. На сервері дані розшифровуються для передавання, тому адміністратор сервера має технічну можливість їх переглянути. Щоб не використовувати спільний сервер, підключіть власний.";
 
 fn countdown(until: Instant) -> String {
     let left = until.saturating_duration_since(Instant::now()).as_secs();
@@ -224,23 +223,25 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Сторінка «Claude у вебі» для спільного сервера.
+    /// Сторінка «Claude 3D Builds» для спільного сервера.
     pub(crate) fn shared_relay_preferences(&mut self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
         let account = self.claude_account(cx);
         let grants = account.as_ref().map(|a| a.grants()).unwrap_or_default();
         let code = account.as_ref().and_then(|a| a.code());
         let mut facts = background::agent(cx).read(cx).relay.facts(&self.preferences);
         facts.chats = grants.len();
-        facts.step = current_step(facts.connected, page.marked(Mark::AddressAdded));
+        facts.step = current_step(page.marked(Mark::AddressTaken));
         let view = claude_view::view(facts);
 
-        let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, None, cx));
+        let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
         let body = match view.step {
-            Some(current) => body.child(self.shared_steps(page, current, code, cx)),
+            // Вмикає зв’язок перемикач картки; доки вимкнено, підключати нічого.
+            Some(_) if !facts.enabled => body,
+            Some(current) => body.child(self.shared_steps(page, current, facts.connected, code, cx)),
             None => body
                 .child(pref_title("Підключені чати"))
                 .child(
-                    hint("З правом «Редагувати» чат додає моделі, рухає об’єкти й змінює числові налаштування. Без нього — лише дивиться й нарізає. Друкуєте лише ви.")
+                    hint("Дозвіл «Редагувати» дає чату змогу додавати моделі, переміщувати об’єкти та змінювати числові параметри. Без цього дозволу чат може лише переглядати проєкт і запускати нарізку. Розпочати друк із чату неможливо.")
                         .whitespace_normal(),
                 )
                 .children(grants.iter().enumerate().map(|(i, grant)| grant_row(i, grant, facts.connected, cx)))
@@ -254,100 +255,87 @@ impl Workspace {
                             .gap(px(6.))
                             .pl(px(20.))
                             .child(hint(ADD_CONNECTOR).whitespace_normal())
-                            .child(value_line(url.clone()).child(copy_button("relay-copy-shared", "Копіювати", url)))
-                            .child(self.code_step(div().flex().flex_col().gap(px(6.)), facts.connected, code, cx)),
+                            .child(
+                                value_line(url.clone())
+                                    .child(copy_button("relay-copy-shared", "Копіювати", url))
+                                    .child(
+                                        plain_button("relay-open-claude", Some(IconName::ExternalLink), "Відкрити Claude")
+                                            .on_click(|_, _, cx| cx.open_url(&add_connector_url())),
+                                    ),
+                            )
+                            .child(self.code_step(div().flex().flex_col().gap(px(6.)), facts.connected, true, code, cx)),
                     )
                 }),
         };
-        body.child(ui::divider())
-            .child(background::settings::rows(self, "relay-background", cx))
-            .child(page.disclosure("relay-own", "Свій сервер", Details::OtherServer, cx))
+        body.child(hint(PRIVACY).whitespace_normal())
+            .child(page.disclosure("relay-own", "Приватність і власний сервер", Details::OtherServer, cx))
             .when(page.is_open(Details::OtherServer), |d| {
-                // Під час налаштування це сказано в першому кроці.
-                d.when(view.step != Some(1), |d| d.child(hint(PRIVACY).whitespace_normal())).child(row(
-                    "Підключатися через власний сервер",
-                    Some("Моделі не проходять через сервер Slicenv. Знадобляться акаунт Cloudflare, термінал і bun, а в Claude — адреса й API key."),
-                    plain_button("relay-use-own", None, "Перейти").on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(true, cx))),
-                ))
+                d.child(nested(vec![
+                    hint(PRIVACY_DETAILS).whitespace_normal().into_any_element(),
+                    row(
+                        "Власний сервер",
+                        Some("Для налаштування потрібні обліковий запис Cloudflare, термінал і bun."),
+                        plain_button("relay-use-own", None, "Налаштувати…").on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(true, cx))),
+                    )
+                    .into_any_element(),
+                ]))
             })
     }
 
-    fn shared_steps(&self, page: &Page, current: usize, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
+    fn shared_steps(&self, page: &Page, current: usize, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
         let steps = div().flex().flex_col().gap(px(4.));
 
-        // 1. Зв’язок.
-        let steps = if current > 1 {
-            let switch = self.relay_switch(None, cx);
-            steps.child(step_line(1, current, "Зв’язок із claude.ai", crate::i18n::tr("Підключено"), switch))
-        } else {
-            let (step, content) = Self::step(1, current, "Увімкніть зв’язок");
-            steps.child(step.child(
-                content
-                    .child(hint("Чат на claude.ai бачитиме відкритий проєкт і нарізатиме його. Друкуєте лише ви.").whitespace_normal())
-                    .child(hint(PRIVACY).whitespace_normal())
-                    .children(self.relay_enable_button(None, cx)),
-            ))
-        };
-
-        // 2. Адреса.
+        // 1. Адреса. Чи додано її в Claude, звідси не видно, тож крок із кодом відкрито поруч.
+        let (step, content) = Self::step(1, current, "Додайте Slicenv у Claude");
         let url = mcp::oauth::shared_server().connector_url();
-        let steps = if current > 2 {
-            let page = page.clone();
-            steps.child(step_line(
-                2,
-                current,
-                "Адреса в Claude",
-                url,
-                ui::ghost_button("relay-address-show", None, "Показати").on_click(cx.listener(move |_, _, _, cx| {
-                    page.mark(Mark::AddressAdded, false);
-                    cx.notify();
-                })),
-            ))
-        } else {
-            let (step, content) = Self::step(2, current, "Додайте Slicenv у Claude");
-            steps.child(step.child(content.when(current == 2, |d| {
-                let copied = page.marked(Mark::AddressCopied);
-                let (copy, next, text) = (page.clone(), page.clone(), url.clone());
-                d.child(hint(ADD_CONNECTOR).whitespace_normal()).child(value_line(url)).child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(step_button("relay-copy-shared", IconName::Copy, "Копіювати адресу", !copied).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
-                                copy.mark(Mark::AddressCopied, true);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(step_button("relay-address-added", IconName::ChevronRight, "Додано, далі — код", copied).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                next.mark(Mark::AddressAdded, true);
-                                cx.notify();
-                            }),
-                        )),
-                )
-            })))
-        };
+        let (open, copy, text) = (page.clone(), page.clone(), url.clone());
+        let content = content.child(hint(ADD_CONNECTOR).whitespace_normal()).child(value_line(url)).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(step_button("relay-open-claude", IconName::ExternalLink, "Відкрити Claude", current == 1).on_click(
+                    cx.listener(move |_, _, _, cx| {
+                        cx.open_url(&add_connector_url());
+                        open.mark(Mark::AddressTaken, true);
+                        cx.notify();
+                    }),
+                ))
+                .child(step_button("relay-copy-shared", IconName::Copy, "Копіювати адресу", false).on_click(cx.listener(
+                    move |_, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                        copy.mark(Mark::AddressTaken, true);
+                        cx.notify();
+                    },
+                ))),
+        );
+        let steps = steps.child(step.child(content));
 
-        // 3. Код.
-        let (step, content) = Self::step(3, current, "Введіть код на сторінці входу");
-        steps.child(step.child(if current == 3 { self.code_step(content, true, code, cx) } else { content }))
+        // 2. Код.
+        let (step, content) = Self::step(2, current, "Введіть код на сторінці входу");
+        steps.child(step.child(self.code_step(content, connected, current == 2, code, cx)))
     }
 
-    fn code_step(&self, content: gpui::Div, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
+    fn code_step(&self, content: gpui::Div, connected: bool, main: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
         let z = theme::zed();
-        let request = |label, main| {
-            step_button("relay-code", if main { IconName::KeyRound } else { IconName::RefreshCw }, label, main)
+        let request = |label, icon, main| {
+            step_button("relay-code", icon, label, main)
                 .on_click(cx.listener(|ws, _, window, cx| ws.request_access_code(window, cx)))
         };
         let content = content.child(
-            hint("Claude відкриє сторінку входу. Код діє 5 хвилин і лише раз. Вводьте його тільки там і нікому не надсилайте.")
+            hint("Під час підключення Claude відкриє сторінку входу, на якій потрібно ввести код. Код одноразовий і діє 5 хвилин. Не вводьте його в чаті й не передавайте іншим людям.")
                 .whitespace_normal(),
         );
         match code {
-            _ if !connected => content.child(hint("Код можна отримати, щойно ввімкнете зв’язок.").whitespace_normal()),
-            None => content.child(div().flex().child(request("Отримати код", true))),
+            _ if !connected => content.child(
+                hint(if self.preferences.mcp_relay_enabled {
+                    "Код можна отримати, коли з’явиться зв’язок із сервером."
+                } else {
+                    "Щоб отримати код, увімкніть зв’язок."
+                })
+                .whitespace_normal(),
+            ),
+            None => content.child(div().flex().child(request("Отримати код", IconName::KeyRound, main))),
             Some(Code::Requested) => content.child(hint("Отримуємо код…")),
             Some(Code::Refused) => content
                 .child(
@@ -356,7 +344,7 @@ impl Workspace {
                         .whitespace_normal()
                         .child(crate::i18n::tr("Сервер зараз не видає кодів. Спробуйте за хвилину.")),
                 )
-                .child(div().flex().child(request("Отримати код", true))),
+                .child(div().flex().child(request("Отримати код", IconName::KeyRound, main))),
             Some(Code::Ready { text, until }) => {
                 let left = countdown(until);
                 let copied = text.clone();
@@ -390,7 +378,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(request("Інший код", false))
+                            .child(request("Інший код", IconName::RefreshCw, false))
                             .child(ui::ghost_button("relay-code-cancel", None, "Скасувати код").on_click(cx.listener(
                                 |ws, _, _, cx| {
                                     if let Some(account) = ws.claude_account(cx) {
@@ -405,8 +393,15 @@ impl Workspace {
     }
 }
 
-/// Куди в Claude вставити адресу спільного сервера.
-const ADD_CONNECTOR: &str = "У claude.ai: Customize → Connectors → Add custom connector. Вставте адресу й натисніть Connect. Адреса для всіх однакова:";
+/// Як додати адресу спільного сервера в Claude: посиланням або вручну.
+const ADD_CONNECTOR: &str = "Кнопка «Відкрити Claude» відкриває claude.ai із заповненою формою нового конектора. Підтвердьте додавання й натисніть Connect. Вручну адресу можна вставити в Customize → Connectors → Add custom connector.";
+
+/// Форма нового конектора на claude.ai, заповнена назвою й адресою
+/// (<https://claude.com/docs/connectors/custom/add-unlisted>).
+fn add_connector_url() -> String {
+    let address = mcp::oauth::shared_server().connector_url().replace(':', "%3A").replace('/', "%2F");
+    format!("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Slicenv&connectorUrl={address}")
+}
 
 /// Значення, яке копіюють, моноширинним рядком з «…».
 fn value_line(value: String) -> gpui::Div {
@@ -457,8 +452,8 @@ fn grant_row(index: usize, grant: &Grant, connected: bool, cx: &mut Context<Work
 fn access_choice(edit: bool, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = theme::zed();
     let options = [
-        (false, "Дивитися й нарізати", "Бачить відкритий проєкт і результат нарізки, але нічого не змінює."),
-        (true, "Дивитися, нарізати й редагувати", "Ще й додає моделі, рухає об’єкти та змінює налаштування. Зміни можна скасувати."),
+        (false, "Перегляд і нарізка", "Перегляд відкритого проєкту, запуск нарізки й перегляд її результатів. Проєкт не змінюється."),
+        (true, "Перегляд, нарізка й редагування", "Також додавання моделей, переміщення об’єктів і зміна числових параметрів друку."),
     ];
     div()
         .flex()
@@ -497,7 +492,7 @@ fn access_choice(edit: bool, cx: &mut Context<Workspace>) -> gpui::Div {
                     cx.notify();
                 }))
         }))
-        .child(hint("До файлів і принтера чат доступу не має. Вибір можна змінити в налаштуваннях.").whitespace_normal())
+        .child(hint("Чат не має доступу до принтера й файлів на комп’ютері. Дозвіл можна змінити в налаштуваннях.").whitespace_normal())
 }
 
 fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<Workspace>) -> gpui::AnyElement {
@@ -541,7 +536,7 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                         .flex_1()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(crate::i18n::tr("Таке саме число має бути на сторінці, де ви ввели код.")),
+                        .child(crate::i18n::tr("Це число має збігатися з числом на сторінці, де ви ввели код.")),
                 ),
         )
         .child(access_choice(edit, cx))
@@ -561,7 +556,7 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                 .gap(px(8.))
                 .child(div().flex_none().pt(px(3.)).child(ui::icon(IconName::TriangleAlert).text_color(z.warning)))
                 .child(div().flex_1().min_w_0().whitespace_normal().child(crate::i18n::tr(
-                    "Число інше, код у вас хтось попросив або ви його не вводили? Натисніть «Відхилити».",
+                    "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не вводили код або якщо його у вас попросила інша людина.",
                 ))),
         );
     let id = request.id.clone();
@@ -585,12 +580,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_current_step_is_the_first_unfinished_one() {
-        assert_eq!(current_step(false, false), 1);
-        assert_eq!(current_step(true, false), 2);
-        assert_eq!(current_step(true, true), 3);
-        // Адресу вже додано, а зв’язок вимкнено — людина знову на кроці 1.
-        assert_eq!(current_step(false, true), 1);
+    fn the_claude_link_carries_the_encoded_address() {
+        let url = add_connector_url();
+        assert!(url.ends_with("&connectorUrl=https%3A%2F%2Fmcp.slicenv.borys.app%2Fmcp"), "{url}");
     }
 
     #[test]

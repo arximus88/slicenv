@@ -368,10 +368,10 @@ a faster engine.
 
 ## Connecting to the open window
 
-Ctrl+, → **Claude and other AI** → the **Apps on this computer** card → turn the server on. The status shows the
-actual port. (The **Claude on the web** card is the connection to claude.ai, [RELAY.md](RELAY.md).) A separate
-switch allows editing; changing the port, the permission or the token restarts the HTTP sessions. Buttons copy
-the Claude Code command and the JSON with the token; the port (0 means random) and the token itself are under
+Ctrl+, → **Claude and MCP** → the **Local MCP server** card → turn the server on. The status shows the
+actual port. (The **Claude 3D Builds** card is the connection to claude.ai, [RELAY.md](RELAY.md).) A separate
+switch allows editing; changing the port, the permission or the token restarts the HTTP sessions. Under
+**Connect a program**, pick a program and the button copies its command or config fragment with the token; the port (0 means random) and the token itself are under
 the collapsed **Port and token**.
 
 New installations use port 17357 by default: it is outside the ranges from which Windows with Hyper-V
@@ -380,9 +380,17 @@ the default was 7357) is kept. If the port is busy or reserved by the system, th
 port**; Slicenv never changes the port by itself, because other apps may already have the address. After the
 port changes, copy the connection command again.
 
-```sh
-claude mcp add --transport http slicenv http://127.0.0.1:17357/mcp --header "Authorization: Bearer TOKEN"
-```
+URL is `http://127.0.0.1:17357/mcp`.
+
+| Program | What the button copies |
+|---|---|
+| Claude Code | `claude mcp add --scope user --transport http slicenv URL --header "Authorization: Bearer TOKEN"` |
+| Antigravity | `agy mcp add --type http --header "Authorization: Bearer TOKEN" slicenv URL` |
+| OpenCode 2 | `opencode mcp add slicenv --global --url URL --header "Authorization=Bearer TOKEN"` |
+| VS Code (Linux, macOS) | `code --add-mcp '{"name":"slicenv","type":"http","url":"URL","headers":{"Authorization":"Bearer TOKEN"}}'` |
+| VS Code (Windows) | **MCP: Open User Configuration** → `{"servers":{"slicenv":{…}}}` |
+| Codex | `~/.codex/config.toml`: `[mcp_servers.slicenv]`, `url = "URL"`, `http_headers = { Authorization = "Bearer TOKEN" }` |
+| Cursor (Grok Build) | `~/.cursor/mcp.json` → `{"mcpServers":{"slicenv":{"url":"URL","headers":{…}}}}` |
 
 ```json
 {"mcpServers":{"slicenv":{"type":"http","url":"http://127.0.0.1:17357/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
@@ -526,7 +534,7 @@ the engine refused (−61, ABS on Cool Plate) — just as it would refuse the Sl
 In an isolated `XDG_CONFIG_HOME` (only a copy of `engines.json`, `SLICENV_CLOUD_OFF=1`), display `:94`:
 
 ```text
-Settings → “Claude and other AI” → turn the server on: Listening on 127.0.0.1:17357
+Settings → “Claude and MCP” → turn the server on: Listening on 127.0.0.1:17357
 curl without Authorization → HTTP 401
 initialize → notifications/initialized → tools/call project_summary
 object 2 size_mm: [95.23, 106.64, 79.8]

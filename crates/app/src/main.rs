@@ -47,6 +47,7 @@ mod panels;
 mod pattern_icons;
 mod preferences;
 mod mcp;
+mod mcp_agents;
 mod mcp_preferences;
 mod claude_access;
 mod claude_view;

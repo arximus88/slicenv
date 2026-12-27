@@ -161,7 +161,7 @@
       <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.2.0</url>
       <description>
         <p>The first run is down to choosing an engine and a printer, recent files are on the Home page, and closing the window no longer loses unsaved projects. Prepare shows models that do not fit the bed or overlap before you slice, and the print time is the same everywhere. Large G-code files, the Photo view and 3MF projects open faster.</p>
-        <p>A filament catalog shows Bambu Lab materials with rendered samples, plates can be reordered and saved as separate projects, and the print dialog points out printer and material mismatches. Slicenv can keep running in the background on Linux and Windows. Experimental: a Claude chat on the web can add models, change settings and slice through your own Cloudflare relay; only you can start a print.</p>
+        <p>A filament catalog shows Bambu Lab materials with rendered samples, plates can be reordered and saved as separate projects, and the print dialog points out printer and material mismatches. Slicenv can keep running in the background on Linux and Windows. Experimental: works with Claude 3D Builds, so a chat that designs a model can also put it on the plate, change settings and slice; only you can start a print.</p>
       </description>
     </release>
     <release version="0.1.8" date="2026-12-15" type="stable">
