@@ -3172,7 +3172,7 @@
   "Не встановлено.": "Not installed.",
   "Середовище виконання: {name}.": "Runtime: {name}.",
   "Для роботи потрібно встановити bun, Node.js 20.10+ або Deno 2.": "Requires bun, Node.js 20.10+ or Deno 2 to be installed.",
-  "Додає ребра підтримки до високих тонких моделей.": "Adds support fins to tall, thin models.",
+  "Додає під нависання тонкі опорні стінки, які після друку відламують.": "Adds thin supporting walls under overhangs that you break off after printing.",
   "Відкрити Claude": "Open Claude",
   "Код можна отримати, коли з’явиться зв’язок із сервером.": "A code is available once the server connection is established.",
   "Кнопка «Відкрити Claude» відкриває claude.ai із заповненою формою нового конектора. Підтвердьте додавання й натисніть Connect. Вручну адресу можна вставити в Customize → Connectors → Add custom connector.": "“Open Claude” opens claude.ai with the new connector form filled in. Confirm adding it and click Connect. The address can also be entered manually in Customize → Connectors → Add custom connector.",
@@ -3199,5 +3199,9 @@
   "Claude втратить зв’язок зі Slicenv. Щоб відновити його, потрібно знову ввімкнути власний сервер або підключити Claude за кодом.": "Claude will lose its connection to Slicenv. To restore it, turn your own server back on or connect Claude with a code.",
   "Увімкнути власний сервер?": "Turn on your own server?",
   "Уже підключені чати втратять зв’язок зі Slicenv. Він відновиться, коли власний сервер буде вимкнено.": "Chats that are already connected will lose their connection to Slicenv. It is restored when your own server is turned off.",
-  "З’єднання зашифроване на обох відрізках: від Claude до сервера й від сервера до Slicenv. На сервері дані розшифровуються для передавання, тому адміністратор сервера має технічну можливість їх переглянути.": "The connection is encrypted on both segments: from Claude to the server and from the server to Slicenv. The server decrypts the data in order to forward it, so the server administrator is technically able to view it."
+  "З’єднання зашифроване на обох відрізках: від Claude до сервера й від сервера до Slicenv. На сервері дані розшифровуються для передавання, тому адміністратор сервера має технічну можливість їх переглянути.": "The connection is encrypted on both segments: from Claude to the server and from the server to Slicenv. The server decrypts the data in order to forward it, so the server administrator is technically able to view it.",
+  "Support Fins додає під нависання моделі плавці — тонкі опорні стінки, які після друку відламують. Це окремий безплатний інструмент із відкритим кодом.": "Support Fins adds fins under the overhangs of a model: thin supporting walls that you break off after printing. It is a separate, free, open-source tool.",
+  "Інструмент не встановлено. Його буде завантажено з GitHub.": "The tool is not installed. It will be downloaded from GitHub.",
+  "Для роботи потрібна ще одна програма: bun, Node.js 20.10+ або Deno 2. На цьому комп’ютері її не знайдено. Після встановлення відкрийте це вікно знову.": "One more program is required: bun, Node.js 20.10+ or Deno 2. None of them was found on this computer. After installing one, open this window again.",
+  "Завантажити Node.js": "Download Node.js"
 }

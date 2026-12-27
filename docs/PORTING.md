@@ -54,7 +54,7 @@ toolchain у `ci.yml`, `package.yml` і `package-cross.yml` для всіх ОС
 | Тема: світла/темна ОС наживо | через портал | `observe_window_appearance` | `observe_window_appearance` | gpui дає appearance вікна |
 | «Показати у теці» | FileManager1 / xdg-open | `open -R` | `explorer /select,` | `file_menu::reveal` |
 | MCP stdio (`slicenv-mcp`) | ✅ | ✅ Windows-машина (open_project, slice_plate) | лише CI | ізоляція stdout через `dup2` — лише Unix (на Windows плагін не вантажиться) |
-| Support Fins | ✅ | лише CI | лише CI | `curl`, `tar`, Node є в macOS і Windows 10+ |
+| Support Fins | ✅ | лише CI | лише CI | `curl` і `tar` є в macOS і Windows 10+; bun, Node.js або Deno людина встановлює сама |
 
 ## Каталоги
 
