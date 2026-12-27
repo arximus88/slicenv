@@ -224,7 +224,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Сторінка «Claude у вебі» для спільного сервера.
+    /// Сторінка «Claude 3D Builds» для спільного сервера.
     pub(crate) fn shared_relay_preferences(&mut self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
         let account = self.claude_account(cx);
         let grants = account.as_ref().map(|a| a.grants()).unwrap_or_default();

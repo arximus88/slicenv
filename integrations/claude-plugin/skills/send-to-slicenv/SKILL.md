@@ -1,13 +1,13 @@
 ---
 name: send-to-slicenv
-description: Send a 3D model to the Slicenv slicer running on the user's computer, lay its parts out on plates, set print settings, look at the render, slice it, and later replace a single changed part. Use when the user asks to send, open, update, check or slice a model in Slicenv, to change one part of a model already there, or to prepare a 3D build for printing on their own printer.
+description: Send a 3D model, for example from Claude 3D Builds, to the Slicenv slicer running on the user's computer, lay its parts out on plates, set print settings, look at the render, slice it, and later replace a single changed part. Use when the user asks to send, open, update, check or slice a model in Slicenv, to change one part of a model already there, or to prepare a 3D build for printing on their own printer.
 ---
 
 # Send a model to Slicenv
 
 This needs the Slicenv connector (tools such as `project_summary` and `create_upload`), which comes with this plugin. If those tools are missing or ask for sign-in, tell the user how to connect:
 
-1. In Slicenv: Settings (Ctrl+,) → Claude and other AI → Claude on the web, turn the connection on and click "Get a code".
+1. In Slicenv: Settings (Ctrl+,) → Claude and other AI → Claude 3D Builds, turn the connection on and click "Get a code".
 2. In Claude: connect the Slicenv connector and type the code on the sign-in page at `mcp.slicenv.borys.app`.
 3. In Slicenv: click "Allow" if the number is the same as on the page.
 
@@ -16,7 +16,7 @@ The code belongs only on that page. Never ask the user to send the code or a tok
 ## Steps
 
 1. **Check the connection.** Call `project_summary`.
-   - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → Claude and other AI → Claude on the web. Stop until they have.
+   - "Slicenv is not connected": ask the user to start Slicenv and turn on Settings (Ctrl+,) → Claude and other AI → Claude 3D Builds. Stop until they have.
    - The server says it is paused or that today's limit is used up: pass that on in plain words and stop. Retrying does not help.
    - "No project is open" is fine when you can edit: `add_model` creates one.
    - A project about something else is open: call `new_project`. It opens a new tab and leaves the user's project as it is. Add to the open project only when the user asks for that or it already holds this model.

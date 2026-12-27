@@ -26,12 +26,12 @@
 **Name:** Slicenv
 
 **One-liner** (up to 200 characters):
-> Send 3D models from Claude to the Slicenv slicer on your computer, arrange them on plates, slice them and check the layers.
+> From Claude 3D Builds straight to your print plate: send models to the Slicenv slicer, arrange, slice and check the layers.
 
 **Description** (up to 2,000 characters):
 > Slicenv is a free, open-source 3D-printing slicer for Linux, Windows and macOS. This connector lets Claude work with the project that is open in Slicenv on your computer.
 >
-> Claude can send a model it has made, lay parts out on plates, change numeric print settings, look at renders of the plate, slice it with the Bambu Studio or OrcaSlicer engine and look at the sliced layers. It then tells you the print time, the filament and every warning. When you change one part, Claude replaces only that part, and the rest of the layout stays.
+> Claude 3D Builds designs the model, and Slicenv gets it ready to print. Claude can send a model it has made, lay parts out on plates, change numeric print settings, look at renders of the plate, slice it with the Bambu Studio or OrcaSlicer engine and look at the sliced layers. It then tells you the print time, the filament and every warning. When you change one part, Claude replaces only that part, and the rest of the layout stays.
 >
 > You stay in control. The connection is off until you turn it on. You approve each new connection in Slicenv, and editing needs a separate permission. Claude cannot start, stop or watch a print, and it has no access to your printers, files or custom G-code. You review the result and print it yourself.
 >
@@ -67,7 +67,7 @@
 > No test account is needed, and no printer. Every installation of Slicenv is its own account.
 >
 > 1. Install Slicenv from https://slicenv.borys.app and start it. The setup wizard offers to download a slicing engine; pick any printer model, for example Bambu Lab A1, and skip connecting a printer.
-> 2. Open Settings (Ctrl+,) → "Claude and other AI" → "Claude on the web". Turn on the connection.
+> 2. Open Settings (Ctrl+,) → "Claude and other AI" → "Claude 3D Builds". Turn on the connection.
 > 3. In Claude add the connector and click Connect. In Slicenv click "Get a code", type the code on the sign-in page, check that both show the same number, choose "View, slice and edit", and click "Allow".
 > 4. Ask: "Create a 20 mm cube as an STL, send it to Slicenv, show me the plate and slice it."
 > 5. Tools that need an object work after step 4. `redo` needs a previous `undo`, and `delete_plate` needs a second plate (`move_to_plate` with `create_plates: true` makes one).

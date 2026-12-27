@@ -1,4 +1,4 @@
-//! Сторінка налаштувань MCP: спершу вибір, хто підключається — Claude у вебі чи програми на
+//! Сторінка налаштувань MCP: спершу вибір, хто підключається — Claude 3D Builds чи програми на
 //! цьому комп’ютері, — далі подробиці лише вибраного. Картки вибору не гортаються, тож обидва
 //! варіанти зі станом видно завжди. Сторінка claude.ai — у `crate::claude_access`,
 //! а власний сервер — у `crate::mcp_relay`.
@@ -50,8 +50,8 @@ struct PageState {
 impl Page {
     /// `code` — код для входу вже видано: показати його одразу.
     pub(crate) fn new(preferences: &Preferences, code: bool, scroll: gpui::ScrollHandle) -> Self {
-        // Одразу те, чим людина вже користується; ще нічим — простіший, локальний шлях.
-        let web = preferences.mcp_relay_enabled;
+        // Одразу те, чим людина вже користується; ще нічим — Claude 3D Builds.
+        let web = preferences.mcp_relay_enabled || !preferences.mcp_enabled;
         let page = Self(Rc::new(PageState { web: Cell::new(web), open: Cell::default(), marks: Cell::default(), scroll }));
         page.set_open(Details::AddChat, code);
         page.mark(Mark::AddressAdded, code);
@@ -195,7 +195,7 @@ impl Workspace {
         let relay = crate::background::agent(cx).read(cx).relay.status(&self.preferences);
         let mut cards = div().flex().flex_none().gap(px(8.)).px(px(20.)).pb(px(12.));
         for (id, web, title, subtitle, status) in [
-            ("mcp-choice-web", true, "Claude у вебі", "Чат на сайті claude.ai", relay),
+            ("mcp-choice-web", true, "Claude 3D Builds", "Моделі з чату — одразу на пластину", relay),
             ("mcp-choice-local", false, "Програми на цьому комп’ютері", "Claude Code, Claude Desktop", self.mcp_status()),
         ] {
             let selected = page.0.web.get() == web;

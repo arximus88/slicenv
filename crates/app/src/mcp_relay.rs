@@ -344,7 +344,7 @@ impl Workspace {
         Some(status_strip(view.phase, status, self.relay_switch(address, cx), action))
     }
 
-    /// Сторінка «Claude у вебі» для власного сервера.
+    /// Сторінка «Claude 3D Builds» для власного сервера.
     pub(crate) fn relay_preferences(
         &mut self,
         page: &Page,

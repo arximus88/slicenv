@@ -3,7 +3,7 @@
 
 Запуск (Pillow, ImageMagick для іконки SVG; бажано oxipng):
   python3 -I tools/screenshots/release-banner.py <тека зі знімками> docs/releases/v0.2.0.png \
-      --version 0.2.0 --tagline "One bar, one next step · First slice in 5 clicks · Filament catalog · Faster large plates · Claude on the web (Experimental)"
+      --version 0.2.0 --tagline "Claude 3D Builds (Experimental) · One bar, one next step · First slice in 5 clicks · Filament catalog · Faster large plates"
 
 Композиція:
   ліва колонка — іконка, «Slicenv <версія>», список нового з --tagline і під ним вставка PHOTO;

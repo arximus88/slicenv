@@ -1,4 +1,4 @@
-//! Рядки «Робота у фоні»: однакові на сторінці «Claude у вебі» й у загальних налаштуваннях.
+//! Рядки «Робота у фоні»: однакові на сторінці «Claude 3D Builds» й у загальних налаштуваннях.
 use super::{Shown, agent, autostart, tray};
 use crate::{
     preferences::{hint, row},
