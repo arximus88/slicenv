@@ -129,10 +129,19 @@ pub const USER_CA_FILE: &str = "lan-ca.pem";
 
 /// Вбудовані корені плюс CA з `path`. Немає файлу чи він не читається — лише вбудовані.
 /// Решта перевірки (підписи, терміни, `CN == SN`) для таких CA та сама.
+/// Такий CA діє для всіх принтерів. Чому файл не спрацював — у stderr.
 fn anchors_with_user_file(path: &Path) -> Vec<Anchor> {
     let mut anchors = anchors_from(&parse_pem(BBL_CA_PEM));
-    if let Ok(pem) = std::fs::read(path) {
-        anchors.extend(anchors_from(&parse_pem(&pem)));
+    match std::fs::read(path) {
+        Ok(pem) => {
+            let user = anchors_from(&parse_pem(&pem));
+            if user.is_empty() {
+                eprintln!("[lan] {USER_CA_FILE}: жодного сертифіката PEM не прочитано, діють лише вбудовані CA");
+            }
+            anchors.extend(user);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!("[lan] {USER_CA_FILE} не прочитано: {error}"),
     }
     anchors
 }
