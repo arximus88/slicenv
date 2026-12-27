@@ -197,6 +197,7 @@ fn needs_attention(error: &LanError) -> bool {
         error,
         LanError::BadAccessCode
             | LanError::SerialMismatch
+            | LanError::UnknownCa(_)
             | LanError::UntrustedCertificate(_)
             | LanError::ControlLocked { .. }
     )
@@ -225,6 +226,16 @@ fn model_from_product(product: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|code| lan::model_name(code).eq_ignore_ascii_case(name))
+}
+
+/// Модель доданого принтера: що оголосив він сам, далі — що відповів на `get_version`, і лише
+/// наприкінці `chosen` — вибрана вручну чи взята з профілю нарізки, який може бути від іншого.
+fn resolve_model(announced: Option<&str>, products: &[String], chosen: &str) -> String {
+    announced
+        .filter(|m| !m.is_empty())
+        .or_else(|| products.iter().find_map(|p| model_from_product(p)))
+        .unwrap_or(chosen)
+        .to_owned()
 }
 
 enum Internal {
@@ -695,10 +706,11 @@ impl Worker {
             LanCmd::Print(req) => self.print(req),
             LanCmd::Camera(on) => self.camera(on),
             LanCmd::Add(mut printer) => {
-                if printer.model.is_empty()
-                    && let Some((d, _)) = self.seen.get(&printer.serial)
+                let seen = self.seen.get(&printer.serial).map(|(d, _)| d);
+                let announced = seen.map(|d| d.model.clone());
+                if printer.name.is_empty()
+                    && let Some(d) = seen
                 {
-                    printer.model = d.model.clone();
                     printer.name = d.name.clone();
                 }
                 // Поки перевіряємо, не тримаємо другу сесію з тим самим принтером.
@@ -708,7 +720,11 @@ impl Worker {
                 let internal = self.internal.clone();
                 thread::spawn(move || {
                     let result = lan::test_connection(&printer, Duration::from_secs(15))
-                        .map(|_| *printer);
+                        .map(|report| {
+                            printer.model =
+                                resolve_model(announced.as_deref(), &report.products, &printer.model);
+                            *printer
+                        });
                     internal.send(Internal::Added(result)).ok();
                 });
             }
@@ -732,6 +748,14 @@ impl Worker {
     }
 
     fn discovered(&mut self, d: lan::Discovered) {
+        // Доданий за IP до першого анонсу: назва лишиться й після перезапуску.
+        if let Some(saved) = self.saved.iter_mut().find(|p| p.serial == d.serial)
+            && saved.name.is_empty()
+            && !d.name.is_empty()
+        {
+            saved.name = d.name.clone();
+            lan::store::save(&self.saved).ok();
+        }
         // DHCP видав принтеру нову IP: оновлюємо збережену й перепідключаємось.
         if let Some(saved) = self.saved.iter_mut().find(|p| p.serial == d.serial)
             && saved.ip != d.ip
@@ -1258,5 +1282,22 @@ mod tests {
         assert_eq!(model_from_product("Bambu Lab A1 mini"), Some("N1"));
         assert_eq!(model_from_product("Bambu Lab H2D"), Some("O1D"));
         assert_eq!(model_from_product(""), None);
+    }
+
+    #[test]
+    fn printer_own_model_beats_slicing_profile() {
+        let products = vec!["AMS lite".to_owned(), "Bambu Lab A1".to_owned()];
+        assert_eq!(resolve_model(Some("N7"), &products, "O1D"), "N7");
+        assert_eq!(resolve_model(None, &products, "O1D"), "N2S");
+        assert_eq!(resolve_model(Some(""), &products, "O1D"), "N2S");
+        assert_eq!(resolve_model(None, &["Невідомий".to_owned()], "O1D"), "O1D");
+    }
+
+    #[test]
+    fn unknown_ca_text_says_what_to_do_and_where() {
+        let text = error_text(&LanError::UnknownCa(lan::tls::UserCa::Missing));
+        assert!(text.contains("Bambuddy") && text.contains(lan::tls::USER_CA_FILE), "{text}");
+        assert!(text.contains(&lan::tls::user_ca_path().display().to_string()), "{text}");
+        assert!(needs_attention(&LanError::UnknownCa(lan::tls::UserCa::Missing)));
     }
 }

@@ -424,6 +424,6 @@ mod tests {
         let (addr, _server) = fake_server("CODE1234");
         let (config, problem) = tls::client_config_with_roots("TESTSERIAL0001", include_bytes!("../tests/fixtures/rogue.pem"));
         let err = Session::open(addr, config, problem, "CODE1234").err().unwrap();
-        assert!(matches!(err, LanError::UntrustedCertificate(_)), "{err:?}");
+        assert!(matches!(err, LanError::UnknownCa(_)), "{err:?}");
     }
 }

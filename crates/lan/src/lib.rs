@@ -65,6 +65,8 @@ pub struct ProbeReport {
     pub status: PrinterStatus,
     /// Версія прошивки (OTA), якщо принтер встиг відповісти на `get_version`.
     pub firmware: Option<String>,
+    /// Назви виробів із `get_version` («Bambu Lab A1», модулі AMS); порожньо — не відповів.
+    pub products: Vec<String>,
 }
 
 /// Підключається по MQTT, чекає повного знімка стану й версії прошивки, від’єднується.
@@ -75,6 +77,7 @@ pub fn test_connection(printer: &LanPrinter, timeout: Duration) -> Result<ProbeR
     let (client, events) = LanClient::connect(printer)?;
     let mut status: Option<PrinterStatus> = None;
     let mut firmware = None;
+    let mut products = Vec::new();
     let mut asked_version = false;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match events.recv_timeout(left.min(Duration::from_millis(500))) {
@@ -89,6 +92,9 @@ pub fn test_connection(printer: &LanPrinter, timeout: Duration) -> Result<ProbeR
                 if let Some(v) = cloud::ota_version(&m) {
                     firmware = Some(v);
                 }
+                products.extend(
+                    cloud::module_versions(&m).into_iter().map(|v| v.product).filter(|p| !p.is_empty()),
+                );
             }
             Ok(LanEvent::Disconnected(e)) => return Err(e),
             Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -100,7 +106,7 @@ pub fn test_connection(printer: &LanPrinter, timeout: Duration) -> Result<ProbeR
     }
     client.disconnect();
     match status {
-        Some(status) => Ok(ProbeReport { status, firmware }),
+        Some(status) => Ok(ProbeReport { status, firmware, products }),
         None => Err(LanError::Timeout("звіт стану")),
     }
 }

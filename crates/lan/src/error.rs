@@ -2,7 +2,7 @@
 //! `Display` додає технічну деталь. Жоден варіант не містить коду доступу.
 use std::fmt;
 
-use crate::tls::TlsProblem;
+use crate::tls::{TlsProblem, UserCa};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LanError {
@@ -10,7 +10,9 @@ pub enum LanError {
     Unreachable { port: u16, detail: String },
     /// MQTT CONNACK 4/5 або FTP 530: код доступу неправильний (чи вже змінений на принтері).
     BadAccessCode,
-    /// Сертифікат не від Bambu Lab (BBL CA) або пошкоджений ланцюжок.
+    /// Ланцюжок не веде ні до BBL CA, ні до CA користувача; стан `lan-ca.pem` підказує вихід.
+    UnknownCa(UserCa),
+    /// Інша вада сертифіката: пошкоджений, прострочений, непідтримуваний підпис.
     UntrustedCertificate(String),
     /// Сертифікат справжній, але виданий іншому принтеру (CN ≠ серійний номер).
     SerialMismatch,
@@ -42,6 +44,20 @@ impl LanError {
             Self::BadAccessCode => {
                 "Неправильний код доступу: звірте його з екраном принтера (Налаштування → Мережа)"
             }
+            Self::UnknownCa(state) => match state {
+                UserCa::Missing => {
+                    "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Якщо це віртуальний принтер, наприклад Bambuddy, збережіть його сертифікат CA у файл lan-ca.pem і спробуйте ще раз"
+                }
+                UserCa::Loaded => {
+                    "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Файл lan-ca.pem прочитано, але сертифіката CA цього принтера в ньому немає"
+                }
+                UserCa::NoCertificates => {
+                    "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). У файлі lan-ca.pem немає цілого сертифіката PEM — збережіть його ще раз"
+                }
+                UserCa::Unreadable(_) => {
+                    "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Файл lan-ca.pem не вдалося прочитати"
+                }
+            },
             Self::UntrustedCertificate(_) => {
                 "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна)"
             }
@@ -65,6 +81,13 @@ impl LanError {
     pub fn detail(&self) -> String {
         match self {
             Self::Unreachable { port, detail } => format!("порт {port}: {detail}"),
+            Self::UnknownCa(state) => {
+                let path = crate::tls::user_ca_path();
+                match state {
+                    UserCa::Unreadable(error) => format!("{}: {error}", path.display()),
+                    _ => path.display().to_string(),
+                }
+            }
             Self::UntrustedCertificate(d) | Self::Protocol(d) | Self::Io(d) => d.clone(),
             Self::ControlLocked { command, reason } => format!("{command}: {reason}"),
             Self::Ftp { code, message } => format!("{code} {message}"),
@@ -76,6 +99,7 @@ impl LanError {
     pub(crate) fn from_tls(problem: TlsProblem) -> Self {
         match problem {
             TlsProblem::SerialMismatch => Self::SerialMismatch,
+            TlsProblem::UnknownIssuer => Self::UnknownCa(crate::tls::user_ca_state()),
             other => Self::UntrustedCertificate(other.to_string()),
         }
     }
