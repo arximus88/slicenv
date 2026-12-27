@@ -3,7 +3,7 @@
 Чат claude.ai (зокрема 3D Builds) надсилає модель у Slicenv на комп’ютері людини, бачить рендер і
 нарізає. Налаштовує й друкує людина. Стан: **пробна версія**. Є два шляхи:
 
-| | Спільний сервер (типово) | [Свій сервер](#свій-сервер) |
+| | Спільний сервер (типово) | [Власний сервер](#власний-сервер) |
 |---|---|---|
 | Адреса в Claude | `https://mcp.slicenv.borys.app/mcp`, однакова для всіх | `https://<воркер>/mcp/<id>` |
 | Вхід | OAuth: код зі Slicenv і «Дозволити» у вікні | API key: токен клієнта в `Authorization: Bearer` |
@@ -311,7 +311,7 @@ bun run dev                                               # http://127.0.0.1:878
 
 Без вікна (з тимчасовим HOME): `cargo run -p mcp --example relay_headless -- ws://127.0.0.1:8787 <тека>
 --allow-edit [модель.3mf]` друкує адресу конектора й токен. У застосунку — Ctrl+, → «Claude і MCP» →
-«Claude 3D Builds», «Свій сервер», адреса `ws://127.0.0.1:8787`. Claude Code: `claude mcp add --transport http slicenv-relay
+«Claude 3D Builds», «Власний сервер», адреса `ws://127.0.0.1:8787`. Claude Code: `claude mcp add --transport http slicenv-relay
 <адреса> --header "Authorization: Bearer <токен>"`.
 
 Спільний сервер локально: `bunx wrangler dev --port 8787 --var SHARED:on` і Slicenv із
@@ -368,16 +368,16 @@ http://127.0.0.1:8787/mcp` з тимчасовим `CLAUDE_CONFIG_DIR` і `claud
 * Чи показує Claude тексти відмов (призупинено, межа) такими, як є.
 * Чи вистачає 6000 запитів за хвилину на спільну вихідну адресу Claude.
 
-## Свій сервер
+## Власний сервер
 
-Для тих, хто не хоче, щоб трафік ішов через спільний. Потрібен власний акаунт Cloudflare. У Slicenv — «Свій
-сервер» унизу картки «Claude 3D Builds».
+Для тих, хто не хоче, щоб трафік ішов через спільний. Потрібен власний акаунт Cloudflare. У Slicenv —
+картка «Claude 3D Builds» → «Додатково» → «Власний сервер».
 
 1. `cd relay && bun install && bunx wrangler login`
 2. `bun run check && bun test`
 3. `bunx wrangler deploy` → адреса `https://slicenv-relay.<піддомен>.workers.dev`. Свій домен — `routes` з
    `custom_domain: true` у `wrangler.jsonc`.
-4. У Slicenv: Ctrl+, → «Claude і MCP» → «Claude 3D Builds» → «Свій сервер» — вставити адресу й увімкнути зв’язок. Скопіювати
+4. У Slicenv: Ctrl+, → «Claude і MCP» → увімкнути «Claude 3D Builds» → «Додатково» → «Власний сервер» — вставити адресу. Скопіювати
    «Ідентифікатор пристрою» (32 символи, що стоять в адресі після `/mcp/`; після підключення — у «Дані підключення»), вписати в `ALLOWED_DEVICES` і
    розгорнути ще раз.
 5. claude.ai: Customize → Connectors → Add custom connector → адреса, **Sign-in method** — **API key**,

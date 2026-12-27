@@ -7,7 +7,7 @@ use crate::{
     background,
     claude_view::{self, plain_button, step_button, surface},
     mcp_preferences::{Details, Mark, Page, copy_button},
-    preferences::{hint, nested, pref_title, row},
+    preferences::{hint, pref_title},
     theme,
     ui::{self, IconName},
     widgets::{self, ModalBuilder, ToastKind},
@@ -54,11 +54,6 @@ impl State {
 fn current_step(taken: bool) -> usize {
     if taken { 2 } else { 1 }
 }
-
-/// Про довіру до спільного сервера.
-const PRIVACY: &str = "Моделі передаються захищеним з’єднанням через сервер Slicenv, який їх не зберігає.";
-/// Подробиці про довіру — на вимогу, поруч зі способом обійтися без спільного сервера.
-const PRIVACY_DETAILS: &str = "З’єднання зашифроване на обох відрізках: від Claude до сервера й від сервера до Slicenv. На сервері дані розшифровуються для передавання, тому адміністратор сервера має технічну можливість їх переглянути. Щоб не використовувати спільний сервер, підключіть власний.";
 
 fn countdown(until: Instant) -> String {
     let left = until.saturating_duration_since(Instant::now()).as_secs();
@@ -235,8 +230,8 @@ impl Workspace {
 
         let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
         let body = match view.step {
-            // Вмикає зв’язок перемикач картки; доки вимкнено, підключати нічого.
-            Some(_) if !facts.enabled => body,
+            // Сервер нікого не приймає: кроки нікуди не приведуть.
+            Some(_) if facts.refused => body,
             Some(current) => body.child(self.shared_steps(page, current, facts.connected, code, cx)),
             None => body
                 .child(pref_title("Підключені чати"))
@@ -267,19 +262,7 @@ impl Workspace {
                     )
                 }),
         };
-        body.child(hint(PRIVACY).whitespace_normal())
-            .child(page.disclosure("relay-own", "Приватність і власний сервер", Details::OtherServer, cx))
-            .when(page.is_open(Details::OtherServer), |d| {
-                d.child(nested(vec![
-                    hint(PRIVACY_DETAILS).whitespace_normal().into_any_element(),
-                    row(
-                        "Власний сервер",
-                        Some("Для налаштування потрібні обліковий запис Cloudflare, термінал і bun."),
-                        plain_button("relay-use-own", None, "Налаштувати…").on_click(cx.listener(|ws, _, _, cx| ws.use_own_relay(true, cx))),
-                    )
-                    .into_any_element(),
-                ]))
-            })
+        body.child(self.advanced(page, Vec::new(), cx))
     }
 
     fn shared_steps(&self, page: &Page, current: usize, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {

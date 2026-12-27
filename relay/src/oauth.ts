@@ -104,7 +104,7 @@ const browserOf = (request: Request) =>
 const formToken = async (browser: string, attempt: string, query: string) =>
   toHex(await sha256(`slicenv-form\n${browser}\n${attempt}\n${query}`));
 
-async function show(login: LoginRequest, query: string, browser: string, attempt: string, lang: Lang, error?: FormError): Promise<Response> {
+async function show(login: LoginRequest, query: string, browser: string, attempt: string, lang: Lang, env: Env, error?: FormError): Promise<Response> {
   const redirect = new URL(login.redirect);
   return form(lang, {
     client: login.client,
@@ -113,6 +113,8 @@ async function show(login: LoginRequest, query: string, browser: string, attempt
     cancel: callback(login, { error: "access_denied" }),
     hidden: { request: query, attempt, token: await formToken(browser, attempt, query) },
     error,
+    // Без пристрою: чи пустив би сервер будь-кого.
+    closed: tier(env, "") === "paused",
     headers: { "set-cookie": `${COOKIE}=${browser}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=1800` },
   });
 }
@@ -124,7 +126,7 @@ export async function authorize(request: Request, env: Env, url: URL): Promise<R
     const login = await check(query, url, env, lang);
     if (login instanceof Response) return login;
     // Друга вкладка не скасовує першої: cookie браузера лишається.
-    return show(login, query, browserOf(request) ?? randomHex(32), randomHex(16), lang);
+    return show(login, query, browserOf(request) ?? randomHex(32), randomHex(16), lang, env);
   }
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
 
@@ -142,7 +144,7 @@ export async function authorize(request: Request, env: Env, url: URL): Promise<R
   const login = await check(query, url, env, lang);
   if (login instanceof Response) return login;
 
-  const again = (error: FormError) => show(login, query, browser, attempt, lang, error);
+  const again = (error: FormError) => show(login, query, browser, attempt, lang, env, error);
   const typed = code.toUpperCase().replace(/[\s-]/g, "");
   if (!CODE.test(typed)) return again("wrong");
   const hash = toHex(await sha256(`slicenv-code:${typed}`));

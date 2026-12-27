@@ -611,7 +611,7 @@ impl Workspace {
         let scroll = gpui::ScrollHandle::new();
         // Пошук bun / Node.js / Deno запускає їх: раз на відкриття вікна.
         let fins_runtime = crate::support_fins::runtime();
-        let mcp_page = crate::mcp_preferences::Page::new(self.has_access_code(cx));
+        let mcp_page = crate::mcp_preferences::Page::new(self.has_access_code(cx), self.preferences.mcp_relay_own);
         let relay = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx)
                 .placeholder("wss://slicenv-relay.example.workers.dev")

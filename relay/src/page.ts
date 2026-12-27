@@ -33,20 +33,21 @@ const TEXT = {
     passes: "Models and answers pass through this server. It does not store them.",
     returns: (host: string) => `After you allow access, you return to ${host}.`,
     local: "Access goes to a program on this computer. Continue only if you have just started connecting from it.",
-    phishing: "Did someone send you this page or ask for your code? Close it.",
+    phishing: "Close this page if another person sent you the link or is asking for the code.",
     waiting: "Allow access in Slicenv",
     number: "Slicenv shows a request with this number:",
     same: "Click “Allow” there only if the number is the same. This page continues by itself.",
     wrong: "This code is wrong or has expired. Check it or get a new one in Slicenv.",
     attempt: "Too many wrong codes. Go back to Claude and connect again.",
     limited: "Too many wrong codes from your network or from everyone. Try again in 10 minutes.",
+    closed: "The Slicenv server is temporarily not accepting new connections, so Slicenv does not issue a code.",
     offline: "Slicenv with this code is not connected. Check the connection in its settings and get a new code.",
     gone: "This sign-in is finished or has expired",
     goneText: "Go back to Claude. If it is not connected, connect again.",
-    paused: "The shared Slicenv server is paused",
+    paused: "The Slicenv server is temporarily not accepting connections",
     pausedText: "Its operator has turned it off for now. Try again later or use your own server.",
-    busy: "The shared Slicenv server is overloaded",
-    busyText: "Its limit for today is used up. It works again after 00:00 UTC.",
+    busy: "The Slicenv server has reached its daily limit",
+    busyText: "It works again after 00:00 UTC.",
     broken: "This sign-in link does not work",
     brokenText: "Go back to Claude and connect again.",
     unavailable: "Claude’s site does not answer",
@@ -76,13 +77,14 @@ const TEXT = {
     wrong: "Код неправильний або термін його дії минув. Перевірте код або отримайте новий у Slicenv.",
     attempt: "Перевищено кількість спроб введення коду. Поверніться до Claude й почніть підключення знову.",
     limited: "Перевищено кількість спроб введення коду. Повторіть спробу через 10 хвилин.",
+    closed: "Сервер Slicenv тимчасово не приймає нових підключень, тому програма не видає коду.",
     offline: "Slicenv, який видав цей код, не підключено до сервера. Перевірте зв’язок у налаштуваннях Slicenv і отримайте новий код.",
     gone: "Сеанс входу завершено або термін його дії минув",
     goneText: "Поверніться до Claude. Якщо підключення не встановлено, почніть його знову.",
-    paused: "Спільний сервер Slicenv призупинено",
+    paused: "Сервер Slicenv тимчасово не приймає підключень",
     pausedText: "Адміністратор тимчасово вимкнув сервер. Повторіть спробу пізніше або скористайтеся власним сервером.",
-    busy: "Спільний сервер Slicenv перевантажено",
-    busyText: "Денний ліміт сервера вичерпано. Робота відновиться після 00:00 UTC.",
+    busy: "Сервер Slicenv вичерпав денний ліміт",
+    busyText: "Робота відновиться після 00:00 UTC.",
     broken: "Це посилання для входу не працює",
     brokenText: "Поверніться до Claude й почніть підключення знову.",
     unavailable: "Сайт Claude не відповідає",
@@ -134,7 +136,7 @@ const appName = (client: Client) => (client.name === client.host ? client.host :
 
 export function form(
   lang: Lang,
-  given: { client: Client; redirect: URL; loopback: boolean; cancel: string; hidden: Record<string, string>; error?: FormError; headers?: Record<string, string> },
+  given: { client: Client; redirect: URL; loopback: boolean; cancel: string; hidden: Record<string, string>; error?: FormError; closed?: boolean; headers?: Record<string, string> },
 ): Response {
   const t = TEXT[lang];
   const { error } = given;
@@ -142,7 +144,7 @@ export function form(
     .map(([name, value]) => `<input type="hidden" name="${name}" value="${escape(value)}">`)
     .join("\n");
   const body = `<p class="lead">${escape(t.asks(appName(given.client)))}</p>
-<form method="post" action="/authorize">
+${given.closed ? `<p class="error" role="status">${escape(t.closed)}</p>\n` : ""}<form method="post" action="/authorize">
 ${hidden}
 <label for="code">${escape(t.label)}</label>
 <input id="code" name="code" required autofocus autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX"${

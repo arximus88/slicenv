@@ -19,8 +19,9 @@ pub(crate) enum Details {
     Relay,
     Port,
     Tools,
-    /// Перехід на інший сервер: спільний ↔ свій.
-    OtherServer,
+    /// Питання перед тим, як змінити сервер: Slicenv ↔ власний.
+    ServerSwitch,
+    Advanced,
     AddChat,
     /// Адреса власного сервера, яку змінюють посеред налаштування.
     EditAddress,
@@ -39,16 +40,17 @@ pub(crate) enum Mark {
 #[derive(Clone)]
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
-    open: Cell<[bool; 6]>,
+    open: Cell<[bool; 7]>,
     marks: Cell<[bool; 2]>,
     /// Програма, для якої показано команду локального сервера.
     agent: Cell<Agent>,
 }
 impl Page {
     /// `code` — код для входу вже видано: показати його одразу.
-    pub(crate) fn new(code: bool) -> Self {
+    pub(crate) fn new(code: bool, own_server: bool) -> Self {
         let page = Self(Rc::new(PageState { open: Cell::default(), marks: Cell::default(), agent: Cell::default() }));
         page.set_open(Details::AddChat, code);
+        page.set_open(Details::Advanced, own_server);
         page.mark(Mark::AddressTaken, code);
         page
     }
@@ -228,7 +230,12 @@ impl Workspace {
         let own = self.preferences.mcp_relay_own;
         let web_status = crate::background::agent(cx).read(cx).relay.status(&self.preferences);
         let web_switch = self.relay_switch(own.then_some(relay_input), cx).into_any_element();
-        let web = if own { self.relay_preferences(page, relay_input, window, cx) } else { self.shared_relay_preferences(page, cx) };
+        // Вимкнено — лише назва, опис і перемикач.
+        let web = match (self.preferences.mcp_relay_enabled, own) {
+            (false, _) => None,
+            (_, true) => Some(self.relay_preferences(page, relay_input, window, cx)),
+            _ => Some(self.shared_relay_preferences(page, cx)),
+        };
         let local_switch = widgets::switch("mcp-enabled", self.preferences.mcp_enabled)
             .on_click(cx.listener(|ws, _, window, cx| {
                 ws.preferences.mcp_enabled = !ws.preferences.mcp_enabled;
@@ -249,10 +256,14 @@ impl Workspace {
             .child(Self::connection(
                 "Claude 3D Builds",
                 Some("Експериментально"),
-                "Чат claude.ai переносить моделі на пластину, змінює параметри й запускає нарізку. Почати друк можна лише у Slicenv.",
+                if own {
+                    "Чат claude.ai переносить моделі на пластину, змінює параметри й запускає нарізку. Почати друк можна лише у Slicenv."
+                } else {
+                    "Чат claude.ai переносить моделі на пластину, змінює параметри й запускає нарізку. Почати друк можна лише у Slicenv. Моделі передаються через сервер Slicenv, який їх не зберігає."
+                },
                 web_status,
                 web_switch,
-                Some(web),
+                web,
             ))
             .child(Self::connection(
                 "Локальний MCP-сервер",
