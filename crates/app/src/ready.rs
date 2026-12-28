@@ -829,30 +829,22 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         .then(|| crate::guard_rails::chips(ws, said, cx))
         .flatten();
 
-    // Чому нарізати ще раз — біля самої кнопки; ліворуч лишається те, чим буде нарізано.
-    let beside = step == Step::Reslice;
-    let said_here = div()
-        .flex()
-        .min_w_0()
-        .items_center()
-        .gap(px(8.))
-        .children(mark.map(|m| div().flex_none().child(m)))
-        .child(text);
-    let (here, there) = if beside {
-        let plan = (width >= COMPACT)
-            .then(|| div().min_w_0().truncate().text_sm().text_color(z.text_muted).child(ws.planned_facts()));
-        (plan.map(IntoElement::into_any_element), Some(said_here))
-    } else {
-        (Some(said_here.into_any_element()), None)
-    };
-
+    // Стан, підказка й кнопка — одне ціле праворуч: очі не ходять через усе вікно. Ліворуч лише
+    // фонова робота, яка кнопки не стосується. Відсоток скраю: коли росте напис, він не рухається.
     let left = div()
         .flex()
         .flex_1()
         .min_w_0()
         .items_center()
+        .when(width >= COMPACT, |d| d.children(ws.activity_line("ready-activity", true, cx)));
+    let state = div()
+        .flex()
+        .min_w_0()
+        .items_center()
         .gap(px(8.))
-        .children(here)
+        .children(counter)
+        .children(mark.map(|m| div().flex_none().child(m)))
+        .child(text)
         .children(progress.as_ref().map(|p| {
             div()
                 .flex_none()
@@ -863,9 +855,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
                     Some(percent) => crate::tr_format!("{} % · {} с", percent, p.seconds),
                     None => crate::tr_format!("{} с", p.seconds),
                 })
-        }))
-        .children(counter)
-        .when(width >= COMPACT, |d| d.children(ws.activity_line("ready-activity", true, cx)));
+        }));
 
     let dismiss = view.dismiss.map(|action| {
         if width >= COMPACT {
@@ -932,7 +922,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         .child(ws.dock_toggle(false, cx))
         .child(left)
         .children(debug_line(ws))
-        .children(there)
+        .child(state)
         .children(dismiss)
         .children(all)
         .child(button)
