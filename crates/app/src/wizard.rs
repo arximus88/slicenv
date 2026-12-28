@@ -2039,7 +2039,7 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         .border_color(z.border_variant)
         .when(step != Step::Done, |d| {
             d.child(
-                ui::ghost_button("wizard-skip", None, "Пропустити налаштування")
+                ui::ghost_button("wizard-skip", None, "Пропустити налаштування").h(px(28.))
                     .text_color(z.text_muted)
                     .on_click(cx.listener(|ws, _, window, cx| ws.close_wizard(window, cx))),
             )
@@ -2048,14 +2048,14 @@ fn footer(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         .child(div().flex_1())
         .when(ws.wizard_previous().is_some(), |d| {
             d.child(
-                ui::ghost_button("wizard-back", Some(IconName::ArrowLeft), "Назад")
+                ui::ghost_button("wizard-back", Some(IconName::ArrowLeft), "Назад").h(px(28.))
                     .border_1()
                     .border_color(z.border_variant)
                     .on_click(cx.listener(|ws, _, window, cx| ws.wizard_back(window, cx))),
             )
         })
         .children(quiet.map(|label| {
-            ui::ghost_button("wizard-advance", None, label)
+            ui::ghost_button("wizard-advance", None, label).h(px(28.))
                 .border_1()
                 .border_color(z.border_variant)
                 .on_click(cx.listener(|ws, _, window, cx| ws.wizard_advance(window, cx)))
@@ -2287,7 +2287,7 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                                 .child(div().text_xs().text_color(z.text_muted).child(text)),
                         )
                         .child(
-                            ui::ghost_button("wizard-install-cancel", Some(IconName::X), "Скасувати")
+                            ui::ghost_button("wizard-install-cancel", Some(IconName::X), "Скасувати").h(px(28.))
                                 .border_1()
                                 .border_color(z.border_variant)
                                 .on_click(cx.listener(|ws, _, _, cx| {
@@ -2309,7 +2309,7 @@ fn engine_step(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
         let orca = if main {
             ui::accent_button("wizard-install-orca", IconName::Download, install_label(ws, "orca"), !busy)
         } else {
-            ui::ghost_button("wizard-install-orca", Some(IconName::Download), install_label(ws, "orca"))
+            ui::ghost_button("wizard-install-orca", Some(IconName::Download), install_label(ws, "orca")).h(px(28.))
                 .border_1()
                 .border_color(z.border_variant)
         };
@@ -2731,7 +2731,7 @@ fn klipper_form(ws: &mut Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                         .on_click(cx.listener(|ws, _, window, cx| ws.open_klipper_dialog(None, window, cx))),
                 )
                 .child(
-                    ui::ghost_button("wizard-klipper-search-again", Some(IconName::Search), "Шукати знову")
+                    ui::ghost_button("wizard-klipper-search-again", Some(IconName::Search), "Шукати знову").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
                         .on_click(cx.listener(|ws, _, _, cx| ws.klipper_discover(cx))),
@@ -3090,7 +3090,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                             .child(ui::spinner("wizard-plugin-progress"))
                             .child(div().flex_1().text_xs().text_color(z.text_muted).child(crate::tr_format!("Завантаження і перевірка… {pct:.0} %")))
                             .child(
-                                ui::ghost_button("wizard-plugin-cancel", Some(IconName::X), "Скасувати")
+                                ui::ghost_button("wizard-plugin-cancel", Some(IconName::X), "Скасувати").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(|ws, _, _, cx| {
@@ -3112,7 +3112,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                         )
                         .when(matches!(c.remote, Some(Err(_))), |d| {
                             d.child(
-                                ui::ghost_button("wizard-plugin-retry", Some(IconName::RefreshCw), "Спробувати знову")
+                                ui::ghost_button("wizard-plugin-retry", Some(IconName::RefreshCw), "Спробувати знову").h(px(28.))
                                     .on_click(cx.listener(|ws, _, window, cx| ws.wizard_fetch_plugin(window, cx))),
                             )
                         }),
@@ -3269,11 +3269,11 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                             .child(ui::spinner("wizard-browser-busy"))
                             .child(muted("Чекаю на вхід у браузері…"))
                             .child(
-                                ui::ghost_button("wizard-browser-reopen", Some(IconName::ExternalLink), "Відкрити сторінку ще раз")
+                                ui::ghost_button("wizard-browser-reopen", Some(IconName::ExternalLink), "Відкрити сторінку ще раз").h(px(28.))
                                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
                             )
                             .child(
-                                ui::ghost_button("wizard-browser-cancel", Some(IconName::X), "Скасувати")
+                                ui::ghost_button("wizard-browser-cancel", Some(IconName::X), "Скасувати").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(|ws, _, _, cx| ws.wizard_browser_cancel(cx))),
@@ -3309,7 +3309,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                         .child(field(&c.code, false, window, cx))
                         .child(
                             div().flex().child(
-                                ui::ghost_button("wizard-resend", Some(IconName::RefreshCw), "Надіслати код знову")
+                                ui::ghost_button("wizard-resend", Some(IconName::RefreshCw), "Надіслати код знову").h(px(28.))
                                     .on_click(cx.listener(|ws, _, window, cx| ws.wizard_resend_code(window, cx))),
                             ),
                         );
@@ -3337,7 +3337,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                     )
                     .when(!matches!(c.login, LoginStage::Password) && !busy, |d| {
                         d.child(
-                            ui::ghost_button("wizard-login-restart", None, "Інший акаунт")
+                            ui::ghost_button("wizard-login-restart", None, "Інший акаунт").h(px(28.))
                                 .on_click(cx.listener(|ws, _, _, cx| {
                                     if let Some(w) = &mut ws.wizard {
                                         w.cloud.login = LoginStage::Password;
@@ -3419,7 +3419,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                         .child(div().flex_1().min_w_0().text_sm().truncate().child(who))
                         .when(c.signed_in.is_some(), |d| {
                             d.child(
-                                ui::ghost_button("wizard-logout", Some(IconName::LogOut), "Вийти")
+                                ui::ghost_button("wizard-logout", Some(IconName::LogOut), "Вийти").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(|ws, _, window, cx| ws.cloud_logout(window, cx))),
@@ -3448,7 +3448,7 @@ fn cloud_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                             "Хмару відкритого плагіна ввімкнено: моделі для хмарного друку вивантажуються в Bambu Cloud.",
                         )))
                         .child(
-                            ui::ghost_button("wizard-cloud-disable", None, "Вимкнути")
+                            ui::ghost_button("wizard-cloud-disable", None, "Вимкнути").h(px(28.))
                                 .text_xs()
                                 .on_click(cx.listener(|ws, _, window, cx| ws.obn_set_cloud(false, window, cx))),
                         ),

@@ -659,7 +659,7 @@ async fn the_shared_server_reaches_only_confirmed_chats() {
 async fn the_shared_server_explains_a_refusal() {
     use mcp::{oauth::Account, relay::{Address, State, start_shared}};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    for (reason, words) in [("paused", "тимчасово не приймає"), ("busy", "вичерпав денну межу"), ("device-limit", "денну межу")] {
+    for (reason, words) in [("paused", "тимчасово вимкнено"), ("busy", "вичерпав денну межу"), ("device-limit", "денну межу")] {
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();

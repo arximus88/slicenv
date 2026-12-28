@@ -1083,7 +1083,7 @@ fn lan_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .items_center()
                 .when(adding, |d| d.child(ui::spinner("lan-add-spin")))
                 .child(
-                    ui::ghost_button("lan-cancel", None, "Скасувати")
+                    ui::ghost_button("lan-cancel", None, "Скасувати").h(px(28.))
                         .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                 )
                 .child(

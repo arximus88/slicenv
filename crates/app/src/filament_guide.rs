@@ -623,7 +623,7 @@ impl Workspace {
                             .gap(px(6.))
                             .child(div().flex_1().min_w_0().truncate().text_xs().text_color(z.text_muted).child(note))
                             .child(
-                                ui::ghost_button("guide-close", None, "Закрити")
+                                ui::ghost_button("guide-close", None, "Закрити").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(ui::accent_button("guide-use", IconName::Check, "Вибрати філамент", ready).when_some(

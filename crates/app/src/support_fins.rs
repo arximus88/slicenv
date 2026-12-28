@@ -507,12 +507,12 @@ impl Workspace {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        ui::ghost_button("fins-close", None, "Закрити")
+                        ui::ghost_button("fins-close", None, "Закрити").h(px(28.))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .when(ws.has_fins(key), |d| {
                         d.child(
-                        ui::ghost_button("fins-remove", None, "Видалити плавці").on_click(
+                        ui::ghost_button("fins-remove", None, "Видалити плавці").h(px(28.)).on_click(
                             cx.listener(move |this, _, window, cx| {
                                 if this.jobs.is_running(JobKind::Fins) {
                                     return;
@@ -579,10 +579,10 @@ impl Workspace {
         let footer = div()
             .flex()
             .gap(px(8.))
-            .child(ui::ghost_button("fins-setup-close", None, "Закрити").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+            .child(ui::ghost_button("fins-setup-close", None, "Закрити").h(px(28.)).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
             .when(!runtime, |d| {
                 d.child(
-                    ui::ghost_button("fins-setup-runtime", Some(ui::IconName::ExternalLink), "Завантажити Node.js")
+                    ui::ghost_button("fins-setup-runtime", Some(ui::IconName::ExternalLink), "Завантажити Node.js").h(px(28.))
                         .on_click(|_, _, cx| cx.open_url("https://nodejs.org/en/download")),
                 )
             })

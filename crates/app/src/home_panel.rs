@@ -428,7 +428,7 @@ pub fn drop_external(ws: &mut Workspace, paths: &[PathBuf], window: &mut Window,
     }
 }
 
-/// Права панель «Головної»: прев’ю, габарити, «Влазить у …», дії й деталі вибраної моделі.
+/// Права панель «Головної»: прев’ю, габарити, чи підходить розмір, дії й деталі вибраної моделі.
 /// Нічого не вибрано — панелі немає, місце лишається карткам.
 pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let z = zed();
@@ -560,7 +560,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
             )
     });
 
-    // «Влазить у …» / «Не влазить у …»: стан іконкою й текстом, не лише кольором.
+    // «Розмір підходить для …» / «Модель завелика для …»: стан іконкою й текстом, не лише кольором.
     let badge = plate
         .and_then(|p| p.size)
         .zip(bed)
@@ -575,13 +575,13 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
                 (
                     IconName::CircleCheck,
                     z.success,
-                    crate::tr_format!("Влазить у {printer}"),
+                    crate::tr_format!("Розмір підходить для {printer}"),
                 )
             } else {
                 (
                     IconName::TriangleAlert,
                     z.warning,
-                    crate::tr_format!("Не влазить у {printer}"),
+                    crate::tr_format!("Модель завелика для {printer}"),
                 )
             };
             let tip: SharedString = crate::tr_format!("Область друку {table}").into();
@@ -626,7 +626,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
                 .on_click(cx.listener(move |ws, _, window, cx| ws.open(open.clone(), window, cx))),
         )
         .child(
-            ui::ghost_button("lib-add", Some(IconName::SquarePlus), "Додати на пластину")
+            ui::ghost_button("lib-add", Some(IconName::SquarePlus), "Додати на пластину").h(px(28.))
                 .inert(gcode)
                 .tooltip(move |window, cx| Tooltip::new(add_tip.clone()).build(window, cx))
                 .when(!gcode, |d| {
@@ -634,7 +634,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
                 }),
         )
         .child(
-            ui::ghost_button("lib-reveal", Some(IconName::Folder), "Показати в теці").on_click(
+            ui::ghost_button("lib-reveal", Some(IconName::Folder), "Показати в теці").h(px(28.)).on_click(
                 cx.listener(move |ws, _, _, cx| {
                     if let Err(err) = crate::file_menu::reveal(&reveal) {
                         ws.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx);
@@ -645,6 +645,8 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
 
     // Деталі: тип, пластини, об’єкти, принтер, профіль, філаменти, розмір, дата.
     let mut rows: Vec<AnyElement> = Vec::new();
+    // Принтер названо окремим рядком: «@BBL A1» у назвах профілів зайве.
+    let preset = |name: &str| crate::widgets::short_preset_label(name);
     let kind = file_kind(&path);
     if !kind.is_empty() {
         rows.push(ui::prop_row("Тип", value_text("lib-d-kind", kind)).into_any_element());
@@ -671,7 +673,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
         }
         if let Some(process) = &d.process {
             rows.push(
-                ui::prop_row("Профіль", value_text("lib-d-process", process.clone()))
+                ui::prop_row("Профіль", value_text("lib-d-process", preset(process)))
                     .into_any_element(),
             );
         }
@@ -681,7 +683,7 @@ pub fn panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyEleme
                     let label = if f.name.is_empty() {
                         crate::tr_format!("Філамент {}", i + 1)
                     } else {
-                        f.name.clone()
+                        preset(&f.name)
                     };
                     div()
                         .flex()

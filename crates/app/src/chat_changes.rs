@@ -187,7 +187,7 @@ impl Workspace {
         if row.subject == Subject::Profile || row.key == "curr_bed_type" {
             let name = value.and_then(Value::as_str).unwrap_or("—");
             // «Bambu ABS @BBL A1» — як у списку вибору, без принтера.
-            return name.split(" @").next().unwrap_or(name).to_owned();
+            return crate::widgets::short_preset_label(name);
         }
         if value.is_some_and(settings::is_nil) {
             return tr("за профілем принтера");
@@ -275,7 +275,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("chat-export-cancel", None, "Скасувати")
+                                ui::ghost_button("chat-export-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(

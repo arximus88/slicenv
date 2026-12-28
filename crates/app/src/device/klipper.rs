@@ -1329,11 +1329,11 @@ impl Workspace {
                             .flex()
                                                         .gap(px(6.))
                             .child(
-                                ui::ghost_button("klipper-print-cancel", None, "Скасувати")
+                                ui::ghost_button("klipper-print-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(
-                                ui::ghost_button("klipper-print-export", Some(IconName::Download), "Експортувати…")
+                                ui::ghost_button("klipper-print-export", Some(IconName::Download), "Експортувати…").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(|ws, _, window, cx| {
@@ -1342,7 +1342,7 @@ impl Workspace {
                                     })),
                             )
                             .child(
-                                ui::ghost_button("klipper-upload-only", Some(IconName::Upload), "Лише завантажити")
+                                ui::ghost_button("klipper-upload-only", Some(IconName::Upload), "Лише завантажити").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(move |ws, _, _, cx| send_only(ws, false, cx))),
@@ -1447,7 +1447,7 @@ fn klipper_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Work
                 .items_center()
                 .when(adding, |d| d.child(ui::spinner("klipper-add-spin")))
                 .child(
-                    ui::ghost_button("klipper-cancel", None, "Скасувати")
+                    ui::ghost_button("klipper-cancel", None, "Скасувати").h(px(28.))
                         .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                 )
                 .child(

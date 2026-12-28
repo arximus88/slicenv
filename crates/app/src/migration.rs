@@ -385,16 +385,16 @@ impl Workspace {
             let fix = Rc::new(fix);
             let footer = if ok {
                 div().flex().gap(px(6.))
-                    .child(ui::ghost_button("migration-close", None, "Закрити").on_click(cx.listener(|this,_,_,cx| this.close_modal(cx))))
+                    .child(ui::ghost_button("migration-close", None, "Закрити").h(px(28.)).on_click(cx.listener(|this,_,_,cx| this.close_modal(cx))))
                     .child(ui::accent_button("migration-slice", ui::IconName::Scissors, "Нарізати", !stale)
                         .on_primary(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.start_slice(window, cx); })))
                     .into_any_element()
             } else {
                 let (a, b) = (fix.clone(), fix.clone());
                 div().flex().gap(px(6.))
-                    .child(ui::ghost_button("migration-geometry", Some(ui::IconName::Box), "Імпортувати лише геометрію")
+                    .child(ui::ghost_button("migration-geometry", Some(ui::IconName::Box), "Імпортувати лише геометрію").h(px(28.))
                         .on_click(cx.listener(|this,_,window,cx| this.keep_geometry_only(window, cx))))
-                    .child(ui::ghost_button("migration-apply", Some(ui::IconName::Check), crate::tr_format!("Лише виправити ({})", active))
+                    .child(ui::ghost_button("migration-apply", Some(ui::IconName::Check), crate::tr_format!("Лише виправити ({})", active)).h(px(28.))
                         .inert(active == 0 || stale)
                         .when(active > 0 && !stale, |d| d.on_click(cx.listener(move |this,_,window,cx| a(this, window, cx, false)))))
                     .child(ui::accent_button("migration-fix-slice", ui::IconName::Scissors, "Виправити й нарізати", active > 0 && !stale)

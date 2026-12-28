@@ -176,7 +176,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("overwrite-cancel", None, "Скасувати")
+                                ui::ghost_button("overwrite-cancel", None, "Скасувати").h(px(28.))
                                     .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(
@@ -279,7 +279,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("duplicate-cancel", None, "Скасувати")
+                                ui::ghost_button("duplicate-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(
@@ -634,7 +634,7 @@ fn import_footer(
     let footer = div()
         .flex()
         .gap(px(6.))
-        .child(ui::ghost_button("import-cancel", None, "Скасувати").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+        .child(ui::ghost_button("import-cancel", None, "Скасувати").h(px(28.)).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
         .child(
             ui::accent_button("import-ok", IconName::Import, "Імпортувати", can_import).when(can_import, |d| {
                 d.on_primary(cx.listener(move |this, _, _, cx| this.finish_import(&json, &typed, cx)))

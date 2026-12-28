@@ -853,7 +853,7 @@ fn create_printer_modal(ws: &mut Workspace, form: &Rc<Form>, window: &mut Window
     let footer = div()
         .flex()
         .gap(px(6.))
-        .child(ui::ghost_button("create-printer-cancel", None, "Скасувати").on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
+        .child(ui::ghost_button("create-printer-cancel", None, "Скасувати").h(px(28.)).on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
         .child(
             ui::accent_button("create-printer-ok", IconName::CirclePlus, "Створити принтер", true)
                 .on_primary(cx.listener(move |ws, _, window, cx| ws.create_printer_from(&create, window, cx))),

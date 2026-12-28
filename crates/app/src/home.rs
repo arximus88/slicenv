@@ -1275,7 +1275,7 @@ fn no_models(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                 ui::accent_button("home-empty-open", IconName::FolderOpen, "Відкрити модель…", true)
                     .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx)))
                     .into_any_element(),
-                ui::ghost_button("home-empty-folder", Some(IconName::FolderPlus), "Додати теку з моделями…")
+                ui::ghost_button("home-empty-folder", Some(IconName::FolderPlus), "Додати теку з моделями…").h(px(28.))
                     .on_click(cx.listener(|this, _, window, cx| this.prompt_library_folder(true, window, cx)))
                     .into_any_element(),
             ],

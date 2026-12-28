@@ -683,7 +683,7 @@ pub fn panel_body(
         .when(can_cut, |d| {
             d.on_click(cx.listener(|this, _, window, cx| this.perform_cut(window, cx)))
         });
-    let reset = ui::ghost_button("cut-reset", Some(IconName::RotateCcw), "Скинути").on_click(
+    let reset = ui::ghost_button("cut-reset", Some(IconName::RotateCcw), "Скинути").h(px(28.)).on_click(
         cx.listener(|this, _, window, cx| {
             this.reset_cut_plane();
             this.refresh_cut_fields(window, cx);

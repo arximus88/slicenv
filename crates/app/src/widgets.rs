@@ -184,6 +184,14 @@ pub fn short_preset_labels(names: &[SharedString]) -> Vec<SharedString> {
         .collect()
 }
 
+/// Та сама назва без хвоста «@принтер» поза списком. Хвіст власної копії («@BBL A1 - Copy») лишається.
+pub fn short_preset_label(name: &str) -> String {
+    match name.split_once(" @") {
+        Some((base, tail)) if !base.trim().is_empty() && !tail.contains(" - ") => base.trim().to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
 impl Dropdown {
     pub fn new(items: Vec<SharedString>, selected: Option<usize>, cx: &mut Context<Self>) -> Self {
         Self {
