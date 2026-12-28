@@ -207,7 +207,7 @@ pub(super) fn main_pane(
                 "Немає зв’язку з принтером у мережі",
                 cloud.lan.problem.clone().unwrap_or_default(),
                 vec![
-                    ui::ghost_button("device-lan-fix", Some(IconName::Pencil), "Змінити IP або код доступу…")
+                    ui::ghost_button("device-lan-fix", Some(IconName::Pencil), "Змінити IP або код доступу…").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -375,7 +375,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
         .gap(px(6.))
         .when(printing, |d| {
             d.child(
-                ui::ghost_button("job-pause", Some(IconName::Pause), "Пауза")
+                ui::ghost_button("job-pause", Some(IconName::Pause), "Пауза").h(px(28.))
                     .border_1()
                     .border_color(z.border_variant)
                     .on_click(cx.listener(|this, _, _, cx| this.control(Control::Pause, cx))),
@@ -389,7 +389,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
         })
         .when(can_stop, |d| {
             d.child(
-                ui::danger_button("job-stop", IconName::SquareStop, "Зупинити…")
+                ui::danger_button("job-stop", IconName::SquareStop, "Зупинити…").h(px(28.))
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_stop(window, cx))),
             )
         });

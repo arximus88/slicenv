@@ -847,7 +847,6 @@ impl Workspace {
                     .child(hint("Слайсер для принтерів Bambu Lab і Klipper. Моделі нарізаються рушієм Bambu Studio або OrcaSlicer.").pb(px(14.)))
                     .child(card(vec![
                         row("Ліцензія", None, value(env!("CARGO_PKG_LICENSE").into())).into_any_element(),
-                        row("Рушій нарізки", None, value(self.engine_label.to_string())).into_any_element(),
                         row("Відеокарта", None, value(self.renderer.adapter_summary().to_string())).into_any_element(),
                         div().flex().flex_col().gap(px(1.)).py(px(5.))
                             .child(div().text_sm().child(crate::i18n::tr("Файл налаштувань")))

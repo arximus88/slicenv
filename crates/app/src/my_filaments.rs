@@ -582,7 +582,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("my-filaments-cancel", None, "Скасувати")
+                                ui::ghost_button("my-filaments-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(

@@ -174,9 +174,9 @@ fn dialog(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>) -> gp
     let footer = div()
         .flex()
         .gap(px(6.))
-        .child(ui::ghost_button("exit-cancel", None, "Скасувати").on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
+        .child(ui::ghost_button("exit-cancel", None, "Скасувати").h(px(28.)).on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
         .child(
-            ui::ghost_button("exit-discard", Some(IconName::Trash), "Не зберігати")
+            ui::ghost_button("exit-discard", Some(IconName::Trash), "Не зберігати").h(px(28.))
                 .border_1()
                 .border_color(z.border_variant)
                 .on_click(cx.listener(|ws, _, window, cx| ws.discard_and_leave(window, cx))),

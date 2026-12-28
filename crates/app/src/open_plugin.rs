@@ -363,7 +363,7 @@ impl Workspace {
             }
             None => {
                 body = body.child(
-                    ui::ghost_button("obn-check-release", Some(IconName::Search), "Перевірити останній реліз")
+                    ui::ghost_button("obn-check-release", Some(IconName::Search), "Перевірити останній реліз").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
                         .on_click(cx.listener(|ws, _, _, cx| ws.obn_fetch_release(cx))),
@@ -380,7 +380,7 @@ impl Workspace {
                     .child(div().text_xs().font_family(crate::theme::MONO_FONT).text_color(z.text_muted).whitespace_normal().child(format!("SHA-256 {}", r.sha256)));
                 if let Some(p) = s.progress {
                     body = body.child(widgets::progress((p * 100.).max(2.))).child(
-                        ui::ghost_button("obn-cancel", Some(IconName::X), "Скасувати").on_click(cx.listener(|ws, _, _, cx| {
+                        ui::ghost_button("obn-cancel", Some(IconName::X), "Скасувати").h(px(28.)).on_click(cx.listener(|ws, _, _, cx| {
                             ws.open_plugin.cancel.store(true, Ordering::Release);
                             cx.notify();
                         })),
@@ -396,7 +396,7 @@ impl Workspace {
                                     .when(enabled, |d| d.on_click(cx.listener(|ws, _, window, cx| ws.obn_install_release(window, cx)))),
                             )
                             .child(
-                                ui::ghost_button("obn-release-page", Some(IconName::ExternalLink), "Сторінка релізу")
+                                ui::ghost_button("obn-release-page", Some(IconName::ExternalLink), "Сторінка релізу").h(px(28.))
                                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page))),
                             ),
                     );
@@ -414,13 +414,13 @@ impl Workspace {
             .gap(px(6.))
             .when(installed, |d| {
                 d.child(
-                    ui::ghost_button("obn-disable", Some(IconName::Trash), "Вимкнути відкритий плагін")
+                    ui::ghost_button("obn-disable", Some(IconName::Trash), "Вимкнути відкритий плагін").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
                         .on_click(cx.listener(|ws, _, window, cx| ws.obn_disable(window, cx))),
                 )
             })
-            .child(ui::ghost_button("obn-close", Some(IconName::Check), "Готово").on_primary(cx.listener(|ws, _, _, cx| ws.close_modal(cx))));
+            .child(ui::ghost_button("obn-close", Some(IconName::Check), "Готово").h(px(28.)).on_primary(cx.listener(|ws, _, _, cx| ws.close_modal(cx))));
         widgets::modal(
             "Відкритий плагін (Open Bamboo Networking)",
             640.,

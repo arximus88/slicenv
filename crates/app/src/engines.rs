@@ -443,7 +443,7 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
             )
             .child(
                 div().flex().child(
-                    ui::ghost_button("fetch-profiles-retry", Some(IconName::RefreshCw), "Спробувати знову")
+                    ui::ghost_button("fetch-profiles-retry", Some(IconName::RefreshCw), "Спробувати знову").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
                         .inert(ws.engine_loading)
@@ -741,14 +741,14 @@ impl Workspace {
                             .flex()
                             .flex_wrap()
                             .gap(px(6.))
-                            .child(ui::ghost_button("engine-switch-cancel", None, "Скасувати")
+                            .child(ui::ghost_button("engine-switch-cancel", None, "Скасувати").h(px(28.))
                                 .on_click(cx.listener(|ws, _, _, cx| {
                                     ws.slice_after_engine_switch = None;
                                     ws.close_modal(cx);
                                 })))
-                            .child(ui::ghost_button("engine-switch-discard", Some(IconName::Undo2), "Скинути")
+                            .child(ui::ghost_button("engine-switch-discard", Some(IconName::Undo2), "Скинути").h(px(28.))
                                 .border_1().border_color(z.border_variant).on_click(discard))
-                            .child(ui::ghost_button("engine-switch-save", Some(IconName::Save), "Зберегти як пресет…")
+                            .child(ui::ghost_button("engine-switch-save", Some(IconName::Save), "Зберегти як пресет…").h(px(28.))
                                 .border_1().border_color(z.border_variant).on_click(save))
                             .child(ui::accent_button("engine-switch-carry", IconName::ArrowRight, "Перенести", true)
                                 .on_primary(carry))

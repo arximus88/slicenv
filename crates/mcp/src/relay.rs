@@ -509,7 +509,7 @@ const NO_SERVER: &str = "сервер Slicenv не відповідає";
 fn refused_by_shared(err: tungstenite::Error) -> Ended {
     let tungstenite::Error::Http(response) = err else { return Ended::Lost(NO_SERVER.into()) };
     match (response.headers().get("x-slicenv-reason").and_then(|v| v.to_str().ok()), response.status().as_u16()) {
-        (Some("paused"), _) => Ended::Refused("сервер Slicenv тимчасово не приймає підключень".into()),
+        (Some("paused"), _) => Ended::Refused("сервер Slicenv тимчасово вимкнено".into()),
         (Some("busy"), _) => Ended::Refused("сервер Slicenv вичерпав денну межу запитів".into()),
         (Some("device-limit"), _) => {
             Ended::Refused("денну межу запитів для цього комп’ютера вичерпано, вона оновиться о 00:00 UTC".into())

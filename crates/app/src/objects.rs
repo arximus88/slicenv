@@ -466,7 +466,7 @@ impl Workspace {
                         .child(crate::tr_format!("На поточній пластині вміщується {fitted} з {total}.")))
                     .child(div().mt(px(4.)).text_color(z.text_muted)
                         .child(crate::tr_format!("Додаткових пластин для решти: {plates}.")));
-                let cancel = ui::ghost_button("arrange-cancel", None, "Скасувати")
+                let cancel = ui::ghost_button("arrange-cancel", None, "Скасувати").h(px(28.))
                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
                 let confirm = ui::accent_button("arrange-overflow", IconName::LayoutGrid, "Додати пластини", true)
                     .on_primary(cx.listener(move |this, _, window, cx| {

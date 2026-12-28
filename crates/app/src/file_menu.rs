@@ -42,11 +42,11 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("close-file-cancel", None, "Скасувати")
+                                ui::ghost_button("close-file-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(
-                                ui::ghost_button("close-file-discard", Some(IconName::Trash), "Не зберігати")
+                                ui::ghost_button("close-file-discard", Some(IconName::Trash), "Не зберігати").h(px(28.))
                                     .border_1()
                                     .border_color(zed().border_variant)
                                     .on_click(cx.listener(|ws, _, _, cx| {

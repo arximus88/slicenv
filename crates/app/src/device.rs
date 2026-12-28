@@ -2614,7 +2614,7 @@ impl ConnectOffer {
 }
 
 fn quiet_button(id: &'static str, icon: IconName, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    ui::ghost_button(id, Some(icon), label).border_1().border_color(zed().border_variant)
+    ui::ghost_button(id, Some(icon), label).h(px(28.)).border_1().border_color(zed().border_variant)
 }
 
 /// «Експортувати…» замість друку: закриває діалог і питає, куди зберегти.
@@ -3789,7 +3789,7 @@ impl Workspace {
                             }))
                             .child(
                                 // Коротко, щоб ряд кнопок мав запас ширини (довші англійська й шрифти Windows).
-                                ui::ghost_button("print-export", Some(IconName::Download), "Експортувати…")
+                                ui::ghost_button("print-export", Some(IconName::Download), "Експортувати…").h(px(28.))
                                     .tooltip(|window, cx| {
                                         crate::ui::Tooltip::new(tr("Експортувати .gcode.3mf…")).build(window, cx)
                                     })
@@ -3800,7 +3800,7 @@ impl Workspace {
                             )
                             .child(div().flex_1())
                             .child(
-                                ui::ghost_button("print-cancel", None, "Скасувати")
+                                ui::ghost_button("print-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child({

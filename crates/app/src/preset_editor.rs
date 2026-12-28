@@ -1651,7 +1651,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                crate::ui::ghost_button("save-preset-cancel", None, "Скасувати")
+                                crate::ui::ghost_button("save-preset-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(
@@ -1726,9 +1726,9 @@ impl Workspace {
         self.open_modal(
             Rc::new(move |ws, window, cx| {
                 let title = match kind {
-                    PresetType::Process => crate::tr_format!("Процес · {}", ws.selection.process),
+                    PresetType::Process => crate::tr_format!("Процес · {}", crate::widgets::short_preset_label(&ws.selection.process)),
                     PresetType::Filament => {
-                        crate::tr_format!("Філамент · {}", ws.selection.filament)
+                        crate::tr_format!("Філамент · {}", crate::widgets::short_preset_label(&ws.selection.filament))
                     }
                     PresetType::Machine => crate::tr_format!("Принтер · {}", ws.selection.machine),
                 };
@@ -1802,8 +1802,8 @@ impl Workspace {
             let footer = if delete {
                 // Enter скасовує: пресет видаляється з диска назавжди.
                 div().flex().gap(px(6.))
-                    .child(crate::ui::ghost_button("preset-manage-cancel", None, "Скасувати").on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))))
-                    .child(crate::ui::danger_button("preset-manage-ok", crate::ui::IconName::Trash, "Видалити").on_click(cx.listener(action)))
+                    .child(crate::ui::ghost_button("preset-manage-cancel", None, "Скасувати").h(px(28.)).on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                    .child(crate::ui::danger_button("preset-manage-ok", crate::ui::IconName::Trash, "Видалити").h(px(28.)).on_click(cx.listener(action)))
                     .into_any_element()
             } else {
                 crate::ui::accent_button("preset-manage-ok", crate::ui::IconName::Save, "Перейменувати", true).on_primary(cx.listener(action)).into_any_element()
