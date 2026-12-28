@@ -3245,5 +3245,6 @@
   "Прискорення під час холостого ходу": "Travel acceleration",
   "Найменша швидкість вентилятора деталі": "Minimum part fan speed",
   "Найбільша швидкість вентилятора деталі": "Maximum part fan speed",
-  "Зовнішня котушка: {kind}": "External spool: {kind}"
+  "Зовнішня котушка: {kind}": "External spool: {kind}",
+  "Налаштування діапазону…": "Range settings…"
 }

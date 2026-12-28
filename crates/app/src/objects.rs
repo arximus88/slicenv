@@ -284,6 +284,7 @@ impl Workspace {
         }
         self.selected = key;
         self.selected_volume = None;
+        self.selected_layer_range = None;
         self.selected_instances = key.into_iter().collect();
         self.refresh_modifiers();
         self.sync_selection(window, cx);
@@ -802,6 +803,8 @@ impl Workspace {
             }
             return false;
         };
+        // Клік на об’єкт у сцені знімає виділення з рядка його діапазону.
+        self.selected_layer_range = None;
         // Shift+клік додає чи прибирає об’єкт із вибору, не починаючи перетягування.
         if modifiers.shift {
             self.toggle_instance(key, window, cx);
@@ -1400,7 +1403,11 @@ pub fn panel(
             }
             .map(|b| b.size())
             .unwrap_or_default();
-            let selected = ws.selected_instances.contains(&key) && ws.selected_volume.is_none();
+            // Виділено рядок частини чи діапазону: рядок об’єкта другої рамки не має.
+            let range_selected = ws.selected_range().filter(|_| ws.selected == Some(key));
+            let selected = ws.selected_instances.contains(&key)
+                && ws.selected_volume.is_none()
+                && range_selected.is_none();
             let object = project.object(key.object).ok();
             let ranges = project.object_layer_ranges(key.object).unwrap_or_default();
             let has_children = object.is_some_and(|o| o.volumes.len() > 1) || !ranges.is_empty();
@@ -1597,23 +1604,45 @@ pub fn panel(
                         .get("layer_height")
                         .map(|s| format!("h {s}"))
                         .unwrap_or_default();
+                    let row_selected = range_selected == Some(index);
+                    let id = format!("range-{}-{}-{index}", key.object, key.instance);
+                    let group = SharedString::from(id.clone());
                     rows.push(
-                        ui::tree_row(
-                            SharedString::from(format!("range-{}-{index}", key.object)),
-                            1,
-                            false,
-                            on_active,
-                        )
+                        ui::tree_row(group.clone(), 1, row_selected, on_active)
+                        .group(group.clone())
                         .child(ui::tree_slot())
                         .child(ui::icon(IconName::Layers).text_color(z.accent))
-                        .child(div().flex_1().child(label))
-                        .child(div().text_xs().text_color(z.text_muted).child(height))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if this.active_plate != plate_index {
-                                this.show_plate(plate_index);
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .child(
+                            div()
+                                .flex_none()
+                                .when(!row_selected, |d| d.opacity(0.).group_hover(group, |s| s.opacity(1.)))
+                                .child(
+                                    ui::icon_button(
+                                        SharedString::from(format!("{id}-settings")),
+                                        IconName::SlidersHorizontal,
+                                        "Налаштування діапазону",
+                                    )
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.select_range(key, index, window, cx);
+                                        this.open_range_settings(window, cx);
+                                    })),
+                                ),
+                        )
+                        .child(div().flex_none().text_xs().text_color(z.text_muted).child(height))
+                        .on_mouse_up(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |this, e: &gpui::MouseUpEvent, window, cx| {
+                                this.open_range_menu(key, index, e.position, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.select_range(key, index, window, cx);
+                            if event.click_count() == 2 {
+                                this.open_range_settings(window, cx);
                             }
-                            this.select_instance(Some(key), window, cx);
-                            this.open_scoped_settings(Some(index), window, cx);
                         }))
                         .into_any_element(),
                     );
