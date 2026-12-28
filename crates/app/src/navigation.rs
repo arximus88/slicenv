@@ -21,6 +21,8 @@ pub struct Navigation {
     hover: Option<usize>,
     drag: Option<Drag>,
     tween: Option<Tween>,
+    /// Точка, навколо якої йде поточне обертання: стала від початку жесту до кінця.
+    pivot: Option<Vec3>,
 }
 struct Drag {
     origin: Point<Pixels>,
@@ -195,6 +197,34 @@ impl Workspace {
     pub fn navigation_dragging(&self) -> bool {
         self.navigation.drag.is_some()
     }
+    /// Обертає сцену за рухом миші; `start` — перший рух жесту.
+    pub(crate) fn orbit_scene(&mut self, delta: Point<Pixels>, start: bool) {
+        let pivot = match self.navigation.pivot {
+            Some(pivot) if !start => pivot,
+            _ => *self.navigation.pivot.insert(self.orbit_pivot()),
+        };
+        self.camera.orbit_around(pivot, f32::from(delta.x), f32::from(delta.y));
+    }
+    /// Навколо чого обертати. Точка огляду, що втекла від столів, поступається вибраному, далі —
+    /// моделям активної пластини, далі — її столу (так само обирає OrcaSlicer).
+    fn orbit_pivot(&self) -> Vec3 {
+        let Some((lo, hi)) = self.scene_bounds() else { return self.camera.target };
+        let home = || {
+            if !self.scene_shows_models() {
+                return None;
+            }
+            if let Some(b) = self.scene_selected_bounds() {
+                return Some(b.center().as_vec3());
+            }
+            let plate = self.plates.get(self.active_plate)?;
+            let (a, b) = self.plate_mesh_bounds(self.active_plate).unwrap_or_else(|| {
+                let (a, b) = self.bed_bounds();
+                (Vec3::new(a[0] as f32, a[1] as f32, 0.), Vec3::new(b[0] as f32, b[1] as f32, 0.))
+            });
+            Some((a + b) / 2. + self.scene_offset(plate.number))
+        };
+        self.camera.orbit_pivot(lo, hi, home().unwrap_or((lo + hi) / 2.))
+    }
     fn snap_navigation(&mut self, direction: Vec3) {
         let mut yaw = direction.y.atan2(direction.x);
         if direction.x.abs() + direction.y.abs() < 0.01 {
@@ -204,8 +234,10 @@ impl Workspace {
             .rem_euclid(std::f32::consts::TAU)
             - std::f32::consts::PI;
         let mut to = self.camera.clone();
-        to.yaw += delta;
-        to.pitch = direction.z.asin().clamp(-1.5603, 1.5603);
+        to.turn_around(self.orbit_pivot(), |to| {
+            to.yaw += delta;
+            to.pitch = direction.z.asin().clamp(-1.5603, 1.5603);
+        });
         self.fly_to(to, 0.18);
     }
     fn fly_to(&mut self, to: viewer::Camera, seconds: f32) {
@@ -256,10 +288,11 @@ impl Workspace {
         if !drag.moved && f32::from(total.x).abs() + f32::from(total.y).abs() < 3. {
             return;
         }
+        let start = !drag.moved;
         drag.moved = true;
         let delta = event.position - drag.last;
         drag.last = event.position;
-        self.camera.orbit(f32::from(delta.x), f32::from(delta.y));
+        self.orbit_scene(delta, start);
         self.drag_moved = true;
         self.dirty = true;
         self.notify_viewport(cx);

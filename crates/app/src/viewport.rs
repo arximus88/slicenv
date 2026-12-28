@@ -25,7 +25,9 @@ impl Workspace {
         }
         if dir.z.abs() > 1e-4 {
             let t = -origin.z / dir.z;
-            if t > 0.0 {
+            // Біля горизонту стіл «під курсором» за кілометри: зум чи зсув до такої точки одним
+            // рухом відкидали б камеру далеко від столів.
+            if t > 0.0 && t < self.camera.distance * 4.0 {
                 return Some(origin + dir * t);
             }
         }
@@ -374,6 +376,7 @@ impl Workspace {
                 if !this.drag_moved && f32::from(delta.x).abs() + f32::from(delta.y).abs() < 3.0 {
                     return;
                 }
+                let start = !this.drag_moved;
                 this.drag_moved = true;
                 let camera_only = if this.gizmo_drag.is_some() {
                     this.drag_gizmo(e.position, e.modifiers.shift);
@@ -384,7 +387,7 @@ impl Workspace {
                     this.refresh_tool_panel(window, cx);
                     false
                 } else {
-                    this.camera.orbit(f32::from(delta.x), f32::from(delta.y));
+                    this.orbit_scene(delta, start);
                     true
                 };
                 this.drag_from = Some(e.position);
