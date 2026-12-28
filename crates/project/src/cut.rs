@@ -173,6 +173,7 @@ impl Project {
                 config: source.config.clone(),
                 model: source.model.clone(),
                 metadata: source.metadata.clone(),
+                lineage: source.lineage,
             });
             let new_key = InstanceRef {
                 object: next,
@@ -214,6 +215,7 @@ impl Project {
                 config: source.config,
                 model: source.model,
                 metadata: source.metadata,
+                lineage: source.lineage,
             });
             result.parts.push(new_key);
         }

@@ -457,7 +457,7 @@ pub(crate) fn unit_suffix(sidetext: &str, kind: settings::OptionType, text: &str
 }
 
 /// Значення з одиницею схеми (для таблиць).
-fn shown_with_unit(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
+pub(crate) fn shown_with_unit(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
     let text = shown_value(ws, key, value);
     let unit = ws
         .settings_schema

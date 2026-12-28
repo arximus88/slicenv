@@ -88,6 +88,10 @@ pub struct Workspace {
     pub(crate) joined: bool,
     /// Походження активного проєкту й чернетка.
     pub(crate) origin: crate::tabs::Origin,
+    /// Що в налаштуваннях активного проєкту змінив чат ([`crate::chat_changes`]).
+    pub(crate) chat_changes: mcp::changes::Ledger,
+    /// «Показати всі» в діалозі друку.
+    pub(crate) chat_changes_all: bool,
     /// Стан, у якому чернетку писали востаннє.
     pub(crate) draft_stamp: Option<(u64, u64, u64)>,
     /// Вибір і правки профілів, які чекають на завантаження рушія.
@@ -574,6 +578,8 @@ impl Workspace {
             origin: Default::default(),
             draft_stamp: None,
             waiting_settings: None,
+            chat_changes: Default::default(),
+            chat_changes_all: false,
             preferences,
             arrange_select,
             jobs: Default::default(),
@@ -1080,6 +1086,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.finish_scene_gesture();
+        let carried = self.chat_changes.carried();
         // Інший файл — нова вкладка: поточний документ паркується з усім своїм станом.
         // Той самий файл (перечитування) замінює документ у своїй вкладці.
         if self.untitled || self.path.as_deref() != Some(path.as_path()) {
@@ -1123,6 +1130,7 @@ impl Workspace {
         self.rebuild_editors();
         self.project_banner = Default::default();
         self.apply_project_presets(cx);
+        self.open_chat_changes(carried);
         self.edited = false;
         // MCP open_project повертається одразу: без цього вікно лишається зі старим кадром.
         cx.notify();

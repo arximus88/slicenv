@@ -335,14 +335,11 @@ impl Workspace {
         cx.notify();
         Ok(())
     }
-    /// Вибір профілів агентом — та сама дія, що вибір людини в панелі «Друк».
+    /// Вибір профілів агентом — та сама дія, що вибір людини в панелі «Друк», але принтером
+    /// нових проєктів наступного запуску він не стає: там його вже ніщо не пояснило б.
     fn apply_mcp_selection(&mut self, selection: slicer::Selection, cx: &mut Context<Self>) {
         if selection == self.selection {
             return;
-        }
-        if selection.machine != self.selection.machine {
-            self.preferences.printer = selection.machine.clone();
-            self.save_preferences(cx);
         }
         self.set_selection(selection, cx);
     }
@@ -407,6 +404,7 @@ impl Workspace {
                 anyhow::Ok((value, changed, dirty))
             },
             move |this, result, window, cx| {
+                let state = this.chat_state();
                 let out = result.and_then(|(value, changed, dirty)| {
                     if let Some(project) = changed.as_ref().filter(|_| created) {
                         this.install_untitled(project.clone(), cx)?;
@@ -420,13 +418,33 @@ impl Workspace {
                     this.edited = dirty;
                     Ok(value)
                 });
+                this.track_chat(&state);
                 let _ = reply.send(out);
             },
             cx,
         );
     }
 
+    /// Виконує інструмент і записує, що він змінив у налаштуваннях друку, — і після помилки теж.
     fn mcp_call(
+        &mut self,
+        name: &str,
+        op: Operation,
+        access: Access,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value> {
+        // `open_project` і `new_project` показують інший документ: порівнювати нема з чим.
+        let tracked = mcp::session::EDIT_TOOLS.contains(&name) && name != "new_project";
+        let before = tracked.then(|| self.chat_state());
+        let result = self.mcp_apply(name, op, access, window, cx);
+        if let Some(before) = before {
+            self.track_chat(&before);
+        }
+        result
+    }
+
+    fn mcp_apply(
         &mut self,
         name: &str,
         op: Operation,
@@ -465,6 +483,7 @@ impl Workspace {
             && let Some(mut project) = self.project.clone()
         {
             project.config = self.effective_project_config();
+            project.note = self.chat_note();
             session = Session::from_project(
                 project,
                 self.path.clone().unwrap_or_default(),

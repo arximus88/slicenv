@@ -616,6 +616,7 @@ impl Workspace {
             return false;
         };
         project.config = self.effective_project_config();
+        project.note = self.chat_note();
         let result = project.save_3mf(&target);
         let saved = result.is_ok();
         match &result {
@@ -681,6 +682,7 @@ impl Workspace {
             return;
         };
         project.config = self.effective_project_config();
+        let (changes, state, store) = (self.chat_changes.clone(), self.chat_state(), self.presets.clone());
         let target = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(target))) = target.await else {
@@ -694,7 +696,12 @@ impl Workspace {
                 ))
             } else {
                 cx.background_executor()
-                    .spawn(async move { project.extract_plate(number)?.save_3mf(&file) })
+                    .spawn(async move {
+                        let mut plate = project.extract_plate(number)?;
+                        plate.note =
+                            crate::chat_changes::note(&changes, &plate, state.selection, state.overrides, store.as_deref());
+                        plate.save_3mf(&file)
+                    })
                     .await
             };
             this.update(cx, |this, cx| match result {

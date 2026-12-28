@@ -2621,7 +2621,7 @@ fn quiet_button(id: &'static str, icon: IconName, label: &'static str) -> gpui::
 fn export_button(cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
     quiet_button("handoff-export", IconName::Download, "Експортувати…").on_click(cx.listener(|ws, _, window, cx| {
         ws.close_modal(cx);
-        ws.prompt_export(window, cx);
+        ws.export_now(window, cx);
     }))
 }
 
@@ -2746,6 +2746,7 @@ impl Workspace {
     fn open_unsigned_print_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let connect = ConnectOffer::here();
         let sent = self.cloud.sent.clone();
+        let chat = self.chat_list();
         let steps: Vec<&'static str> = [
             match connect {
                 ConnectOffer::Send => Some("Через Bambu Connect (рекомендовано): файл відкриється там — виберіть принтер і натисніть «Друк»."),
@@ -2763,13 +2764,13 @@ impl Workspace {
         .flatten()
         .collect();
         self.open_app_modal(
-            Rc::new(move |_, _, cx| {
+            Rc::new(move |ws, _, cx| {
                 let z = zed();
                 let para = |text: &str| div().text_sm().child(tr(text));
                 crate::widgets::modal(
                     "Хмарний друк недоступний",
                     540.,
-                    div()
+                    crate::chat_changes::with_block(div()
                         .flex()
                         .flex_col()
                         .p(px(14.))
@@ -2790,7 +2791,7 @@ impl Workspace {
                                 .text_xs()
                                 .text_color(z.text_muted)
                                 .child(tr("Стан принтера, температури й історія через хмару працюють як і раніше.")),
-                        ),
+                        ), crate::chat_changes::block(ws, chat.as_ref(), cx)),
                     Some(
                         div()
                             .flex()
@@ -2878,8 +2879,9 @@ impl Workspace {
         } else {
             "Під’єднайте принтер, щоб друкувати звідси, або збережіть файл і надрукуйте його з картки пам’яті."
         };
+        let chat = self.chat_list();
         self.open_modal(
-            Rc::new(move |_, _, cx| {
+            Rc::new(move |ws, _, cx| {
                 let studio_button = studio.clone().map(|studio| {
                     let (sliced, name) = (sliced.clone(), name.clone());
                     quiet_button("handoff-studio", IconName::ExternalLink, "Відкрити в Bambu Studio").on_click(cx.listener(
@@ -2892,7 +2894,10 @@ impl Workspace {
                 crate::widgets::modal(
                     "Принтер не під’єднано",
                     580.,
-                    div().p(px(14.)).child(div().max_w(px(552.)).text_sm().whitespace_normal().child(tr(text))),
+                    crate::chat_changes::with_block(
+                        div().p(px(14.)).child(div().max_w(px(552.)).text_sm().whitespace_normal().child(tr(text))),
+                        crate::chat_changes::block(ws, chat.as_ref(), cx),
+                    ),
                     Some(
                         div()
                             .flex()
@@ -3065,6 +3070,7 @@ impl Workspace {
             })
             .collect();
         self.cloud.printer_menu = false;
+        let chat = self.chat_list();
         let material_warning = open_frame_warning(&model_id, &types);
         // Маршрут друку перераховується при кожному малюванні: хмара могла підключитися, LAN —
         // упасти. Свідомий вибір користувача (`print_route`) ніколи тихо не підміняється.
@@ -3725,10 +3731,7 @@ impl Workspace {
                     560.,
                     // Тіло прокручується: з кількома порадами preflight діалог вищий за
                     // `modal` (720 px), і футер інакше перекривав «Перед друком».
-                    div()
-                        .id("print-dialog-body")
-                        .min_h_0()
-                        .overflow_y_scroll()
+                    crate::chat_changes::with_block(div()
                         .flex()
                         .flex_col()
                         .p(px(14.))
@@ -3765,7 +3768,7 @@ impl Workspace {
                                         .map(|t| div().w_1_2().min_w_0().child(t)),
                                     ),
                             )
-                        }),
+                        }), crate::chat_changes::block(ws, chat.as_ref(), cx)),
                     Some(
                         div()
                             .flex()
@@ -3781,7 +3784,7 @@ impl Workspace {
                                     })
                                     .on_click(cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
-                                        ws.prompt_export(window, cx);
+                                        ws.export_now(window, cx);
                                     })),
                             )
                             // Чому «Друкувати» неактивна — поруч із нею, одним реченням.

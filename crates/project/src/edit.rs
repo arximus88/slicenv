@@ -29,6 +29,7 @@ impl Project {
         let mut volumes = Vec::new();
         let mut members = Vec::new();
         let first_config = self.object(refs[0].object)?.config.clone();
+        let lineage = self.object(refs[0].object)?.lineage;
         for key in &refs {
             let object = self.object(key.object)?;
             ensure!(
@@ -69,6 +70,7 @@ impl Project {
             name,
             volumes,
             config: first_config,
+            lineage,
             instances: vec![crate::Instance {
                 transform: DAffine3::IDENTITY,
                 plate,
@@ -134,6 +136,7 @@ impl Project {
                 volumes: vec![volume],
                 instances: vec![instance.clone()],
                 config: source.config.clone(),
+                lineage: source.lineage,
                 ..Object::default()
             });
         }
@@ -487,6 +490,7 @@ impl Project {
         std::mem::swap(&mut first.bed_type, &mut second.bed_type);
         std::mem::swap(&mut first.locked, &mut second.locked);
         std::mem::swap(&mut first.metadata, &mut second.metadata);
+        std::mem::swap(&mut first.lineage, &mut second.lineage);
         for object in &mut self.objects {
             for instance in &mut object.instances {
                 if instance.plate == Some(a.index) {

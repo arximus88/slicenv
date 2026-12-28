@@ -19,6 +19,8 @@ const ROOT: &str = "3D/3dmodel.model";
 const SETTINGS: &str = "Metadata/model_settings.config";
 const CONFIG: &str = "Metadata/project_settings.config";
 const LAYER_RANGES: &str = "Metadata/layer_config_ranges.xml";
+/// Що в проєкті змінив чат ([`Project::note`]). Рушії й інші слайсери цей файл пропускають.
+pub const CHAT_CHANGES: &str = "Metadata/slicenv_chat_changes.config";
 const CORE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
 const PRODUCTION: &str = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06";
 
@@ -295,6 +297,7 @@ impl Project {
             budget -= bytes.len() as u64;
             project.archive.insert(name, bytes.into());
         }
+        project.note.0 = project.archive.remove(CHAT_CHANGES);
         if let Some(bytes) = project.archive.get(CONFIG) {
             project.config =
                 serde_json::from_slice(bytes).context("project_settings.config не JSON-об’єкт")?;
@@ -531,6 +534,7 @@ impl Project {
                     metadata,
                     model: Some(model),
                     instances: Vec::new(),
+                    ..Object::default()
                 });
             }
             let object_index = loaded_ids[&id];
@@ -1029,12 +1033,21 @@ impl Project {
         self.save_3mf_with(path.as_ref(), ArchiveMode::Scratch)
     }
 
+    /// Файли архіву й позначка чату; рушієві вона не потрібна.
+    fn entries(&self, mode: ArchiveMode) -> BTreeMap<String, Arc<[u8]>> {
+        let mut entries = self.archive.clone();
+        if let Some(note) = self.note.0.clone().filter(|_| mode == ArchiveMode::Durable) {
+            entries.insert(CHAT_CHANGES.into(), note);
+        }
+        entries
+    }
+
     fn save_3mf_with(&self, path: &Path, mode: ArchiveMode) -> Result<()> {
         self.validate()?;
         if self.source_fingerprint == Some(self.fingerprint()) {
-            return write_archive(path, self.archive.clone(), mode);
+            return write_archive(path, self.entries(mode), mode);
         }
-        let mut entries = self.archive.clone();
+        let mut entries = self.entries(mode);
         self.renumber_object_files(&mut entries);
         if let Some(original) = entries.get(LAYER_RANGES) {
             let original_ranges = parse_layer_ranges(original)?;

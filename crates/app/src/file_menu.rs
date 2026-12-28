@@ -77,6 +77,7 @@ impl Workspace {
         self.drop_draft();
         self.origin = Default::default();
         self.waiting_settings = None;
+        self.chat_changes = self.chat_changes.carried();
         self.history.clear();
         self.clear_document_ui();
         self.cancel_slice();

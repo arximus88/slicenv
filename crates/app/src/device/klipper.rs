@@ -1250,6 +1250,7 @@ impl Workspace {
             ws.close_modal(cx);
             ws.toast(ToastKind::Info, tr("Надсилаю файл на принтер Klipper…"), cx);
         });
+        let chat = self.chat_list();
         let file_line = crate::tr_format!("Файл на принтері: {name}", name = moonraker::remote_name(&format!("{project}_plate{plate}")));
         self.open_modal(
             Rc::new(move |ws, _, cx| {
@@ -1271,7 +1272,7 @@ impl Workspace {
                 crate::widgets::modal(
                     "Надіслати на Klipper",
                     680.,
-                    div()
+                    crate::chat_changes::with_block(div()
                         .flex()
                         .flex_col()
                         .p(px(12.))
@@ -1322,7 +1323,7 @@ impl Workspace {
                                     ws.cloud.klipper.overwrite = !overwrite;
                                     cx.notify();
                                 })),
-                        ),
+                        ), crate::chat_changes::block(ws, chat.as_ref(), cx)),
                     Some(
                         div()
                             .flex()
@@ -1337,7 +1338,7 @@ impl Workspace {
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
-                                        ws.prompt_export(window, cx);
+                                        ws.export_now(window, cx);
                                     })),
                             )
                             .child(
