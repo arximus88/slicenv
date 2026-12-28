@@ -1,4 +1,4 @@
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 
 use crate::BED_SIZE;
 
@@ -78,6 +78,33 @@ impl Camera {
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx * 0.008;
         self.pitch = (self.pitch + dy * 0.008).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    }
+
+    /// Обертання навколо довільної точки: на екрані вона лишається на місці.
+    pub fn orbit_around(&mut self, pivot: Vec3, dx: f32, dy: f32) {
+        self.turn_around(pivot, |camera| camera.orbit(dx, dy));
+    }
+
+    /// Змінює кути (`turn`), лишаючи `pivot` на тому самому місці кадру.
+    pub fn turn_around(&mut self, pivot: Vec3, turn: impl FnOnce(&mut Self)) {
+        let local = self.axes().transpose() * (self.target - pivot);
+        turn(self);
+        self.target = pivot + self.axes() * local;
+    }
+
+    /// Навколо чого обертати сцену в рамці `lo`–`hi`. Доки точка огляду в ній, це вона сама: так
+    /// зручно роздивлятися деталь. Коли зсув чи зум відвели її далеко від сцени — `home`, інакше
+    /// моделі облітали б порожнє місце й вислизали з кадру.
+    pub fn orbit_pivot(&self, lo: Vec3, hi: Vec3, home: Vec3) -> Vec3 {
+        let near = self.target.clamp(lo, hi);
+        if near.distance(self.target) <= self.distance * 0.05 { near } else { home }
+    }
+
+    /// Осі камери у світі: праворуч, угору, на глядача.
+    fn axes(&self) -> Mat3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        Mat3::from_cols(Vec3::new(-sy, cy, 0.0), Vec3::new(-sp * cy, -sp * sy, cp), Vec3::new(cp * cy, cp * sy, sp))
     }
 
     /// Готовий ракурс (градуси); кут над столом обмежено, щоб «згори» не вироджувалось.
@@ -209,6 +236,30 @@ mod tests {
             camera.pan_to_ray(grabbed, origin, dir);
             let seen = camera.view_proj(aspect).project_point3(grabbed);
             assert!((seen.truncate() - cursor).length() < 1e-3, "{seen:?} vs {cursor:?}");
+        }
+    }
+
+    #[test]
+    fn orbit_keeps_the_pivot_in_place_and_ignores_a_runaway_target() {
+        let (lo, hi, home) = (Vec3::ZERO, Vec3::new(560.0, 256.0, 60.0), Vec3::new(128.0, 128.0, 30.0));
+        // Точка огляду в сцені: обертання таке саме, як навколо неї.
+        let mut camera = Camera { target: Vec3::new(400.0, 100.0, 20.0), ..Camera::default() };
+        assert_eq!(camera.orbit_pivot(lo, hi, home), camera.target);
+        let mut plain = camera.clone();
+        plain.orbit(70.0, -30.0);
+        camera.orbit_around(camera.target, 70.0, -30.0);
+        assert!((plain.eye() - camera.eye()).length() < 1e-2);
+        // Трохи нижче стола — найближча точка стола, без стрибка до `home`.
+        camera.target = Vec3::new(400.0, 100.0, -5.0);
+        assert_eq!(camera.orbit_pivot(lo, hi, home), Vec3::new(400.0, 100.0, 0.0));
+        // Далеко під столами — моделі, і на екрані вони не рухаються.
+        camera.target = Vec3::new(280.0, 100.0, -200.0);
+        let pivot = camera.orbit_pivot(lo, hi, home);
+        assert_eq!(pivot, home);
+        let before = camera.project_point(pivot, 1.6).unwrap();
+        for (dx, dy) in [(120.0, 40.0), (-300.0, 90.0), (15.0, -200.0)] {
+            camera.orbit_around(pivot, dx, dy);
+            assert!((camera.project_point(pivot, 1.6).unwrap() - before).length() < 1e-3);
         }
     }
 
