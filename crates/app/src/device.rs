@@ -2568,7 +2568,7 @@ fn blocked_print_reason(blocker: print_paths::Blocker) -> &'static str {
         print_paths::Blocker::LanOffline => "Немає з’єднання з принтером",
         print_paths::Blocker::LanAddFound => "Потрібен код доступу принтера",
         print_paths::Blocker::LanAddManual => "Принтер ще не додано в мережі",
-        print_paths::Blocker::NoRoute => "Спершу додайте принтер у мережі",
+        print_paths::Blocker::NoRoute => "Щоб надіслати друк, додайте принтер у локальній мережі",
     }
 }
 
@@ -2585,7 +2585,7 @@ pub(crate) fn open_frame_warning(model_id: &str, types: &[String]) -> Option<Str
         .clone();
     open.then(|| {
         crate::tr_format!(
-            "Принтер відкритий — {warm} може деформуватися й відшаруватися. Рекомендовано PLA або PETG."
+            "У цього принтера немає закритої камери, тому деталь з {warm} може деформуватися й відклеїтися від столу. Для нього краще підходять PLA і PETG."
         )
     })
 }
@@ -2621,7 +2621,7 @@ fn quiet_button(id: &'static str, icon: IconName, label: &'static str) -> gpui::
 fn export_button(cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
     quiet_button("handoff-export", IconName::Download, "Експортувати…").on_click(cx.listener(|ws, _, window, cx| {
         ws.close_modal(cx);
-        ws.prompt_export(window, cx);
+        ws.export_now(window, cx);
     }))
 }
 
@@ -2746,6 +2746,7 @@ impl Workspace {
     fn open_unsigned_print_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let connect = ConnectOffer::here();
         let sent = self.cloud.sent.clone();
+        let chat = self.chat_list();
         let steps: Vec<&'static str> = [
             match connect {
                 ConnectOffer::Send => Some("Через Bambu Connect (рекомендовано): файл відкриється там — виберіть принтер і натисніть «Друк»."),
@@ -2763,13 +2764,13 @@ impl Workspace {
         .flatten()
         .collect();
         self.open_app_modal(
-            Rc::new(move |_, _, cx| {
+            Rc::new(move |ws, _, cx| {
                 let z = zed();
                 let para = |text: &str| div().text_sm().child(tr(text));
                 crate::widgets::modal(
                     "Хмарний друк недоступний",
                     540.,
-                    div()
+                    crate::chat_changes::with_block(div()
                         .flex()
                         .flex_col()
                         .p(px(14.))
@@ -2790,7 +2791,7 @@ impl Workspace {
                                 .text_xs()
                                 .text_color(z.text_muted)
                                 .child(tr("Стан принтера, температури й історія через хмару працюють як і раніше.")),
-                        ),
+                        ), crate::chat_changes::block(ws, chat.as_ref(), cx)),
                     Some(
                         div()
                             .flex()
@@ -2878,8 +2879,9 @@ impl Workspace {
         } else {
             "Під’єднайте принтер, щоб друкувати звідси, або збережіть файл і надрукуйте його з картки пам’яті."
         };
+        let chat = self.chat_list();
         self.open_modal(
-            Rc::new(move |_, _, cx| {
+            Rc::new(move |ws, _, cx| {
                 let studio_button = studio.clone().map(|studio| {
                     let (sliced, name) = (sliced.clone(), name.clone());
                     quiet_button("handoff-studio", IconName::ExternalLink, "Відкрити в Bambu Studio").on_click(cx.listener(
@@ -2892,7 +2894,10 @@ impl Workspace {
                 crate::widgets::modal(
                     "Принтер не під’єднано",
                     580.,
-                    div().p(px(14.)).child(div().max_w(px(552.)).text_sm().whitespace_normal().child(tr(text))),
+                    crate::chat_changes::with_block(
+                        div().p(px(14.)).child(div().max_w(px(552.)).text_sm().whitespace_normal().child(tr(text))),
+                        crate::chat_changes::block(ws, chat.as_ref(), cx),
+                    ),
                     Some(
                         div()
                             .flex()
@@ -3065,6 +3070,7 @@ impl Workspace {
             })
             .collect();
         self.cloud.printer_menu = false;
+        let chat = self.chat_list();
         let material_warning = open_frame_warning(&model_id, &types);
         // Маршрут друку перераховується при кожному малюванні: хмара могла підключитися, LAN —
         // упасти. Свідомий вибір користувача (`print_route`) ніколи тихо не підміняється.
@@ -3191,7 +3197,7 @@ impl Workspace {
                     print_paths::Blocker::LanOffline => "Немає з’єднання з принтером у локальній мережі: перевірте, що він увімкнений і в тій самій мережі.",
                     print_paths::Blocker::LanAddFound => "Принтер знайдено в локальній мережі: введіть код доступу з його екрана, і файл можна буде надіслати напряму.",
                     print_paths::Blocker::LanAddManual if open_plugin => "Відкритий плагін друкує через локальну мережу: додайте принтер за IP і кодом доступу. Друк через хмару вмикається в налаштуваннях плагіна.",
-                    print_paths::Blocker::LanAddManual => "Додайте принтер у локальній мережі за IP, серійним номером і кодом доступу з його екрана.",
+                    print_paths::Blocker::LanAddManual => "Щоб друкувати через локальну мережу, додайте принтер. Знадобляться його IP-адреса, серійний номер і код доступу. Код доступу показано на екрані принтера.",
                     print_paths::Blocker::NoRoute => "",
                 };
                 // Короткий стан поруч із назвою маршруту: видно й без вибору, не лише кольором.
@@ -3465,7 +3471,7 @@ impl Workspace {
                         .border_color(z.warning)
                         .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
                         .child(div().min_w_0().text_xs().whitespace_normal().child(crate::tr_format!(
-                            "Файл нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте заново для цього."
+                            "Модель нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте модель для {target}."
                         )))
                 });
 
@@ -3725,10 +3731,7 @@ impl Workspace {
                     560.,
                     // Тіло прокручується: з кількома порадами preflight діалог вищий за
                     // `modal` (720 px), і футер інакше перекривав «Перед друком».
-                    div()
-                        .id("print-dialog-body")
-                        .min_h_0()
-                        .overflow_y_scroll()
+                    crate::chat_changes::with_block(div()
                         .flex()
                         .flex_col()
                         .p(px(14.))
@@ -3741,7 +3744,7 @@ impl Workspace {
                         .children(advice_block)
                         // Під неактивною кнопкою ця фраза суперечила б їй: там своя причина.
                         .when(show_summary && ready, |d| d.child(
-                            div().text_xs().text_color(z.text_muted).child(tr("Ці поради не блокують друк."))
+                            div().text_xs().text_color(z.text_muted).child(tr("Попри ці зауваження, друк можна надіслати."))
                         ))
                         .child(section("Як надіслати"))
                         .children(rows)
@@ -3765,14 +3768,25 @@ impl Workspace {
                                         .map(|t| div().w_1_2().min_w_0().child(t)),
                                     ),
                             )
-                        }),
+                        }), crate::chat_changes::block(ws, chat.as_ref(), cx)),
                     Some(
                         div()
                             .flex()
+                            .flex_wrap()
                             .flex_1()
                             .min_w_0()
                             .items_center()
                             .gap(px(6.))
+                            // Чому «Друкувати» неактивна — рядком над кнопками: поруч із ними речення ламалося.
+                            .children(waiting.map(|reason| {
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_right()
+                                    .text_color(z.text_muted)
+                                    .whitespace_normal()
+                                    .child(tr(reason))
+                            }))
                             .child(
                                 // Коротко, щоб ряд кнопок мав запас ширини (довші англійська й шрифти Windows).
                                 ui::ghost_button("print-export", Some(IconName::Download), "Експортувати…")
@@ -3781,20 +3795,10 @@ impl Workspace {
                                     })
                                     .on_click(cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
-                                        ws.prompt_export(window, cx);
+                                        ws.export_now(window, cx);
                                     })),
                             )
-                            // Чому «Друкувати» неактивна — поруч із нею, одним реченням.
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_right()
-                                    .text_color(z.text_muted)
-                                    .whitespace_normal()
-                                    .children(waiting.map(tr)),
-                            )
+                            .child(div().flex_1())
                             .child(
                                 ui::ghost_button("print-cancel", None, "Скасувати")
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),

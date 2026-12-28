@@ -758,6 +758,8 @@ pub struct Session {
     overrides: Overrides,
     /// Нарізані пластини за номером.
     sliced: BTreeMap<u32, SlicedPlate>,
+    /// Журнал змін чату самостійної сесії (`slicenv-mcp`); у застосунку його веде хост.
+    changes: Option<crate::changes::Ledger>,
 }
 
 fn r2(v: f64) -> f64 {
@@ -858,6 +860,7 @@ impl Session {
             machine_defaults: None,
             overrides: Overrides::default(),
             sliced: BTreeMap::new(),
+            changes: None,
         }
     }
 
@@ -951,6 +954,56 @@ impl Session {
         fresh.cloned().with_context(|| {
             format!("нарізка пластини {plate} застаріла: проєкт або налаштування змінено. Спершу slice_plate")
         })
+    }
+
+    /// Виконує інструмент і записує, що він змінив у налаштуваннях друку.
+    pub(crate) fn run_tracked(
+        &mut self,
+        name: &str,
+        operation: crate::host::Operation,
+    ) -> Result<Value> {
+        // `open_project` і `new_project` починають інший проєкт: порівнювати нема з чим.
+        let fresh = ["open_project", "new_project"].contains(&name);
+        if !fresh && !EDIT_TOOLS.contains(&name) {
+            return operation(self);
+        }
+        let mut before = self.settings_state();
+        let base = match name {
+            "select_profiles" => self.base_selection().ok().flatten(),
+            _ => None,
+        };
+        let result = operation(self);
+        if fresh {
+            let value = result?;
+            // Вибір профілів сесії лишається, а з ним і записи про нього.
+            let carried = self.changes.take().unwrap_or_default().carried();
+            let mut changes = self.project().map(crate::changes::Ledger::read).unwrap_or_default();
+            changes.inherit(carried, |_| false);
+            self.changes = Some(changes);
+            return Ok(value);
+        }
+        // Інструмент міг упасти, вже щось змінивши: записується й тоді.
+        let after = self.settings_state();
+        if before.selection.is_none() && after.selection.is_some() {
+            before.selection = base;
+        }
+        let mut changes = self.changes.take().unwrap_or_default();
+        changes.record(&before, &after, &self.bases());
+        self.changes = Some(changes);
+        result
+    }
+
+    fn settings_state(&self) -> crate::changes::Settings {
+        crate::changes::Settings {
+            project: self.project().cloned(),
+            selection: self.selection.clone(),
+            overrides: self.overrides.clone(),
+            from_file: true,
+        }
+    }
+
+    fn bases(&self) -> crate::changes::Bases<'_> {
+        crate::changes::Bases::new(self.presets.as_ref().map(|p| &*p.store))
     }
 
     pub fn with_machine_defaults(mut self, defaults: MachineDefaults) -> Self {
@@ -2371,6 +2424,10 @@ impl Session {
         let path = check_ext(&args.path, &["3mf"])?;
         self.loaded()?;
         let selected = self.selected_config()?;
+        if let Some(changes) = &self.changes {
+            let note = changes.note(&self.settings_state(), &self.bases());
+            self.loaded.as_mut().context("проєкт не відкрито")?.project.note = note;
+        }
         let o = &self.overrides;
         let l = self.loaded.as_mut().context("проєкт не відкрито")?;
         // Правки поверх профілів — у project_settings, як зберігає застосунок.
@@ -2717,7 +2774,7 @@ fn object_values(config: &project::Config) -> Map<String, Value> {
         .collect()
 }
 
-fn plate_values(plate: &project::Plate) -> Map<String, Value> {
+pub(crate) fn plate_values(plate: &project::Plate) -> Map<String, Value> {
     let mut values = Map::new();
     if let Some(bed) = &plate.bed_type {
         values.insert("curr_bed_type".into(), json!(bed));
@@ -2731,7 +2788,7 @@ fn plate_values(plate: &project::Plate) -> Map<String, Value> {
     values
 }
 
-fn set_plate_value(plate: &mut project::Plate, key: &str, value: Option<String>) {
+pub(crate) fn set_plate_value(plate: &mut project::Plate, key: &str, value: Option<String>) {
     if key == "curr_bed_type" {
         plate.bed_type = value;
         return;

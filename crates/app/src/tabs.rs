@@ -54,6 +54,7 @@ pub(crate) struct Origin {
 /// Стан припаркованого документа: усе, що `Workspace` тримає про відкритий проєкт.
 pub(crate) struct Doc {
     pub origin: Origin,
+    chat_changes: mcp::changes::Ledger,
     /// Правки профілів, які ще треба внести в редактори: проєкт повернувся від чату чи з чернетки.
     waiting: Option<slicer::Overrides>,
     /// Нарізки, зроблені чатом без вікна, і каталог профілів, з яким їх отримано: стануть
@@ -97,6 +98,12 @@ impl Doc {
         slicer::Overrides { machine: of(machine), process: of(process), filament: of(filament) }
     }
 
+    /// Вибір профілів, якщо він справді діє: без рушія правок із файлу ще ніхто не прочитав.
+    fn known_selection(&self) -> Option<slicer::Selection> {
+        let known = self.waiting.is_some() || self.editors.iter().any(Option::is_some);
+        known.then(|| self.selection.clone())
+    }
+
     fn drop_draft(&mut self) {
         if let Some(draft) = self.origin.draft.take() {
             crate::background::drafts::discard(&draft);
@@ -121,6 +128,8 @@ impl Doc {
                 project.config.extend(values.clone());
             }
         }
+        project.note =
+            crate::chat_changes::note(&self.chat_changes, &project, self.known_selection(), self.overrides(), store);
         project.save_3mf(target)?;
         self.project = Some(project);
         self.name = target.file_name().unwrap_or_default().to_string_lossy().into_owned().into();
@@ -140,7 +149,9 @@ impl Doc {
 
     /// Чернетка для запису; документ без редагованого проєкту її не має.
     pub fn draft(&mut self) -> Option<(String, crate::background::drafts::Snapshot)> {
-        let project = self.project.clone()?;
+        let mut project = self.project.clone()?;
+        project.note =
+            crate::chat_changes::note(&self.chat_changes, &project, self.known_selection(), self.overrides(), None);
         let id = self.origin.draft.get_or_insert_with(crate::background::drafts::new_id).clone();
         let snapshot = crate::background::drafts::Snapshot {
             project,
@@ -170,6 +181,7 @@ impl Doc {
         doc.selection = Some(self.selection.clone());
         doc.overrides = self.overrides();
         doc.edited = self.edited;
+        doc.changes = self.chat_changes.clone();
         doc.sliced = sliced;
         doc.changed = false;
         doc.saved = true;
@@ -179,6 +191,7 @@ impl Doc {
     /// Проєкт повернувся від чату. Незмінений лишається з усіма нарізками й редакторами.
     pub fn take_from_chat(&mut self, doc: ChatDoc, store: Option<std::sync::Arc<slicer::PresetStore>>) {
         self.chat_slices = store.map(|store| (store, doc.sliced));
+        self.chat_changes = doc.changes;
         if doc.changed {
             if let Ok(plates) = crate::objects::plates_of(&doc.project) {
                 self.plates = plates;
@@ -453,8 +466,11 @@ impl Workspace {
         self.remember_photo(true);
         let waiting = self.waiting_settings.take();
         let selection = waiting.as_ref().map_or_else(|| self.selection.clone(), |(s, _)| s.clone());
+        // Вибір профілів лишається у вікні для наступного документа.
+        let carried = self.chat_changes.carried();
         let doc = Doc {
             origin: std::mem::take(&mut self.origin),
+            chat_changes: std::mem::replace(&mut self.chat_changes, carried),
             waiting: waiting.map(|(_, overrides)| overrides),
             chat_slices: None,
             fit: false,
@@ -513,6 +529,7 @@ impl Workspace {
         }
         self.clear_document_ui();
         self.origin = doc.origin;
+        self.chat_changes = doc.chat_changes;
         self.enter_document(doc.epoch);
         // Кеші, прив’язані до ревізії геометрії, належали іншому документу.
         self.geometry_revision = self.geometry_revision.wrapping_add(1);
@@ -710,6 +727,7 @@ impl Workspace {
         let active_plate = plates.iter().position(|p| !p.mesh.positions.is_empty()).unwrap_or(0);
         Some(Doc {
             origin,
+            chat_changes: doc.changes,
             waiting: Some(doc.overrides),
             chat_slices: self.presets.clone().map(|store| (store, doc.sliced)),
             fit: true,
@@ -764,7 +782,7 @@ impl Workspace {
         crate::background::Released {
             kept: crate::background::Kept { tabs, active, epoch: self.epoch_counter },
             sliced,
-            selection: known.then(|| self.selection.clone()),
+            selection: known.then(|| (self.selection.clone(), self.chat_changes.carried())),
             background: self.preferences.background,
         }
     }
@@ -841,7 +859,8 @@ impl Workspace {
 
     /// Активний проєкт чернеткою — як `Doc::draft` для припаркованого.
     fn draft(&mut self) -> Option<(String, crate::background::drafts::Snapshot)> {
-        let project = self.project.clone()?;
+        let mut project = self.project.clone()?;
+        project.note = self.chat_note();
         let (selection, overrides) = match &self.waiting_settings {
             Some((selection, overrides)) => (Some(selection.clone()), overrides.clone()),
             None => (self.presets.is_some().then(|| self.selection.clone()), self.preset_overrides()),

@@ -49,8 +49,11 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     pub fn of_chat(doc: &ChatDoc) -> Self {
+        let mut project = doc.project.clone();
+        project.note =
+            crate::chat_changes::note(&doc.changes, &project, doc.selection.clone(), doc.overrides.clone(), None);
         Self {
-            project: doc.project.clone(),
+            project,
             name: None,
             path: doc.path.clone(),
             untitled: doc.untitled,
@@ -166,7 +169,9 @@ fn load(dir: &Path) -> Result<Draft> {
         }
     });
     let map = |key: &str| -> Map<String, Value> { state["overrides"][key].as_object().cloned().unwrap_or_default() };
+    let changes = mcp::changes::Ledger::read(&project);
     let mut doc = ChatDoc::new(project);
+    doc.changes = changes;
     doc.draft = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
     doc.path = text("path").map(PathBuf::from).unwrap_or_default();
     doc.untitled = state["untitled"].as_bool().unwrap_or(true);
@@ -245,6 +250,31 @@ mod tests {
         assert_eq!(draft.doc.selection.as_ref().unwrap().filament, "F");
         assert_eq!(draft.doc.overrides.process["wall_loops"], "4");
         assert_eq!(draft.name.as_deref(), Some("Без назви"));
+    }
+
+    /// Зміни чату лежать у самому 3MF чернетки; чернетка без них читається, як раніше.
+    #[test]
+    fn a_draft_keeps_the_changes_of_the_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let mut snapshot = snapshot("a");
+        let state = |project: &Project, walls: &str| {
+            let mut overrides = snapshot.overrides.clone();
+            overrides.process.insert("wall_loops".into(), json!(walls));
+            let selection = snapshot.selection.clone();
+            mcp::changes::Settings { project: Some(project.clone()), selection, overrides, from_file: false }
+        };
+        let bases = mcp::changes::Bases::new(None);
+        let after = state(&snapshot.project, "4");
+        let mut changes = mcp::changes::Ledger::default();
+        changes.record(&state(&snapshot.project, "2"), &after, &bases);
+        save_in(root.path(), "0-old", &snapshot, MAX_BYTES).unwrap();
+        snapshot.project.note = changes.note(&after, &bases);
+        save_in(root.path(), "1-new", &snapshot, MAX_BYTES).unwrap();
+        let [old, new] = &load_all_in(root.path())[..] else { panic!("дві чернетки") };
+        assert!(old.doc.changes.is_empty());
+        let now = mcp::changes::Settings { project: Some(new.doc.project.clone()), ..after };
+        assert_eq!(new.doc.changes.rows(&now, &bases).len(), 1);
+        assert_eq!(new.doc.overrides.process["wall_loops"], "4");
     }
 
     #[test]

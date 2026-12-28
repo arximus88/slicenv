@@ -26,9 +26,9 @@ pub struct Row {
 }
 
 /// Заголовок спільного блоку порад про файл.
-pub const TITLE: &str = "Нарізка може не підійти до принтера";
+pub const TITLE: &str = "Налаштування нарізки не збігаються зі станом принтера";
 /// Спільна порада блоку.
-pub const FIX: &str = "Перевірте, що стоїть на принтері, виберіть те саме в програмі й наріжте заново.";
+pub const FIX: &str = "Виберіть у програмі те, що встановлено на принтері, і наріжте модель заново.";
 
 /// Поради про файл, зібрані в один блок. Одна порада — не блок: її видно окремим рядком.
 pub fn block(advices: &[Advice]) -> Vec<&Row> {
@@ -98,7 +98,7 @@ fn busy_text(status: Option<&PrinterStatus>) -> Option<String> {
         return None;
     }
     let lead = if state == "PAUSE" {
-        crate::i18n::tr("Принтер на паузі посеред друку.").to_owned()
+        crate::i18n::tr("Друк на принтері призупинено.").to_owned()
     } else {
         // «зараз друкує …»: назва завдання і решта часу, коли прошивка їх повідомила.
         let name = s.subtask_name.as_deref().filter(|n| !n.is_empty());
@@ -107,16 +107,16 @@ fn busy_text(status: Option<&PrinterStatus>) -> Option<String> {
             .filter(|m| *m >= 0.5)
             .map(|m| super::duration_text(m.round() as u64));
         match (name, left) {
-            (Some(n), Some(t)) => crate::tr_format!("Принтер друкує «{n}» ще {t}."),
-            (Some(n), None) => crate::tr_format!("Принтер друкує «{n}»."),
-            (None, Some(t)) => crate::tr_format!("Принтер друкує ще {t}."),
-            (None, None) => crate::i18n::tr("Принтер друкує.").to_owned(),
+            (Some(n), Some(t)) => crate::tr_format!("Принтер зараз друкує «{n}», залишилося {t}."),
+            (Some(n), None) => crate::tr_format!("Принтер зараз друкує «{n}»."),
+            (None, Some(t)) => crate::tr_format!("Принтер зараз друкує, залишилося {t}."),
+            (None, None) => crate::i18n::tr("Принтер зараз друкує.").to_owned(),
         }
     };
     Some(format!(
         "{lead} {}",
         crate::i18n::tr(
-            "Надішліть завдання, коли друк закінчиться: черги принтер не має.",
+            "Нове завдання можна надіслати після завершення цього друку.",
         )
     ))
 }
@@ -138,7 +138,7 @@ fn nozzle_advice(i: &Inputs) -> Option<Advice> {
     Some(Advice {
         kind: Kind::Nozzle,
         text: crate::tr_format!(
-            "Нарізано для сопла {sliced} мм, а вибрано {selected} мм. Виберіть профіль сопла, що стоїть на принтері, і наріжте заново."
+            "Модель нарізано для сопла {sliced} мм, а в програмі вибрано сопло {selected} мм. Виберіть сопло, установлене на принтері, і наріжте модель заново."
         ),
         row: Some(Row {
             label: "Сопло",
@@ -157,7 +157,7 @@ fn bed_advices(i: &Inputs) -> impl Iterator<Item = Advice> {
         Advice {
             kind: Kind::Bed,
             text: crate::tr_format!(
-                "Нарізано для столу {sliced}, а вибрано {selected}. Перевірте, який стоїть на принтері: якщо не {sliced}, наріжте заново."
+                "Модель нарізано для столу {sliced}, а в програмі вибрано {selected}. Виберіть стіл, установлений на принтері, і наріжте модель заново."
             ),
             row: Some(Row {
                 label: "Стіл",
@@ -175,7 +175,7 @@ fn bed_advices(i: &Inputs) -> impl Iterator<Item = Advice> {
             Advice {
                 kind: Kind::Bed,
                 text: crate::tr_format!(
-                    "Стіл грітиметься до {temp:.0} °C — для «{plate}» це забагато. Перевірте, який стіл на принтері, і наріжте заново."
+                    "Стіл нагріється до {temp:.0} °C, а для {plate} ця температура зависока. Перевірте, який стіл установлено на принтері, і наріжте модель заново."
                 ),
                 row: Some(Row {
                     label: "Нагрів столу",
@@ -214,12 +214,12 @@ fn filament_advice(i: &Inputs) -> Option<Advice> {
                 Advice {
                     kind: Kind::Filament,
                     text: crate::tr_format!(
-                        "Нарізано для {types}, а на зовнішній котушці — {loaded}. Друк піде саме з неї: замініть котушку або наріжте заново."
+                        "Модель нарізано для {types}, а на зовнішній котушці принтера — {loaded}. Установіть котушку {types} або наріжте модель для {loaded}."
                     ),
                     row: Some(Row {
                         label: "Філамент",
                         fact: crate::tr_format!("у файлі {types}, на зовнішній котушці — {loaded}"),
-                        also: Some("Друк піде із зовнішньої котушки: можна замінити й саму котушку."),
+                        also: Some("Друк виконується із зовнішньої котушки, тому можна замінити й саму котушку."),
                     }),
                 }
             })
@@ -244,12 +244,12 @@ fn filament_advice(i: &Inputs) -> Option<Advice> {
                 Advice {
                     kind: Kind::Filament,
                     text: crate::tr_format!(
-                        "Нарізано для {types}, а в AMS — {loaded}. Друк піде із зовнішньої котушки, не з AMS: перевірте, який філамент на ній."
+                        "Модель нарізано для {types}, а в AMS завантажено {loaded}. Друк виконується із зовнішньої котушки, а не з AMS. Перевірте, який філамент на ній установлено."
                     ),
                     row: Some(Row {
                         label: "Філамент",
                         fact: crate::tr_format!("у файлі {types}, в AMS — {loaded}"),
-                        also: Some("Друк піде із зовнішньої котушки, не з AMS: перевірте, який філамент на ній."),
+                        also: Some("Друк виконується із зовнішньої котушки, а не з AMS. Перевірте, який філамент на ній установлено."),
                     }),
                 }
             })
@@ -485,20 +485,20 @@ mod tests {
                 .map(|r| format!("{}: {} {}", r.label, r.fact, r.also.unwrap_or_default()))
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert!(!text.contains("наріжте заново"), "{text}");
+            assert!(!text.contains("наріжте"), "{text}");
             for (shown, facts) in [
                 (nozzle, vec!["у файлі 0,6 мм", "у програмі вибрано 0,4 мм"]),
                 (bed, vec!["у файлі Cool Plate", "у програмі вибрано Textured PEI Plate"]),
                 (hot, vec!["до 65 °C", "забагато для Cool Plate"]),
                 (spool, vec!["у файлі PETG", "на зовнішній котушці — PLA", "замінити й саму котушку"]),
-                (ams, vec!["у файлі PETG", "в AMS — PLA", "не з AMS", "перевірте"]),
+                (ams, vec!["у файлі PETG", "в AMS — PLA", "не з AMS", "Перевірте, який філамент"]),
             ] {
                 for fact in facts {
                     assert!(!shown || text.contains(fact), "{fact}: {text}");
                 }
             }
         }
-        assert!(FIX.contains("стоїть на принтері") && FIX.contains("наріжте заново"));
+        assert!(FIX.contains("встановлено на принтері") && FIX.contains("наріжте модель заново"));
     }
 
     #[test]

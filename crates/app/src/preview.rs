@@ -829,7 +829,18 @@ impl Workspace {
 
 impl Workspace {
     /// Зберігає нарізаний результат: `.gcode.3mf` (для друку з картки A1) або чистий `.gcode`.
+    /// Якщо чат змінював налаштування, спершу показує, які саме.
     pub fn prompt_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.slice_state, crate::workspace::SliceState::Done(_))
+            && let Some(list) = self.chat_list()
+        {
+            return self.open_export_dialog(list, window, cx);
+        }
+        self.export_now(window, cx);
+    }
+
+    /// Експорт із діалогу, де зміни чату вже видно.
+    pub(crate) fn export_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let crate::workspace::SliceState::Done(out) = &self.slice_state else {
             self.toast(
                 crate::widgets::ToastKind::Warning,

@@ -590,6 +590,11 @@ fn label_places(schema: &settings::Schema) -> Rc<std::collections::HashMap<Strin
 /// поля рядка, не лише першого («High Temp Plate · Other layers»), а однаковий підпис кількох
 /// полів профілю уточнює секція («Inner wall (Line width)»).
 pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
+    option_label_in(schema, key, false)
+}
+
+/// `section` — секція завжди й спереду: «Прискорення · Верхня поверхня». Для місць, де поруч немає інших полів.
+pub(crate) fn option_label_in(schema: &settings::Schema, key: &str, section: bool) -> String {
     let locale = crate::i18n::locale();
     let own = schema
         .options
@@ -611,11 +616,12 @@ pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
         (None, own) => own.unwrap_or_else(|| key.to_owned()),
     };
     let group = place
-        .filter(|p| p.ambiguous)
+        .filter(|p| p.ambiguous || section)
         .and_then(|p| schema.pages(p.kind).get(p.page)?.groups.get(p.group))
         .map(|g| g.title(locale))
         .filter(|t| !t.is_empty());
     match group {
+        Some(group) if section => format!("{group} · {label}"),
         Some(group) => format!("{label} ({group})"),
         None => label,
     }
