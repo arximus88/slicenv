@@ -28,10 +28,10 @@ use crate::{
 /// Від чого залежить G-code пластини.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct SliceStamp {
-    epoch: u64,
+    pub(crate) epoch: u64,
     engine: u64,
     settings: u64,
-    content: u64,
+    pub(crate) content: u64,
 }
 
 #[cfg(test)]

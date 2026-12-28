@@ -193,7 +193,7 @@
   "шрифти IBM Plex не завантажились: {err:#}": "Could not load IBM Plex fonts: {err:#}",
   "тема — валідний JSON": "Theme must be valid JSON",
   "порожній об’єкт": "Empty object",
-  "Масштаб має бути від 0,1 до 10000 %": "Scale must be between 0.1 and 10000%",
+  "Масштаб має бути від 0,1 до 10000 %": "Scale must be between 0.1 and 10000 %",
   "Розкласти не вдалося: {err:#}": "Arrangement failed: {err:#}",
   "файл не відкрито": "File is not open",
   "проєкт не завантажено": "Project is not loaded",
@@ -526,7 +526,6 @@
   "Перемістити": "Move",
   "Повернути": "Rotate",
   "Масштаб": "Scale",
-  "Масштаб має бути від 0,1 до 10000 %": "Scale must be between 0.1 and 10000 %",
   "Координати": "Coordinates",
   "Світ": "World",
   "Об’єкт": "Object",
@@ -3104,7 +3103,7 @@
   "Підключення принтерів і профілі, доступні в панелі «Друк».": "Printer connections and the profiles available in the Print panel.",
   "Доступ AI-програм до відкритого проєкту. Кожне підключення вмикається окремо.": "AI programs’ access to the open project. Each connection is turned on separately.",
   "Версія, ліцензія та відомості про систему.": "Version, license and system information.",
-  "Показує контури шарів до завершення нарізки. Потребує завантаження з GitHub (близько 100 КБ).": "Shows layer outlines before slicing finishes. Requires a download from GitHub (about 100 KB).",
+  "Показує наближений вигляд шарів у «Перегляді» ще до нарізки. Потребує завантаження з GitHub (менше 1 МБ).": "Shows an approximate view of the layers in Preview before slicing. Requires a download from GitHub (under 1 MB).",
   "Вимикає Bambu Cloud, зв’язок із чатом Claude і завантаження з інтернету. Принтери в локальній мережі залишаються доступними.": "Turns off Bambu Cloud, the Claude chat connection and internet downloads. Printers on the local network remain available.",
   "Мережевий плагін Bambu Lab із закритим кодом, потрібний для Bambu Cloud. Видалення скасовує згоду на його завантаження.": "Bambu Lab’s closed-source network plugin, required for Bambu Cloud. Removing it withdraws consent to download it.",
   "Застосовується до інтерфейсу й назв параметрів, якщо рушій має переклад.": "Applies to the interface and to setting names if the engine provides a translation.",
@@ -3206,5 +3205,6 @@
   "Лишилося попереднє значення.": "The previous value is kept.",
   "«{label}»: поле порожнє.": "“{label}”: the field is empty.",
   "найменше значення — {}": "the lowest value is {}",
-  "найбільше значення — {}": "the highest value is {}"
+  "найбільше значення — {}": "the highest value is {}",
+  "Наближений вигляд шарів. Заповнення, підтримки, час і філамент з’являться після нарізки.": "Approximate view of the layers. Infill, supports, time and filament appear after slicing."
 }
