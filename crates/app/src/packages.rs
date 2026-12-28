@@ -422,7 +422,8 @@ impl Workspace {
                         if this.packages.cancel.load(std::sync::atomic::Ordering::Acquire) {
                             this.packages.status = "Скасовано".into();
                         } else {
-                            this.packages.status = "Операцію не завершено".into();
+                            // Причину каже червоний рядок поруч.
+                            this.packages.status = String::new();
                             let e = if !e.chain().any(|c| c.is::<cloud::http::Unreachable>()) {
                                 crate::i18n::tr_error(&e)
                             } else if installing {

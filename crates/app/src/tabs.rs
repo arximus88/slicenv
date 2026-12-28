@@ -378,6 +378,26 @@ impl Workspace {
         }
     }
 
+    /// Документ `epoch` записано в `target`. Вкладка, чий файл це був, лишається єдиним місцем,
+    /// де її вміст ще є: позначаємо її незбереженою, і Ctrl+S знову спитає шлях.
+    pub(crate) fn file_replaced(&mut self, epoch: u64, target: &Path) {
+        if self.project_epoch != epoch
+            && self.path.as_deref().is_some_and(|p| crate::save_flow::same_file(p, target))
+        {
+            self.edited = true;
+            self.save_target = None;
+        }
+        for tab in &mut self.tabs {
+            if let Tab::Parked(doc) = tab
+                && doc.epoch != epoch
+                && crate::save_flow::same_file(&doc.path, target)
+            {
+                doc.edited = true;
+                doc.save_target = None;
+            }
+        }
+    }
+
     /// Вкладка припаркованого документа з цим файлом. Безіменні проєкти файлу не мають.
     pub(crate) fn parked_tab(&self, path: &Path) -> Option<usize> {
         self.tabs
@@ -645,6 +665,9 @@ impl Workspace {
             return false;
         };
         let result = doc.save(store.as_deref(), &target);
+        if result.is_ok() {
+            self.file_replaced(document, &target);
+        }
         let saved = result.is_ok();
         self.report_saved(&target, result, cx);
         if saved && close {

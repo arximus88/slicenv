@@ -55,3 +55,45 @@
 - Прискорюйте очікування генерації й нарізки (2×–4× або чиста склейка), але **не прискорюйте** момент заміни однієї деталі на місці й клік на «Друкувати» — саме вони доносять суть.
 - Не показуйте в кадрі вікно з активним кодом підключення (`Get a code`).
 - Там, де майданчик підтримує MP4/WebM (X, Reddit, Telegram), завантажуйте відео замість важкого GIF.
+
+---
+
+## YouTube: 75–90 с, з того самого запису
+
+Знімається один дубль, з нього монтуються три версії: YouTube (75–90 с), ролик для дописів (35 с) і GIF (8 с).
+YouTube відрізняється тим, що глядач бачить увесь шлях разом із підключенням і розуміє, де межа: друкує людина.
+
+| Час | Кадр | Титр (EN / UK) |
+|---|---|---|
+| 0:00–0:06 | Готовий результат: деталі на пластинах, поруч чат | *From Claude 3D Builds straight to your print plate* / *Claude 3D Builds проєктує. Slicenv готує до друку* |
+| 0:06–0:18 | «Налаштування → Claude і MCP»: перемикач, стан «Підключено» | *Connect once* / *Підключення потрібне один раз* |
+| 0:18–0:34 | Запит у чаті, модель, деталі з’являються на двох пластинах | *Claude designs the part and places it on the plates* / *Claude проєктує деталь і розкладає її на пластини* |
+| 0:34–0:48 | «Make the lid 2 mm thicker and replace only it» — без прискорення | *One part changes, the rest stays* / *Змінюється одна деталь, решта залишається* |
+| 0:48–1:02 | Нарізка, чат дивиться на шари, у Slicenv — «Перегляд» | *Sliced on your computer, checked layer by layer* / *Нарізка на вашому комп’ютері, перевірка по шарах* |
+| 1:02–1:12 | Людина відкриває діалог друку | *Only you can start the print* / *Друк запускаєте лише ви* |
+| 1:12–1:20 | Надрукована коробка в руках (якщо встигли надрукувати) | — |
+| 1:20–1:28 | `slicenv.borys.app`, дрібно: Experimental, потрібен платний план Claude, моделі проходять через сервер Slicenv | *Free and open source* / *Безплатно, відкритий код* |
+
+Титри англійською вшито в кадр, українські — окремим файлом субтитрів `.srt`. Голос не потрібен.
+
+### Хто що робить
+
+1. **Людина записує** на Windows (OBS, 1920×1080, 60 кадрів/с, без звуку): claude.ai і Slicenv поруч. Чат потребує її облікового
+   запису, тож агент цього не зніме. Два дублі поспіль, без пауз на монтаж.
+2. **Перед записом:** Slicenv англійською, порожній проєкт, у браузері окреме вікно без вкладок, закладок і бічної панелі зі списком
+   чатів; сповіщення вимкнено. «Додатково» зі власним сервером у кадр не потрапляє.
+3. **Прогін без запису:** той самий запит від початку до кінця. Якщо він не вдається двічі поспіль, спершу виправляється причина.
+4. **Агент монтує** (HyperFrames, як ролик 0.1.7 у `slicenv-promo`): обрізання, наближення, титри, три версії, обкладинка 1280×720.
+5. **Людина переглядає** кадр за кадром на приватні дані й сама викладає на YouTube.
+6. Ідентифікатор відео — у конфігурацію сайту, посилання — у README і дописи.
+
+### Дані для YouTube
+
+- **Назва:** `Claude 3D Builds to print plate: Slicenv 0.2.0`
+- **Опис:**
+  > Claude 3D Builds designs a part in a chat. Slicenv puts it on your print plate, replaces a single part when the design changes, slices it with OrcaSlicer or Bambu Studio on your computer and shows every layer. Only you can start the print.
+  >
+  > Slicenv is a free, open-source desktop app for Linux, Windows and macOS: https://slicenv.borys.app
+  >
+  > The connection to Claude is experimental. It needs a paid Claude plan, and models pass through the Slicenv server without end-to-end encryption. Slicenv is an independent project, not affiliated with Anthropic, Bambu Lab or OrcaSlicer.
+- **Видимість:** спершу «Доступ за посиланням», публічно — після перевірки сторінки сайту.

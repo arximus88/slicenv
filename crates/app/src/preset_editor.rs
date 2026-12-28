@@ -243,19 +243,36 @@ impl TextKind {
     }
 }
 
-/// Чому введене не прийнято — словами; поле тим часом повернулося до попереднього значення.
+/// Чому введене не прийнято; поле тим часом повернулося до попереднього значення.
 fn refused_value(schema: &Schema, key: &str, entered: &str) -> String {
+    format!("{} {}", refusal(schema, key, entered), crate::i18n::tr("Лишилося попереднє значення."))
+}
+
+/// Чому введене не прийнято — словами.
+pub(crate) fn refusal(schema: &Schema, key: &str, entered: &str) -> String {
     let def = schema.options.get(key);
     let label = def.map_or_else(|| key.to_owned(), |d| d.label(crate::i18n::locale()).to_owned());
+    if entered.trim().is_empty() {
+        return crate::tr_format!("«{label}»: поле порожнє.");
+    }
+    let number = entered.trim().trim_end_matches('%').replace(',', ".").parse::<f64>().ok();
+    let limit = def.zip(number).and_then(|(d, n)| {
+        let text = |v: f64| crate::i18n::decimal(&v.to_string());
+        match (d.min, d.max) {
+            (Some(min), _) if n < min => Some(crate::tr_format!("найменше значення — {}", text(min))),
+            (_, Some(max)) if n > max => Some(crate::tr_format!("найбільше значення — {}", text(max))),
+            _ => None,
+        }
+    });
     let expected = match def.map(|d| d.kind.scalar()) {
         Some(OptionType::Int) => "потрібне ціле число",
         Some(OptionType::Float | OptionType::Percent) => "потрібне число",
         Some(OptionType::FloatOrPercent) => "потрібне число або відсоток",
         _ => "таке значення не підходить",
     };
-    let expected = crate::i18n::tr(expected);
+    let expected = limit.unwrap_or_else(|| crate::i18n::tr(expected));
     let entered: String = entered.chars().take(24).collect();
-    crate::tr_format!("«{label}»: {expected}, а введено «{entered}». Лишилося попереднє значення.")
+    crate::tr_format!("«{label}»: {expected}, а введено «{entered}».")
 }
 
 fn text_kind(schema: &Schema, key: &str) -> TextKind {
@@ -1895,6 +1912,8 @@ mod tests {
     fn a_refused_value_is_explained_in_plain_words() {
         let text = refused_value(schema(), "layer_height", "abc");
         assert_eq!(text, "«Висота шару»: потрібне число, а введено «abc». Лишилося попереднє значення.");
+        assert_eq!(refusal(schema(), "layer_height", "-0.2"), "«Висота шару»: найменше значення — 0, а введено «-0.2».");
+        assert_eq!(refusal(schema(), "layer_height", " "), "«Висота шару»: поле порожнє.");
         assert!(refused_value(schema(), "wall_loops", "2.5").contains("ціле число"));
         assert!(!refused_value(schema(), "layer_height", &"x".repeat(500)).contains(&"x".repeat(25)));
     }

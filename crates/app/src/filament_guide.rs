@@ -22,7 +22,7 @@ use crate::{
     filament_color::hex_rgb,
     i18n::tr,
     theme::zed,
-    ui::{self, IconName, Tooltip},
+    ui::{self, IconName, PrimaryAction as _, Tooltip},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
@@ -419,7 +419,7 @@ impl FilamentGuide {
         let nozzle = format!(
             "{} {} {}{}",
             tr("від"),
-            f.min_nozzle,
+            crate::i18n::decimal(&f.min_nozzle.to_string()),
             tr("мм"),
             if f.hardened_nozzle { tr(", загартована сталь") } else { String::new() }
         );
@@ -629,7 +629,7 @@ impl Workspace {
                             .child(ui::accent_button("guide-use", IconName::Check, "Вибрати філамент", ready).when_some(
                                 choice,
                                 |d, (profile, color)| {
-                                    d.on_click(cx.listener(move |ws, _, window, cx| {
+                                    d.on_primary(cx.listener(move |ws, _, window, cx| {
                                         ws.use_guide_filament(&profile, color.as_deref(), window, cx);
                                         ws.close_modal(cx);
                                     }))
