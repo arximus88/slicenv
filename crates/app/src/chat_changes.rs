@@ -46,6 +46,34 @@ pub(crate) fn chosen<'a>(selection: &'a slicer::Selection, key: &str) -> &'a str
     }
 }
 
+/// Повна назва частих параметрів: у редакторі їхні підписи («Периметри», «Перший шар») пояснює
+/// секція, а в списку її немає.
+fn plain_label(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "nozzle_temperature" => "Температура сопла",
+        "nozzle_temperature_initial_layer" => "Температура сопла на першому шарі",
+        "enable_support" => "Підтримки",
+        "outer_wall_speed" => "Швидкість друку зовнішніх периметрів",
+        "inner_wall_speed" => "Швидкість друку внутрішніх периметрів",
+        "sparse_infill_speed" => "Швидкість друку розрідженого заповнення",
+        "internal_solid_infill_speed" => "Швидкість друку суцільного заповнення",
+        "top_surface_speed" => "Швидкість друку верхньої поверхні",
+        "initial_layer_speed" => "Швидкість друку першого шару",
+        "initial_layer_infill_speed" => "Швидкість заповнення першого шару",
+        "bridge_speed" => "Швидкість друку мостів",
+        "support_speed" => "Швидкість друку підтримок",
+        "travel_speed" => "Швидкість холостого ходу",
+        "default_acceleration" => "Прискорення під час звичайного друку",
+        "outer_wall_acceleration" => "Прискорення під час друку зовнішніх периметрів",
+        "inner_wall_acceleration" => "Прискорення під час друку внутрішніх периметрів",
+        "initial_layer_acceleration" => "Прискорення під час друку першого шару",
+        "travel_acceleration" => "Прискорення під час холостого ходу",
+        "fan_min_speed" => "Найменша швидкість вентилятора деталі",
+        "fan_max_speed" => "Найбільша швидкість вентилятора деталі",
+        _ => return None,
+    })
+}
+
 fn profile_label(key: &str) -> String {
     tr(match key {
         "machine" => "Принтер",
@@ -133,8 +161,7 @@ impl Workspace {
         } else {
             match row.key.as_str() {
                 "curr_bed_type" => tr("Тип столу"),
-                "nozzle_temperature" => tr("Температура сопла"),
-                "nozzle_temperature_initial_layer" => tr("Температура сопла на першому шарі"),
+                key if plain_label(key).is_some() => tr(plain_label(key).unwrap_or_default()),
                 key => {
                     // Підписи температур і швидкостей («Перший шар») без секції нічого не кажуть.
                     let section = mcp::changes::rank(&row.subject, key) < 3;
@@ -158,7 +185,9 @@ impl Workspace {
         let default = || self.settings_schema.options.get(&row.key).map(|d| &d.default);
         let value = value.as_ref().or_else(default);
         if row.subject == Subject::Profile || row.key == "curr_bed_type" {
-            return value.and_then(Value::as_str).unwrap_or("—").to_owned();
+            let name = value.and_then(Value::as_str).unwrap_or("—");
+            // «Bambu ABS @BBL A1» — як у списку вибору, без принтера.
+            return name.split(" @").next().unwrap_or(name).to_owned();
         }
         if value.is_some_and(settings::is_nil) {
             return tr("за профілем принтера");
@@ -295,6 +324,8 @@ pub(crate) fn note(
 pub(crate) fn with_block(body: impl IntoElement, block: Option<AnyElement>) -> gpui::Div {
     // Прокручується обгортка, а не саме тіло: інакше тіло стискало б картки, щоб уміститися.
     let body = div().id("dialog-body").min_h_0().overflow_y_scroll().child(body);
+    // Лінія показує, що тіло під блоком прокручується, а не обірване.
+    let block = block.map(|b| div().flex_none().border_t_1().border_color(zed().border_variant).child(b));
     div().flex().flex_col().min_h_0().child(body).children(block)
 }
 
@@ -356,8 +387,7 @@ pub(crate) fn block(ws: &Workspace, list: Option<&Rc<ChatList>>, cx: &mut Contex
         .items_start()
         .gap(px(6.))
         .mx(px(14.))
-        .mt(px(8.))
-        .mb(px(12.))
+        .my(px(12.))
         .p(px(8.))
         .rounded(crate::theme::radius())
         .border_1()
@@ -396,13 +426,13 @@ pub(crate) fn block(ws: &Workspace, list: Option<&Rc<ChatList>>, cx: &mut Contex
                             .gap(px(6.))
                             .pt(px(2.))
                             .child(
-                                ui::ghost_button("chat-revert", Some(IconName::Undo2), "Повернути попередні")
+                                ui::ghost_button("chat-revert", Some(IconName::Undo2), "Повернути попередні значення")
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(|ws, _, window, cx| ws.revert_chat_changes(window, cx))),
                             )
                             .when(hidden > 0, |d| {
-                                d.child(ui::ghost_button("chat-all", None, "Показати всі").on_click(cx.listener(
+                                d.child(ui::ghost_button("chat-all", None, "Показати всі зміни").on_click(cx.listener(
                                     |ws, _, _, cx| {
                                         ws.chat_changes_all = true;
                                         cx.notify();

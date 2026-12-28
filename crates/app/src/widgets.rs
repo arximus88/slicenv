@@ -1216,12 +1216,12 @@ pub type ModalBuilder = Rc<
 
 thread_local! {
     /// Місце для діалогу в поточному вікні; оновлює `overlays` перед кожною побудовою.
-    static MODAL_ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(720.) };
+    static MODAL_ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(860.) };
 }
 /// Відступ діалогу згори й найбільша висота, за якої низ із кнопками лишається у вікні.
 fn modal_room(viewport: f32) -> (f32, f32) {
     let top = if viewport < 860. { 32. } else { 72. };
-    (top, (viewport - top - 32.).clamp(240., 720.))
+    (top, (viewport - top - 32.).clamp(240., 860.))
 }
 
 /// Каркас модалки: заголовок, тіло, дії; зверху по центру, вікно під нею приглушене (`theme::scrim`).

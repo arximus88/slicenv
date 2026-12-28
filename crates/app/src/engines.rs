@@ -593,7 +593,7 @@ pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
     option_label_in(schema, key, false)
 }
 
-/// `section` — секція завжди: «Звичайний друк (Прискорення)». Для місць, де поруч немає інших полів.
+/// `section` — секція завжди й спереду: «Прискорення · Верхня поверхня». Для місць, де поруч немає інших полів.
 pub(crate) fn option_label_in(schema: &settings::Schema, key: &str, section: bool) -> String {
     let locale = crate::i18n::locale();
     let own = schema
@@ -621,6 +621,7 @@ pub(crate) fn option_label_in(schema: &settings::Schema, key: &str, section: boo
         .map(|g| g.title(locale))
         .filter(|t| !t.is_empty());
     match group {
+        Some(group) if section => format!("{group} · {label}"),
         Some(group) => format!("{label} ({group})"),
         None => label,
     }

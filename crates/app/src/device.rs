@@ -2568,7 +2568,7 @@ fn blocked_print_reason(blocker: print_paths::Blocker) -> &'static str {
         print_paths::Blocker::LanOffline => "Немає з’єднання з принтером",
         print_paths::Blocker::LanAddFound => "Потрібен код доступу принтера",
         print_paths::Blocker::LanAddManual => "Принтер ще не додано в мережі",
-        print_paths::Blocker::NoRoute => "Спершу додайте принтер у мережі",
+        print_paths::Blocker::NoRoute => "Щоб надіслати друк, додайте принтер у локальній мережі",
     }
 }
 
@@ -2585,7 +2585,7 @@ pub(crate) fn open_frame_warning(model_id: &str, types: &[String]) -> Option<Str
         .clone();
     open.then(|| {
         crate::tr_format!(
-            "Принтер відкритий — {warm} може деформуватися й відшаруватися. Рекомендовано PLA або PETG."
+            "У цього принтера немає закритої камери, тому деталь з {warm} може деформуватися й відклеїтися від столу. Для нього краще підходять PLA і PETG."
         )
     })
 }
@@ -3197,7 +3197,7 @@ impl Workspace {
                     print_paths::Blocker::LanOffline => "Немає з’єднання з принтером у локальній мережі: перевірте, що він увімкнений і в тій самій мережі.",
                     print_paths::Blocker::LanAddFound => "Принтер знайдено в локальній мережі: введіть код доступу з його екрана, і файл можна буде надіслати напряму.",
                     print_paths::Blocker::LanAddManual if open_plugin => "Відкритий плагін друкує через локальну мережу: додайте принтер за IP і кодом доступу. Друк через хмару вмикається в налаштуваннях плагіна.",
-                    print_paths::Blocker::LanAddManual => "Додайте принтер у локальній мережі за IP, серійним номером і кодом доступу з його екрана.",
+                    print_paths::Blocker::LanAddManual => "Щоб друкувати через локальну мережу, додайте принтер. Знадобляться його IP-адреса, серійний номер і код доступу. Код доступу показано на екрані принтера.",
                     print_paths::Blocker::NoRoute => "",
                 };
                 // Короткий стан поруч із назвою маршруту: видно й без вибору, не лише кольором.
@@ -3471,7 +3471,7 @@ impl Workspace {
                         .border_color(z.warning)
                         .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
                         .child(div().min_w_0().text_xs().whitespace_normal().child(crate::tr_format!(
-                            "Файл нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте заново для цього."
+                            "Модель нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте модель для {target}."
                         )))
                 });
 
@@ -3744,7 +3744,7 @@ impl Workspace {
                         .children(advice_block)
                         // Під неактивною кнопкою ця фраза суперечила б їй: там своя причина.
                         .when(show_summary && ready, |d| d.child(
-                            div().text_xs().text_color(z.text_muted).child(tr("Ці поради не блокують друк."))
+                            div().text_xs().text_color(z.text_muted).child(tr("Попри ці зауваження, друк можна надіслати."))
                         ))
                         .child(section("Як надіслати"))
                         .children(rows)
@@ -3772,10 +3772,21 @@ impl Workspace {
                     Some(
                         div()
                             .flex()
+                            .flex_wrap()
                             .flex_1()
                             .min_w_0()
                             .items_center()
                             .gap(px(6.))
+                            // Чому «Друкувати» неактивна — рядком над кнопками: поруч із ними речення ламалося.
+                            .children(waiting.map(|reason| {
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_right()
+                                    .text_color(z.text_muted)
+                                    .whitespace_normal()
+                                    .child(tr(reason))
+                            }))
                             .child(
                                 // Коротко, щоб ряд кнопок мав запас ширини (довші англійська й шрифти Windows).
                                 ui::ghost_button("print-export", Some(IconName::Download), "Експортувати…")
@@ -3787,17 +3798,7 @@ impl Workspace {
                                         ws.export_now(window, cx);
                                     })),
                             )
-                            // Чому «Друкувати» неактивна — поруч із нею, одним реченням.
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_right()
-                                    .text_color(z.text_muted)
-                                    .whitespace_normal()
-                                    .children(waiting.map(tr)),
-                            )
+                            .child(div().flex_1())
                             .child(
                                 ui::ghost_button("print-cancel", None, "Скасувати")
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
