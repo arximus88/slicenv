@@ -1265,7 +1265,7 @@ impl Workspace {
                         .items_start()
                         .gap(px(6.))
                         .pb(px(6.))
-                        .child(ui::icon(IconName::TriangleAlert).text_color(z.warning))
+                        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                         .child(div().flex_1().min_w_0().whitespace_normal().text_xs().child(text))
                 };
                 let (send_print, send_only) = (send.clone(), send.clone());

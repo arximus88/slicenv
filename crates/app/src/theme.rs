@@ -51,6 +51,9 @@ pub struct Zed {
     /// Заливка головної кнопки у шкірі GNOME і текст на ній.
     pub accent_fill: Hsla,
     pub on_accent_fill: Hsla,
+    /// Заливка кнопки, що запускає друк, і текст на ній.
+    pub go_fill: Hsla,
+    pub on_go_fill: Hsla,
     pub success: Hsla,
     pub warning: Hsla,
     pub error: Hsla,
@@ -80,6 +83,8 @@ pub struct Swatch {
     pub accent_border: Rgb,
     /// Акцент як заливка (кнопка головної дії в шкірі GNOME); у палітрах Zed — той самий акцент.
     pub accent_fill: Rgb,
+    /// Зелена заливка кнопки «Друкувати»: наступний крок після синьої «Нарізати».
+    pub go_fill: Rgb,
     pub success: Rgb,
     pub warning: Rgb,
     pub error: Rgb,
@@ -112,6 +117,7 @@ pub const ONE_DARK_SWATCH: Swatch = Swatch {
     accent: h(0x74ade8),
     accent_border: h(0x293b5b),
     accent_fill: h(0x74ade8),
+    go_fill: h(0xa1c181),
     success: h(0xa1c181),
     warning: h(0xdec184),
     error: h(0xd07277),
@@ -140,6 +146,7 @@ pub const ONE_LIGHT_SWATCH: Swatch = Swatch {
     accent: h(0x2867be),
     accent_border: h(0xa9c1e3),
     accent_fill: h(0x2867be),
+    go_fill: h(0x34764a),
     success: h(0x34764a),
     warning: h(0x93620a),
     error: h(0xb33b43),
@@ -167,6 +174,7 @@ pub const ADWAITA_DARK_SWATCH: Swatch = Swatch {
     accent: h(0x78aeed),
     accent_border: h(0x2b4467),
     accent_fill: h(0x3584e4),
+    go_fill: h(0x26a269),
     success: h(0x78e9ab),
     warning: h(0xffc252),
     error: h(0xff938c),
@@ -194,6 +202,7 @@ pub const ADWAITA_LIGHT_SWATCH: Swatch = Swatch {
     accent: h(0x1a62c0),
     accent_border: h(0xa8c4ea),
     accent_fill: h(0x3584e4),
+    go_fill: h(0x26a269),
     success: h(0x00713a),
     warning: h(0x8a5000),
     error: h(0xc01c28),
@@ -226,6 +235,11 @@ impl Skin {
     }
 }
 
+/// Текст на заливці [`Swatch::accent_fill`]: білий, як у libadwaita, поки його видно.
+fn on_fill(fill: Rgb) -> Rgb {
+    if contrast(WHITE, fill) >= AA_UI { WHITE } else { h(0x1b1b1f) }
+}
+
 impl Swatch {
     pub fn zed(&self) -> Zed {
         let c = |rgb: Rgb| rgb.hsla(0xff);
@@ -248,7 +262,9 @@ impl Swatch {
             accent_bg: self.accent.hsla(0x1a),
             accent_border: c(self.accent_border),
             accent_fill: c(self.accent_fill),
-            on_accent_fill: c(self.on_fill()),
+            on_accent_fill: c(on_fill(self.accent_fill)),
+            go_fill: c(self.go_fill),
+            on_go_fill: c(on_fill(self.go_fill)),
             success: c(self.success),
             warning: c(self.warning),
             error: c(self.error),
@@ -355,6 +371,7 @@ impl Swatch {
             accent: t.accent,
             accent_border: base.accent_border,
             accent_fill: t.accent,
+            go_fill: t.green,
             success: t.green,
             warning: t.yellow,
             error: t.red,
@@ -371,15 +388,6 @@ impl Swatch {
             *c = ensure_contrast(*c, &accent_surfaces, AA_TEXT);
         }
         s.with_accent(t.accent)
-    }
-
-    /// Текст на заливці [`Swatch::accent_fill`]: білий, як у libadwaita, поки його видно.
-    fn on_fill(&self) -> Rgb {
-        if contrast(WHITE, self.accent_fill) >= AA_UI {
-            WHITE
-        } else {
-            h(0x1b1b1f)
-        }
     }
 
     /// Текст на заливці акцентом (кнопки primary, бейджі).

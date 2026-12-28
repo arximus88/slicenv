@@ -393,7 +393,7 @@ pub(crate) fn block(ws: &Workspace, list: Option<&Rc<ChatList>>, cx: &mut Contex
         .border_1()
         .border_color(z.warning)
         .text_xs()
-        .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, count == 0))
         .child(
             div()
                 .flex()

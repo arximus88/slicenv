@@ -111,6 +111,8 @@ pub(crate) struct BarState {
     shown: Rc<Cell<Option<Density>>>,
     /// Рамка самої панелі у вікні — лише для знімка стану (`ui_state`).
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Ширина головної кнопки смуги готовності до нарізки: «Стоп» займає те саме місце.
+    pub(crate) action: Rc<Cell<f32>>,
 }
 
 impl BarState {
