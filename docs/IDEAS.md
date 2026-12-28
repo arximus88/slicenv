@@ -509,3 +509,7 @@ PR у SolidCraft (`tangency-labs`), щоб Slicenv знаходився так �
 - Успішні нарізки в `~/.cache/slicenv/sliced` ніколи не прибираються: потрібен строк або обмеження розміру.
 - MCP `transform_object` приймає зсув на 1e300 мм.
 - «Додати принтер»: дві-три залиті кнопки водночас.
+- Пропуск об’єктів (звіт — `docs/research/skip-objects.md` у гілці `t3/bambuddy`, `b053fd4`), перші правки після 0.2.0:
+  копії об’єкта отримують від рушія нові `identify_id`, які в OrcaSlicer 2.5.0 не збігаються з `pick_N.png`; у сумісному режимі
+  `slice_info.config` не має жодного `<object>`, хоча `label_object_enabled = true`. Тест: номери в G-code,
+  `slice_info.config` і `pick_N.png` однакові.
