@@ -84,7 +84,7 @@ No. The engines (both AGPL-3.0) and the optional closed-source Bambu plugin are 
 |---|---|
 | **Linux x86_64** (Wayland/X11) | Main platform. Packages tested on Arch, Fedora, Ubuntu, Debian, openSUSE and NixOS. |
 | **Windows 10/11 x64** | Works and is tested on real hardware. Installer or portable zip. |
-| **macOS** (Apple Silicon / Intel) | Experimental: the code is ported but not yet run on a real Mac. No Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
+| **macOS** (Apple Silicon) | Experimental: the code is ported but not yet run on a real Mac. For Intel Macs, build from source. No Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
 
 ## Install
 

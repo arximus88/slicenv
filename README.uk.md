@@ -89,7 +89,7 @@ Slicenv 0.2.0, виміри 24 грудня 2026 року на Ryzen 7 7840HS / 
 |---|---|
 | **Linux x86_64** (Wayland/X11) | Основна платформа. Пакети перевірено на Arch, Fedora, Ubuntu, Debian, openSUSE і NixOS. |
 | **Windows 10/11 x64** | Працює, перевірено на справжній машині. Інсталятор або портативний zip. |
-| **macOS** (Apple Silicon / Intel) | Експериментально: код портовано, але на справжньому Mac ще не запускався. Без Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
+| **macOS** (Apple Silicon) | Експериментально: код портовано, але на справжньому Mac ще не запускався. Для Mac з Intel — лише збірка з коду. Без Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
 
 ## Встановлення
 
