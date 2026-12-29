@@ -369,7 +369,7 @@ fn note(text: String, color: gpui::Hsla) -> gpui::Div {
         .py(px(4.))
         .text_xs()
         .text_color(color)
-        .child(ui::icon(IconName::Info).flex_none())
+        .child(ui::lead_icon(IconName::Info, color, true))
         .child(div().flex_1().min_w_0().whitespace_normal().child(text))
 }
 

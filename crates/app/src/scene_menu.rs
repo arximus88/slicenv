@@ -12,6 +12,7 @@ use crate::{
     menu::{Entry, Item},
     ui::IconName,
     widgets::ToastKind,
+    save_flow::SaveType,
     workspace::{Page, Workspace},
 };
 
@@ -28,6 +29,8 @@ pub enum SceneMenuKind {
     },
     /// Об’єкт; дії діють на весь вибір, до якого він входить.
     Object(InstanceRef),
+    /// Виділений у списку діапазон висот.
+    Range,
 }
 
 pub struct SceneMenu {
@@ -65,7 +68,7 @@ impl Workspace {
         self.file_menu = None;
         let kind = if let Some(key) = self.hit_test(position) {
             // Правий клік на об’єкті з поточного вибору діє на весь вибір, інакше вибирає його.
-            if !self.selected_instances.contains(&key) || self.selected_volume.is_some() {
+            if !self.selected_instances.contains(&key) || self.selected_volume.is_some() || self.selected_range().is_some() {
                 self.select_instance(Some(key), window, cx);
             }
             SceneMenuKind::Object(key)
@@ -129,6 +132,7 @@ impl Workspace {
         let entries = match kind {
             SceneMenuKind::Bed { plate, at } => self.bed_entries(plate, at),
             SceneMenuKind::Object(key) => self.object_entries(key),
+            SceneMenuKind::Range => range_menu(),
         };
         crate::menu::render(
             "scene-menu",
@@ -273,7 +277,7 @@ impl Workspace {
             return;
         }
         self.file_menu = None;
-        if !self.selected_instances.contains(&key) || self.selected_volume.is_some() {
+        if !self.selected_instances.contains(&key) || self.selected_volume.is_some() || self.selected_range().is_some() {
             self.select_instance(Some(key), window, cx);
         }
         self.scene_menu = Some(SceneMenu {
@@ -281,6 +285,24 @@ impl Workspace {
             kind: SceneMenuKind::Object(key),
             open_sub: Vec::new(),
         });
+        cx.notify();
+    }
+
+    /// Правий клік на рядку діапазону висот: рядок виділяється, як від звичайного кліку.
+    pub(crate) fn open_range_menu(
+        &mut self,
+        key: InstanceRef,
+        index: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project.is_none() || self.modal.is_some() || self.jobs.is_running(JobKind::Open) {
+            return;
+        }
+        self.file_menu = None;
+        self.select_range(key, index, window, cx);
+        self.scene_menu = Some(SceneMenu { position, kind: SceneMenuKind::Range, open_sub: Vec::new() });
         cx.notify();
     }
 
@@ -311,7 +333,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Клавіші сцени без модифікаторів: «A» — розкласти.
+    /// Клавіші сцени без модифікаторів: «A» — розкласти, Enter — налаштування виділеного діапазону.
     pub fn scene_action_key(
         &mut self,
         key: &str,
@@ -323,6 +345,7 @@ impl Workspace {
                 self.arrange_selection_or_plate(window, cx);
                 true
             }
+            "enter" => self.open_range_settings(window, cx),
             _ => false,
         }
     }
@@ -354,6 +377,7 @@ impl Workspace {
     fn set_selection_keys(&mut self, keys: Vec<InstanceRef>) {
         self.selected = keys.last().copied();
         self.selected_volume = None;
+        self.selected_layer_range = None;
         self.selected_instances = keys;
     }
 
@@ -420,7 +444,8 @@ impl Workspace {
     // ---- дії над вибором ----
 
     pub fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_volume.is_some() {
+        // Виділено частину чи діапазон висот, а не об’єкт: Delete не має видалити його цілком.
+        if self.selected_volume.is_some() || self.selected_range().is_some() {
             return;
         }
         let keys = self.selection_keys();
@@ -1095,33 +1120,43 @@ impl Workspace {
             .as_deref()
             .and_then(|p| p.parent())
             .map_or_else(|| self.library_dir.clone(), PathBuf::from);
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target = crate::file_menu::prompt_save(window, "Експорт моделі STL", &dir, &name, &[SaveType::Stl]);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(mut target))) = target.await else {
+            let Some((target, _)) = target.await else {
                 return;
             };
-            if target
-                .extension()
-                .is_none_or(|e| !e.eq_ignore_ascii_case("stl"))
-            {
-                target.set_extension("stl");
-            }
-            this.update_in(cx, |this, _, cx| {
-                match project.export_stl(&keys, &target) {
-                    Ok(count) => this.toast(
-                        ToastKind::Success,
-                        crate::tr_format!(
-                            "Експортовано {} трикутників: {}",
-                            crate::group_digits(count),
-                            crate::shorten_home(&target)
-                        ),
-                        cx,
-                    ),
-                    Err(err) => this.toast(
-                        ToastKind::Error,
-                        crate::tr_format!("Не експортовано: {err:#}"),
-                        cx,
-                    ),
+            this.update(cx, |this, cx| {
+                this.write_stl(project, keys, target, cx, |count, target| {
+                    crate::tr_format!(
+                        "Експортовано {} трикутників: {}",
+                        crate::group_digits(count),
+                        crate::shorten_home(target)
+                    )
+                })
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Пише STL у фоні; `done` — текст сповіщення за кількістю трикутників і шляхом.
+    pub(crate) fn write_stl(
+        &mut self,
+        project: Project,
+        keys: Vec<InstanceRef>,
+        target: PathBuf,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(usize, &std::path::Path) -> String + 'static,
+    ) {
+        let file = target.clone();
+        let write = cx.background_executor().spawn(async move { project.export_stl(&keys, &file) });
+        cx.spawn(async move |this, cx| {
+            let result = write.await;
+            this.update(cx, |this, cx| match result {
+                Ok(count) => this.toast(ToastKind::Success, done(count, &target), cx),
+                Err(err) => {
+                    let err = crate::i18n::tr_error(&err);
+                    this.toast(ToastKind::Error, crate::tr_format!("Не експортовано: {err:#}"), cx)
                 }
             })
             .ok();
@@ -1559,6 +1594,18 @@ pub(crate) fn object_menu(s: &ObjectMenuState) -> Vec<Entry> {
     entries
 }
 
+fn range_menu() -> Vec<Entry> {
+    vec![
+        Item::new("Налаштування діапазону…")
+            .icon(IconName::SlidersHorizontal)
+            .shortcut("Enter")
+            .on(|ws, window, cx| {
+                ws.open_range_settings(window, cx);
+            })
+            .entry(),
+    ]
+}
+
 /// Підменю «Файл» об’єкта: джерело на диску, заміна, експорт, одиниці файлу.
 fn object_file_menu(s: &ObjectMenuState, one: impl Fn(Item) -> Entry, guard: impl Fn(Item) -> Entry) -> Vec<Entry> {
     let single = s.count == 1;
@@ -1850,7 +1897,10 @@ impl Workspace {
             Ok(Some(vec![key]))
         }) {
             self.collapsed_objects.remove(&key);
-            self.open_scoped_settings(index, window, cx);
+            if let Some(index) = index {
+                self.select_range(key, index, window, cx);
+            }
+            self.open_range_settings(window, cx);
         }
     }
 

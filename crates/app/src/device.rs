@@ -2517,6 +2517,12 @@ fn temp(current: Option<f64>, target: Option<f64>) -> String {
     }
 }
 
+/// Колір котушки, про який повідомив принтер.
+fn tray_color(tray: &cloud::Tray) -> Option<gpui::Hsla> {
+    let hex = tray.tray_color.as_deref()?.get(..8)?;
+    Some(gpui::rgba(u32::from_str_radix(hex, 16).ok()?).into())
+}
+
 /// Код типу столу з назви вибору пластини на «Підготовці» («Cool Plate» → "cool_plate").
 /// Код лишається собою; невідома назва — текстурований PEI, як і раніше.
 fn bed_code(label: &str) -> &str {
@@ -3297,7 +3303,7 @@ impl Workspace {
                                 .items_start()
                                 .gap(px(6.))
                                 .pt(px(2.))
-                                .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+                                .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                                 .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(text)),
                         )
                     });
@@ -3305,9 +3311,29 @@ impl Workspace {
                 // Куди: принтер одним рядком.
                 // Куди: одна велика картка — фото моделі, назва, модель і стан. Коли принтерів
                 // кілька, уся картка — поле вибору: розкриває список таких самих карток.
-                let card = |name: &str, model: &str, online: bool, cover: Option<&std::path::PathBuf>, strong: bool| {
-                    let state = tr(if online { "У мережі" } else { "Офлайн" });
-                    let line = if model.is_empty() || model == name { state } else { format!("{model} · {state}") };
+                let card = |name: &str, model: &str, online: bool, cover: Option<&std::path::PathBuf>, strong: bool, now: Option<&PrinterStatus>| {
+                    let mut line = tr(if online { "У мережі" } else { "Офлайн" });
+                    if !model.is_empty() && model != name {
+                        line = format!("{model} · {line}");
+                    }
+                    // Що робить і що в нього заправлено: за цим вирішують, чи надсилати саме сюди.
+                    let now = now.filter(|_| online);
+                    if let Some(s) = now.filter(|s| s.gcode_state.is_some()) {
+                        line = format!("{line} · {}", state_label(s.gcode_state.as_deref()));
+                        if let Some(p) = s.mc_percent.filter(|_| job::is_active(s.gcode_state.as_deref())) {
+                            line = format!("{line} {}", crate::i18n::percent(format!("{p:.0}")));
+                        }
+                    }
+                    let spool = now.and_then(|s| s.vt_tray.as_ref()).and_then(|t| {
+                        let kind = t.tray_type.as_deref().map(str::trim).filter(|k| !k.is_empty())?;
+                        Some((crate::tr_format!("Зовнішня котушка: {kind}"), tray_color(t)))
+                    });
+                    let heat: Vec<String> = now
+                        .into_iter()
+                        .flat_map(|s| [("Сопло", s.nozzle_temper, s.nozzle_target_temper), ("Стіл", s.bed_temper, s.bed_target_temper)])
+                        .filter(|(_, current, _)| current.is_some())
+                        .map(|(label, current, target)| format!("{} {}", tr(label), temp(current, target)))
+                        .collect();
                     div()
                         .flex()
                         .flex_1()
@@ -3358,9 +3384,33 @@ impl Workspace {
                                         .text_color(z.text_muted)
                                         .child(div().flex_none().size(px(8.)).rounded_full().bg(if online { z.success } else { z.text_placeholder }))
                                         .child(div().min_w_0().truncate().child(line)),
-                                ),
+                                )
+                                .when(spool.is_some() || !heat.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(12.))
+                                            .text_xs()
+                                            .text_color(z.text_muted)
+                                            .children(spool.map(|(text, color)| {
+                                                div()
+                                                    .flex()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap(px(6.))
+                                                    .children(color.map(|c| {
+                                                        div().flex_none().size(px(8.)).rounded_full().border_1().border_color(z.border).bg(c)
+                                                    }))
+                                                    .child(div().min_w_0().truncate().child(text))
+                                            }))
+                                            .children(heat.into_iter().map(|t| div().flex_none().child(t))),
+                                    )
+                                }),
                         )
                 };
+                // Знімок стану є лише для вибраного принтера.
+                let now = ws.cloud.status.as_ref().filter(|_| ws.cloud.selected.as_ref() == Some(&route_dev));
                 let current = choices.iter().find(|c| c.0 == route_dev);
                 let (name, model, online, cover) = match current {
                     Some((_, name, model, online, cover)) => (name.as_str(), model.as_str(), *online, cover.as_ref()),
@@ -3376,13 +3426,14 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .h(px(64.))
+                    .min_h(px(64.))
+                    .py(px(6.))
                     .px(px(8.))
                     .rounded(crate::theme::radius())
                     .border_1()
                     .border_color(if menu_open { z.accent } else { z.border_variant })
                     .bg(z.editor)
-                    .child(card(name, model, online, cover, true))
+                    .child(card(name, model, online, cover, true, now))
                     .when(pick, |d| {
                         d.cursor_pointer()
                             .hover(|h| h.bg(z.element_hover))
@@ -3441,7 +3492,7 @@ impl Workspace {
                                                 .cursor_pointer()
                                                 .when(picked, |d| d.bg(z.element_selected))
                                                 .hover(|h| h.bg(z.element_hover))
-                                                .child(card(name, model, *online, cover.as_ref(), picked))
+                                                .child(card(name, model, *online, cover.as_ref(), picked, None))
                                                 .when(picked, |d| d.child(ui::icon(IconName::Check).flex_none().text_color(z.accent)))
                                                 .on_click(cx.listener(move |ws, _, window, cx| {
                                                     ws.cloud.printer_menu = false;
@@ -3469,7 +3520,7 @@ impl Workspace {
                         .rounded(crate::theme::radius())
                         .border_1()
                         .border_color(z.warning)
-                        .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+                        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                         .child(div().min_w_0().text_xs().whitespace_normal().child(crate::tr_format!(
                             "Модель нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте модель для {target}."
                         )))
@@ -3502,7 +3553,7 @@ impl Workspace {
                         .border_1()
                         .border_color(z.border_variant)
                         .text_xs()
-                        .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+                        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                         .child(
                             div()
                                 .flex()
@@ -3532,6 +3583,7 @@ impl Workspace {
                 });
                 let grouped = advice_block.is_some();
                 let has_advices = !found_advices.is_empty();
+                let busy = found_advices.iter().any(|a| a.kind == preflight::Kind::Busy);
                 let advices = found_advices
                     .into_iter()
                     .filter(|a| !grouped || a.row.is_none())
@@ -3544,7 +3596,7 @@ impl Workspace {
                             .flex()
                             .items_start()
                             .gap(px(6.))
-                            .child(ui::icon(icon).flex_none().text_color(z.warning))
+                            .child(ui::lead_icon(icon, z.warning, true))
                             .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(a.text))
                     })
                     .collect::<Vec<_>>();
@@ -3726,6 +3778,8 @@ impl Workspace {
                     Some(b) => blocked_print_reason(b),
                     None => "Файл нарізано для іншого принтера",
                 });
+                // Зайнятий принтер нового завдання не почне: «можна надіслати» суперечило б пораді про це.
+                let note = waiting.or((show_summary && !busy).then_some("Попри ці зауваження, друк можна надіслати."));
                 crate::widgets::modal(
                     "Надіслати на друк",
                     560.,
@@ -3742,10 +3796,6 @@ impl Workspace {
                         .children(mismatch_note)
                         .children(advices)
                         .children(advice_block)
-                        // Під неактивною кнопкою ця фраза суперечила б їй: там своя причина.
-                        .when(show_summary && ready, |d| d.child(
-                            div().text_xs().text_color(z.text_muted).child(tr("Попри ці зауваження, друк можна надіслати."))
-                        ))
                         .child(section("Як надіслати"))
                         .children(rows)
                         .children(notice)
@@ -3777,8 +3827,9 @@ impl Workspace {
                             .min_w_0()
                             .items_center()
                             .gap(px(6.))
-                            // Чому «Друкувати» неактивна — рядком над кнопками: поруч із ними речення ламалося.
-                            .children(waiting.map(|reason| {
+                            // Чи можна надсилати й чому ні — завжди тут, рядком над кнопками: зі зміною
+                            // маршруту міняється текст, а не місце. Поруч із кнопками речення ламалося.
+                            .children(note.map(|reason| {
                                 div()
                                     .w_full()
                                     .text_xs()
@@ -3809,7 +3860,7 @@ impl Workspace {
                                 let send = send.clone();
                                 let connect_send = connect_send.clone();
                                 let demo = fake_route.is_some();
-                                ui::accent_button("print-send", send_icon, send_label, ready).when(ready, |b| {
+                                ui::go_button("print-send", send_icon, send_label, ready).when(ready, |b| {
                                     b.on_click(cx.listener(move |ws, _, window, cx| match route {
                                         // Фіктивна хмара відповідає як справжня: -26.
                                         Some(print_paths::Route::Cloud) if demo => {

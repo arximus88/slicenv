@@ -260,6 +260,8 @@ pub struct Workspace {
     pub history_pending: Option<project::history::Entry>,
     pub selected: Option<project::InstanceRef>,
     pub selected_volume: Option<usize>,
+    /// Виділений рядок діапазону висот; чинність перевіряє `selected_range`.
+    pub(crate) selected_layer_range: Option<crate::assembly::RangeRow>,
     pub selected_instances: Vec<project::InstanceRef>,
     pub collapsed_objects: std::collections::BTreeSet<project::InstanceRef>,
     pub show_modifiers: bool,
@@ -684,6 +686,7 @@ impl Workspace {
             history_pending: None,
             selected: None,
             selected_volume: None,
+            selected_layer_range: None,
             selected_instances: Vec::new(),
             collapsed_objects: Default::default(),
             show_modifiers: true,

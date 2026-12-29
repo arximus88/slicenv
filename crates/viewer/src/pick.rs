@@ -273,6 +273,26 @@ pub fn pick<K: Copy + PartialEq>(
     let Some(center) = ray(Vec2::ZERO) else {
         return Pick::Miss;
     };
+    match closest(items, clip, center, wait) {
+        None => Pick::Pending,
+        Some(Some((_, key))) => Pick::Hit(key),
+        Some(None) => near_thin(items, clip, center, ray).map_or(Pick::Miss, Pick::Hit),
+    }
+}
+
+/// Точка, у якій промінь влучає у видиму поверхню найближчої сітки.
+pub fn surface_point<K: Copy + PartialEq>(items: &[Item<K>], clip: Option<[f32; 4]>, ray: Ray) -> Option<DVec3> {
+    let (t, _) = closest(items, clip, ray, true)??;
+    Some(ray.0 + ray.1 * t)
+}
+
+/// Найближче влучання; `None` — без перебору великої сітки (`wait` = `false`) не відповісти.
+fn closest<K: Copy + PartialEq>(
+    items: &[Item<K>],
+    clip: Option<[f32; 4]>,
+    center: Ray,
+    wait: bool,
+) -> Option<Option<(f64, K)>> {
     let mut best = nearest(items.iter().filter(|i| matches!(i.shape, Shape::Ready(_))), center, clip);
     for item in items {
         let Shape::Raw(source, bounds) = &item.shape else {
@@ -283,7 +303,7 @@ pub fn pick<K: Copy + PartialEq>(
             continue;
         }
         if !wait && source.triangle_count() > SCAN_LIMIT {
-            return Pick::Pending;
+            return None;
         }
         if let Some(t) = item.cast(center, clip)
             && t < limit
@@ -291,10 +311,7 @@ pub fn pick<K: Copy + PartialEq>(
             best = Some((t, item.key));
         }
     }
-    match best {
-        Some((_, key)) => Pick::Hit(key),
-        None => near_thin(items, clip, center, ray).map_or(Pick::Miss, Pick::Hit),
-    }
+    Some(best)
 }
 
 fn nearest<'a, K: Copy + PartialEq + 'a>(

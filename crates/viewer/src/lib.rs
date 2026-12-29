@@ -11,6 +11,7 @@
 
 mod camera;
 pub mod gizmo;
+pub mod line_pick;
 pub mod measure;
 mod mesh;
 mod par;

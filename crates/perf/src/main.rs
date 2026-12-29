@@ -296,6 +296,30 @@ fn picking(report: &mut Report) -> Result<()> {
     Ok(())
 }
 
+/// Точка обертання й зуму «Перегляду»: промінь крізь усі показані лінії, раз на жест.
+fn line_picking(report: &mut Report) -> Result<()> {
+    if !report.wants("pick: line") {
+        return Ok(());
+    }
+    let toolpath = match std::env::var_os("SLICENV_PERF_GCODE") {
+        Some(_) => preview_toolpath()?.0,
+        None => gcode::parse(&lattice_gcode(1300))?,
+    };
+    let (lo, hi) = toolpath.bounds().context("траєкторія без екструзії")?;
+    let mut camera = Camera { pitch: 0.2, ..Camera::default() };
+    camera.frame_tight(lo, hi);
+    let all = 0..toolpath.segment_count();
+    for (name, y) in [("pick: line point", 0.), ("pick: line point, sky", 0.99)] {
+        let (origin, dir) = camera.ray(glam::Vec2::new(0., y), FRAME.0 as f32 / FRAME.1 as f32);
+        let cast = || viewer::line_pick::line_point(&toolpath, all.clone(), &[], origin, dir);
+        let median = report.time(name, 5, 100, || timed(|| _ = std::hint::black_box(cast())));
+        if let Some(ms) = median {
+            report.invariant(format!("{name}: {ms:.2} мс ≤ 15 мс, сегментів {}", all.end), ms <= 15.);
+        }
+    }
+    Ok(())
+}
+
 fn wait(renderer: &mut Renderer) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -772,6 +796,7 @@ fn run() -> Result<bool> {
     });
     headless(&mut report, &project, key)?;
     picking(&mut report)?;
+    line_picking(&mut report)?;
     if args.gpu {
         gpu(&mut report, &project, key)?;
         preview_gpu(&mut report)?;

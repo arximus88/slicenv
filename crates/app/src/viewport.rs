@@ -13,27 +13,6 @@ use crate::workspace::Workspace;
 const CONTEXT_CLICK_SLOP: f32 = 4.0;
 
 impl Workspace {
-    /// Точка сцени під курсором — опора для зуму: вхід променя в рамку моделі чи траєкторії,
-    /// інакше стіл.
-    pub fn scene_point(&self, position: gpui::Point<Pixels>) -> Option<glam::Vec3> {
-        let (origin, dir) = self.ray_at(position)?;
-        let bounds = self.scene_bounds();
-        if let Some((lo, hi)) = bounds
-            && let Some(t) = crate::objects::ray_box(origin, dir, lo, hi)
-        {
-            return Some(origin + dir * t);
-        }
-        if dir.z.abs() > 1e-4 {
-            let t = -origin.z / dir.z;
-            // Біля горизонту стіл «під курсором» за кілометри: зум чи зсув до такої точки одним
-            // рухом відкидали б камеру далеко від столів.
-            if t > 0.0 && t < self.camera.distance * 4.0 {
-                return Some(origin + dir * t);
-            }
-        }
-        None
-    }
-
     /// Рендерить кадр під поточний розмір в’юпорту (лише якщо щось змінилось) і малює його.
     fn paint_viewport(
         &mut self,
@@ -283,17 +262,15 @@ impl Workspace {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, e: &MouseDownEvent, _, _| {
-                    this.panning = Some(e.position);
-                    this.pan_grab = this.scene_point(e.position);
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    this.begin_pan(e.position, cx);
                     this.context_press = Some((e.position, false));
                 }),
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|this, e: &MouseDownEvent, _, _| {
-                    this.panning = Some(e.position);
-                    this.pan_grab = this.scene_point(e.position);
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    this.begin_pan(e.position, cx);
                 }),
             )
             .on_mouse_up(
@@ -387,7 +364,10 @@ impl Workspace {
                     this.refresh_tool_panel(window, cx);
                     false
                 } else {
-                    this.orbit_scene(delta, start);
+                    if start {
+                        this.grab_orbit(Some(from), cx);
+                    }
+                    this.orbit_scene(delta);
                     true
                 };
                 this.drag_from = Some(e.position);
@@ -406,14 +386,7 @@ impl Workspace {
                     } else {
                         1.
                     };
-                if !this.preferences.zoom_to_cursor {
-                    this.camera.zoom(amount);
-                } else {
-                    match this.scene_point(e.position) {
-                        Some(point) => this.camera.zoom_toward(point, amount),
-                        None => this.camera.zoom(amount),
-                    }
-                }
+                this.zoom_scene(e.position, amount, cx);
                 this.dirty = true;
                 this.notify_viewport(cx);
             }))

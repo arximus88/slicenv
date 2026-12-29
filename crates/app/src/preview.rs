@@ -11,6 +11,7 @@ use gpui::{Context, Entity, SharedString, Subscription, Task, Window, div, prelu
 use crate::ui::Raised as _;
 use crate::{
     jobs::{JobKind, JobTarget},
+    save_flow::SaveType,
     theme::zed,
     ui::{self, IconName},
     widgets::{Dropdown, DropdownEvent, Slider, SliderEvent},
@@ -156,6 +157,16 @@ impl Preview {
         let (_, to) = self.range(cx);
         let layer = self.toolpath.layers.get(to.checked_sub(1)?)?;
         Some((layer.segment_range.clone(), self.moves.read(cx).values().1))
+    }
+
+    /// Точка на показаній лінії друку, у яку влучає промінь.
+    pub(crate) fn line_point(&self, (origin, dir): (glam::Vec3, glam::Vec3), cx: &gpui::App) -> Option<glam::Vec3> {
+        let (from, _) = self.range(cx);
+        let first = self.toolpath.layers.get(from)?.segment_range.start;
+        let (top, moves) = self.top_layer(cx)?;
+        // «Фото» малює всі типи ліній.
+        let hidden = if self.photo_on() { &[] } else { self.built_for.hidden.as_slice() };
+        viewer::line_pick::line_point(&self.toolpath, first..(top.start + moves).min(top.end), hidden, origin, dir)
     }
 
     /// Траєкторія, яку зараз малює рендерер: «Фото», якщо режим увімкнено й буфер готовий.
@@ -869,13 +880,18 @@ impl Workspace {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target = crate::file_menu::prompt_save(
+            window,
+            "Експорт нарізаної пластини",
+            &dir,
+            &name,
+            &[SaveType::Sliced, SaveType::Gcode],
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(target))) = target.await else {
+            let Some((target, kind)) = target.await else {
                 return;
             };
-            let plain = target.extension().is_some_and(|e| e == "gcode")
-                && !target.to_string_lossy().ends_with(".gcode.3mf");
+            let plain = kind == SaveType::Gcode;
             // Поки діалог був відкритий, колір могли змінити: беремо чинний файл цієї пластини.
             let source = this
                 .read_with(cx, |this, _| match &this.slice_state {

@@ -187,12 +187,14 @@ struct Button {
     action: Option<Action>,
     /// Наступний крок: залита акцентом.
     primary: bool,
+    /// Запускає друк, а не готує до нього.
+    go: bool,
 }
 
 impl Button {
     fn new(icon: IconName, label: impl Into<String>, action: Action) -> Self {
         let label = label.into();
-        Self { icon, tip: label.clone(), label, short: None, keys: None, action: Some(action), primary: true }
+        Self { icon, tip: label.clone(), label, short: None, keys: None, action: Some(action), primary: true, go: false }
     }
 
     fn tip(mut self, tip: impl Into<String>) -> Self {
@@ -214,6 +216,12 @@ impl Button {
         if !on {
             self.action = None;
         }
+        self
+    }
+
+    /// Друк — зелена кнопка, підготовка до нього — синя.
+    fn go(mut self) -> Self {
+        self.go = true;
         self
     }
 
@@ -595,7 +603,8 @@ impl Workspace {
                     Button::new(IconName::Send, label, act(|ws, window, cx| ws.open_print_dialog(window, cx)))
                         .short(tr("Друкувати"))
                         .tip(tr("Вікно друку: перевірте все й підтвердьте там (Ctrl+P)"))
-                        .keys("Ctrl+P"),
+                        .keys("Ctrl+P")
+                        .go(),
                 )
             }
         }
@@ -722,7 +731,8 @@ pub(crate) const TINY: f32 = 260.;
 fn button_element(id: impl Into<gpui::ElementId>, button: Button, width: f32, cx: &mut Context<Workspace>) -> Stateful<gpui::Div> {
     let z = zed();
     let gnome = crate::theme::gnome();
-    let Button { icon, label, short, tip, keys, action, primary } = button;
+    let Button { icon, label, short, tip, keys, action, primary, go } = button;
+    let (fill, on_fill) = if go { (z.go_fill, z.on_go_fill) } else { (z.accent_fill, z.on_accent_fill) };
     let label: Option<SharedString> = if width < TINY {
         None
     } else if width < COMPACT {
@@ -749,11 +759,11 @@ fn button_element(id: impl Into<gpui::ElementId>, button: Button, width: f32, cx
                 .cursor_pointer()
                 .font_weight(FontWeight::SEMIBOLD)
                 .border_color(gpui::transparent_black())
-                .bg(z.accent_fill)
+                .bg(fill)
                 .shadow(crate::theme::fill_shadow())
-                .text_color(z.on_accent_fill)
-                .hover(|s| s.bg(z.accent_fill.opacity(0.88)))
-                .active(|s| s.bg(z.accent_fill.opacity(0.76))),
+                .text_color(on_fill)
+                .hover(|s| s.bg(fill.opacity(0.88)))
+                .active(|s| s.bg(fill.opacity(0.76))),
             (false, true) => d
                 .cursor_pointer()
                 .bg(z.element)
@@ -819,12 +829,20 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         .then(|| crate::guard_rails::chips(ws, said, cx))
         .flatten();
 
+    // Стан, підказка й кнопка — одне ціле праворуч: очі не ходять через усе вікно. Ліворуч лише
+    // фонова робота, яка кнопки не стосується. Відсоток скраю: коли росте напис, він не рухається.
     let left = div()
         .flex()
         .flex_1()
         .min_w_0()
         .items_center()
+        .when(width >= COMPACT, |d| d.children(ws.activity_line("ready-activity", true, cx)));
+    let state = div()
+        .flex()
+        .min_w_0()
+        .items_center()
         .gap(px(8.))
+        .children(counter)
         .children(mark.map(|m| div().flex_none().child(m)))
         .child(text)
         .children(progress.as_ref().map(|p| {
@@ -837,13 +855,12 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
                     Some(percent) => crate::tr_format!("{} % · {} с", percent, p.seconds),
                     None => crate::tr_format!("{} с", p.seconds),
                 })
-        }))
-        .children(counter)
-        .when(width >= COMPACT, |d| d.children(ws.activity_line("ready-activity", true, cx)));
+        }));
 
     let dismiss = view.dismiss.map(|action| {
         if width >= COMPACT {
             ui::ghost_button("ready-dismiss", None, "Лишити так")
+                .h(px(30.))
                 .text_color(z.text_muted)
                 .tooltip(|window, cx| {
                     Tooltip::new(crate::i18n::tr("Так і задумано — не нагадувати")).build(window, cx)
@@ -856,6 +873,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
     // Решта пластин — тихою дією поруч: головна кнопка про ту, що на екрані.
     let all = (several && width >= COMPACT && matches!(step, Step::Slice | Step::Reslice | Step::Print)).then(|| {
         ui::ghost_button("ready-slice-all", None, "Нарізати всі")
+            .h(px(30.))
             .text_color(z.text_muted)
             .tooltip(|window, cx| {
                 Tooltip::new(crate::i18n::tr("Нарізати всі пластини, які ще не нарізано")).build(window, cx)
@@ -869,7 +887,15 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
     // Крок змінився під курсором — це вже інша кнопка: почате на «Стоп» клацання не відкриє
     // друк, а підказка попередньої дії не лишиться висіти.
     let id = SharedString::from(format!("ready-{}", step.name()));
-    let button = button_element(id, view.button, width, cx);
+    // «Стоп» і «Друкувати» не вужчі за натиснуту «Нарізати»: праворуч нічого не стрибає.
+    let action = ws.project_bar.action.clone();
+    let slice = matches!(step, Step::Slice | Step::Reslice);
+    let button = button_element(id, view.button, width, cx)
+        .relative()
+        .when(matches!(step, Step::Slicing | Step::Print | Step::Sending) && width >= COMPACT, |d| d.min_w(px(action.get())))
+        .when(slice, |d| {
+            d.child(gpui::canvas(move |b, _, _| action.set(f32::from(b.size.width)), |_, _, _, _| {}).absolute().inset(px(-1.)))
+        });
     let bar = div()
         .id("ready-strip")
         .relative()
@@ -896,6 +922,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         .child(ws.dock_toggle(false, cx))
         .child(left)
         .children(debug_line(ws))
+        .child(state)
         .children(dismiss)
         .children(all)
         .child(button)

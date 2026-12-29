@@ -435,7 +435,7 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
                     .flex()
                     .items_start()
                     .gap(px(6.))
-                    .child(ui::icon(IconName::TriangleAlert).text_color(z.warning))
+                    .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                     .child(div().text_xs().child(crate::tr_format!(
                         "Не вдалося завантажити профілі принтерів для {name}. Перевірте інтернет і спробуйте ще раз.",
                         name = name.as_str()
