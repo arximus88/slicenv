@@ -3,7 +3,7 @@
 
 use gpui::Context;
 use project::{DAffine3, InstanceRef, Project, Volume, VolumeKind};
-use viewer::pick::{Item, Pick, PickCache, PickMesh, Ray, Source, pick};
+use viewer::pick::{Item, Pick, PickCache, PickMesh, Ray, Source, pick, surface_point};
 
 use crate::{boolean_cache::BooleanCache, workspace::Workspace};
 
@@ -17,6 +17,8 @@ struct Scene<'a> {
     offsets: Vec<(u32, glam::Vec3)>,
     /// Модифікатори сцена малює лише для показаної пластини.
     active: Option<u32>,
+    /// Єдина показана пластина («Перегляд» до нарізки); `None` — усі.
+    solo: Option<u32>,
     show_modifiers: bool,
     selected: Option<(InstanceRef, usize)>,
     /// `None` — віднімання вимкнено, деталі малюються цілими.
@@ -68,6 +70,9 @@ impl Scene<'_> {
             for (instance, placement) in object.instances.iter().enumerate() {
                 let key = InstanceRef { object: object.id, instance };
                 let plate = placement.plate.unwrap_or(0);
+                if self.solo.is_some_and(|s| s != plate) {
+                    continue;
+                }
                 // Замість деталей на екрані — результат віднімання: крізь отвір видно далі.
                 if let Some(entry) = solid {
                     let place = self.offset(plate)
@@ -121,8 +126,9 @@ impl Workspace {
     fn pick_scene(&self) -> Option<Scene<'_>> {
         Some(Scene {
             project: self.project.as_ref()?,
-            offsets: self.plates.iter().map(|p| (p.number, self.plate_offset(p.number))).collect(),
+            offsets: self.plates.iter().map(|p| (p.number, self.scene_offset(p.number))).collect(),
             active: self.plates.get(self.active_plate).map(|p| p.number),
+            solo: self.solo_plate(),
             show_modifiers: self.show_modifiers,
             selected: self.selected.zip(self.selected_volume),
             boolean: self.boolean_preview.then_some(&self.boolean),
@@ -152,6 +158,13 @@ impl Workspace {
     /// Те саме для наведення: не чекає на велику сітку, чию структуру ще будує фон.
     pub fn hover_test(&self, position: gpui::Point<gpui::Pixels>) -> Pick<InstanceRef> {
         self.pick_instance(position, false)
+    }
+
+    /// Точка на поверхні моделі, у яку влучає промінь.
+    pub(crate) fn model_point(&self, (origin, dir): (glam::Vec3, glam::Vec3)) -> Option<glam::Vec3> {
+        let scene = self.pick_scene()?;
+        let ray = (origin.as_dvec3(), dir.as_dvec3());
+        surface_point(&scene.items(), self.renderer.clip_plane(), ray).map(|p| p.as_vec3())
     }
 
     /// Частина інстансу під курсором, найближча до камери, серед видимих у сцені.
@@ -211,6 +224,7 @@ mod tests {
         show_modifiers: bool,
         subtract: bool,
         active: u32,
+        solo: Option<u32>,
     }
 
     impl Fixture {
@@ -224,6 +238,7 @@ mod tests {
                 show_modifiers: true,
                 subtract: false,
                 active: 1,
+                solo: None,
             }
         }
 
@@ -232,6 +247,7 @@ mod tests {
                 project: &self.project,
                 offsets: vec![(1, Vec3::ZERO), (2, Vec3::X * 300.)],
                 active: Some(self.active),
+                solo: self.solo,
                 show_modifiers: self.show_modifiers,
                 selected: None,
                 boolean: self.subtract.then_some(&self.boolean),
@@ -330,6 +346,22 @@ mod tests {
         instance.transform = mirror * instance.transform;
         assert_eq!(f.over(DVec3::new(428., 88., 40.)), Some(bracket));
         assert_eq!(f.over(DVec3::new(428., 160., 0.)), None);
+    }
+
+    #[test]
+    fn surface_point_lies_on_the_seen_face_of_the_shown_plate() {
+        let (mut f, _, disc) = bracket_and_disc();
+        f.project.instance_mut(disc).unwrap().plate = Some(2);
+        f.build();
+        let point = |f: &Fixture, at: DVec3| surface_point(&f.scene().items(), None, f.ray(f.pixel(at)).unwrap());
+        let top = DVec3::new(128., 168., 40.);
+        assert!(point(&f, top).unwrap().distance(top) < 0.01);
+        assert_eq!(point(&f, DVec3::new(128., 108., 0.)), None, "у просвіті порожньо");
+        f.camera.target.x += 300.;
+        let disc_top = DVec3::new(428., 108., 5.);
+        assert!(point(&f, disc_top).unwrap().distance(disc_top) < 0.01);
+        f.solo = Some(1);
+        assert_eq!(point(&f, disc_top), None, "непоказана пластина");
     }
 
     /// Куб 20 мм; друга частина — такий самий куб на 30 мм вище.

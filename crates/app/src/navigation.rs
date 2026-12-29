@@ -23,7 +23,54 @@ pub struct Navigation {
     tween: Option<Tween>,
     /// Точка, навколо якої йде поточне обертання: стала від початку жесту до кінця.
     pivot: Option<Vec3>,
+    zoom: Option<Zoom>,
 }
+/// Остання дія колеса: доки курсор і камера ті самі, точка під ним теж та сама.
+struct Zoom {
+    cursor: Point<Pixels>,
+    point: Option<Vec3>,
+    camera: viewer::Camera,
+    at: Instant,
+}
+/// Початок і напрямок променя камери.
+type Ray = (Vec3, Vec3);
+
+/// Навколо чого обертати: видима поверхня на промені курсора (перший у `rays`) чи середини
+/// екрана, далі центр моделей `models`, якщо їх видно в кадрі, далі стіл на променях, далі `home`.
+/// Стіл — лише коли моделей не видно: обертання «Підготовки» починають саме з нього, і деталь
+/// перед очима облітала б далеку точку столу й вислизала з кадру.
+fn choose_pivot(
+    rays: &[Ray],
+    surface: impl Fn(Ray) -> Option<Vec3>,
+    models: Option<Vec3>,
+    bed: impl Fn(Ray) -> Option<Vec3>,
+    home: Vec3,
+) -> Vec3 {
+    let first = |hit: &dyn Fn(Ray) -> Option<Vec3>| rays.iter().find_map(|ray| hit(*ray));
+    first(&surface).or(models).or_else(|| first(&bed)).unwrap_or(home)
+}
+
+/// Точка столу (Z = 0) на промені, якщо вона в межах одного зі столів.
+fn bed_point((origin, dir): Ray, beds: &[(Vec2, Vec2)]) -> Option<Vec3> {
+    let t = -origin.z / dir.z;
+    if !t.is_finite() || t <= 0. {
+        return None;
+    }
+    let at = (origin + dir * t).with_z(0.);
+    let xy = at.truncate();
+    beds.iter().any(|(lo, hi)| xy.cmpge(*lo).all() && xy.cmple(*hi).all()).then_some(at)
+}
+
+/// Кути камери для грані, ребра чи кута кубика; рискання — найкоротшим поворотом від `yaw`.
+/// «Верх» і «Низ» стають рівно, як в OrcaSlicer: край X столу — уздовж екрана.
+fn snap_angles(direction: Vec3, yaw: f32) -> (f32, f32) {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let flat = direction.x.abs() + direction.y.abs() < 0.01;
+    let to = if flat { -FRAC_PI_2 } else { direction.y.atan2(direction.x) };
+    let delta = (to - yaw + PI).rem_euclid(TAU) - PI;
+    (yaw + delta, direction.z.clamp(-1., 1.).asin().clamp(-1.5603, 1.5603))
+}
+
 struct Drag {
     origin: Point<Pixels>,
     last: Point<Pixels>,
@@ -197,47 +244,110 @@ impl Workspace {
     pub fn navigation_dragging(&self) -> bool {
         self.navigation.drag.is_some()
     }
-    /// Обертає сцену за рухом миші; `start` — перший рух жесту.
-    pub(crate) fn orbit_scene(&mut self, delta: Point<Pixels>, start: bool) {
-        let pivot = match self.navigation.pivot {
-            Some(pivot) if !start => pivot,
-            _ => *self.navigation.pivot.insert(self.orbit_pivot()),
-        };
+    /// Початок обертання: точка, навколо якої воно йтиме до кінця жесту. `cursor` — де натиснуто
+    /// в сцені; для кубика — `None`.
+    pub(crate) fn grab_orbit(&mut self, cursor: Option<Point<Pixels>>, cx: &gpui::App) {
+        self.navigation.pivot = Some(self.orbit_pivot(cursor, cx));
+    }
+    /// Обертає сцену за рухом миші навколо точки з [`Self::grab_orbit`].
+    pub(crate) fn orbit_scene(&mut self, delta: Point<Pixels>) {
+        let pivot = self.navigation.pivot.unwrap_or(self.camera.target);
         self.camera.orbit_around(pivot, f32::from(delta.x), f32::from(delta.y));
     }
-    /// Навколо чого обертати. Точка огляду, що втекла від столів, поступається вибраному, далі —
-    /// моделям активної пластини, далі — її столу (так само обирає OrcaSlicer).
-    fn orbit_pivot(&self) -> Vec3 {
-        let Some((lo, hi)) = self.scene_bounds() else { return self.camera.target };
-        let home = || {
-            if !self.scene_shows_models() {
-                return None;
-            }
-            if let Some(b) = self.scene_selected_bounds() {
-                return Some(b.center().as_vec3());
-            }
-            let plate = self.plates.get(self.active_plate)?;
-            let (a, b) = self.plate_mesh_bounds(self.active_plate).unwrap_or_else(|| {
-                let (a, b) = self.bed_bounds();
-                (Vec3::new(a[0] as f32, a[1] as f32, 0.), Vec3::new(b[0] as f32, b[1] as f32, 0.))
-            });
-            Some((a + b) / 2. + self.scene_offset(plate.number))
-        };
-        self.camera.orbit_pivot(lo, hi, home().unwrap_or((lo + hi) / 2.))
-    }
-    fn snap_navigation(&mut self, direction: Vec3) {
-        let mut yaw = direction.y.atan2(direction.x);
-        if direction.x.abs() + direction.y.abs() < 0.01 {
-            yaw = self.camera.yaw;
-        }
-        let delta = (yaw - self.camera.yaw + std::f32::consts::PI)
-            .rem_euclid(std::f32::consts::TAU)
-            - std::f32::consts::PI;
-        let mut to = self.camera.clone();
-        to.turn_around(self.orbit_pivot(), |to| {
-            to.yaw += delta;
-            to.pitch = direction.z.asin().clamp(-1.5603, 1.5603);
+    fn orbit_pivot(&self, cursor: Option<Point<Pixels>>, cx: &gpui::App) -> Vec3 {
+        let _profile = settings::profile::Span::new("orbit_pivot");
+        let rays: Vec<Ray> =
+            [cursor.and_then(|c| self.ray_at(c)), self.center_ray()].into_iter().flatten().collect();
+        let beds = self.shown_beds();
+        let home = self.scene_home();
+        let models = self.home_models().filter(|(lo, hi)| {
+            self.viewport_bounds.is_some_and(|v| {
+                let aspect = f32::from(v.size.width) / f32::from(v.size.height).max(1.);
+                self.camera.may_see(*lo, *hi, aspect)
+            })
         });
+        let surface = |ray| self.surface_point(ray, cx);
+        choose_pivot(&rays, surface, models.map(|_| home), |ray| bed_point(ray, &beds), home)
+    }
+    /// Промінь через середину сцени.
+    fn center_ray(&self) -> Option<Ray> {
+        self.ray_at(self.viewport_bounds?.center())
+    }
+    /// Видима модель («Підготовка») чи лінія друку («Перегляд») на промені.
+    fn surface_point(&self, ray: Ray, cx: &gpui::App) -> Option<Vec3> {
+        match &self.preview {
+            Some(preview) if !self.scene_shows_models() => preview.line_point(ray, cx),
+            _ => self.model_point(ray),
+        }
+    }
+    /// Столи на сцені: протилежні кути кожного.
+    fn shown_beds(&self) -> Vec<(Vec2, Vec2)> {
+        let (lo, hi) = self.bed_bounds();
+        let corner = |p: [f64; 2]| Vec2::new(p[0] as f32, p[1] as f32);
+        let solo = self.solo_plate();
+        self.plates
+            .iter()
+            .filter(|p| solo.map_or(p.number > 0, |s| s == p.number))
+            .map(|p| self.scene_offset(p.number).truncate())
+            .map(|offset| (corner(lo) + offset, corner(hi) + offset))
+            .collect()
+    }
+    /// Точка сцени, яку видно на промені: поверхня, інакше стіл.
+    fn seen_point(&self, ray: Ray, cx: &gpui::App) -> Option<Vec3> {
+        self.surface_point(ray, cx).or_else(|| bed_point(ray, &self.shown_beds()))
+    }
+    /// Рамка того, на що дивляться: вибране («Підготовка»), інакше моделі активної пластини.
+    fn home_models(&self) -> Option<(Vec3, Vec3)> {
+        if self.page == crate::workspace::Page::Prepare
+            && let Some(b) = self.scene_selected_bounds()
+        {
+            return Some((b.min.as_vec3(), b.max.as_vec3()));
+        }
+        let offset = self.scene_offset(self.plates.get(self.active_plate)?.number);
+        self.plate_mesh_bounds(self.active_plate).map(|(a, b)| (a + offset, b + offset))
+    }
+    /// Опора, коли на променях порожньо: центр [`Self::home_models`], без моделей — середина столу
+    /// активної пластини.
+    fn scene_home(&self) -> Vec3 {
+        let (a, b) = self.home_models().unwrap_or_else(|| {
+            let (a, b) = self.bed_bounds();
+            let offset = self.plates.get(self.active_plate).map_or(Vec3::ZERO, |p| self.scene_offset(p.number));
+            (Vec3::new(a[0] as f32, a[1] as f32, 0.) + offset, Vec3::new(b[0] as f32, b[1] as f32, 0.) + offset)
+        });
+        (a + b) / 2.
+    }
+    /// Зум колесом: до точки під курсором, а в порожнечі чи з вимкненим «до курсора» — уздовж
+    /// погляду. Точку шукаємо раз на серію клацань: далі вона так само під курсором.
+    pub(crate) fn zoom_scene(&mut self, cursor: Point<Pixels>, amount: f32, cx: &gpui::App) {
+        let point = match &self.navigation.zoom {
+            Some(z) if z.cursor == cursor && z.camera == self.camera && z.at.elapsed().as_secs_f32() < 0.5 => z.point,
+            _ => {
+                let under = self.preferences.zoom_to_cursor.then(|| self.ray_at(cursor)).flatten();
+                under
+                    .and_then(|ray| self.seen_point(ray, cx))
+                    .or_else(|| self.center_ray().and_then(|ray| self.seen_point(ray, cx)))
+            }
+        };
+        match point {
+            Some(point) => self.camera.zoom_toward(point, amount),
+            None => self.camera.zoom_past(self.scene_home(), amount),
+        }
+        self.navigation.zoom = Some(Zoom { cursor, point, camera: self.camera.clone(), at: Instant::now() });
+    }
+    /// Початок зсуву: схоплена точка їде за курсором; у порожнечі крок зсуву — за відстанню до сцени.
+    pub(crate) fn begin_pan(&mut self, position: Point<Pixels>, cx: &gpui::App) {
+        self.panning = Some(position);
+        self.pan_grab = self.ray_at(position).and_then(|ray| self.seen_point(ray, cx));
+        if self.pan_grab.is_none() {
+            let center = self.center_ray().and_then(|ray| self.seen_point(ray, cx));
+            let depth = center.map_or_else(|| self.camera.eye().distance(self.scene_home()), |p| self.camera.depth(p));
+            self.camera.refocus(depth);
+        }
+    }
+    fn snap_navigation(&mut self, direction: Vec3, cx: &gpui::App) {
+        let (yaw, pitch) = snap_angles(direction, self.camera.yaw);
+        let mut to = self.camera.clone();
+        to.turn_around(self.orbit_pivot(None, cx), |to| (to.yaw, to.pitch) = (yaw, pitch));
         self.fly_to(to, 0.18);
     }
     fn fly_to(&mut self, to: viewer::Camera, seconds: f32) {
@@ -268,7 +378,7 @@ impl Workspace {
         if let Some(drag) = self.navigation.drag.take() {
             if !drag.moved {
                 if let Some(direction) = drag.direction {
-                    self.snap_navigation(direction);
+                    self.snap_navigation(direction, cx);
                 }
             }
             self.drag_moved = false;
@@ -292,7 +402,10 @@ impl Workspace {
         drag.moved = true;
         let delta = event.position - drag.last;
         drag.last = event.position;
-        self.orbit_scene(delta, start);
+        if start {
+            self.grab_orbit(None, cx);
+        }
+        self.orbit_scene(delta);
         self.drag_moved = true;
         self.dirty = true;
         self.notify_viewport(cx);
@@ -556,6 +669,56 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pivot_is_the_seen_surface_then_the_bed_then_home() {
+        let home = Vec3::new(128., 128., 0.);
+        let beds = [(Vec2::ZERO, Vec2::splat(256.)), (Vec2::new(307., 0.), Vec2::new(563., 256.))];
+        let down = |x: f32| (Vec3::new(x, 100., 50.), Vec3::NEG_Z);
+        let sky = (Vec3::new(10., 10., 50.), Vec3::new(1., 0., 0.1).normalize());
+        // Деталь — смуга 100 < X < 120 заввишки 20 мм.
+        let surface = |(o, d): Ray| (d.z < 0. && o.x > 100. && o.x < 120.).then_some(o.with_z(20.));
+        let pick = |rays: &[Ray]| choose_pivot(rays, surface, None, |ray| bed_point(ray, &beds), home);
+        assert_eq!(pick(&[down(110.), down(105.)]), Vec3::new(110., 100., 20.), "під курсором");
+        assert_eq!(pick(&[sky, down(105.)]), Vec3::new(105., 100., 20.), "посередині");
+        assert_eq!(pick(&[down(400.), down(105.)]), Vec3::new(105., 100., 20.), "деталь важливіша за стіл");
+        assert_eq!(pick(&[down(400.), down(50.)]), Vec3::new(400., 100., 0.), "стіл другої пластини");
+        assert_eq!(pick(&[down(280.), sky]), home, "між столами й у небі порожньо");
+        assert_eq!(pick(&[]), home);
+        // Модель у кадрі, але повз обидва промені: не стіл під курсором, а її центр.
+        let seen = |rays: &[Ray]| choose_pivot(rays, surface, Some(home), |ray| bed_point(ray, &beds), home);
+        assert_eq!(seen(&[down(400.), sky]), home);
+        assert_eq!(seen(&[down(400.), down(105.)]), Vec3::new(105., 100., 20.));
+        // Стіл видно й знизу, але не позаду камери.
+        assert_eq!(bed_point((Vec3::new(9., 9., -40.), Vec3::Z), &beds), Some(Vec3::new(9., 9., 0.)));
+        assert_eq!(bed_point((Vec3::new(9., 9., 40.), Vec3::Z), &beds), None);
+        assert_eq!(bed_point((Vec3::new(9., 9., 40.), Vec3::X), &beds), None);
+    }
+
+    #[test]
+    fn top_and_bottom_faces_square_the_bed_by_the_shortest_turn() {
+        for degrees in [-100f32, 35., 89., 91., 180., 269., 400., -500.] {
+            let yaw = degrees.to_radians();
+            for normal in [Vec3::Z, Vec3::NEG_Z] {
+                let (to, pitch) = snap_angles(normal, yaw);
+                assert!((to - yaw).abs() <= std::f32::consts::PI + 1e-4);
+                let mut camera = viewer::Camera { yaw: to, pitch, ..Default::default() };
+                camera.target = Vec3::ZERO;
+                let on = |p: Vec3| camera.project_point(p, 1.).unwrap();
+                // Правий край столу — праворуч і на рівні лівого.
+                let (left, right) = (on(Vec3::X * -50.), on(Vec3::X * 50.));
+                assert!(left.x < right.x && (left.y - right.y).abs() < 1e-3, "{degrees}");
+                // Згори передній край — унизу екрана.
+                if normal.z > 0. {
+                    assert!(on(Vec3::Y * -50.).y < on(Vec3::Y * 50.).y);
+                }
+            }
+            // Бічна грань — як і раніше, за своїм напрямком.
+            let (to, pitch) = snap_angles(Vec3::X, yaw);
+            assert!(to.sin().abs() < 1e-3 && to.cos() > 0. && pitch == 0.);
+        }
+    }
+
     #[test]
     fn cube_hits_faces_edges_and_corners_in_camera_frame() {
         let mut camera = viewer::Camera::default();

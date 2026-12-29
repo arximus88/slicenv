@@ -158,6 +158,16 @@ impl Preview {
         Some((layer.segment_range.clone(), self.moves.read(cx).values().1))
     }
 
+    /// Точка на показаній лінії друку, у яку влучає промінь.
+    pub(crate) fn line_point(&self, (origin, dir): (glam::Vec3, glam::Vec3), cx: &gpui::App) -> Option<glam::Vec3> {
+        let (from, _) = self.range(cx);
+        let first = self.toolpath.layers.get(from)?.segment_range.start;
+        let (top, moves) = self.top_layer(cx)?;
+        // «Фото» малює всі типи ліній.
+        let hidden = if self.photo_on() { &[] } else { self.built_for.hidden.as_slice() };
+        viewer::line_pick::line_point(&self.toolpath, first..(top.start + moves).min(top.end), hidden, origin, dir)
+    }
+
     /// Траєкторія, яку зараз малює рендерер: «Фото», якщо режим увімкнено й буфер готовий.
     pub fn active_built(&self) -> &viewer::BuiltToolpath {
         self.photo
