@@ -796,6 +796,8 @@ fn session(
         // Останній знімок вибраного принтера: охоронець у робочому потоці перевіряє команду
         // за ним, а не за тим, що бачив інтерфейс у момент натискання.
         let mut seen: Option<(DeviceId, PrinterStatus, Instant)> = None;
+        // Пауза, продовження чи зупинка, на яку принтер ще не відповів, і до якого часу чекати.
+        let mut awaited: Option<(DeviceId, Control, Instant)> = None;
         let mut link_checked = Instant::now();
         let mut heartbeat = Instant::now();
         loop {
@@ -895,6 +897,8 @@ fn session(
                         camera_retry = on.then(Instant::now);
                     }
                     CloudCmd::Select(dev) => {
+                        // Стан попереднього принтера далі не надходить.
+                        awaited = None;
                         if let Some(mut cam) = camera.take() {
                             cam.stop().ok();
                         }
@@ -1009,11 +1013,17 @@ fn session(
                                         "{}: {err:#}",
                                         tr("Команда не пройшла")
                                     )));
+                                } else if control.done_in("").is_some() {
+                                    awaited = Some((dev, control, Instant::now() + COMMAND_WAIT));
                                 }
                             }
                         }
                     }
                 }
+            }
+            if awaited.as_ref().is_some_and(|(.., until)| *until <= Instant::now()) {
+                awaited = None;
+                send(CloudMsg::Blocked(command_ignored()));
             }
             if camera_retry.is_some_and(|at| at <= Instant::now()) {
                 camera_retry = None;
@@ -1060,6 +1070,12 @@ fn session(
                 }) if Some(&dev_id) == selected.as_ref() => {
                     last_status = Instant::now();
                     seen = Some((dev_id.clone(), (*status).clone(), last_status));
+                    if let (Some((dev, control, _)), Some(state)) = (&awaited, status.gcode_state.as_deref())
+                        && *dev == dev_id
+                        && control.done_in(state) == Some(true)
+                    {
+                        awaited = None;
+                    }
                     // Перший pushall часто губиться, поки канал прогрівається (-2): без повного
                     // знімка немає стану друку, лише часткові оновлення температур.
                     if status.gcode_state.is_none()
@@ -1081,6 +1097,15 @@ fn session(
                     }
                 }
                 Ok(Event::PrinterMessage { dev_id, payload }) => {
+                    if let Some(reason) = awaited
+                        .as_ref()
+                        .filter(|(dev, ..)| *dev == dev_id)
+                        .and_then(|(_, control, _)| control.refusal(payload.as_value()))
+                    {
+                        eprintln!("[cloud] принтер відхилив команду: {reason}");
+                        awaited = None;
+                        send(CloudMsg::Blocked(command_ignored()));
+                    }
                     let modules = cloud::module_versions(payload.as_value());
                     if !modules.is_empty() && Some(&dev_id) == selected.as_ref() {
                         send(CloudMsg::Versions(dev_id.clone(), modules));
@@ -1146,6 +1171,22 @@ fn session(
         send(CloudMsg::Phase(source::Phase::Failed(format!("{err:#}"))));
     }
     restart
+}
+
+/// Скільки чекати, доки принтер виконає паузу, продовження чи зупинку: пауза настає лише
+/// після поточної лінії.
+const COMMAND_WAIT: Duration = Duration::from_secs(25);
+
+/// Принтер відхилив команду або промовчав: прошивка так робить з командою без чинного підпису.
+fn command_ignored() -> String {
+    let text = tr("Принтер не виконав команду. Виконайте її на екрані принтера.");
+    match cloud::obn::outdated_release().filter(|_| crate::open_plugin::active()) {
+        Some(version) => format!(
+            "{text} {}",
+            crate::tr_format!("Відкритий плагін {version} застарів: оновіть його в налаштуваннях.")
+        ),
+        None => text,
+    }
 }
 
 /// Пауза перед наступною спробою камери після `failures` невдач поспіль; `None` — досить.

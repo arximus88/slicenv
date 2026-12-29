@@ -176,6 +176,41 @@ const XY_FEED: u32 = 3000;
 const Z_FEED: u32 = 900;
 
 impl Control {
+    /// Назва команди завдання в MQTT; для решти дій — `None`.
+    fn job_command(self) -> Option<&'static str> {
+        match self {
+            Self::Pause => Some("pause"),
+            Self::Resume => Some("resume"),
+            Self::Stop => Some("stop"),
+            _ => None,
+        }
+    }
+
+    /// Чи виконав принтер команду завдання, якщо тепер він у стані `state`. Для решти дій — `None`:
+    /// їхній результат за станом друку не видно.
+    pub fn done_in(self, state: &str) -> Option<bool> {
+        match self {
+            Self::Pause => Some(state != "RUNNING"),
+            Self::Resume => Some(state != "PAUSE"),
+            Self::Stop => Some(!matches!(state, "RUNNING" | "PAUSE" | "PREPARE" | "SLICING")),
+            _ => None,
+        }
+    }
+
+    /// Відмова принтера саме на цю команду: причина або код з відповіді.
+    pub fn refusal(self, report: &Value) -> Option<String> {
+        let reply = &report["print"];
+        if reply["command"].as_str()? != self.job_command()? {
+            return None;
+        }
+        let code = reply["err_code"].as_u64().filter(|code| *code != 0);
+        let failed = reply["result"].as_str().is_some_and(|r| r.to_ascii_lowercase().starts_with("fail"));
+        (failed || code.is_some()).then(|| {
+            let reason = reply["reason"].as_str().filter(|r| !r.is_empty()).map(str::to_owned);
+            [reason, code.map(|c| format!("err_code {c}"))].into_iter().flatten().collect::<Vec<_>>().join(", ")
+        })
+    }
+
     /// QoS MQTT: 1 для pause/resume/stop (як у Studio), решта — 0.
     pub fn qos(self) -> i32 {
         if matches!(self, Self::Pause | Self::Resume | Self::Stop) {
@@ -192,11 +227,7 @@ impl Control {
             |code: String| json!({"print":{"command":"gcode_line","param":code,"sequence_id":seq}});
         Ok(match self {
             Self::Pause | Self::Resume | Self::Stop => {
-                let command = match self {
-                    Self::Pause => "pause",
-                    Self::Resume => "resume",
-                    _ => "stop",
-                };
+                let command = self.job_command();
                 json!({"print":{"command":command,"param":"","sequence_id":seq}})
             }
             Self::Light(on) => {
@@ -490,5 +521,22 @@ mod tests {
             Control::Light(true).message(7, &c).unwrap()["system"]["led_mode"],
             "on"
         );
+    }
+
+    #[test]
+    fn a_refused_job_command_is_noticed() {
+        let refused = json!({"print":{"command":"resume","result":"failed","reason":"verify failed","err_code":84033543}});
+        assert_eq!(Control::Resume.refusal(&refused).as_deref(), Some("verify failed, err_code 84033543"));
+        assert_eq!(Control::Pause.refusal(&refused), None);
+        let ok = json!({"print":{"command":"resume","result":"success","err_code":0}});
+        assert_eq!(Control::Resume.refusal(&ok), None);
+        // Першу відмову на `project_file` плагін виправляє сам.
+        let print = json!({"print":{"command":"project_file","result":"failed","err_code":84033543}});
+        assert_eq!(Control::Resume.refusal(&print), None);
+        assert_eq!(Control::Resume.done_in("PAUSE"), Some(false));
+        assert_eq!(Control::Resume.done_in("RUNNING"), Some(true));
+        assert_eq!(Control::Stop.done_in("PAUSE"), Some(false));
+        assert_eq!(Control::Stop.done_in("FAILED"), Some(true));
+        assert_eq!(Control::Light(true).done_in("RUNNING"), None);
     }
 }
