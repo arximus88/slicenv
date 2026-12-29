@@ -164,7 +164,7 @@ class Stand:
 
     def run(self, *argv):
         self.quit()
-        env = {**self.env, 'WAYLAND_DISPLAY': self.display, 'SLICENV_CLOUD_OFF': '1', 'SLICENV_LAN_OFF': '1',
+        env = {**self.env, 'WAYLAND_DISPLAY': self.display, 'SLICENV_CLOUD_OFF': '1', 'SLICENV_UPDATE_CHECK': 'off', 'SLICENV_LAN_OFF': '1',
                'SLICENV_KLIPPER_OFF': '1', 'SLICENV_UI_TRACE': '1',
                'DBUS_SESSION_BUS_ADDRESS': open(os.path.join(self.work, 'info')).read().strip()}
         env.update({k: v for k, v in os.environ.items() if k.startswith('SLICENV_')})

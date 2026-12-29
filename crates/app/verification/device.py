@@ -16,7 +16,7 @@ def main():
     p.add_argument('--binary',type=Path,default=Path('target/debug/slicenv'))
     p.add_argument('--model',type=Path,required=True)
     args=p.parse_args();out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
-    env=dict(os.environ,DISPLAY=args.display,SLICENV_CLOUD_OFF='1',SLICENV_PROFILE_ROOT=str(Path.home()/'.config/BambuStudio'))
+    env=dict(os.environ,DISPLAY=args.display,SLICENV_CLOUD_OFF='1',SLICENV_UPDATE_CHECK='off',SLICENV_PROFILE_ROOT=str(Path.home()/'.config/BambuStudio'))
     env.pop('WAYLAND_DISPLAY',None)
     for key in ('CONFIG','DATA','CACHE'):env[f'XDG_{key}_HOME']=str(out/key.lower())
     root=out/'config/slicenv';root.mkdir(parents=True,exist_ok=True)

@@ -157,6 +157,8 @@ pub struct Workspace {
     pub packages: crate::packages::Packages,
     /// Триває завантаження рушія швидкого перегляду (`fast_preview`).
     pub(crate) fast_preview_installing: bool,
+    /// Сповіщення про нову версію Slicenv.
+    pub(crate) updates: crate::updates::Updates,
     pub engine_loading: bool,
     pub profile_recovery: Option<(slicer::Engine, String, String)>,
     pub allow_newer_file: bool,
@@ -623,6 +625,7 @@ impl Workspace {
             engine_identity: None,
             packages: Default::default(),
             fast_preview_installing: false,
+            updates: Default::default(),
             engine_loading: false,
             profile_recovery: None,
             allow_newer_file: false,
@@ -772,6 +775,7 @@ impl Workspace {
         this.start_cloud(cloud, window, cx);
         this.restart_mcp(window, cx);
         this.watch_background(window, cx);
+        this.start_update_checks(cx);
         window.focus(&this.focus, cx);
         if !this.preferences.wizard_done && paths::env("SLICENV_NO_WIZARD").is_none() {
             this.open_wizard(window, cx);

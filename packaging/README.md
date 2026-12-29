@@ -29,6 +29,20 @@ Snap Store, COPR, PPA — ручні кроки з чек-листа внизу.
 | Nix | `flake.nix` | ✅ `nix build`/`nix run` на NixOS 26.05 | рушії OrcaSlicer/Bambu Studio і плагін Bambu у FHS — перевірено |
 | CI | `.github/workflows/package.yml` | ✅ запускався (run 42422379868); job `flatpak` додано 2026-11-09, ще не запускався | `workflow_dispatch` і теги `v*`; лише `upload-artifact` |
 
+## Як Slicenv упізнає спосіб встановлення
+
+Сповіщення про нову версію (`Install::detect_with` у `crates/app/src/updates.rs`) підказує, як оновитися. Зміна шляху
+чи назви пакета потребує правки там само.
+
+| Спосіб | Ознака | Команда |
+|---|---|---|
+| Flatpak | програма в `/app/` і `FLATPAK_ID=app.borys.slicenv` | `flatpak update app.borys.slicenv` |
+| Snap | програма в `$SNAP` і `SNAP_NAME=slicenv` | `sudo snap refresh slicenv` |
+| Nix | програма в `/nix/store/` | немає: спосіб залежить від конфігурації |
+| AUR | `pacman -Qoq` називає `slicenv-bin` чи `slicenv-git` | `yay -S …` або `paru -S …`, якщо помічник є |
+| .deb, .rpm | `dpkg-query -S`, `rpm -qf` називають `slicenv` | `sudo apt\|dnf\|zypper install ./<файл випуску>`; кнопка сторінки лишається, бо власного сховища немає |
+| решта | — | сторінка випуску |
+
 ## Збірка
 
 ```sh

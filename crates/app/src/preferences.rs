@@ -79,6 +79,8 @@ pub struct Preferences {
     pub editor_changed_only: std::collections::BTreeSet<settings::PresetType>,
     /// «Повністю офлайн»: жодних звернень в інтернет ([`paths::offline`]); LAN і Klipper лишаються.
     pub offline: bool,
+    /// «Перевіряти нові версії» Slicenv на GitHub (`crate::updates`).
+    pub check_updates: bool,
     /// «Швидкий перегляд шарів» (`crate::fast_preview`).
     pub fast_preview: bool,
     /// Ширина й видимість бічних панелей (`crate::panels`): лише відмінне від типового.
@@ -126,6 +128,7 @@ impl Default for Preferences {
             editor_advanced: Default::default(),
             editor_changed_only: Default::default(),
             offline: false,
+            check_updates: true,
             fast_preview: false,
             panels: Default::default(),
             extra: Default::default(),
@@ -315,7 +318,7 @@ impl Section {
             Section::Slicing => "Рушій нарізки та додаткові інструменти.",
             Section::Printers => "Підключення принтерів і профілі, доступні в панелі «Друк».",
             Section::Mcp => "Доступ AI-програм до відкритого проєкту. Кожне підключення вмикається окремо.",
-            Section::About => "Версія, ліцензія та відомості про систему.",
+            Section::About => "Версія, оновлення, ліцензія та відомості про систему.",
         }
     }
     fn icon(self) -> IconName {
@@ -389,7 +392,7 @@ pub(crate) fn action(id: &'static str, icon: Option<IconName>, label: &'static s
 }
 
 /// Що робить «Повністю офлайн»: рядок у налаштуваннях, підказка в майстрі.
-pub(crate) const OFFLINE_HINT: &str = "Вимикає Bambu Cloud, зв’язок із чатом Claude і завантаження з інтернету. Принтери в локальній мережі залишаються доступними.";
+pub(crate) const OFFLINE_HINT: &str = "Вимикає Bambu Cloud, зв’язок із чатом Claude, перевірку нових версій і завантаження з інтернету. Принтери в локальній мережі залишаються доступними.";
 
 /// Плагін Bambu Lab, завантажений за згодою, і кнопка, що її відкликає. `None` — нема чого.
 fn bambu_plugin_row(cx: &mut Context<Workspace>) -> Option<gpui::Div> {
@@ -852,6 +855,7 @@ impl Workspace {
                         .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Slicenv"))
                         .child(div().text_sm().text_color(z.text_muted).child(env!("CARGO_PKG_VERSION"))))
                     .child(hint("Слайсер для принтерів Bambu Lab і Klipper. Моделі нарізаються рушієм Bambu Studio або OrcaSlicer.").pb(px(14.)))
+                    .child(group("Нові версії", None, self.update_rows(cx)))
                     .child(card(vec![
                         row("Ліцензія", None, value(env!("CARGO_PKG_LICENSE").into())).into_any_element(),
                         row("Відеокарта", None, value(self.renderer.adapter_summary().to_string())).into_any_element(),

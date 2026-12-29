@@ -20,7 +20,7 @@ def main():
     p.add_argument('--binary',type=Path,default=Path('target/debug/slicenv'))
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args();args.output.mkdir(parents=True,exist_ok=True)
-    env=dict(os.environ,DISPLAY=args.display,SLICENV_CLOUD_OFF='1',SLICENV_UI_TRACE='1',
+    env=dict(os.environ,DISPLAY=args.display,SLICENV_CLOUD_OFF='1',SLICENV_UPDATE_CHECK='off',SLICENV_UI_TRACE='1',
              SLICENV_PROFILE_ROOT=str(Path.home()/'.config/BambuStudio'),ORCA_PROFILE_ROOT='/opt/orca-slicer/resources/profiles')
     env.pop('WAYLAND_DISPLAY',None)
     for key in ('CONFIG','DATA','CACHE'):env[f'XDG_{key}_HOME']=str(args.output.resolve()/key.lower())

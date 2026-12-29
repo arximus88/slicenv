@@ -12,7 +12,9 @@
 #   sleep:<с>               пауза
 #   shot:<файл.png>         проміжний знімок
 # Змінні: SLICENV_BIN (типово target/release/slicenv), GUI_LANG (типово uk_UA.UTF-8),
-# GUI_SIZE (1600x1000), GUI_WAIT (с до першого кроку, типово 15).
+# GUI_SIZE (1600x1000), GUI_WAIT (с до першого кроку, типово 15), GUI_PREFS (файл preferences.json
+# для тимчасового HOME), GUI_OFFLINE=0 — без режиму офлайн; тоді запит про нову версію вимкнено, якщо
+# SLICENV_UPDATE_CHECK не вказує на файл із відповіддю.
 # Назва вікна пишеться в <вихід.png>.title — для перевірки `set_window_title`.
 set -euo pipefail
 OUT=$(realpath -m "${1:?вихідний PNG}"); shift
@@ -24,7 +26,9 @@ BIN=${SLICENV_BIN:-$ROOT/target/release/slicenv}
 [ -x "$BIN" ] || { echo "немає $BIN — cargo build --release -p app" >&2; exit 1; }
 T=$(mktemp -d /tmp/slicenv-gui.XXXXXX)
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/r" && chmod 700 "$T/r"
+mkdir -p "$T/r" "$T/c/slicenv" && chmod 700 "$T/r"
+[ -z "${GUI_PREFS:-}" ] || cp "$GUI_PREFS" "$T/c/slicenv/preferences.json"
+export SLICENV_UPDATE_CHECK=${SLICENV_UPDATE_CHECK:-off}
 STEPS="$T/steps"
 printf '%s\n' "$@" >"$STEPS"
 cat >"$T/run.sh" <<EOF
@@ -32,7 +36,7 @@ cat >"$T/run.sh" <<EOF
 set -u
 env -u WAYLAND_DISPLAY HOME=$T XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d XDG_CACHE_HOME=$T/k \\
   XDG_STATE_HOME=$T/s XDG_RUNTIME_DIR=$T/r LANG=${GUI_LANG:-uk_UA.UTF-8} LC_ALL=${GUI_LANG:-uk_UA.UTF-8} \\
-  SLICENV_FAKE_PRINTER=1 SLICENV_CLOUD_OFF=1 SLICENV_LAN_OFF=1 SLICENV_OFFLINE=1 \\
+  SLICENV_FAKE_PRINTER=1 SLICENV_CLOUD_OFF=1 SLICENV_LAN_OFF=1 SLICENV_OFFLINE=${GUI_OFFLINE:-1} \\
   "$BIN" ${MODEL:+"$MODEL"} >"$T/app.log" 2>&1 &
 P=\$!
 sleep ${GUI_WAIT:-15}

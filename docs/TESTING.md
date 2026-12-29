@@ -302,6 +302,26 @@ PNG без вікна: `cargo run --release -p viewer --example gcode_preview --
 | `SLICENV_WIZARD_DEMO=login\|session\|plugin` | стани форми входу в майстрі |
 | `SLICENV_SKIN=gnome\|zed` | форми й палітра незалежно від середовища: `gnome` — заголовок, вкладки й плаваючі панелі як у libadwaita з палітрою Adwaita (типово лише коли `XDG_CURRENT_DESKTOP` містить `GNOME`), `zed` — щільний вигляд Zed |
 
+## Сповіщення про нову версію
+
+Автотести (`cargo test -p app --bin slicenv updates::`) у мережу не ходять: транспорт вигаданий. Для застосунку:
+
+| Змінна | Що дає |
+|---|---|
+| `SLICENV_UPDATE_CHECK=off` | жодних запитів про нову версію; «Перевірити зараз» пояснює, що перевірку вимкнено |
+| `SLICENV_UPDATE_CHECK=<файл>` | замість запиту — відповідь GitHub `releases/latest` із файлу (`tag_name`, `body`, `assets[].name`); файлу немає — як без зв’язку. Добова пауза, перемикач і режим офлайн діють |
+| `SLICENV_UPDATE_INSTALL=aur\|deb\|rpm\|flatpak\|snap\|nix\|other\|direct` | вигаданий спосіб встановлення — підказка замість кнопки завантаження |
+
+Debug-збірка без `SLICENV_UPDATE_CHECK` сама на GitHub не звертається, release — звертається, тож сценарії й
+знімки ставлять `off`. Знімок смуги (потрібні пройдений майстер і вимкнений офлайн):
+
+```bash
+echo '{"tag_name":"v9.0.0","body":"## What'"'"'s new\n- **One.** Text."}' > /tmp/new.json
+echo '{"wizard_done":true,"language":"uk","theme":"light"}' > /tmp/prefs.json
+GUI_PREFS=/tmp/prefs.json GUI_OFFLINE=0 SLICENV_UPDATE_CHECK=/tmp/new.json SLICENV_UPDATE_INSTALL=aur \
+  bash tools/gui-shot.sh /tmp/home.png
+```
+
 ## Швидкий перегляд шарів
 
 `crates/app/src/fast_preview.rs` запускає окремий рушій [slicenv-engine](https://github.com/arximus88/slicenv-engine)
