@@ -3245,5 +3245,18 @@
   "Прискорення під час холостого ходу": "Travel acceleration",
   "Найменша швидкість вентилятора деталі": "Minimum part fan speed",
   "Найбільша швидкість вентилятора деталі": "Maximum part fan speed",
-  "Зовнішня котушка: {kind}": "External spool: {kind}"
+  "Зовнішня котушка: {kind}": "External spool: {kind}",
+  "Налаштування діапазону…": "Range settings…",
+  "Модель STL": "STL model",
+  "Зображення PNG": "PNG image",
+  "Нарізана пластина": "Sliced plate",
+  "Зберегти як": "Save as",
+  "Зберегти пластину як проєкт": "Save plate as project",
+  "Експорт моделі STL": "Export STL model",
+  "Експорт нарізаної пластини": "Export sliced plate",
+  "Експорт пресета": "Export preset",
+  "Експорт зображення": "Export image",
+  "На активній пластині немає об’єктів, доступних для друку. Файл STL не записано.": "The active plate has no printable objects. The STL file was not written.",
+  "Об’єкти активної пластини експортовано у файл STL: {path}. Проєкт не збережено.": "The objects on the active plate were exported to an STL file: {path}. The project was not saved.",
+  "Об’єкти активної пластини експортовано у файл STL: {path}": "The objects on the active plate were exported to an STL file: {path}"
 }

@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::ui::Raised as _;
 use crate::{
+    save_flow::SaveType,
     theme::zed,
     ui::{self, IconName, PrimaryAction as _},
     widgets::ToastKind,
@@ -469,6 +470,45 @@ pub fn prompt_open(
                 .into_iter()
                 .collect()
         }
+    }
+}
+
+fn save_filter_name(kind: SaveType) -> String {
+    let name = match kind {
+        SaveType::Project => crate::i18n::tr("Проєкт 3MF"),
+        SaveType::Stl => crate::i18n::tr("Модель STL"),
+        SaveType::Preset => crate::i18n::tr("Пресет"),
+        SaveType::Image => crate::i18n::tr("Зображення PNG"),
+        SaveType::Sliced => crate::i18n::tr("Нарізана пластина"),
+        SaveType::Gcode => "G-code".into(),
+    };
+    format!("{name} (*.{})", kind.extension())
+}
+
+/// Системний діалог збереження з типами файлів; перший — типовий. Як і `prompt_open`, прив’язаний
+/// до вікна й живе поза потоком UI. Повертає готовий шлях із розширенням і тип
+/// (`save_flow::resolve_target`); скасування — `None`.
+pub fn prompt_save(
+    window: &gpui::Window,
+    title: &str,
+    dir: &Path,
+    name: &str,
+    types: &'static [SaveType],
+) -> impl std::future::Future<Output = Option<(PathBuf, SaveType)>> + use<> {
+    let mut dialog =
+        rfd::AsyncFileDialog::new().set_title(crate::i18n::tr(title)).set_directory(dir).set_file_name(name);
+    for &kind in types {
+        let mut globs = vec![kind.extension().to_owned()];
+        // Див. `prompt_open`: портал зважає на регістр.
+        if cfg!(not(any(windows, target_os = "macos"))) {
+            globs.push(kind.extension().to_ascii_uppercase());
+        }
+        dialog = dialog.add_filter(save_filter_name(kind), &globs);
+    }
+    let dialog = dialog.set_parent(window);
+    async move {
+        let file = dialog.save_file().await?;
+        Some(crate::save_flow::resolve_target(file.path().to_path_buf(), types))
     }
 }
 

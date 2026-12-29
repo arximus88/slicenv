@@ -254,6 +254,7 @@ impl Workspace {
         self.history_pending = None;
         self.selected = None;
         self.selected_volume = None;
+        self.selected_layer_range = None;
         self.selected_instances.clear();
         self.collapsed_objects.clear();
         self.tool = None;
@@ -580,6 +581,7 @@ impl Workspace {
         self.active_plate = usize::MAX;
         self.show_plate(doc.active_plate.min(self.plates.len().saturating_sub(1)));
         self.selected = doc.selected;
+        self.selected_layer_range = None;
         self.selected_instances = doc.selected_instances;
         self.edited = doc.edited;
         // Сторінку ставимо до `enter_page`: камера збережена в координатах саме цієї

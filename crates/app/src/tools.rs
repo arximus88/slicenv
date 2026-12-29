@@ -908,7 +908,9 @@ fn object_tools(
                         ),
                 )
                 .child(
+                    // Виділено діапазон висот: об’єкт цією дією не видаляється (`delete_selected`).
                     ui::danger_tool_button("tool-delete", IconName::Trash, "Видалити (Delete)")
+                        .inert(ws.selected_range().is_some())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.delete_selected(window, cx)),
                         ),
