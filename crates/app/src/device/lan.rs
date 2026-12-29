@@ -494,7 +494,11 @@ impl Worker {
                 }
                 self.send(CloudMsg::Versions(dev, modules));
             }
-            LanEvent::Rejected(error) => self.send(CloudMsg::Blocked(error_text(&error))),
+            LanEvent::Rejected(error) => {
+                // «Надіслано» в LAN — ще не «прийнято»: відмова приходить окремо.
+                super::journal::rejected(dev.as_str());
+                self.send(CloudMsg::Blocked(error_text(&error)))
+            }
             LanEvent::Disconnected(error) => {
                 self.lan(LanMsg::Link(dev, false));
                 if needs_attention(&error) {
@@ -572,6 +576,7 @@ impl Worker {
         let internal = self.internal.clone();
         let ui = self.ui.clone();
         thread::spawn(move || {
+            let draft = super::journal::draft_request(prints::Route::Lan, &req);
             let mut last = Instant::now() - Duration::from_secs(1);
             let mut progress = |sent: u64, total: u64| {
                 if last.elapsed() > Duration::from_millis(250) || sent == total {
@@ -589,7 +594,8 @@ impl Worker {
                 &mut progress,
                 &cancel,
             )
-            .map(|_| {
+            .map(|job| {
+                super::journal::sent(draft, Some(&job.md5));
                 let name = &req.task_name;
                 crate::tr_format!("Завдання «{name}» надіслано на принтер")
             })
@@ -624,11 +630,13 @@ impl Worker {
         let internal = self.internal.clone();
         let ui = self.ui.clone();
         thread::spawn(move || {
+            let draft = super::journal::draft_request(prints::Route::Lan, &req);
             let mut progress = |part: f32| {
                 ui.unbounded_send(CloudMsg::Lan(LanMsg::Upload(Some(part)))).ok();
             };
             let result = crate::open_plugin::local_print(&job, &mut progress, &cancel)
                 .map(|_| {
+                    super::journal::sent(draft, None);
                     let name = &req.task_name;
                     crate::tr_format!("Завдання «{name}» надіслано на принтер")
                 })

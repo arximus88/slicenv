@@ -452,6 +452,17 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
                             ),
                     )
                     .child(div().flex().gap(px(16.)).children(stats))
+                })
+                .when_some(cloud.current_print().filter(|_| active), |d, current| {
+                    let (project, plate) = (&current.record.project, current.record.plate);
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(z.text_muted)
+                            .child(crate::tr_format!("Надіслано зі Slicenv: проєкт «{project}», пластина {plate}")),
+                    )
                 }),
         )
         .child(actions)

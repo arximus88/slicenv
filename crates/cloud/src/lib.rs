@@ -855,6 +855,8 @@ pub struct PrintRequest {
     pub plate_index: i32,
     pub task_name: String,
     pub project_name: String,
+    /// Назва проєкту без номера пластини — для журналу Slicenv; плагіну не передається.
+    pub project_title: String,
     pub preset_name: String,
     pub gcode_3mf: PathBuf,
     pub config_3mf: PathBuf,
@@ -888,6 +890,7 @@ impl PrintRequest {
             task_name: project_name.clone(),
             preset_name: format!("{project_name}_plate_1"),
             project_name,
+            project_title: String::new(),
             gcode_3mf,
             config_3mf,
             use_ams: false,

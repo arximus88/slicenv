@@ -78,12 +78,18 @@ pub fn md5_file(path: &Path) -> Result<String> {
 }
 
 /// Безпечне ім’я на принтері: латиниця, цифри, `-`, `_`, `.`; завжди `.gcode.3mf`.
-/// Прошивка показує його в списку файлів, тож кирилиця стає `_`.
+/// Прошивка показує його в списку файлів, тож кирилиця стає `_`. Номер пластини
+/// (`…_plate_2`) лишається й тоді, коли решту назви скорочено чи замінено.
 pub fn remote_name(project: &str) -> String {
     let stem = project
         .trim()
         .trim_end_matches(".3mf")
         .trim_end_matches(".gcode");
+    let digits = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let (stem, plate) = match digits.strip_suffix("_plate_") {
+        Some(head) if digits.len() < stem.len() && stem.len() - head.len() <= 12 => stem.split_at(head.len()),
+        _ => (stem, ""),
+    };
     let mut name: String = stem
         .chars()
         .map(|c| {
@@ -93,7 +99,7 @@ pub fn remote_name(project: &str) -> String {
                 '_'
             }
         })
-        .take(60)
+        .take(60 - plate.len())
         .collect();
     let name_trimmed = name.trim_matches(['.', '_']).to_owned();
     name = if name_trimmed.is_empty() {
@@ -101,7 +107,7 @@ pub fn remote_name(project: &str) -> String {
     } else {
         name_trimmed
     };
-    format!("{name}.gcode.3mf")
+    format!("{name}{plate}.gcode.3mf")
 }
 
 /// `"[-1,-1]"` (рядок для хмарного `PrintRequest`) → вектор для LAN.
@@ -176,6 +182,11 @@ mod tests {
         assert_eq!(remote_name("part.gcode.3mf"), "part.gcode.3mf");
         assert_eq!(remote_name("../../etc/passwd"), "etc_passwd.gcode.3mf");
         assert!(remote_name(&"x".repeat(200)).len() <= 70);
+        assert_eq!(remote_name("Door D_plate_2"), "Door_D_plate_2.gcode.3mf");
+        assert_eq!(remote_name("Дверцята_plate_2"), "slicenv_plate_2.gcode.3mf");
+        assert_eq!(remote_name("Door_plate_"), "Door_plate.gcode.3mf");
+        let long = remote_name(&format!("{}_plate_12", "x".repeat(200)));
+        assert!(long.len() <= 70 && long.ends_with("x_plate_12.gcode.3mf"), "{long}");
     }
 
     #[test]

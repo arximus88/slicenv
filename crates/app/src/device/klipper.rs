@@ -65,6 +65,7 @@ pub struct PrintJob {
     pub gcode_3mf: PathBuf,
     pub plate: u32,
     pub remote: String,
+    pub project: String,
     pub options: UploadOptions,
 }
 
@@ -656,8 +657,13 @@ impl Worker {
                     ui.unbounded_send(CloudMsg::Klipper(KlipperMsg::Upload(Some(part)))).ok();
                 }
             };
+            let mut draft = None;
             let result = plain_gcode(&job.gcode_3mf, job.plate)
                 .and_then(|path| {
+                    if job.options.start {
+                        let route = prints::Route::Klipper;
+                        draft = super::journal::draft(&job.dev, route, &job.remote, &job.project, job.plate, &path);
+                    }
                     client
                         .upload(&path, &job.remote, job.options, &mut progress, &cancel)
                         .map_err(|e| error_text(&e))
@@ -668,6 +674,11 @@ impl Worker {
                     match (job.options.start, r.print_started, r.print_queued) {
                         (false, ..) => Ok(crate::tr_format!("Файл «{name}» завантажено на принтер")),
                         (true, true, _) => {
+                            // Moonraker міг змінити назву; у стані друку буде саме ця.
+                            if let Some(draft) = &mut draft {
+                                draft.rename(&name);
+                            }
+                            super::journal::sent(draft, None);
                             Ok(crate::tr_format!("Файл «{name}» завантажено, друк почався"))
                         }
                         (true, false, true) => {
@@ -1221,7 +1232,9 @@ impl Workspace {
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "model".into());
-        let remote = moonraker::remote_name(&format!("{project}_plate{plate}"));
+        // Назва файлу на принтері обмежена 120 символами: скорочується проєкт, а не номер пластини.
+        let short: String = project.chars().take(100).collect();
+        let remote = moonraker::remote_name(&format!("{short}_plate{plate}"));
         let summary = format!(
             "{project} · {} {plate} · {} · {} · {}",
             tr("пластина"),
@@ -1236,6 +1249,7 @@ impl Workspace {
             .and_then(|s| s.machine_model_id(&self.selection.machine))
             .is_some_and(|m| ::lan::model_name(&m) != m.as_str());
         let machine = self.selection.machine.clone();
+        let file_line = crate::tr_format!("Файл на принтері: {name}", name = remote);
         let send = Rc::new(move |ws: &mut Workspace, start: bool, cx: &mut Context<Workspace>| {
             let overwrite = ws.cloud.klipper.overwrite;
             ws.cloud.sending = true;
@@ -1245,13 +1259,13 @@ impl Workspace {
                 gcode_3mf: gcode_3mf.clone(),
                 plate,
                 remote: remote.clone(),
+                project: project.clone(),
                 options: UploadOptions { start, overwrite },
             })));
             ws.close_modal(cx);
             ws.toast(ToastKind::Info, tr("Надсилаю файл на принтер Klipper…"), cx);
         });
         let chat = self.chat_list();
-        let file_line = crate::tr_format!("Файл на принтері: {name}", name = moonraker::remote_name(&format!("{project}_plate{plate}")));
         self.open_modal(
             Rc::new(move |ws, _, cx| {
                 let z = zed();

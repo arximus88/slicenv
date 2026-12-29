@@ -3294,5 +3294,6 @@
   "Показано лише зовнішні периметри шарів. Внутрішні периметри, суцільні шари, заповнення, підтримки, час і вага філаменту з’являться після нарізки.": "Only the outer walls of the layers are shown. Inner walls, solid layers, infill, supports, time and filament weight will appear after slicing.",
   "Попередній вигляд": "Preliminary view",
   "Готую попередній вигляд шарів…": "Preparing the preliminary view of the layers…",
-  "Режим «Фото» стане доступним після нарізки.": "Photo mode will be available after slicing."
+  "Режим «Фото» стане доступним після нарізки.": "Photo mode will be available after slicing.",
+  "Надіслано зі Slicenv: проєкт «{project}», пластина {plate}": "Sent from Slicenv: project “{project}”, plate {plate}"
 }
