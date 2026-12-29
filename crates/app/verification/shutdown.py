@@ -29,6 +29,7 @@ def main():
         env = dict(os.environ, DISPLAY=args.display, XDG_CACHE_HOME=str(args.output / 'cache'))
         for key in ('WAYLAND_DISPLAY', 'SLICENV_CAMERA_TEST', 'SLICENV_CLOUD_ONLY'):
             env.pop(key, None)
+        env['SLICENV_UPDATE_CHECK'] = 'off'
         if offline:
             env['SLICENV_CLOUD_OFF'] = '1'
         else:

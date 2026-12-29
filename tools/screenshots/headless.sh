@@ -52,7 +52,7 @@ flatpak)
      flatpak run --user --nosocket=wayland --socket=x11 \
      --nofilesystem=xdg-config/BambuStudio --nofilesystem=xdg-config/OrcaSlicer \
      --nofilesystem=xdg-documents --nofilesystem=xdg-download \
-     --env=SLICENV_CLOUD_OFF=1 --env=SLICENV_LAN_OFF=1 --env=SLICENV_FAKE_PRINTER=1 \
+     --env=SLICENV_CLOUD_OFF=1 --env=SLICENV_UPDATE_CHECK=off --env=SLICENV_LAN_OFF=1 --env=SLICENV_FAKE_PRINTER=1 \
      app.borys.slicenv "$@" >"$W/app.log" 2>&1 &)
   for _ in $(seq 60); do [[ -n $(win 2>/dev/null) ]] && break; sleep 0.5; done
   sleep 2

@@ -469,7 +469,7 @@ class App:
                 'XDG_RUNTIME_DIR': os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'),
                 **self.xdg(), **session.env}
         if self.kind == 'slicenv':
-            base.update(SLICENV_CLOUD_OFF='1', SLICENV_LAN_OFF='1', SLICENV_KLIPPER_OFF='1', SLICENV_PROFILE='1', SLICENV_UI_TRACE='1')
+            base.update(SLICENV_CLOUD_OFF='1', SLICENV_UPDATE_CHECK='off', SLICENV_LAN_OFF='1', SLICENV_KLIPPER_OFF='1', SLICENV_PROFILE='1', SLICENV_UI_TRACE='1')
             if os.environ.get('COMPARE_PROFILE_ALL'):
                 base['SLICENV_PROFILE_ALL'] = '1'  # діагностика: усі spans у app.log
         else:

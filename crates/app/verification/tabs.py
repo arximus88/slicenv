@@ -149,7 +149,7 @@ class App:
             XDG_CONFIG_HOME=str(self.home / 'c'), XDG_DATA_HOME=str(self.home / 'd'),
             XDG_CACHE_HOME=str(self.home / 'k'), XDG_STATE_HOME=str(self.home / 's'),
             XDG_RUNTIME_DIR=str(self.home / 'r'), DBUS_SESSION_BUS_ADDRESS=f'unix:path={self.home}/bus',
-            SLICENV_UI_TRACE='1', SLICENV_NO_WIZARD='1', SLICENV_CLOUD_OFF='1', SLICENV_LAN_OFF='1',
+            SLICENV_UI_TRACE='1', SLICENV_NO_WIZARD='1', SLICENV_CLOUD_OFF='1', SLICENV_UPDATE_CHECK='off', SLICENV_LAN_OFF='1',
             SLICENV_KLIPPER_OFF='1', SLICENV_OFFLINE='1')
         self.engine = args.engine
         if args.engine:

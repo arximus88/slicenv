@@ -23,7 +23,7 @@ def main():
     parser.add_argument('--orca-profiles', type=Path, default=Path('/opt/orca-slicer/resources/profiles'))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, DISPLAY=args.display, SLICENV_CLOUD_OFF='1', SLICENV_UI_TRACE='1',
+    env = dict(os.environ, DISPLAY=args.display, SLICENV_CLOUD_OFF='1', SLICENV_UPDATE_CHECK='off', SLICENV_UI_TRACE='1',
                SLICENV_PROFILE_ROOT=str(args.bambu_profiles), ORCA_PROFILE_ROOT=str(args.orca_profiles))
     env.pop('WAYLAND_DISPLAY', None)
     for name in ('CONFIG', 'DATA', 'CACHE'):

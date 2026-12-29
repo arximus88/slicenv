@@ -77,6 +77,7 @@ mod tool_panels;
 mod tools;
 mod ui;
 mod ui_state;
+mod updates;
 mod viewport;
 mod widgets;
 mod save_flow;

@@ -1412,6 +1412,7 @@ fn grid(
                 ),
         ))
         .when(ws.engine_missing(), |d| d.child(engine_row(cx)))
+        .children(ws.update_notice(cx))
         .when(view == library::View::List && count > 0, |d| {
             d.child(div().px(px(16.)).child(list_header(ws, cx)))
         })
