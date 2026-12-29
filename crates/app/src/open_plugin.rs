@@ -258,6 +258,16 @@ impl Workspace {
                         "Підключено: {source}, версія {version}"
                     ))),
             );
+            if let Some(text) = outdated_warning() {
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
+                        .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(text)),
+                );
+            }
             body = body.child(
                 div()
                     .flex()
@@ -494,6 +504,13 @@ fn run_child() -> i32 {
 #[cfg(not(unix))]
 fn run_child() -> i32 {
     2
+}
+
+/// Попередження про застарілий плагін: такий друк «надіслано», але принтер його відхиляє.
+pub fn outdated_warning() -> Option<String> {
+    cloud::obn::outdated_release().map(|version| {
+        crate::tr_format!("Відкритий плагін {version} застарів: принтер із новою прошивкою може відхилити друк без повідомлення. Оновіть плагін.")
+    })
 }
 
 /// Батьківський бік: запускає дочірній процес, передає завдання через stdin, читає стадії.

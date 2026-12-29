@@ -560,6 +560,10 @@ impl Workspace {
         keep(machine, &mut self.machine_editor, &selection.machine);
         keep(process, &mut self.process_editor, &selection.process);
         keep(filament, &mut self.filament_editor, &selection.filament);
+        // Перемикачі редактора спільні для всіх вкладок.
+        for editor in [&mut self.machine_editor, &mut self.process_editor, &mut self.filament_editor].into_iter().flatten() {
+            editor.apply_switches(&self.preferences);
+        }
         // Правка, рівна значенню профілю, з редактора зникає, тож нарізки чату звіряються з
         // правками до застосування.
         let mut overrides = None;

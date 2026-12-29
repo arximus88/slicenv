@@ -456,6 +456,8 @@ pub(crate) struct Photo {
     accumulator: accum::Accumulator,
     /// Лічильник змін столу (ключ накопичення).
     bed_generation: u64,
+    /// Камера нижче площини столу: стіл і підлога не закривають модель і перший шар.
+    from_below: bool,
     /// Байти текстур і буферів режиму (оцінка VRAM).
     bytes: u64,
     bake_time: Duration,
@@ -1469,6 +1471,7 @@ impl Photo {
             accum: accum::Accumulation::default(),
             accumulator: accum::Accumulator::new(device),
             bed_generation: 0,
+            from_below: false,
             bytes,
             bake_time: started.elapsed(),
         };
@@ -1769,6 +1772,7 @@ impl Photo {
         let aspect = frame.width as f32 / frame.height.max(1) as f32;
         let view_proj = frame.camera.view_proj(aspect);
         let eye = frame.camera.eye();
+        self.from_below = eye.z < 0.0;
         let (lo, hi) = frame
             .bounds
             .map(|(lo, hi)| (lo - Vec3::new(1.0, 1.0, 0.5), hi + Vec3::splat(1.0)))
@@ -2062,6 +2066,8 @@ impl Photo {
         pass.draw(0..3, 0..1);
 
         match self.settings.stage {
+            // Непрозорий стіл знизу — чорна плита на весь кадр (у «Шарах» він напівпрозорий).
+            Stage::Bed | Stage::Floor if self.from_below => {}
             Stage::Bed => {
                 if let Some((buffer, count)) = &self.bed_mesh {
                     pass.set_pipeline(&self.bed_pipeline);
