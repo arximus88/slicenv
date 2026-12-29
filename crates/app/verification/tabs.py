@@ -142,6 +142,7 @@ class App:
         self.log = args.output / f'{name}.log'
         self.running = []
         self.compositor = False
+        self.screen = '1600x1000'
         base = {k: v for k, v in os.environ.items()
                 if k not in ('WAYLAND_DISPLAY', 'BAMBU_STUDIO', 'ORCA_SLICER') and not k.startswith('SLICENV_')}
         self.env = dict(
@@ -162,7 +163,7 @@ class App:
 
     def start(self, *files, tabs=1):
         read, write = os.pipe()
-        self.spawn('Xvfb', '-displayfd', str(write), '-screen', '0', '1600x1000x24', '-nolisten', 'tcp',
+        self.spawn('Xvfb', '-displayfd', str(write), '-screen', '0', f'{self.screen}x24', '-nolisten', 'tcp',
                    pass_fds=[write], stderr=subprocess.DEVNULL)
         os.close(write)
         with os.fdopen(read) as pipe:

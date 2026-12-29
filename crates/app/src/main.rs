@@ -65,6 +65,7 @@ mod project_bar;
 mod project_values;
 mod tabs;
 mod preview;
+mod strips;
 mod photo_mode;
 mod setting_help;
 mod system_theme;

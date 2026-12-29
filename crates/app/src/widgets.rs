@@ -777,6 +777,15 @@ impl Slider {
         self.max
     }
 
+    pub fn is_dragging(&self) -> bool {
+        self.dragging.is_some()
+    }
+
+    /// Доріжка в координатах вікна за останнім кадром.
+    pub fn track(&self) -> Bounds<Pixels> {
+        self.bounds.get()
+    }
+
     /// Новий діапазон значень; повзунці стають на краї.
     pub fn reset(&mut self, max: usize, cx: &mut Context<Self>) {
         self.max = max;
@@ -1634,6 +1643,7 @@ impl crate::workspace::Workspace {
         out.extend(crate::filament_color::popover(self, window, cx));
         out.extend(crate::file_menu::render(self, cx));
         out.extend(crate::home::library_menu(self, window, cx));
+        out.extend(crate::strips::menu(self, cx));
         out.extend(self.scene_menu_overlay(window, cx));
         out.extend(self.preset_menu_overlay(window, cx));
         if !self.toasts.is_empty() {
