@@ -238,6 +238,23 @@ def empty_plate(app):
     app.instant(layer_count=100)
 
 
+def sliders(app):
+    """Blocks that need time stay away before slicing though they are always on; the slice brings them."""
+    folder = app.home / 'c/slicenv'
+    prefs = json.loads((folder / 'preferences.json').read_text())
+    prefs['strip_blocks'] = ['layer_value', 'layer_times', 'layer_marks', 'slow_layers', 'move_value', 'line_types', 'speed']
+    (folder / 'preferences.json').write_text(json.dumps(prefs))
+    app.start(cubes(app.models / 'a.3mf', [20]))
+    app.key('ctrl+3')
+    app.instant(layer_count=100)
+    app.key('shift+Down', 'shift+Left')
+    app.shot('before')
+    app.key('ctrl+r')
+    app.sliced()
+    app.key('shift+Left')
+    app.shot('after')
+
+
 def slice_replaces(app):
     """Slicing replaces the layers; a change that moves them goes back to a drawing, undo brings the slice back."""
     app.start(cubes(app.models / 'a.3mf', [20]))
@@ -330,7 +347,7 @@ def heavy_model(app):
     app.shot('heavy')
 
 
-SCENARIOS = [heavy_model, typing, plates, changed_while_drawing, model_changed, leaving_and_coming_back, empty_plate, slice_replaces, another_plate_sliced, failed_slice, turned_off,
+SCENARIOS = [heavy_model, typing, plates, changed_while_drawing, model_changed, leaving_and_coming_back, empty_plate, sliders, slice_replaces, another_plate_sliced, failed_slice, turned_off,
              outlines_only, switched_off]
 
 
