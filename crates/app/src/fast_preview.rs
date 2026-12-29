@@ -60,6 +60,8 @@ pub(crate) struct Input {
 /// Готовий G-code; тимчасова тека живе, доки живе це значення.
 pub(crate) struct Output {
     pub gcode: PathBuf,
+    /// Намальовано й внутрішні периметри та суцільні шари, а не лише зовнішній периметр.
+    pub shells: bool,
     _dir: tempfile::TempDir,
 }
 
@@ -157,12 +159,16 @@ pub(crate) fn draw(mut input: Input, stop: impl Fn() -> bool) -> Result<Output> 
             }
         }
     }
+    let cancelled = || crate::i18n::tr("Скасовано");
     let mesh = input.project.plate_mesh(Some(input.plate))?;
+    // Велика модель складається й пишеться довго: застаріле креслення до рушія не доходить.
+    ensure!(!stop(), "{}", cancelled());
     ensure!(!mesh.positions.is_empty(), "пластина порожня");
     let dir = tempfile::tempdir()?;
     let (stl, gcode) = (dir.path().join("plate.stl"), dir.path().join("fast.gcode"));
     write_stl(&mesh, &stl)?;
     drop(mesh);
+    ensure!(!stop(), "{}", cancelled());
     let viewer = viewer(&input.executable);
     let mut command = paths::host::command(viewer.as_deref().unwrap_or(&input.executable));
     command
@@ -192,13 +198,13 @@ pub(crate) fn draw(mut input: Input, stop: impl Fn() -> bool) -> Result<Output> 
         if stop() || started.elapsed() > TIMEOUT {
             child.kill().ok();
             child.wait().ok();
-            bail!("{}", crate::i18n::tr("Скасовано"));
+            bail!("{}", cancelled());
         }
         std::thread::sleep(Duration::from_millis(3));
     };
     ensure!(status.success(), "рушій швидкого перегляду: {status}");
     std::fs::remove_file(&stl).ok();
-    Ok(Output { gcode, _dir: dir })
+    Ok(Output { gcode, shells: viewer.is_some(), _dir: dir })
 }
 
 /// Комірка, у яку фоновий потік кладе готовий G-code для спостерігача нарізки.
@@ -285,6 +291,8 @@ impl Workspace {
             let result = work.await;
             this.update(cx, |this, cx| {
                 this.fast_preview_installing = false;
+                // Новим рушієм — наново, зокрема після креслення, якому рушія бракувало.
+                this.instant = Default::default();
                 if let Err(e) = result
                     && executable().is_none()
                 {
@@ -335,24 +343,44 @@ impl Workspace {
 
     /// Чи показано швидкий перегляд саме нинішньої пластини: малювати його ще раз ні до чого.
     pub(crate) fn instant_preview_current(&self, plate: u32) -> bool {
-        self.preview.as_ref().is_some_and(|p| p.contours)
-            && self.instant.drawn.as_ref().is_some_and(|d| {
-                matches!(d.state, State::Ready(_)) && self.instant_key(plate) == Some(d.key)
-            })
+        self.instant_displayed() && self.instant.drawn.as_ref().map(|d| d.key) == self.instant_key(plate)
+    }
+
+    /// На екрані саме готове креслення, а не попереднє чи контури нарізки.
+    fn instant_displayed(&self) -> bool {
+        match (&self.preview, self.instant.ready()) {
+            (Some(preview), Some(output)) => preview.contours && preview.is_from(&output.gcode),
+            _ => false,
+        }
+    }
+
+    /// Шари ще ненарізаної пластини малюються або читаються, а показати поки нічого.
+    pub(crate) fn instant_preview_pending(&self) -> bool {
+        self.page == Page::Preview && self.preview.is_none() && (self.instant.drawing() || self.instant.ready().is_some())
+    }
+
+    /// Прибирає швидкий перегляд: натомість — попередня нарізка пластини, якщо вона є. Контури, які
+    /// показала сама нарізка, належать їй (`early_preview`).
+    fn drop_instant_preview(&mut self, cx: &mut Context<Self>) {
+        self.instant.drawn = None;
+        if self.early_preview.is_none()
+            && self.preview.as_ref().is_some_and(|p| p.contours)
+            && let Some(plate) = self.plate_to_slice()
+        {
+            self.show_previous_slice(plate, cx);
+        }
     }
 
     /// «Перегляд» ненарізаної пластини сам показує її шари й оновлює їх після кожної зміни моделі
-    /// чи налаштувань. Готову нарізку не чіпає, доки зміни не торкнулися самих шарів.
+    /// чи налаштувань. Готову нарізку не чіпає, доки зміни не торкнулися самих шарів. Викликається
+    /// щокадру й лише доводить показане до потрібного стану, тож скасоване читання повторюється само.
     pub(crate) fn ensure_instant_preview(&mut self, cx: &mut Context<Self>) {
-        if !self.preferences.fast_preview || self.page != Page::Preview {
+        if self.page != Page::Preview {
             self.instant.drawn.take_if(|d| matches!(d.state, State::Drawing(_)));
             return;
         }
-        if self.slicing() {
-            // Шари показує нарізка (`watch_early_gcode`). Зупинять її — свої покажемо знову.
-            if let Some(drawn) = &mut self.instant.drawn {
-                drawn.shown = true;
-            }
+        if !self.preferences.fast_preview {
+            self.drop_instant_preview(cx);
             return;
         }
         if self.mid_gesture() || self.preview.as_ref().is_some_and(|p| p.foreign || p.photo_on()) || self.reading_foreign_preview() {
@@ -360,84 +388,99 @@ impl Workspace {
         }
         let Some(plate) = self.plate_to_slice() else { return };
         let Some(key) = self.instant_key(plate) else { return };
-        if self.plate_status(plate) == PlateStatus::Sliced {
-            self.instant.sliced = Some(key);
-            self.instant.drawn = None;
-            return;
+        let loading = self.jobs.is_running(JobKind::GcodePreview);
+        let status = self.plate_status(plate);
+        match status {
+            // Шари показує нарізка (`watch_early_gcode`); готове креслення заповнює лише порожню сцену.
+            PlateStatus::Slicing(_) => {
+                if self.preview.is_none()
+                    && self.early_preview.is_none()
+                    && !loading
+                    && let Some(output) = self.instant.ready_for(key)
+                {
+                    let (gcode, shells) = (output.gcode.clone(), output.shells);
+                    self.show_instant_preview(gcode, shells, cx);
+                }
+                return;
+            }
+            PlateStatus::Sliced => {
+                self.instant.sliced = Some(key);
+                self.instant.drawn = None;
+                return;
+            }
+            // Картку з причиною відмови шари не заступають.
+            PlateStatus::Failed => return self.drop_instant_preview(cx),
+            PlateStatus::Unsliced | PlateStatus::Queued | PlateStatus::Stale => {}
         }
-        let contours = self.preview.as_ref().map(|p| p.contours);
-        if contours == Some(false) && self.instant.sliced == Some(key) {
+        if self.preview.as_ref().is_some_and(|p| !p.contours) && self.instant.sliced == Some(key) {
             // Змінилося те, чого на шарах не видно (температура тощо): шари нарізки ще правдиві.
             return;
         }
         if self.plate_no_work(plate).is_some() {
             self.instant.drawn = None;
-            if contours == Some(true) {
-                self.preview = None;
-                self.enter_page(Page::Preview, cx);
-            }
+            // Сцену без шарів `preview::render` складе сам.
+            self.preview.take_if(|p| p.contours);
             return;
         }
-        let loading = self.jobs.is_running(JobKind::GcodePreview);
-        if let Some(drawn) = self.instant.drawn.as_mut().filter(|d| d.key == key) {
-            let State::Ready(output) = &drawn.state else { return };
-            if contours == Some(true) {
-                drawn.shown = true;
-            } else if drawn.shown && !loading {
-                // Показані шари прибрала нарізка, яку зупинено. `shown` не дає читати зіпсований файл по колу.
-                drawn.shown = false;
-                let gcode = output.gcode.clone();
-                self.load_instant_preview(gcode, cx);
+        match self.instant.drawn.as_ref().filter(|d| d.key == key).map(|d| &d.state) {
+            Some(State::Drawing(_)) => {}
+            Some(State::Ready(output)) => {
+                let (gcode, shells) = (output.gcode.clone(), output.shells);
+                if !loading && !self.instant_displayed() {
+                    self.show_instant_preview(gcode, shells, cx);
+                }
             }
-            return;
+            Some(State::Failed) => {
+                // Старі шари вже не цієї пластини.
+                if self.early_preview.is_none() {
+                    self.preview.take_if(|p| p.contours);
+                }
+            }
+            None => self.draw_instant_preview(plate, key, cx),
         }
-        let Some(input) = self.fast_preview_input(plate) else { return };
+    }
+
+    fn show_instant_preview(&mut self, gcode: PathBuf, shells: bool, cx: &mut Context<Self>) {
+        self.instant.shells = shells;
+        self.load_instant_preview(gcode, cx);
+    }
+
+    fn draw_instant_preview(&mut self, plate: u32, key: Key, cx: &mut Context<Self>) {
+        let Some(input) = self.fast_preview_input(plate) else {
+            // Рушія немає: до нової зміни не шукати його щокадру.
+            self.instant.drawn = Some(Drawn { key, state: State::Failed });
+            return;
+        };
         let stop = Stop::default();
         let stopped = stop.0.clone();
+        // Попереднє креслення, якщо воно ще йде, зупиняється тут (`Stop`).
+        self.instant.drawn = Some(Drawn { key, state: State::Drawing(stop) });
+        let flag = stopped.clone();
         let work = cx.background_executor().spawn(async move {
             let _span = paths::profile::Span::new("preview::instant");
-            draw(input, || stopped.load(Ordering::Relaxed))
+            draw(input, || flag.load(Ordering::Relaxed))
         });
-        self.instant.drawn = Some(Drawn { key, state: State::Drawing(stop), shown: false });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
-                // Поки рушій малював, пластина змінилася: новіше креслення вже йде.
-                let Some(drawn) = this.instant.drawn.as_mut().filter(|d| d.key == key) else { return };
-                match result {
-                    Ok(output) => {
-                        let gcode = output.gcode.clone();
-                        drawn.state = State::Ready(output);
-                        if this.page == Page::Preview && !this.slicing() && this.plate_to_slice() == Some(plate) {
-                            this.load_instant_preview(gcode, cx);
-                        } else {
-                            drawn_later(&mut this.instant);
-                        }
-                    }
-                    Err(e) => {
-                        drawn.state = State::Failed;
-                        eprintln!("[preview] швидкий перегляд: {e:#}");
-                        // Старі шари вже не цієї пластини.
-                        if this.preview.as_ref().is_some_and(|p| p.contours) {
-                            this.preview = None;
-                            if this.page == Page::Preview {
-                                this.enter_page(Page::Preview, cx);
-                            }
-                        }
-                    }
+                // Зупинене креслення вже замінене новішим, навіть якщо стан пластини знову той самий.
+                if stopped.load(Ordering::Relaxed) {
+                    return;
                 }
+                let Some(drawn) = &mut this.instant.drawn else { return };
+                drawn.state = match result {
+                    Ok(output) => State::Ready(output),
+                    Err(e) => {
+                        eprintln!("[preview] швидкий перегляд: {e:#}");
+                        State::Failed
+                    }
+                };
+                // Далі — `ensure_instant_preview` наступного кадру.
                 cx.notify();
             })
             .ok();
         })
         .detach();
-    }
-}
-
-/// Креслення готове, але показати його зараз ніде: покаже наступний кадр «Перегляду».
-fn drawn_later(instant: &mut InstantPreview) {
-    if let Some(drawn) = &mut instant.drawn {
-        drawn.shown = true;
     }
 }
 
@@ -470,8 +513,6 @@ enum State {
 struct Drawn {
     key: Key,
     state: State,
-    /// Шари вже були на екрані або їм завадила нарізка: зникли — показати знову.
-    shown: bool,
 }
 
 /// Перегляд без нарізки (`Workspace::ensure_instant_preview`).
@@ -480,6 +521,32 @@ pub(crate) struct InstantPreview {
     drawn: Option<Drawn>,
     /// Що саме нарізано в показаному G-code.
     sliced: Option<Key>,
+    /// Показані шари мають і внутрішні периметри та суцільні шари (`Output::shells`).
+    pub(crate) shells: bool,
+}
+
+impl InstantPreview {
+    pub(crate) fn drawing(&self) -> bool {
+        self.drawn.as_ref().is_some_and(|d| matches!(d.state, State::Drawing(_)))
+    }
+
+    fn ready(&self) -> Option<&Output> {
+        match &self.drawn.as_ref()?.state {
+            State::Ready(output) => Some(output),
+            _ => None,
+        }
+    }
+
+    fn ready_for(&self, key: Key) -> Option<&Output> {
+        self.ready().filter(|_| self.drawn.as_ref().is_some_and(|d| d.key == key))
+    }
+
+    /// Готове креслення не прочиталося: не читати його знову щокадру.
+    pub(crate) fn unreadable(&mut self) {
+        if let Some(drawn) = self.drawn.as_mut().filter(|d| matches!(d.state, State::Ready(_))) {
+            drawn.state = State::Failed;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -563,7 +630,53 @@ mod tests {
         );
         std::fs::rename(&viewer, dir.path().join("slicenv-preview")).unwrap();
         let engine = script(dir.path(), "exit 1");
-        assert!(draw(input(engine, cube()), || false).is_ok());
+        assert!(draw(input(engine.clone(), cube()), || false).unwrap().shells);
+        // Без неї малює сам рушій: лише зовнішній периметр, про що й каже панель.
+        std::fs::remove_file(dir.path().join("slicenv-preview")).unwrap();
+        script(dir.path(), "exit 0");
+        assert!(!draw(input(engine, cube()), || false).unwrap().shells);
+    }
+
+    /// Застаріле креслення не запускає рушій узагалі.
+    #[cfg(unix)]
+    #[test]
+    fn stopped_drawing_never_starts_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = dir.path().join("ran");
+        let exe = script(dir.path(), &format!("touch '{}'", ran.display()));
+        assert!(draw(input(exe, cube()), || true).is_err());
+        assert!(!ran.exists());
+    }
+
+    #[test]
+    fn drawing_belongs_to_one_state_of_the_plate() {
+        let settings = Settings { first_layer: 200, layer: 200, width: 420, walls: 2, top: 4, bottom: 3 };
+        let key = Key { plate: 1, epoch: 1, content: 7, settings };
+        let ready = || {
+            let dir = tempfile::tempdir().unwrap();
+            State::Ready(Output { gcode: dir.path().join("fast.gcode"), shells: true, _dir: dir })
+        };
+        let mut instant = InstantPreview { drawn: Some(Drawn { key, state: ready() }), ..Default::default() };
+        assert!(instant.ready_for(key).is_some());
+        for other in [
+            Key { plate: 2, ..key },
+            Key { epoch: 2, ..key },
+            Key { content: 8, ..key },
+            Key { settings: Settings { layer: 100, ..settings }, ..key },
+        ] {
+            assert!(instant.ready_for(other).is_none(), "{other:?}");
+        }
+        // Нечитний файл удруге не читається.
+        instant.unreadable();
+        assert!(instant.ready().is_none() && !instant.drawing());
+
+        // Нове креслення зупиняє попереднє, навіть для того самого стану пластини.
+        let stop = Stop::default();
+        let stopped = stop.0.clone();
+        instant.drawn = Some(Drawn { key, state: State::Drawing(stop) });
+        assert!(instant.drawing() && !stopped.load(Ordering::Relaxed));
+        instant.drawn = Some(Drawn { key, state: State::Drawing(Stop::default()) });
+        assert!(stopped.load(Ordering::Relaxed));
     }
 
     #[cfg(unix)]

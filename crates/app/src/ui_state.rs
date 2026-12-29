@@ -101,6 +101,15 @@ impl Workspace {
             "slicing": self.slicing(),
             "can_slice": self.can_slice(),
             "can_print": self.can_send_print(),
+            // Що на «Перегляді»: шари нарізки, файлу чи швидкого перегляду; скільки шарів.
+            "layers_from": self.preview.as_ref().map(|p| match (p.contours, p.foreign) {
+                (true, _) => "instant",
+                (_, true) => "file",
+                _ => "slice",
+            }),
+            "layer_count": self.preview.as_ref().map(|p| p.toolpath.layer_count()),
+            "instant_drawing": self.instant.drawing(),
+            "photo": self.preview.as_ref().is_some_and(|p| p.photo_on()),
             "sliced": matches!(self.slice_state, crate::workspace::SliceState::Done(_)),
             "modal": self.modal.is_some(),
             "wizard": self.wizard.is_some(),

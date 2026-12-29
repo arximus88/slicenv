@@ -338,7 +338,7 @@ impl Workspace {
 
     /// Вмикає «Фото»; `ready` — буфер, уже зібраний разом із прев’ю, інакше він збирається у фоні.
     pub(crate) fn enter_photo(&mut self, ready: Option<viewer::BuiltToolpath>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.preview.as_ref().is_none_or(|p| p.photo_on()) {
+        if self.preview.as_ref().is_none_or(|p| p.photo_on() || p.contours) {
             return;
         }
         self.stop_playback();
@@ -691,7 +691,10 @@ pub fn mode_switch(ws: &Workspace, labels: bool, cx: &mut Context<Workspace>) ->
         .as_ref()
         .and_then(|p| p.photo.as_ref())
         .is_some_and(|p| p.on);
+    // Попередні шари — не те, що надрукується: фотографувати ще нічого.
+    let unsliced = ws.preview.as_ref().is_some_and(|p| p.contours);
     let segment = |id: &'static str, icon: IconName, label: &'static str, active: bool, photo: bool| {
+        let blocked = photo && unsliced;
         div()
             .id(id)
             .flex()
@@ -700,19 +703,18 @@ pub fn mode_switch(ws: &Workspace, labels: bool, cx: &mut Context<Workspace>) ->
             .h(px(22.))
             .px(px(8.))
             .rounded(px(4.))
-            .cursor_pointer()
             .text_sm()
-            .text_color(if active { z.text } else { z.text_muted })
+            .text_color(if blocked { z.text_placeholder } else if active { z.text } else { z.text_muted })
+            .when(!blocked, |d| d.cursor_pointer())
             .when(active, |d| d.bg(z.element_selected))
-            .when(!active, |d| d.hover(|s| s.bg(z.element_hover)))
+            .when(!active && !blocked, |d| d.hover(|s| s.bg(z.element_hover)))
             .child(gpui_component::Icon::new(icon).size(px(14.)))
             .aria_label(crate::i18n::tr(label))
             .map(|d| {
-                if labels {
-                    return d.child(crate::i18n::tr(label));
-                }
-                d.tooltip(move |window, cx| {
-                    crate::ui::Tooltip::new(crate::i18n::tr(label)).build(window, cx)
+                let d = if labels { d.child(crate::i18n::tr(label)) } else { d };
+                let tip = if blocked { "Режим «Фото» стане доступним після нарізки." } else { label };
+                d.when(!labels || blocked, |d| {
+                    d.tooltip(move |window, cx| crate::ui::Tooltip::new(crate::i18n::tr(tip)).build(window, cx))
                 })
             })
             .on_click(cx.listener(move |this, _, window, cx| this.set_photo_mode(photo, window, cx)))

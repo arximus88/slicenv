@@ -3262,6 +3262,10 @@
   "Оновити плагін": "Update plugin",
   "Принтер не виконав команду. Виконайте її на екрані принтера.": "The printer did not carry out the command. Use the printer’s screen instead.",
   "Відкритий плагін {version} застарів: оновіть його в налаштуваннях.": "Open plugin {version} is out of date: update it in the settings.",
-  "Показує наближений вигляд шарів у «Перегляді» ще до нарізки. Потребує завантаження з GitHub (менше 1 МБ).": "Shows an approximate view of the layers in Preview before slicing. Requires a download from GitHub (under 1 MB).",
-  "Наближений вигляд шарів. Заповнення, підтримки, час і філамент з’являться після нарізки.": "Approximate view of the layers. Infill, supports, time and filament appear after slicing."
+  "Показує наближений вигляд шарів у «Перегляді» ще до нарізки. Потребує завантаження з GitHub (менше 2 МБ).": "Shows an approximate view of the layers in Preview before slicing. Requires a download from GitHub (under 2 MB).",
+  "Наближений вигляд шарів. Заповнення, підтримки, час і вага філаменту з’являться після нарізки.": "An approximate view of the layers. Infill, supports, time and filament weight will appear after slicing.",
+  "Показано лише зовнішні периметри шарів. Внутрішні периметри, суцільні шари, заповнення, підтримки, час і вага філаменту з’являться після нарізки.": "Only the outer walls of the layers are shown. Inner walls, solid layers, infill, supports, time and filament weight will appear after slicing.",
+  "Попередній вигляд": "Preliminary view",
+  "Готую попередній вигляд шарів…": "Preparing the preliminary view of the layers…",
+  "Режим «Фото» стане доступним після нарізки.": "Photo mode will be available after slicing."
 }
