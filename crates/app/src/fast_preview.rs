@@ -1,5 +1,6 @@
 //! «Швидкий перегляд шарів»: власний рушій Slicenv (`slicenv-engine`, окремий репозиторій)
-//! малює зовнішню стінку кожного шару за мілісекунди, поки Bambu Studio чи OrcaSlicer ще ріже.
+//! малює стінки й суцільні шари за мілісекунди: у «Перегляді» — одразу, без «Нарізати», а під час
+//! нарізки — поки Bambu Studio чи OrcaSlicer ще ріже.
 //!
 //! Рушій — окремий процес: на вході бінарний STL пластини, на виході G-code з коментарями Bambu
 //! лише для показу. Друк і збереження з нього неможливі: вони чекають на справжню нарізку.
@@ -7,14 +8,23 @@
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::Context;
 
-use crate::{engine_manager, widgets::ToastKind, workspace::Workspace};
+use crate::{
+    engine_manager,
+    jobs::JobKind,
+    plate_strip::PlateStatus,
+    widgets::ToastKind,
+    workspace::{Page, Workspace},
+};
 
 /// Системи, для яких є збірка рушія.
 pub(crate) const SUPPORTED: bool = cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64"));
@@ -25,12 +35,18 @@ const PROTOCOL: &str = "protocol 1";
 /// Довше чекати немає сенсу: справжня нарізка вже близько.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Висоти й ширина лінії, мкм.
+/// Більше стінок чи суцільних шарів рушій не приймає.
+const MOST: u32 = 100;
+
+/// Висоти й ширина лінії — мкм; решта — кількість стінок і суцільних шарів.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
     pub first_layer: u32,
     pub layer: u32,
     pub width: u32,
+    pub walls: u32,
+    pub top: u32,
+    pub bottom: u32,
 }
 
 /// Вхід швидкого перегляду, знятий у мить запуску нарізки.
@@ -45,6 +61,13 @@ pub(crate) struct Input {
 pub(crate) struct Output {
     pub gcode: PathBuf,
     _dir: tempfile::TempDir,
+}
+
+/// Програма лише для перегляду, яку новіші випуски кладуть поруч із рушієм: швидша й малює ще
+/// внутрішні стінки та суцільні шари. Без неї перегляд малює сам рушій — лише зовнішню стінку.
+fn viewer(engine: &Path) -> Option<PathBuf> {
+    let path = engine.with_file_name(if cfg!(windows) { "slicenv-preview.exe" } else { "slicenv-preview" });
+    path.is_file().then_some(path)
 }
 
 /// Найновіша встановлена версія рушія.
@@ -75,14 +98,35 @@ fn micrometres(value: &serde_json::Value) -> Option<u32> {
     (1.0..=10_000.0).contains(&um).then_some(um as u32)
 }
 
+/// Ціле невід’ємне число параметра профілю: `"3"`, `3` або `["3", …]`.
+fn count(value: &serde_json::Value) -> Option<u32> {
+    match value {
+        serde_json::Value::Array(list) => count(list.first()?),
+        serde_json::Value::Number(n) => n.as_u64()?.try_into().ok(),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
 /// Налаштування для рушія з ефективних значень процесу; без висоти шару — `None`.
 pub(crate) fn settings(value: impl Fn(&str) -> Option<serde_json::Value>) -> Option<Settings> {
     let get = |key: &str| value(key).as_ref().and_then(micrometres);
     let layer = get("layer_height")?;
+    let number = |key: &str| value(key).as_ref().and_then(count);
+    // Ваза: одна стінка й лише дно.
+    let vase = value("spiral_mode").as_ref().and_then(count) == Some(1);
+    // Як у рушіях нарізки: шарів стільки, щоб набралася і їхня кількість, і товщина; нуль — без них.
+    let shell = |layers: &str, thickness: &str, usual: u32| match number(layers).unwrap_or(usual) {
+        0 => 0,
+        n => n.max(get(thickness).unwrap_or(0).div_ceil(layer)).min(MOST),
+    };
     Some(Settings {
         first_layer: get("initial_layer_print_height").unwrap_or(layer),
         layer,
         width: get("outer_wall_line_width").or_else(|| get("line_width")).unwrap_or(420),
+        walls: if vase { 1 } else { number("wall_loops").unwrap_or(2).clamp(1, MOST) },
+        top: if vase { 0 } else { shell("top_shell_layers", "top_shell_thickness", 4) },
+        bottom: shell("bottom_shell_layers", "bottom_shell_thickness", 3),
     })
 }
 
@@ -119,13 +163,22 @@ pub(crate) fn draw(mut input: Input, stop: impl Fn() -> bool) -> Result<Output> 
     let (stl, gcode) = (dir.path().join("plate.stl"), dir.path().join("fast.gcode"));
     write_stl(&mesh, &stl)?;
     drop(mesh);
-    let mut child = paths::host::command(&input.executable)
+    let viewer = viewer(&input.executable);
+    let mut command = paths::host::command(viewer.as_deref().unwrap_or(&input.executable));
+    command
         .arg("preview")
         .arg(&stl)
         .arg(&gcode)
         .args(["--first-layer", &input.settings.first_layer.to_string()])
         .args(["--layer", &input.settings.layer.to_string()])
-        .args(["--width", &input.settings.width.to_string()])
+        .args(["--width", &input.settings.width.to_string()]);
+    if viewer.is_some() {
+        command
+            .args(["--walls", &input.settings.walls.to_string()])
+            .args(["--top", &input.settings.top.to_string()])
+            .args(["--bottom", &input.settings.bottom.to_string()]);
+    }
+    let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -255,20 +308,178 @@ impl Workspace {
         self.preferences.fast_preview && (self.fast_preview_installing || executable().is_some())
     }
 
+    /// Налаштування швидкого перегляду з вибраного процесу й проєкту.
+    fn fast_preview_settings(&self) -> Option<Settings> {
+        let project = self.project.as_ref()?;
+        settings(|key| {
+            self.process_editor
+                .as_ref()
+                .and_then(|e| e.preset.effective_value(key).cloned())
+                .or_else(|| project.config.get(key).cloned())
+        })
+    }
+
     /// Вхід швидкого перегляду пластини; `None` — вимкнено, немає рушія чи проєкту.
     pub(crate) fn fast_preview_input(&self, plate: u32) -> Option<Input> {
         if !self.preferences.fast_preview || self.plate_to_slice() != Some(plate) {
             return None;
         }
         let project = self.project.clone()?;
-        let settings = settings(|key| {
-            self.process_editor
-                .as_ref()
-                .and_then(|e| e.preset.effective_value(key).cloned())
-                .or_else(|| project.config.get(key).cloned())
-        })?;
-        Some(Input { executable: executable()?, project, plate, settings })
+        Some(Input { executable: executable()?, project, plate, settings: self.fast_preview_settings()? })
     }
+
+    fn instant_key(&self, plate: u32) -> Option<Key> {
+        let stamp = self.slice_stamp(plate);
+        Some(Key { plate, epoch: stamp.epoch, content: stamp.content, settings: self.fast_preview_settings()? })
+    }
+
+    /// Чи показано швидкий перегляд саме нинішньої пластини: малювати його ще раз ні до чого.
+    pub(crate) fn instant_preview_current(&self, plate: u32) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.contours)
+            && self.instant.drawn.as_ref().is_some_and(|d| {
+                matches!(d.state, State::Ready(_)) && self.instant_key(plate) == Some(d.key)
+            })
+    }
+
+    /// «Перегляд» ненарізаної пластини сам показує її шари й оновлює їх після кожної зміни моделі
+    /// чи налаштувань. Готову нарізку не чіпає, доки зміни не торкнулися самих шарів.
+    pub(crate) fn ensure_instant_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.preferences.fast_preview || self.page != Page::Preview {
+            self.instant.drawn.take_if(|d| matches!(d.state, State::Drawing(_)));
+            return;
+        }
+        if self.slicing() {
+            // Шари показує нарізка (`watch_early_gcode`). Зупинять її — свої покажемо знову.
+            if let Some(drawn) = &mut self.instant.drawn {
+                drawn.shown = true;
+            }
+            return;
+        }
+        if self.mid_gesture() || self.preview.as_ref().is_some_and(|p| p.foreign || p.photo_on()) || self.reading_foreign_preview() {
+            return;
+        }
+        let Some(plate) = self.plate_to_slice() else { return };
+        let Some(key) = self.instant_key(plate) else { return };
+        if self.plate_status(plate) == PlateStatus::Sliced {
+            self.instant.sliced = Some(key);
+            self.instant.drawn = None;
+            return;
+        }
+        let contours = self.preview.as_ref().map(|p| p.contours);
+        if contours == Some(false) && self.instant.sliced == Some(key) {
+            // Змінилося те, чого на шарах не видно (температура тощо): шари нарізки ще правдиві.
+            return;
+        }
+        if self.plate_no_work(plate).is_some() {
+            self.instant.drawn = None;
+            if contours == Some(true) {
+                self.preview = None;
+                self.enter_page(Page::Preview, cx);
+            }
+            return;
+        }
+        let loading = self.jobs.is_running(JobKind::GcodePreview);
+        if let Some(drawn) = self.instant.drawn.as_mut().filter(|d| d.key == key) {
+            let State::Ready(output) = &drawn.state else { return };
+            if contours == Some(true) {
+                drawn.shown = true;
+            } else if drawn.shown && !loading {
+                // Показані шари прибрала нарізка, яку зупинено. `shown` не дає читати зіпсований файл по колу.
+                drawn.shown = false;
+                let gcode = output.gcode.clone();
+                self.load_instant_preview(gcode, cx);
+            }
+            return;
+        }
+        let Some(input) = self.fast_preview_input(plate) else { return };
+        let stop = Stop::default();
+        let stopped = stop.0.clone();
+        let work = cx.background_executor().spawn(async move {
+            let _span = paths::profile::Span::new("preview::instant");
+            draw(input, || stopped.load(Ordering::Relaxed))
+        });
+        self.instant.drawn = Some(Drawn { key, state: State::Drawing(stop), shown: false });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                // Поки рушій малював, пластина змінилася: новіше креслення вже йде.
+                let Some(drawn) = this.instant.drawn.as_mut().filter(|d| d.key == key) else { return };
+                match result {
+                    Ok(output) => {
+                        let gcode = output.gcode.clone();
+                        drawn.state = State::Ready(output);
+                        if this.page == Page::Preview && !this.slicing() && this.plate_to_slice() == Some(plate) {
+                            this.load_instant_preview(gcode, cx);
+                        } else {
+                            drawn_later(&mut this.instant);
+                        }
+                    }
+                    Err(e) => {
+                        drawn.state = State::Failed;
+                        eprintln!("[preview] швидкий перегляд: {e:#}");
+                        // Старі шари вже не цієї пластини.
+                        if this.preview.as_ref().is_some_and(|p| p.contours) {
+                            this.preview = None;
+                            if this.page == Page::Preview {
+                                this.enter_page(Page::Preview, cx);
+                            }
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// Креслення готове, але показати його зараз ніде: покаже наступний кадр «Перегляду».
+fn drawn_later(instant: &mut InstantPreview) {
+    if let Some(drawn) = &mut instant.drawn {
+        drawn.shown = true;
+    }
+}
+
+/// Усе, від чого залежить швидкий перегляд пластини.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Key {
+    plate: u32,
+    epoch: u64,
+    content: u64,
+    settings: Settings,
+}
+
+/// Зупиняє рушій, щойно його креслення вже нікому не потрібне.
+#[derive(Default)]
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+enum State {
+    /// `Stop` діє через свій `Drop`.
+    Drawing(#[allow(dead_code)] Stop),
+    Ready(Output),
+    Failed,
+}
+
+struct Drawn {
+    key: Key,
+    state: State,
+    /// Шари вже були на екрані або їм завадила нарізка: зникли — показати знову.
+    shown: bool,
+}
+
+/// Перегляд без нарізки (`Workspace::ensure_instant_preview`).
+#[derive(Default)]
+pub(crate) struct InstantPreview {
+    drawn: Option<Drawn>,
+    /// Що саме нарізано в показаному G-code.
+    sliced: Option<Key>,
 }
 
 #[cfg(test)]
@@ -281,16 +492,29 @@ mod tests {
         let values = json!({"layer_height": "0.16", "initial_layer_print_height": 0.2, "outer_wall_line_width": ["0.42", "0.6"]});
         assert_eq!(
             settings(|k| values.get(k).cloned()),
-            Some(Settings { first_layer: 200, layer: 160, width: 420 })
+            Some(Settings { first_layer: 200, layer: 160, width: 420, walls: 2, top: 4, bottom: 3 })
         );
         // Нуль і відсотки в ширині — «автоматично»; без висоти шару різати нічим.
         let values = json!({"layer_height": "0.2", "outer_wall_line_width": "0", "line_width": "105%"});
         assert_eq!(
             settings(|k| values.get(k).cloned()),
-            Some(Settings { first_layer: 200, layer: 200, width: 420 })
+            Some(Settings { first_layer: 200, layer: 200, width: 420, walls: 2, top: 4, bottom: 3 })
         );
         assert_eq!(settings(|_| None), None);
         assert_eq!(settings(|k| (k == "layer_height").then(|| json!("nan"))), None);
+    }
+
+    #[test]
+    fn shells_come_from_profile_values() {
+        let shells = |values: serde_json::Value| settings(|k| values.get(k).cloned()).map(|s| (s.walls, s.top, s.bottom));
+        // Товщина 1 мм вимагає більше шарів, ніж їхня кількість; нуль шарів — жодного.
+        let values = json!({"layer_height": "0.2", "wall_loops": "3", "top_shell_layers": "4", "top_shell_thickness": "1",
+            "bottom_shell_layers": 0, "bottom_shell_thickness": "2"});
+        assert_eq!(shells(values), Some((3, 5, 0)));
+        let values = json!({"layer_height": "0.2", "wall_loops": "0", "top_shell_layers": "9999", "bottom_shell_layers": ["2"]});
+        assert_eq!(shells(values), Some((1, 100, 2)));
+        let vase = json!({"layer_height": "0.2", "wall_loops": "3", "spiral_mode": "1"});
+        assert_eq!(shells(vase), Some((1, 0, 3)));
     }
 
     fn cube() -> project::Project {
@@ -313,7 +537,7 @@ mod tests {
 
     #[cfg(unix)]
     fn input(executable: PathBuf, project: project::Project) -> Input {
-        Input { executable, project, plate: 1, settings: Settings { first_layer: 250, layer: 200, width: 420 } }
+        Input { executable, project, plate: 1, settings: Settings { first_layer: 250, layer: 200, width: 420, walls: 3, top: 5, bottom: 4 } }
     }
 
     #[cfg(unix)]
@@ -326,6 +550,20 @@ mod tests {
         std::fs::copy(&out.gcode, &copy).unwrap();
         let read = project::Project::load_stl(&copy).unwrap();
         assert_eq!(read.objects[0].volumes[0].mesh.triangles.len(), 12);
+    }
+
+    /// Програму перегляду поруч із рушієм запущено замість нього, і лише вона дістає нові параметри.
+    #[cfg(unix)]
+    #[test]
+    fn viewer_next_to_the_engine_draws_shells() {
+        let dir = tempfile::tempdir().unwrap();
+        let viewer = script(
+            dir.path(),
+            r#"shift 3; [ "$*" = "--first-layer 250 --layer 200 --width 420 --walls 3 --top 5 --bottom 4" ]"#,
+        );
+        std::fs::rename(&viewer, dir.path().join("slicenv-preview")).unwrap();
+        let engine = script(dir.path(), "exit 1");
+        assert!(draw(input(engine, cube()), || false).is_ok());
     }
 
     #[cfg(unix)]
@@ -351,7 +589,7 @@ mod tests {
         check(&exe).unwrap();
         let project = cube();
         let height = project.plate_mesh(Some(1)).unwrap().positions.iter().map(|p| p[2]).fold(0., f32::max);
-        let settings = Settings { first_layer: 200, layer: 200, width: 420 };
+        let settings = Settings { first_layer: 200, layer: 200, width: 420, walls: 2, top: 4, bottom: 3 };
         let out = draw(Input { executable: exe, project, plate: 1, settings }, || false).unwrap();
         let toolpath = gcode::parse_file(&out.gcode).unwrap();
         assert_eq!(toolpath.layer_count(), (height / 0.2).round() as usize);

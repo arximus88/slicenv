@@ -3103,7 +3103,6 @@
   "Підключення принтерів і профілі, доступні в панелі «Друк».": "Printer connections and the profiles available in the Print panel.",
   "Доступ AI-програм до відкритого проєкту. Кожне підключення вмикається окремо.": "AI programs’ access to the open project. Each connection is turned on separately.",
   "Версія, ліцензія та відомості про систему.": "Version, license and system information.",
-  "Показує контури шарів до завершення нарізки. Потребує завантаження з GitHub (близько 100 КБ).": "Shows layer outlines before slicing finishes. Requires a download from GitHub (about 100 KB).",
   "Вимикає Bambu Cloud, зв’язок із чатом Claude і завантаження з інтернету. Принтери в локальній мережі залишаються доступними.": "Turns off Bambu Cloud, the Claude chat connection and internet downloads. Printers on the local network remain available.",
   "Мережевий плагін Bambu Lab із закритим кодом, потрібний для Bambu Cloud. Видалення скасовує згоду на його завантаження.": "Bambu Lab’s closed-source network plugin, required for Bambu Cloud. Removing it withdraws consent to download it.",
   "Застосовується до інтерфейсу й назв параметрів, якщо рушій має переклад.": "Applies to the interface and to setting names if the engine provides a translation.",
@@ -3262,5 +3261,7 @@
   "Відкритий плагін {version} застарів: принтер із новою прошивкою може відхилити друк без повідомлення. Оновіть плагін.": "Open plugin {version} is out of date: a printer with newer firmware may reject the print without a message. Update the plugin.",
   "Оновити плагін": "Update plugin",
   "Принтер не виконав команду. Виконайте її на екрані принтера.": "The printer did not carry out the command. Use the printer’s screen instead.",
-  "Відкритий плагін {version} застарів: оновіть його в налаштуваннях.": "Open plugin {version} is out of date: update it in the settings."
+  "Відкритий плагін {version} застарів: оновіть його в налаштуваннях.": "Open plugin {version} is out of date: update it in the settings.",
+  "Показує наближений вигляд шарів у «Перегляді» ще до нарізки. Потребує завантаження з GitHub (менше 1 МБ).": "Shows an approximate view of the layers in Preview before slicing. Requires a download from GitHub (under 1 MB).",
+  "Наближений вигляд шарів. Заповнення, підтримки, час і філамент з’являться після нарізки.": "Approximate view of the layers. Infill, supports, time and filament appear after slicing."
 }

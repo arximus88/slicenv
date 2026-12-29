@@ -34,7 +34,7 @@ pub struct Preview {
     /// Статистика нарізки: типи ліній, час, філамент, вартість.
     report: gcode::Report,
     /// Швидкий перегляд: лише контури, тож час, філамент і типи ліній ще невідомі.
-    contours: bool,
+    pub(crate) contours: bool,
     /// Частка часу екструзії в кожному кольорі градієнтної схеми.
     shares: Vec<f32>,
     pub show_travel: bool,
@@ -376,6 +376,11 @@ impl Workspace {
             self.load_preview(previous, false, cx);
         }
         cx.notify();
+    }
+
+    /// Швидкий перегляд ненарізаної пластини (`fast_preview::ensure_instant_preview`).
+    pub(crate) fn load_instant_preview(&mut self, gcode: PathBuf, cx: &mut Context<Self>) {
+        self.load_preview_with(gcode, false, true, true, false, cx);
     }
 
     fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, contours: bool, foreign: bool, cx: &mut Context<Self>) {
@@ -1933,12 +1938,13 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     let contours = preview.contours;
     let mut legend = if contours { Vec::new() } else { legend_section(ws, preview.options.scheme, cx) };
     if contours {
+        let slicing = ws.slicing();
         legend.push(
             div()
                 .flex()
                 .gap(px(8.))
                 .p(px(10.))
-                .child(ui::icon(IconName::LoaderCircle).size(px(14.)).flex_none().text_color(z.accent))
+                .child(ui::icon(if slicing { IconName::LoaderCircle } else { IconName::Layers }).size(px(14.)).flex_none().text_color(z.accent))
                 .child(
                     div()
                         .flex()
@@ -1952,7 +1958,11 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                                 .text_xs()
                                 .text_color(z.text_muted)
                                 .whitespace_normal()
-                                .child(crate::i18n::tr("Поки що лише контури шарів. Заповнення, час і філамент з’являться, щойно рушій закінчить.")),
+                                .child(crate::i18n::tr(if slicing {
+                                    "Поки що лише контури шарів. Заповнення, час і філамент з’являться, щойно рушій закінчить."
+                                } else {
+                                    "Наближений вигляд шарів. Заповнення, підтримки, час і філамент з’являться після нарізки."
+                                })),
                         ),
                 )
                 .into_any_element(),

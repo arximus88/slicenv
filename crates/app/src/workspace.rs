@@ -157,6 +157,8 @@ pub struct Workspace {
     pub packages: crate::packages::Packages,
     /// Триває завантаження рушія швидкого перегляду (`fast_preview`).
     pub(crate) fast_preview_installing: bool,
+    /// Швидкий перегляд ненарізаної пластини.
+    pub(crate) instant: crate::fast_preview::InstantPreview,
     pub engine_loading: bool,
     pub profile_recovery: Option<(slicer::Engine, String, String)>,
     pub allow_newer_file: bool,
@@ -623,6 +625,7 @@ impl Workspace {
             engine_identity: None,
             packages: Default::default(),
             fast_preview_installing: false,
+            instant: Default::default(),
             engine_loading: false,
             profile_recovery: None,
             allow_newer_file: false,
@@ -842,7 +845,7 @@ impl Workspace {
         self.update_highlight();
         if page == Page::Preview {
             // Пластина вже нарізана (зокрема чергою «Нарізати всі»): показуємо її G-code.
-            if self.preview.is_none()
+            if self.preview.as_ref().is_none_or(|p| p.contours)
                 && !self.jobs.is_running(JobKind::GcodePreview)
                 && let Some(number) = self.plate_to_slice()
                 && self.plate_status(number) == crate::plate_strip::PlateStatus::Sliced
@@ -1759,6 +1762,7 @@ impl Render for Workspace {
         self.open_next(window, cx);
         self.ensure_plate_checks(cx);
         self.ensure_fresh_slices(cx);
+        self.ensure_instant_preview(cx);
         self.show_error(cx);
         let content = match self.page {
             Page::Home => crate::home::render(self, window, cx).into_any_element(),
