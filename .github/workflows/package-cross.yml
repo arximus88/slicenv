@@ -29,9 +29,7 @@ jobs:
         include:
           - runner: macos-15        # Apple Silicon (образ macos-14 GitHub уже не видає)
             target: aarch64-apple-darwin
-          # Останній x86_64-образ GitHub: macos-13 знято з підтримки (грудень 2025).
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
+          # Intel (x86_64-apple-darwin) не випускаємо з 0.2.0: хто потребує, збирає сам.
     runs-on: ${{ matrix.runner }}
     # Зазвичай ~25 хв; без межі завислий крок тримає job 6 год.
     timeout-minutes: 90
