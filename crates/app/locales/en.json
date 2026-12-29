@@ -3103,7 +3103,6 @@
   "Підключення принтерів і профілі, доступні в панелі «Друк».": "Printer connections and the profiles available in the Print panel.",
   "Доступ AI-програм до відкритого проєкту. Кожне підключення вмикається окремо.": "AI programs’ access to the open project. Each connection is turned on separately.",
   "Версія, оновлення, ліцензія та відомості про систему.": "Version, updates, license and system information.",
-  "Показує контури шарів до завершення нарізки. Потребує завантаження з GitHub (близько 100 КБ).": "Shows layer outlines before slicing finishes. Requires a download from GitHub (about 100 KB).",
   "Вимикає Bambu Cloud, зв’язок із чатом Claude, перевірку нових версій і завантаження з інтернету. Принтери в локальній мережі залишаються доступними.": "Turns off Bambu Cloud, the Claude chat connection, the check for new versions and internet downloads. Printers on the local network remain available.",
   "Мережевий плагін Bambu Lab із закритим кодом, потрібний для Bambu Cloud. Видалення скасовує згоду на його завантаження.": "Bambu Lab’s closed-source network plugin, required for Bambu Cloud. Removing it withdraws consent to download it.",
   "Застосовується до інтерфейсу й назв параметрів, якщо рушій має переклад.": "Applies to the interface and to setting names if the engine provides a translation.",
@@ -3289,5 +3288,11 @@
   "Остання версія на GitHub": "Latest version on GitHub",
   "Перевірити зараз": "Check now",
   "Відкрити сторінку завантаження": "Open the download page",
-  "Нові версії": "New versions"
+  "Нові версії": "New versions",
+  "Показує наближений вигляд шарів у «Перегляді» ще до нарізки. Потребує завантаження з GitHub (менше 2 МБ).": "Shows an approximate view of the layers in Preview before slicing. Requires a download from GitHub (under 2 MB).",
+  "Наближений вигляд шарів. Заповнення, підтримки, час і вага філаменту з’являться після нарізки.": "An approximate view of the layers. Infill, supports, time and filament weight will appear after slicing.",
+  "Показано лише зовнішні периметри шарів. Внутрішні периметри, суцільні шари, заповнення, підтримки, час і вага філаменту з’являться після нарізки.": "Only the outer walls of the layers are shown. Inner walls, solid layers, infill, supports, time and filament weight will appear after slicing.",
+  "Попередній вигляд": "Preliminary view",
+  "Готую попередній вигляд шарів…": "Preparing the preliminary view of the layers…",
+  "Режим «Фото» стане доступним після нарізки.": "Photo mode will be available after slicing."
 }

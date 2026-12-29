@@ -385,8 +385,7 @@ impl Workspace {
         let early = token.clone();
         self.jobs.on_cancel(job, move || token.cancel());
         // Контури швидкого перегляду — лише коли їх видно.
-        let fast = self
-            .slice_opens_preview()
+        let fast = (self.slice_opens_preview() && !self.instant_preview_current(plate))
             .then(|| self.fast_preview_input(plate))
             .flatten()
             .map(|input| {
@@ -467,8 +466,7 @@ impl Workspace {
         }
         self.restore_slice_state();
         if self.page == Page::Preview
-            && self.preview.is_none()
-            && !self.jobs.is_running(JobKind::GcodePreview)
+            && self.preview.as_ref().is_none_or(|p| p.contours)
             && let Some(gcode) = self.plate_gcode(plate)
         {
             self.load_preview(gcode, false, cx);

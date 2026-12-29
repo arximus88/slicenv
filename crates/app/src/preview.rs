@@ -34,7 +34,7 @@ pub struct Preview {
     /// Статистика нарізки: типи ліній, час, філамент, вартість.
     report: gcode::Report,
     /// Швидкий перегляд: лише контури, тож час, філамент і типи ліній ще невідомі.
-    contours: bool,
+    pub(crate) contours: bool,
     /// Частка часу екструзії в кожному кольорі градієнтної схеми.
     shares: Vec<f32>,
     pub show_travel: bool,
@@ -185,6 +185,11 @@ impl Preview {
             Some((_, g)) if g > 0. => crate::tr_format!("{time} · {grams:.1} г", time = time, grams = g),
             _ => time,
         }
+    }
+
+    /// Шари прочитано з файлу `gcode`.
+    pub(crate) fn is_from(&self, gcode: &std::path::Path) -> bool {
+        self.source.as_ref().is_some_and(|(path, _)| path == gcode)
     }
 
     pub fn photo_on(&self) -> bool {
@@ -367,7 +372,7 @@ impl Workspace {
     }
 
     /// Замість раннього Preview — остання вдала нарізка пластини (зокрема застаріла), якщо є.
-    fn show_previous_slice(&mut self, plate: u32, cx: &mut Context<Self>) {
+    pub(crate) fn show_previous_slice(&mut self, plate: u32, cx: &mut Context<Self>) {
         self.jobs.cancel(JobKind::GcodePreview);
         self.preview = None;
         if self.plate_to_slice() == Some(plate)
@@ -376,6 +381,11 @@ impl Workspace {
             self.load_preview(previous, false, cx);
         }
         cx.notify();
+    }
+
+    /// Швидкий перегляд ненарізаної пластини (`fast_preview::ensure_instant_preview`).
+    pub(crate) fn load_instant_preview(&mut self, gcode: PathBuf, cx: &mut Context<Self>) {
+        self.load_preview_with(gcode, false, true, true, false, cx);
     }
 
     fn load_preview_with(&mut self, gcode: PathBuf, open: bool, early: bool, contours: bool, foreign: bool, cx: &mut Context<Self>) {
@@ -472,7 +482,12 @@ impl Workspace {
                     crate::background::trim_memory_soon(cx);
                     this.show_preview(loaded, contours, foreign, open, window, cx)
                 }
-                Err(err) if early => eprintln!("[preview] ранній G-code: {err:#}"),
+                Err(err) if early => {
+                    eprintln!("[preview] ранній G-code: {err:#}");
+                    if contours {
+                        this.instant.unreadable();
+                    }
+                }
                 Err(err) => {
                     eprintln!("[preview] G-code: {err:#}");
                     if let Some(name) = foreign_name {
@@ -526,11 +541,11 @@ impl Workspace {
         self.preview_shelf.put(loaded, next.as_deref());
     }
 
-    /// Шари показаної пластини саме читаються: вона нарізана, просто ще не на екрані.
+    /// Шари показаної пластини саме читаються чи малюються (`fast_preview`), просто ще не на екрані.
     pub(crate) fn preview_loading(&self) -> bool {
         self.page == crate::workspace::Page::Preview
             && self.preview.is_none()
-            && self.jobs.is_running(JobKind::GcodePreview)
+            && (self.jobs.is_running(JobKind::GcodePreview) || self.instant_preview_pending())
     }
 
     /// «Перегляд» розкладено під шари (лівий док, місце для повзунків) — і тоді, коли вони
@@ -1178,7 +1193,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(ws.jobs.is_running(JobKind::ToolpathBuild), |d| {
+                .when(ws.jobs.is_running(JobKind::ToolpathBuild) || ws.instant.drawing(), |d| {
                     d.child(ui::spinner("preview-rebuild"))
                 }),
         );
@@ -1220,6 +1235,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     };
     let playing = preview.playing.is_some();
     let current = preview.current_move(cx).map(|(_, s)| *s);
+    let contours = preview.contours;
     let readout = current.map(|s| {
         let role = if s.is_extrusion {
             s.role.name_uk()
@@ -1238,13 +1254,15 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                     .font_family(crate::theme::UI_FONT)
                     .child(crate::i18n::tr(role)),
             )
-            .child(crate::tr_format!("{:.0} мм/с", s.speed()))
+            // У швидкому перегляді справжні лише форма й розмір лінії.
+            .when(!contours, |d| d.child(crate::tr_format!("{:.0} мм/с", s.speed())))
             .when(s.is_extrusion, |d| {
                 d.child(crate::tr_format!("{:.2}×{:.2} мм", s.width, s.height))
-                    .child(crate::tr_format!("{:.1} мм³/с", s.volumetric_flow()))
+                    .when(!contours, |d| d.child(crate::tr_format!("{:.1} мм³/с", s.volumetric_flow())))
             })
-            .child(crate::tr_format!("вент. {} %", s.fan))
-            .child(format!("{} °C", s.temp))
+            .when(!contours, |d| {
+                d.child(crate::tr_format!("вент. {} %", s.fan)).child(format!("{} °C", s.temp))
+            })
     });
     let moves_bar = ui::scene_control("preview-move-card")
         .absolute()
@@ -1905,6 +1923,9 @@ fn project_summary_text(summary: &gcode::ProjectSummary) -> String {
     lines.join("\n")
 }
 
+/// Заголовок лівого доку, доки пластину не нарізано.
+const INSTANT_TITLE: &str = "Попередній вигляд";
+
 /// Лівий док: схема кольорів, легенда-таблиця, оцінка, відображення й експорт. Друк — у смузі під
 /// сценою (`ready`).
 fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
@@ -1913,9 +1934,10 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     let all_plates_rows = all_plates_section(ws, cx);
     let Some(preview) = &ws.preview else {
         // Шари нової пластини ще читаються: зведення проєкту те саме, решта з’явиться з ними.
-        let photo = ws.photo_memory.as_ref().is_some_and(|m| m.resume);
+        let instant = ws.instant_preview_pending();
+        let photo = !instant && ws.photo_memory.as_ref().is_some_and(|m| m.resume);
         return ui::dock()
-            .child(ui::panel_header(if photo { "Фото" } else { "Нарізка" }, Vec::new()))
+            .child(ui::panel_header(if instant { INSTANT_TITLE } else if photo { "Фото" } else { "Нарізка" }, Vec::new()))
             .child(
                 div()
                     .id("preview-summary-loading")
@@ -1923,7 +1945,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                     .min_h_0()
                     .overflow_y_scroll()
                     .pb(px(12.))
-                    .child(note(crate::i18n::tr("Завантажую G-code…")))
+                    .child(note(crate::i18n::tr(if instant { "Готую попередній вигляд шарів…" } else { "Завантажую G-code…" })))
                     .when(!all_plates_rows.is_empty(), |d| {
                         d.child(ui::divider().mt(px(6.))).children(all_plates_rows)
                     }),
@@ -1933,12 +1955,16 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     let contours = preview.contours;
     let mut legend = if contours { Vec::new() } else { legend_section(ws, preview.options.scheme, cx) };
     if contours {
+        // Нарізка іншої пластини цих шарів не доповнить.
+        let slicing = ws
+            .plate_to_slice()
+            .is_some_and(|n| matches!(ws.plate_status(n), crate::plate_strip::PlateStatus::Slicing(_)));
         legend.push(
             div()
                 .flex()
                 .gap(px(8.))
                 .p(px(10.))
-                .child(ui::icon(IconName::LoaderCircle).size(px(14.)).flex_none().text_color(z.accent))
+                .child(ui::icon(if slicing { IconName::LoaderCircle } else { IconName::Layers }).size(px(14.)).flex_none().text_color(z.accent))
                 .child(
                     div()
                         .flex()
@@ -1952,7 +1978,13 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                                 .text_xs()
                                 .text_color(z.text_muted)
                                 .whitespace_normal()
-                                .child(crate::i18n::tr("Поки що лише контури шарів. Заповнення, час і філамент з’являться, щойно рушій закінчить.")),
+                                .child(crate::i18n::tr(if slicing {
+                                    "Поки що лише контури шарів. Заповнення, час і філамент з’являться, щойно рушій закінчить."
+                                } else if ws.instant.shells {
+                                    "Наближений вигляд шарів. Заповнення, підтримки, час і вага філаменту з’являться після нарізки."
+                                } else {
+                                    "Показано лише зовнішні периметри шарів. Внутрішні периметри, суцільні шари, заповнення, підтримки, час і вага філаменту з’являться після нарізки."
+                                })),
                         ),
                 )
                 .into_any_element(),
@@ -1966,7 +1998,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
         legend = crate::photo_mode::panel(ws, cx);
     }
     ui::dock()
-        .child(ui::panel_header(if photo { "Фото" } else { "Нарізка" }, Vec::new()))
+        .child(ui::panel_header(if contours { INSTANT_TITLE } else if photo { "Фото" } else { "Нарізка" }, Vec::new()))
         .child(
             div()
                 .id("preview-summary")
