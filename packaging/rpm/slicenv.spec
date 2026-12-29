@@ -54,7 +54,7 @@ rm -f %{buildroot}%{_docdir}/%{name}/LICENSE
 %doc %{_docdir}/%{name}
 
 %changelog
-* Thu Dec 24 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.2.0-1
+* Tue Dec 29 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.2.0-1
 - Shorter first run and recent files, unsaved work kept on exit, model fit and overlap checks, one print time everywhere, faster G-code, Photo and 3MF loading, filament catalog, background mode with a tray icon, experimental connection to Claude 3D Builds, new MCP tools and Ukrainian translations for engine settings.
 * Tue Dec 15 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.8-1
 - Model library with details panel and drag to plate, fully offline mode, custom printers, preset save/duplicate/compare/JSON import and export, Edit in SolidCraft with model reload, contour-aware arrange, dual-color Silk in Photo mode, system language on first start.
