@@ -135,8 +135,13 @@ Open Bamboo Networking (OBN) від persano. Цей форк друкує з **D
 - У `persano/open-bamboo-networking` GitHub-релізів **немає**: теги v1.0.0–v2.1.0 успадковані від
   ClusterM, Actions-артефакти тимчасові й потребують входу.
 - Релізи для користувачів виходять в окремому репозиторії
-  **`persano/open-bambu-networking-plugin`**. Це колеса маркетплейсу OrcaSlicer.
-  - Останній реліз — `v0.2.48` від 2026-11-08.
+  **`persano/bamboo-network-plugin`** (до грудня 2026 — `open-bambu-networking-plugin`, файл
+  звався `open_bambu_networking_linux_x86_64.whl`). Це колеса маркетплейсу OrcaSlicer.
+  Slicenv питає реліз за сталим номером репозиторію, а файл шукає за кінцем `_linux_x86_64.whl`.
+  - Станом на 2026-12-29 останній — `v0.2.83`. Друк через хмару на принтери з новою прошивкою
+    (A1 01.08+) доходить від `v0.2.82`: старіші плагіни кажуть «надіслано», а принтер мовчки
+    відхиляє завдання (`84033547`). Тож для старіших Slicenv показує попередження (`MIN_RELEASE`).
+  - Нижче — вміст `v0.2.48` від 2026-11-08, за яким писався інсталятор.
   - Linux x86_64: `open_bambu_networking_linux_x86_64.whl`, 4 454 732 байт, SHA-256
     `c4c1c111…5d04` (`digest` в API GitHub).
   - Є також `_linux_arm64.whl`, macOS, Windows і `open_bambu_networking_plugin.zip`.
@@ -161,7 +166,7 @@ Open Bamboo Networking (OBN) від persano. Цей форк друкує з **D
 |---|---|
 | Знайти встановлений | `obn::find_installed`, лише читання. Місця пошуку: `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/plugins`, `~/.config/OrcaSlicer/plugins`, Bambu Studio (і Flatpak), колеса маркетплейсу `orca_plugins/_subscribed/*/*`. Береться `libbambu_networking_02.08.04.so`, інакше `libbambu_networking.so`. Лише звичайні файли (симлінки відкидаються), ELF, OBN за рядками. Збірка persano / ClusterM визначається за `rescue_cloud_project_file` / `appcert fetch`. Версія пакета — з `.install_state.json` (той самий SHA у `plugins/` теж її отримує) |
 | Скопіювати | `obn::install_found`: копії в `~/.local/share/slicenv/open-plugin/<джерело>-<версія>/` через `.staging-*` і `rename`, плюс `manifest.json` із SHA-256 файлів. Перевірка рядка `02.08.04.99` — шим уміє лише цю серію |
-| Завантажити з GitHub | `obn::fetch_release`: `api.github.com/repos/persano/open-bambu-networking-plugin/releases/latest`, без пре-релізів. Посилання приймається лише з префіксом `https://github.com/persano/open-bambu-networking-plugin/releases/download/`. Без `digest` реліз відхиляється. Далі `install_release`: розмір і SHA-256 як в API. Потім `install_wheel`: лише бібліотеки з `bin/linux_x64/`, кожна звіряється з `RECORD`. Python-код колеса не виконується |
+| Завантажити з GitHub | `obn::fetch_release`: `api.github.com/repositories/1387654146/releases/latest` (сталий номер `persano/bamboo-network-plugin`), без пре-релізів. Посилання приймається лише виду `https://github.com/persano/<репозиторій>/releases/download/<тег>/…_linux_x86_64.whl`. Без `digest` реліз відхиляється. Далі `install_release`: розмір і SHA-256 як в API. Потім `install_wheel`: лише бібліотеки з `bin/linux_x64/`, кожна звіряється з `RECORD`. Python-код колеса не виконується |
 | Запам’ятати | `~/.local/share/slicenv/cloud/open-plugin.json`: джерело, версія, збірка, тека, перемикач хмари, редакція попередження (`WARNING_REVISION`). Зміна тексту попередження вимагає згоди знову |
 | Вимкнути | `obn::disable`: вибір, копії й тека конфігурації (сесія з токеном відкритим текстом) видаляються. Чужі теки не чіпаються |
 | Вхід | Той самий потік, що й для закритого плагіна (браузер → квиток → `get_my_token` → `change_user`). Коли OBN вибрано, `Options::for_login` / `for_session` ведуть у його теку, і сесія лягає в `obn.auth.json`. Сесії закритого плагіна для OBN непридатні, тож `find_sessions` показує лише сесію OBN |

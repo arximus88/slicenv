@@ -116,7 +116,7 @@ pub(crate) struct Released {
     pub kept: Kept,
     /// Чинні нарізки активного проєкту, якщо його створив чат.
     pub sliced: Vec<crate::plate_slice::ChatSlice>,
-    pub selection: Option<slicer::Selection>,
+    pub selection: Option<(slicer::Selection, mcp::changes::Ledger)>,
     /// «Працювати у фоні, коли вікно закрито».
     pub background: bool,
 }

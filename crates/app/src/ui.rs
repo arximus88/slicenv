@@ -164,6 +164,14 @@ pub fn icon(name: IconName) -> Icon {
     Icon::new(name).size(px(14.))
 }
 
+/// Іконка на початку абзацу (`items_start`): стоїть посередині його першого рядка, скільки б їх не
+/// було. `small` — текст `text_xs`, інакше `text_sm`.
+pub fn lead_icon(name: IconName, color: gpui::Hsla, small: bool) -> gpui::Div {
+    // Висота рядка GPUI — 1,618 розміру шрифту.
+    let line = if small { 0.75 } else { 0.875 } * 1.618;
+    div().flex().flex_none().items_center().h(gpui::rems(line)).child(icon(name).text_color(color))
+}
+
 /// Іконка з файлу застосунку (`assets.rs`), розміром як [`icon`].
 pub fn icon_file(path: &'static str) -> Icon {
     Icon::empty().path(path).size(px(14.))
@@ -493,6 +501,29 @@ pub fn accent_button(
     enabled: bool,
 ) -> Stateful<gpui::Div> {
     let z = zed();
+    filled_button(id, icon_name, label, enabled, z.accent_fill, z.on_accent_fill)
+}
+
+/// Кнопка, що запускає друк: зелена, щоб відрізнялася від «Нарізати».
+pub fn go_button(
+    id: impl Into<ElementId>,
+    icon_name: IconName,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Stateful<gpui::Div> {
+    let z = zed();
+    filled_button(id, icon_name, label, enabled, z.go_fill, z.on_go_fill)
+}
+
+fn filled_button(
+    id: impl Into<ElementId>,
+    icon_name: IconName,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    fill: gpui::Hsla,
+    on_fill: gpui::Hsla,
+) -> Stateful<gpui::Div> {
+    let z = zed();
     div()
         .id(id)
         .flex()
@@ -507,11 +538,11 @@ pub fn accent_button(
         .map(|d| {
             if enabled {
                 d.cursor_pointer()
-                    .bg(z.accent_fill)
+                    .bg(fill)
                     .shadow(crate::theme::fill_shadow())
-                    .text_color(z.on_accent_fill)
-                    .hover(|s| s.bg(z.accent_fill.opacity(0.88)))
-                    .active(|s| s.bg(z.accent_fill.opacity(0.76)))
+                    .text_color(on_fill)
+                    .hover(|s| s.bg(fill.opacity(0.88)))
+                    .active(|s| s.bg(fill.opacity(0.76)))
             } else {
                 d.bg(z.element_hover).text_color(z.text_placeholder)
             }

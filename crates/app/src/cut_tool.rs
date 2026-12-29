@@ -556,29 +556,6 @@ impl Workspace {
 
 // ---- вигляд ----
 
-fn chip(
-    id: &'static str,
-    label: SharedString,
-    on: bool,
-    enabled: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let z = zed();
-    div()
-        .id(id)
-        .flex_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(20.))
-        .px(px(8.))
-        .rounded(px(3.))
-        .text_xs()
-        .text_color(if on { z.text } else { z.text_muted })
-        .when(on, |d| d.bg(z.element_selected))
-        .when(!enabled, |d| d.opacity(0.5))
-        .child(label)
-}
-
 fn part_block(i: usize, state: &CutState, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = zed();
     let tr = crate::i18n::tr;
@@ -689,25 +666,6 @@ pub fn panel_body(
             .child(crate::scrub::field(state, Input::new(state), window, cx))
     };
 
-    let mode = row(tr("Режим")).child(
-        div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(5.))
-            .bg(z.element)
-            .border_1()
-            .border_color(z.border_variant)
-            .child(chip("cut-mode-planar", tr("Площина").into(), true, true))
-            .child(chip(
-                "cut-mode-dovetail",
-                tr("Ластівчин хвіст").into(),
-                false,
-                false,
-            )),
-    );
     let movement = row(tr("Переміщення, мм")).child(field(&cut.movement, cx));
     let height = row(tr("Висота, мм")).child(field(&cut.height, cx));
 
@@ -725,7 +683,7 @@ pub fn panel_body(
         .when(can_cut, |d| {
             d.on_click(cx.listener(|this, _, window, cx| this.perform_cut(window, cx)))
         });
-    let reset = ui::ghost_button("cut-reset", Some(IconName::RotateCcw), "Скинути").on_click(
+    let reset = ui::ghost_button("cut-reset", Some(IconName::RotateCcw), "Скинути").h(px(28.)).on_click(
         cx.listener(|this, _, window, cx| {
             this.reset_cut_plane();
             this.refresh_cut_fields(window, cx);
@@ -746,7 +704,6 @@ pub fn panel_body(
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(mode)
             .child(input_row(tr("Поворот, °").into(), &cut.rotate, window, cx))
             .child(movement)
             .child(height)

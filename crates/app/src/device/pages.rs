@@ -207,7 +207,7 @@ pub(super) fn main_pane(
                 "Немає зв’язку з принтером у мережі",
                 cloud.lan.problem.clone().unwrap_or_default(),
                 vec![
-                    ui::ghost_button("device-lan-fix", Some(IconName::Pencil), "Змінити IP або код доступу…")
+                    ui::ghost_button("device-lan-fix", Some(IconName::Pencil), "Змінити IP або код доступу…").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -375,7 +375,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
         .gap(px(6.))
         .when(printing, |d| {
             d.child(
-                ui::ghost_button("job-pause", Some(IconName::Pause), "Пауза")
+                ui::ghost_button("job-pause", Some(IconName::Pause), "Пауза").h(px(28.))
                     .border_1()
                     .border_color(z.border_variant)
                     .on_click(cx.listener(|this, _, _, cx| this.control(Control::Pause, cx))),
@@ -389,7 +389,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
         })
         .when(can_stop, |d| {
             d.child(
-                ui::danger_button("job-stop", IconName::SquareStop, "Зупинити…")
+                ui::danger_button("job-stop", IconName::SquareStop, "Зупинити…").h(px(28.))
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_stop(window, cx))),
             )
         });
@@ -544,12 +544,7 @@ fn control_panel(
         .as_ref()
         .and_then(|t| t.tray_type.clone())
         .filter(|t| !t.is_empty());
-    let filament_color = s
-        .vt_tray
-        .as_ref()
-        .and_then(|t| t.tray_color.as_deref())
-        .and_then(|c| u32::from_str_radix(c.get(..8)?, 16).ok())
-        .map(|c| gpui::Hsla::from(gpui::rgba(c)));
+    let filament_color = s.vt_tray.as_ref().and_then(super::tray_color);
     let error = match s.print_error {
         Some(0) | None => div()
             .text_color(z.success)
@@ -838,7 +833,7 @@ fn jog_section(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::Div {
                 .gap(px(6.))
                 .text_xs()
                 .text_color(z.text_placeholder)
-                .child(ui::icon(IconName::Info))
+                .child(ui::lead_icon(IconName::Info, z.text_placeholder, true))
                 .child(div().flex_1().child(reason))
         }))
 }
@@ -856,7 +851,7 @@ fn note(text: &'static str) -> gpui::Div {
         .border_color(z.border_variant)
         .text_sm()
         .text_color(z.text_muted)
-        .child(ui::icon(IconName::Info).text_color(z.text_placeholder))
+        .child(ui::lead_icon(IconName::Info, z.text_placeholder, false))
         .child(div().flex_1().min_w_0().child(tr(text)))
 }
 

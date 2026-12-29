@@ -435,7 +435,7 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
                     .flex()
                     .items_start()
                     .gap(px(6.))
-                    .child(ui::icon(IconName::TriangleAlert).text_color(z.warning))
+                    .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                     .child(div().text_xs().child(crate::tr_format!(
                         "Не вдалося завантажити профілі принтерів для {name}. Перевірте інтернет і спробуйте ще раз.",
                         name = name.as_str()
@@ -443,7 +443,7 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
             )
             .child(
                 div().flex().child(
-                    ui::ghost_button("fetch-profiles-retry", Some(IconName::RefreshCw), "Спробувати знову")
+                    ui::ghost_button("fetch-profiles-retry", Some(IconName::RefreshCw), "Спробувати знову").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
                         .inert(ws.engine_loading)
@@ -590,6 +590,11 @@ fn label_places(schema: &settings::Schema) -> Rc<std::collections::HashMap<Strin
 /// поля рядка, не лише першого («High Temp Plate · Other layers»), а однаковий підпис кількох
 /// полів профілю уточнює секція («Inner wall (Line width)»).
 pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
+    option_label_in(schema, key, false)
+}
+
+/// `section` — секція завжди й спереду: «Прискорення · Верхня поверхня». Для місць, де поруч немає інших полів.
+pub(crate) fn option_label_in(schema: &settings::Schema, key: &str, section: bool) -> String {
     let locale = crate::i18n::locale();
     let own = schema
         .options
@@ -611,11 +616,12 @@ pub(crate) fn option_label(schema: &settings::Schema, key: &str) -> String {
         (None, own) => own.unwrap_or_else(|| key.to_owned()),
     };
     let group = place
-        .filter(|p| p.ambiguous)
+        .filter(|p| p.ambiguous || section)
         .and_then(|p| schema.pages(p.kind).get(p.page)?.groups.get(p.group))
         .map(|g| g.title(locale))
         .filter(|t| !t.is_empty());
     match group {
+        Some(group) if section => format!("{group} · {label}"),
         Some(group) => format!("{label} ({group})"),
         None => label,
     }
@@ -735,14 +741,14 @@ impl Workspace {
                             .flex()
                             .flex_wrap()
                             .gap(px(6.))
-                            .child(ui::ghost_button("engine-switch-cancel", None, "Скасувати")
+                            .child(ui::ghost_button("engine-switch-cancel", None, "Скасувати").h(px(28.))
                                 .on_click(cx.listener(|ws, _, _, cx| {
                                     ws.slice_after_engine_switch = None;
                                     ws.close_modal(cx);
                                 })))
-                            .child(ui::ghost_button("engine-switch-discard", Some(IconName::Undo2), "Скинути")
+                            .child(ui::ghost_button("engine-switch-discard", Some(IconName::Undo2), "Скинути").h(px(28.))
                                 .border_1().border_color(z.border_variant).on_click(discard))
-                            .child(ui::ghost_button("engine-switch-save", Some(IconName::Save), "Зберегти як пресет…")
+                            .child(ui::ghost_button("engine-switch-save", Some(IconName::Save), "Зберегти як пресет…").h(px(28.))
                                 .border_1().border_color(z.border_variant).on_click(save))
                             .child(ui::accent_button("engine-switch-carry", IconName::ArrowRight, "Перенести", true)
                                 .on_primary(carry))

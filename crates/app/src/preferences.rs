@@ -72,6 +72,11 @@ pub struct Preferences {
     /// Галочки діалогу друку окремо для кожного принтера (ключ — ідентифікатор пристрою).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub print_options: std::collections::BTreeMap<String, crate::device::PrintOptions>,
+    /// Редактори, де ввімкнено «Розширені» і «Відмінності»: окремо для принтера, філаменту й процесу.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub editor_advanced: std::collections::BTreeSet<settings::PresetType>,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub editor_changed_only: std::collections::BTreeSet<settings::PresetType>,
     /// «Повністю офлайн»: жодних звернень в інтернет ([`paths::offline`]); LAN і Klipper лишаються.
     pub offline: bool,
     /// «Швидкий перегляд шарів» (`crate::fast_preview`).
@@ -118,6 +123,8 @@ impl Default for Preferences {
             library_view: Default::default(),
             library_sort: Default::default(),
             print_options: Default::default(),
+            editor_advanced: Default::default(),
+            editor_changed_only: Default::default(),
             offline: false,
             fast_preview: false,
             panels: Default::default(),
@@ -348,8 +355,13 @@ pub(crate) fn fast_preview_row(ws: &Workspace, cx: &mut Context<Workspace>) -> g
         } else {
             "Показує контури шарів до завершення нарізки. Потребує завантаження з GitHub (близько 100 КБ)."
         }),
-        widgets::switch("fast-preview", ws.fast_preview_on())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))),
+        {
+            // Рушій ще треба завантажити, а мережу вимкнено — вмикати нічого.
+            let blocked = ui::offline() && !ws.fast_preview_on() && crate::fast_preview::executable().is_none();
+            widgets::switch("fast-preview", ws.fast_preview_on())
+                .when(blocked, |d| ui::offline_blocked(d.opacity(0.5)))
+                .when(!blocked, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))))
+        },
     )
 }
 /// Картка групи: рядки одного рівня в спільній рамці, між ними — лінія.
@@ -842,7 +854,6 @@ impl Workspace {
                     .child(hint("Слайсер для принтерів Bambu Lab і Klipper. Моделі нарізаються рушієм Bambu Studio або OrcaSlicer.").pb(px(14.)))
                     .child(card(vec![
                         row("Ліцензія", None, value(env!("CARGO_PKG_LICENSE").into())).into_any_element(),
-                        row("Рушій нарізки", None, value(self.engine_label.to_string())).into_any_element(),
                         row("Відеокарта", None, value(self.renderer.adapter_summary().to_string())).into_any_element(),
                         div().flex().flex_col().gap(px(1.)).py(px(5.))
                             .child(div().text_sm().child(crate::i18n::tr("Файл налаштувань")))
@@ -959,6 +970,18 @@ mod tests {
         assert_eq!(Preferences::load_from(&path).unwrap().library_roots, None);
         std::fs::write(&path, br#"{"library_roots":[]}"#).unwrap();
         assert_eq!(Preferences::load_from(&path).unwrap().library_roots, Some(vec![]));
+    }
+
+    #[test]
+    fn editor_switches_survive_a_restart() {
+        use settings::PresetType::{Filament, Process};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let mut prefs = Preferences::default();
+        prefs.editor_advanced.insert(Process);
+        prefs.editor_changed_only.insert(Filament);
+        prefs.save_to(&path).unwrap();
+        assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
     }
 
     /// Файл версії 0.1.8 з усіма її полями: 0.2.0 читає його без втрат.

@@ -1250,6 +1250,7 @@ impl Workspace {
             ws.close_modal(cx);
             ws.toast(ToastKind::Info, tr("Надсилаю файл на принтер Klipper…"), cx);
         });
+        let chat = self.chat_list();
         let file_line = crate::tr_format!("Файл на принтері: {name}", name = moonraker::remote_name(&format!("{project}_plate{plate}")));
         self.open_modal(
             Rc::new(move |ws, _, cx| {
@@ -1264,14 +1265,14 @@ impl Workspace {
                         .items_start()
                         .gap(px(6.))
                         .pb(px(6.))
-                        .child(ui::icon(IconName::TriangleAlert).text_color(z.warning))
+                        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                         .child(div().flex_1().min_w_0().whitespace_normal().text_xs().child(text))
                 };
                 let (send_print, send_only) = (send.clone(), send.clone());
                 crate::widgets::modal(
                     "Надіслати на Klipper",
                     680.,
-                    div()
+                    crate::chat_changes::with_block(div()
                         .flex()
                         .flex_col()
                         .p(px(12.))
@@ -1322,26 +1323,26 @@ impl Workspace {
                                     ws.cloud.klipper.overwrite = !overwrite;
                                     cx.notify();
                                 })),
-                        ),
+                        ), crate::chat_changes::block(ws, chat.as_ref(), cx)),
                     Some(
                         div()
                             .flex()
                                                         .gap(px(6.))
                             .child(
-                                ui::ghost_button("klipper-print-cancel", None, "Скасувати")
+                                ui::ghost_button("klipper-print-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(
-                                ui::ghost_button("klipper-print-export", Some(IconName::Download), "Експортувати…")
+                                ui::ghost_button("klipper-print-export", Some(IconName::Download), "Експортувати…").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
-                                        ws.prompt_export(window, cx);
+                                        ws.export_now(window, cx);
                                     })),
                             )
                             .child(
-                                ui::ghost_button("klipper-upload-only", Some(IconName::Upload), "Лише завантажити")
+                                ui::ghost_button("klipper-upload-only", Some(IconName::Upload), "Лише завантажити").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(move |ws, _, _, cx| send_only(ws, false, cx))),
@@ -1446,7 +1447,7 @@ fn klipper_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Work
                 .items_center()
                 .when(adding, |d| d.child(ui::spinner("klipper-add-spin")))
                 .child(
-                    ui::ghost_button("klipper-cancel", None, "Скасувати")
+                    ui::ghost_button("klipper-cancel", None, "Скасувати").h(px(28.))
                         .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                 )
                 .child(

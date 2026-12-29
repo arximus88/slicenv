@@ -548,7 +548,7 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(ui::ghost_button("access-deny", None, "Відхилити").on_click(cx.listener(|ws, _, _, cx| {
+        .child(ui::ghost_button("access-deny", None, "Відхилити").h(px(28.)).on_click(cx.listener(|ws, _, _, cx| {
             ws.dismiss_access(cx);
         })))
         .child(

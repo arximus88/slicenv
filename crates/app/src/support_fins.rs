@@ -281,8 +281,8 @@ fn generate(project: Project, key: InstanceRef, options: Vec<(String, String)>) 
 
 use crate::{
     jobs::{JobKind, JobTarget},
-    ui,
-    widgets::{self, ToastKind},
+    ui::{self, PrimaryAction as _},
+    widgets::{self, Dropdown, ToastKind},
     workspace::Workspace,
 };
 use gpui::{Context, Window, div, prelude::*, px};
@@ -314,7 +314,7 @@ impl Workspace {
             .flex_col()
             .child(row(
                 "Support Fins",
-                Some("Додає ребра підтримки до високих тонких моделей."),
+                Some("Додає під нависання тонкі опорні стінки, які після друку відламують."),
                 div().flex().items_center().gap(px(6.)).when(busy, |d| d.child(ui::spinner("plugin-progress"))).children(remove).child(install),
             ))
             .child(
@@ -416,24 +416,21 @@ impl Workspace {
                 )
             })
             .collect();
-        let choices = Rc::new(std::cell::RefCell::new(vec![
+        let choices: Vec<_> = [
             (
                 "mode",
                 "Розміщення",
                 vec![("auto", "Авто"), ("full", "Повне")],
-                0usize,
             ),
             (
                 "tines",
                 "Зубці",
                 vec![("on", "Увімкнено"), ("off", "Вимкнено")],
-                0,
             ),
             (
                 "tine-dir",
                 "Напрям зубців",
                 vec![("horizontal", "Горизонтально"), ("vertical", "Вертикально")],
-                0,
             ),
             (
                 "cutout",
@@ -446,7 +443,6 @@ impl Workspace {
                     ("lattice", "Решітка"),
                     ("honeycomb", "Стільники"),
                 ],
-                0,
             ),
             (
                 "pad-style",
@@ -457,11 +453,22 @@ impl Workspace {
                     ("light", "Легка"),
                     ("sure", "Міцна"),
                 ],
-                0,
             ),
-        ]));
+        ]
+        .into_iter()
+        .map(|(flag, label, values)| {
+            let items = values.iter().map(|(_, text)| (*text).into()).collect();
+            (flag, label, values, cx.new(|cx| Dropdown::new(items, Some(0), cx).menu_min_width(140.)))
+        })
+        .collect();
+        // Пошук bun / Node.js / Deno запускає їх: раз на відкриття вікна.
+        let runtime = runtime();
         self.open_modal(
             Rc::new(move |ws, window, cx| {
+                if !installed() || runtime.is_none() {
+                    return ws.fins_setup(runtime.is_some(), cx);
+                }
+                let busy = ws.jobs.is_running(JobKind::Fins);
                 let mut body = div().p(px(16.)).flex().flex_col().gap(px(8.));
                 for (_, label, input) in &fields {
                     body = body.child(
@@ -478,36 +485,20 @@ impl Workspace {
                             ))),
                     );
                 }
-                for (i, (_, label, values, index)) in choices.borrow().iter().enumerate() {
-                    let options = choices.clone();
+                for (_, label, _, dropdown) in &choices {
                     body = body.child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(12.))
                             .child(div().w(px(250.)).child(crate::i18n::tr(label)))
-                            .child(
-                                ui::ghost_button(("fins-choice", i), None, values[*index].1)
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        let mut options = options.borrow_mut();
-                                        let row = &mut options[i];
-                                        row.3 = (row.3 + 1) % row.2.len();
-                                        cx.notify();
-                                    })),
-                            ),
+                            .child(div().w(px(140.)).child(dropdown.clone())),
                     );
                 }
                 body = body.child(crate::i18n::tr(
                     "Плавці спільні для всіх копій об’єкта. Після повороту створіть їх знову.",
                 ));
-                if !installed() {
-                    body = body.child(
-                        ui::ghost_button("fins-settings", None, "Встановити плагін…").on_click(
-                            cx.listener(|this, _, window, cx| this.open_preferences_at(crate::preferences::Section::Slicing, window, cx)),
-                        ),
-                    );
-                }
-                if ws.jobs.is_running(JobKind::Fins) {
+                if busy {
                     body = body.child(ui::spinner("fins-progress"));
                 }
                 let fields = fields.clone();
@@ -516,25 +507,12 @@ impl Workspace {
                     .flex()
                     .gap(px(8.))
                     .child(
-                        ui::ghost_button("fins-add", None, "Додати плавці").on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                let mut options: Vec<_> = fields
-                                    .iter()
-                                    .map(|(flag, _, input)| {
-                                        (flag.to_string(), input.read(cx).value().trim().to_owned())
-                                    })
-                                    .collect();
-                                options.extend(choices.borrow().iter().map(
-                                    |(flag, _, values, index)| {
-                                        (flag.to_string(), values[*index].0.to_string())
-                                    },
-                                ));
-                                this.fins_operation(Some(key), 2, options, cx);
-                            },
-                        )),
+                        ui::ghost_button("fins-close", None, "Закрити").h(px(28.))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
-                    .child(
-                        ui::ghost_button("fins-remove", None, "Видалити плавці").on_click(
+                    .when(ws.has_fins(key), |d| {
+                        d.child(
+                        ui::ghost_button("fins-remove", None, "Видалити плавці").h(px(28.)).on_click(
                             cx.listener(move |this, _, window, cx| {
                                 if this.jobs.is_running(JobKind::Fins) {
                                     return;
@@ -548,15 +526,68 @@ impl Workspace {
                             }),
                         ),
                     )
+                    })
                     .child(
-                        ui::ghost_button("fins-close", None, "Готово")
-                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                        ui::accent_button("fins-add", ui::IconName::Package, "Додати плавці", !busy).when(!busy, |d| {
+                            d.on_primary(cx.listener(move |this, _, _, cx| {
+                                let mut options: Vec<_> = fields
+                                    .iter()
+                                    .map(|(flag, _, input)| (flag.to_string(), input.read(cx).value().trim().to_owned()))
+                                    .collect();
+                                options.extend(choices.iter().map(|(flag, _, values, dropdown)| {
+                                    let index = dropdown.read(cx).selected_index().unwrap_or(0);
+                                    (flag.to_string(), values[index].0.to_string())
+                                }));
+                                this.fins_operation(Some(key), 2, options, cx);
+                            }))
+                        }),
                     );
                 widgets::modal("Support Fins…", 540., body, Some(footer.into_any_element()))
             }),
             window,
             cx,
         );
+    }
+    /// Чи є в об’єкта плавці, додані раніше.
+    fn has_fins(&self, key: InstanceRef) -> bool {
+        self.project.as_ref().and_then(|p| p.object(key.object).ok()).is_some_and(|o| o.volumes.iter().any(is_fins))
+    }
+    /// Support Fins ще не готовий до роботи: замість форми — що це, чого бракує й кнопка, що це виправляє.
+    fn fins_setup(&mut self, runtime: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let z = crate::theme::zed();
+        let ready = installed();
+        let busy = self.jobs.is_running(JobKind::Fins);
+        let blocked = ui::offline();
+        let text = |text: &str| div().w_full().whitespace_normal().child(crate::i18n::tr(text));
+        let body = div()
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(text("Support Fins додає під нависання моделі плавці — тонкі опорні стінки, які після друку відламують. Це окремий безплатний інструмент із відкритим кодом."))
+            .when(!ready, |d| d.child(text("Інструмент не встановлено. Його буде завантажено з GitHub.").text_color(z.text_muted)))
+            .when(!runtime, |d| {
+                d.child(text("Для роботи потрібна ще одна програма: bun, Node.js 20.10+ або Deno 2. На цьому комп’ютері її не знайдено. Після встановлення відкрийте це вікно знову.").text_color(z.warning))
+            })
+            .when(busy, |d| d.child(ui::spinner("fins-progress")));
+        let install = (!ready).then(|| {
+            let enabled = !busy && !blocked;
+            ui::accent_button("fins-setup-install", ui::IconName::Download, "Встановити", enabled)
+                .when(blocked, ui::offline_blocked)
+                .when(enabled, |d| d.on_primary(cx.listener(|this, _, _, cx| this.fins_operation(None, 0, Vec::new(), cx))))
+        });
+        let footer = div()
+            .flex()
+            .gap(px(8.))
+            .child(ui::ghost_button("fins-setup-close", None, "Закрити").h(px(28.)).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+            .when(!runtime, |d| {
+                d.child(
+                    ui::ghost_button("fins-setup-runtime", Some(ui::IconName::ExternalLink), "Завантажити Node.js").h(px(28.))
+                        .on_click(|_, _, cx| cx.open_url("https://nodejs.org/en/download")),
+                )
+            })
+            .children(install);
+        widgets::modal("Support Fins…", 540., body, Some(footer.into_any_element()))
     }
     fn fins_operation(
         &mut self,
@@ -608,6 +639,8 @@ impl Workspace {
                             }
                         }
                         this.project_changed(window, cx);
+                        // Вікно закриває сцену: результат має бути видно одразу.
+                        this.close_modal(cx);
                     }
                 }
                 Ok(None) => this.toast(

@@ -184,6 +184,14 @@ pub fn short_preset_labels(names: &[SharedString]) -> Vec<SharedString> {
         .collect()
 }
 
+/// Та сама назва без хвоста «@принтер» поза списком. Хвіст власної копії («@BBL A1 - Copy») лишається.
+pub fn short_preset_label(name: &str) -> String {
+    match name.split_once(" @") {
+        Some((base, tail)) if !base.trim().is_empty() && !tail.contains(" - ") => base.trim().to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
 impl Dropdown {
     pub fn new(items: Vec<SharedString>, selected: Option<usize>, cx: &mut Context<Self>) -> Self {
         Self {
@@ -1214,6 +1222,16 @@ pub type ModalBuilder = Rc<
     ) -> AnyElement,
 >;
 
+thread_local! {
+    /// Місце для діалогу в поточному вікні; оновлює `overlays` перед кожною побудовою.
+    static MODAL_ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(860.) };
+}
+/// Відступ діалогу згори й найбільша висота, за якої низ із кнопками лишається у вікні.
+fn modal_room(viewport: f32) -> (f32, f32) {
+    let top = if viewport < 860. { 32. } else { 72. };
+    (top, (viewport - top - 32.).clamp(240., 860.))
+}
+
 /// Каркас модалки: заголовок, тіло, дії; зверху по центру, вікно під нею приглушене (`theme::scrim`).
 pub fn modal(
     title: impl Into<SharedString>,
@@ -1224,7 +1242,7 @@ pub fn modal(
     let z = zed();
     let surface = div()
         .w(px(width))
-        .max_h(px(720.))
+        .max_h(px(MODAL_ROOM.get()))
         .flex()
         .flex_col()
         .rounded(px(6.))
@@ -1570,6 +1588,8 @@ impl crate::workspace::Workspace {
             );
         }
         if let Some(builder) = self.modal.clone() {
+            let (top, room) = modal_room(window.viewport_size().height.into());
+            MODAL_ROOM.set(room);
             let (content, primary) = ui::dialog_scope(|| builder(self, window, cx));
             self.modal_primary = primary;
             out.push(
@@ -1582,7 +1602,7 @@ impl crate::workspace::Workspace {
                         .flex()
                         .justify_center()
                         .items_start()
-                        .pt(px(72.))
+                        .pt(px(top))
                         // The dismiss target is a sibling behind the surface,
                         // not an ancestor of inputs whose mouse events bubble.
                         .child(

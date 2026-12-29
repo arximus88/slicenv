@@ -12,6 +12,7 @@ use project::{DQuat, DVec3, InstanceRef, Project};
 use viewer::Plate;
 
 use crate::{
+    save_flow::SaveType,
     theme::zed,
     ui::{self, IconName, PrimaryAction as _, Toggle as _, Tooltip},
     widgets::ToastKind,
@@ -78,6 +79,9 @@ impl TransformInputs {
                         if let Ok(value) = text.trim_end_matches(['%', '°']).parse::<f64>() {
                             this.apply_field(field, value, window, cx);
                         }
+                        // Відхилене чи нечислове не лишається в полі: інакше Blur після Enter
+                        // повторив би ту саму помилку.
+                        this.sync_transform_inputs(window, cx);
                     }
                 },
             ));
@@ -238,6 +242,11 @@ impl Workspace {
     pub fn sync_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_highlight();
         self.refresh_tool_panel(window, cx);
+        self.sync_transform_inputs(window, cx);
+    }
+
+    /// Поля трансформації — зі справжнього стану вибраного об’єкта.
+    fn sync_transform_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let bounds = self.selected_bounds();
         if let (Some(b), Some(inputs)) = (bounds, &self.transform_inputs) {
             let center = b.center();
@@ -276,6 +285,7 @@ impl Workspace {
         }
         self.selected = key;
         self.selected_volume = None;
+        self.selected_layer_range = None;
         self.selected_instances = key.into_iter().collect();
         self.refresh_modifiers();
         self.sync_selection(window, cx);
@@ -382,8 +392,8 @@ impl Workspace {
                 }
                 Field::Scale => {
                     anyhow::ensure!(
-                        value > 0.1 && value < 10_000.0,
-                        "масштаб має бути від 0,1 до 10000 %"
+                        (0.1..=10_000.0).contains(&value),
+                        "Масштаб має бути від 0,1 до 10000 %"
                     );
                     let current = project.instance(key)?.transform.matrix3.x_axis.length();
                     let factor = value / 100.0 / current;
@@ -458,7 +468,7 @@ impl Workspace {
                         .child(crate::tr_format!("На поточній пластині вміщується {fitted} з {total}.")))
                     .child(div().mt(px(4.)).text_color(z.text_muted)
                         .child(crate::tr_format!("Додаткових пластин для решти: {plates}.")));
-                let cancel = ui::ghost_button("arrange-cancel", None, "Скасувати")
+                let cancel = ui::ghost_button("arrange-cancel", None, "Скасувати").h(px(28.))
                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
                 let confirm = ui::accent_button("arrange-overflow", IconName::LayoutGrid, "Додати пластини", true)
                     .on_primary(cx.listener(move |this, _, window, cx| {
@@ -588,17 +598,51 @@ impl Workspace {
             }
             Some(crate::save_flow::SaveAction::Dialog { dir, name }) => (dir, name),
         };
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        // Перед закриттям — лише проєкт: STL не зберіг би того, що інакше зникне.
+        let types: &[SaveType] = if close { &[SaveType::Project] } else { &[SaveType::Project, SaveType::Stl] };
+        let title = if force_dialog { "Зберегти як" } else { "Зберегти проєкт" };
+        // Знімок для STL до діалогу: експортується пластина, яку людина бачила.
+        let model = self.project.clone().zip(self.plates.get(self.active_plate).map(|p| p.number));
+        let unsaved = self.edited || self.untitled;
+        let target = crate::file_menu::prompt_save(window, title, &dir, &name, types);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(target))) = target.await else {
+            let Some((target, kind)) = target.await else {
                 return;
             };
-            let target = crate::save_flow::normalize_target(target);
-            // Поки діалог був відкритий, могли показати інший проєкт.
-            this.update(cx, |this, cx| this.save_document(document, target, close, cx))
-                .ok();
+            this.update(cx, |this, cx| match (kind, model) {
+                (SaveType::Stl, Some((project, plate))) => {
+                    this.save_plate_as_stl(project, plate, target, unsaved, cx)
+                }
+                // Поки діалог був відкритий, могли показати інший проєкт.
+                _ => {
+                    this.save_document(document, target, close, cx);
+                }
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// «Зберегти як» із типом STL: друковані об’єкти пластини. Проєкт лишається як був: зі своїм
+    /// шляхом і позначкою незбережених змін.
+    fn save_plate_as_stl(&mut self, project: Project, plate: u32, target: PathBuf, unsaved: bool, cx: &mut Context<Self>) {
+        let keys = crate::save_flow::printable_on_plate(&project, plate);
+        if keys.is_empty() {
+            self.toast(
+                ToastKind::Warning,
+                crate::i18n::tr("На активній пластині немає об’єктів, доступних для друку. Файл STL не записано."),
+                cx,
+            );
+            return;
+        }
+        self.write_stl(project, keys, target, cx, move |_, target| {
+            let path = crate::shorten_home(target);
+            if unsaved {
+                crate::tr_format!("Об’єкти активної пластини експортовано у файл STL: {path}. Проєкт не збережено.")
+            } else {
+                crate::tr_format!("Об’єкти активної пластини експортовано у файл STL: {path}")
+            }
+        });
     }
 
     /// Записати проєкт у `target`. Успіх — шлях підтверджено, крапка змін знімається;
@@ -608,6 +652,7 @@ impl Workspace {
             return false;
         };
         project.config = self.effective_project_config();
+        project.note = self.chat_note();
         let result = project.save_3mf(&target);
         let saved = result.is_ok();
         match &result {
@@ -624,6 +669,7 @@ impl Workspace {
                 self.edited = false;
                 self.untitled = false;
                 self.drop_draft();
+                self.file_replaced(self.project_epoch, &target);
             }
             Err(_) => self.save_target = None,
         }
@@ -672,12 +718,13 @@ impl Workspace {
             return;
         };
         project.config = self.effective_project_config();
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let (changes, state, store) = (self.chat_changes.clone(), self.chat_state(), self.presets.clone());
+        let target =
+            crate::file_menu::prompt_save(window, "Зберегти пластину як проєкт", &dir, &name, &[SaveType::Project]);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(target))) = target.await else {
+            let Some((target, _)) = target.await else {
                 return;
             };
-            let target = crate::save_flow::normalize_target(target);
             let file = target.clone();
             let result = if crate::save_flow::same_file(&path, &target) {
                 Err(anyhow::anyhow!(
@@ -685,7 +732,12 @@ impl Workspace {
                 ))
             } else {
                 cx.background_executor()
-                    .spawn(async move { project.extract_plate(number)?.save_3mf(&file) })
+                    .spawn(async move {
+                        let mut plate = project.extract_plate(number)?;
+                        plate.note =
+                            crate::chat_changes::note(&changes, &plate, state.selection, state.overrides, store.as_deref());
+                        plate.save_3mf(&file)
+                    })
                     .await
             };
             this.update(cx, |this, cx| match result {
@@ -786,6 +838,8 @@ impl Workspace {
             }
             return false;
         };
+        // Клік на об’єкт у сцені знімає виділення з рядка його діапазону.
+        self.selected_layer_range = None;
         // Shift+клік додає чи прибирає об’єкт із вибору, не починаючи перетягування.
         if modifiers.shift {
             self.toggle_instance(key, window, cx);
@@ -1384,7 +1438,11 @@ pub fn panel(
             }
             .map(|b| b.size())
             .unwrap_or_default();
-            let selected = ws.selected_instances.contains(&key) && ws.selected_volume.is_none();
+            // Виділено рядок частини чи діапазону: рядок об’єкта другої рамки не має.
+            let range_selected = ws.selected_range().filter(|_| ws.selected == Some(key));
+            let selected = ws.selected_instances.contains(&key)
+                && ws.selected_volume.is_none()
+                && range_selected.is_none();
             let object = project.object(key.object).ok();
             let ranges = project.object_layer_ranges(key.object).unwrap_or_default();
             let has_children = object.is_some_and(|o| o.volumes.len() > 1) || !ranges.is_empty();
@@ -1581,23 +1639,45 @@ pub fn panel(
                         .get("layer_height")
                         .map(|s| format!("h {s}"))
                         .unwrap_or_default();
+                    let row_selected = range_selected == Some(index);
+                    let id = format!("range-{}-{}-{index}", key.object, key.instance);
+                    let group = SharedString::from(id.clone());
                     rows.push(
-                        ui::tree_row(
-                            SharedString::from(format!("range-{}-{index}", key.object)),
-                            1,
-                            false,
-                            on_active,
-                        )
+                        ui::tree_row(group.clone(), 1, row_selected, on_active)
+                        .group(group.clone())
                         .child(ui::tree_slot())
                         .child(ui::icon(IconName::Layers).text_color(z.accent))
-                        .child(div().flex_1().child(label))
-                        .child(div().text_xs().text_color(z.text_muted).child(height))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if this.active_plate != plate_index {
-                                this.show_plate(plate_index);
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .child(
+                            div()
+                                .flex_none()
+                                .when(!row_selected, |d| d.opacity(0.).group_hover(group, |s| s.opacity(1.)))
+                                .child(
+                                    ui::icon_button(
+                                        SharedString::from(format!("{id}-settings")),
+                                        IconName::SlidersHorizontal,
+                                        "Налаштування діапазону",
+                                    )
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.select_range(key, index, window, cx);
+                                        this.open_range_settings(window, cx);
+                                    })),
+                                ),
+                        )
+                        .child(div().flex_none().text_xs().text_color(z.text_muted).child(height))
+                        .on_mouse_up(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |this, e: &gpui::MouseUpEvent, window, cx| {
+                                this.open_range_menu(key, index, e.position, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.select_range(key, index, window, cx);
+                            if event.click_count() == 2 {
+                                this.open_range_settings(window, cx);
                             }
-                            this.select_instance(Some(key), window, cx);
-                            this.open_scoped_settings(Some(index), window, cx);
                         }))
                         .into_any_element(),
                     );

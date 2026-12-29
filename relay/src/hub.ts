@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { budget, CODE_MS, HUB, MINUTE, today, type Usage, within } from "./access";
+import { randomHex, sha256, toHex } from "./http";
 
 /** Звідки запит: хеші адреси (IPv6 — мережі /64) і ширшої мережі (/48), яку легко отримати одному. */
 export interface Source {
@@ -23,6 +24,7 @@ export class Hub extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS codes (hash TEXT PRIMARY KEY, device TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS counts (key TEXT PRIMARY KEY, n INTEGER NOT NULL, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, requests INTEGER, uploads INTEGER, mb INTEGER, seconds INTEGER);
+      CREATE TABLE IF NOT EXISTS salts (day TEXT PRIMARY KEY, salt TEXT NOT NULL);
     `);
   }
 
@@ -41,7 +43,9 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** Гасить код. Хибний зараховується спробі входу, адресі й мережі. */
-  redeem(hash: string, attempt: string, from: Source): Redeemed {
+  async redeem(hash: string, attempt: string, source: Source): Promise<Redeemed> {
+    const from = await this.#salted(source);
+    // Далі без `await`: перевірка лічильників і зарахування — одна дія.
     this.#prune();
     if (this.#count(`ip:${from.ip}`) >= HUB.perIp || this.#count(`net:${from.net}`) >= HUB.perNet) return { error: "limited" };
     if (this.#count(`try:${attempt}`) >= HUB.perAttempt) return { error: "attempt" };
@@ -52,7 +56,8 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** Чи прийняти пристрій, якого сервер ще не бачив. */
-  admit(from: Source): boolean {
+  async admit(source: Source): Promise<boolean> {
+    const from = await this.#salted(source);
     this.#prune();
     const [ip, net] = [`new:${from.ip}`, `newnet:${from.net}`];
     if (this.#count("new") >= HUB.newTotal || this.#count(ip) >= HUB.newPerIp || this.#count(net) >= HUB.newPerNet) return false;
@@ -77,6 +82,20 @@ export class Hub extends DurableObject<Env> {
     return true;
   }
 
+  /**
+   * Хеш адреси із сіллю дня. Адрес IPv4 так мало, що хеш без солі підбирається перебором; сіль
+   * живе добу, і після її видалення адресу з бази вже не відновити. Опівночі UTC лічильники адрес
+   * починаються заново.
+   */
+  async #salted(from: Source): Promise<Source> {
+    const day = today();
+    this.#sql.exec("DELETE FROM salts WHERE day <> ?", day);
+    this.#sql.exec("INSERT OR IGNORE INTO salts VALUES (?, ?)", day, randomHex(32));
+    const { salt } = this.#sql.exec<{ salt: string }>("SELECT salt FROM salts WHERE day = ?", day).one();
+    const key = async (net: string) => toHex(await sha256(`${salt}:${net}`)).slice(0, 32);
+    return { ip: await key(from.ip), net: await key(from.net) };
+  }
+
   #prune(): void {
     for (const table of ["codes", "counts"]) this.#sql.exec(`DELETE FROM ${table} WHERE expires <= ?`, Date.now());
   }
@@ -97,6 +116,7 @@ export class Hub extends DurableObject<Env> {
   async #wake(): Promise<void> {
     const { at } = this.#sql.exec<{ at: number | null }>("SELECT min(expires) AS at FROM counts").one();
     if (at !== null) await this.ctx.storage.setAlarm(at);
+    else this.#sql.exec("DELETE FROM salts");
   }
 
   override async alarm(): Promise<void> {

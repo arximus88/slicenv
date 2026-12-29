@@ -23,7 +23,7 @@ use slicer::{FilamentCatalog, filament_key};
 use crate::{
     i18n::tr,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{self, Dropdown, DropdownEvent, ToastKind},
     workspace::Workspace,
 };
@@ -582,12 +582,12 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("my-filaments-cancel", None, "Скасувати")
+                                ui::ghost_button("my-filaments-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(
                                 ui::accent_button("my-filaments-save", IconName::Check, "Зберегти вибір", true)
-                                    .on_click(cx.listener(move |ws, _, _, cx| {
+                                    .on_primary(cx.listener(move |ws, _, _, cx| {
                                         let chosen = save.read(cx).chosen().to_vec();
                                         ws.set_my_filaments(chosen, cx);
                                         ws.close_modal(cx);

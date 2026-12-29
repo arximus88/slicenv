@@ -34,12 +34,8 @@ pub trait Host: Send + Sync + 'static {
     }
 }
 impl Host for Mutex<Session> {
-    fn call(&self, _: &'static str, operation: Operation) -> Result<Value> {
-        operation(
-            &mut *self
-                .lock()
-                .map_err(|_| anyhow::anyhow!("сесію пошкоджено"))?,
-        )
+    fn call(&self, name: &'static str, operation: Operation) -> Result<Value> {
+        self.lock().map_err(|_| anyhow::anyhow!("сесію пошкоджено"))?.run_tracked(name, operation)
     }
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob> {
         self.lock()

@@ -46,7 +46,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - **Moonraker:** find Klipper printers on the network (mDNS) or add one by address (plus an API key if Moonraker requires one), see its status and a live MJPEG camera (snapshots as a fallback), set nozzle and bed temperatures with material presets, home and jog the axes, set the part fan, send G-code from a console, trigger an emergency stop, pause, resume or cancel, and upload G-code with or without starting the print. So far this has been tested only against a Moonraker emulator, not on real hardware ([docs/KLIPPER.md](docs/KLIPPER.md)).
 - **Model library:** thumbnails for STL, 3MF, OBJ and G-code from folders you choose, with search and live updates.
 - **MCP for AI agents:** the `slicenv-mcp` stdio server, and an HTTP server built into the app that edits the open project live with shared undo ([docs/MCP.en.md](docs/MCP.en.md)).
-- **Works with Claude 3D Builds (Experimental, coming in 0.2.0; the shared server is not open yet):** Claude designs the model, Slicenv gets it ready to print. The chat can lay the parts out on plates, change settings, slice and look at the layers, also while Slicenv runs in the tray (Linux and Windows). The address is the same for everyone and you sign in with a code from Slicenv; you can run your own Cloudflare Worker instead. Only you can start a print ([docs/RELAY.md](docs/RELAY.md), in Ukrainian).
+- **Works with Claude 3D Builds (Experimental):** Claude designs the model, Slicenv gets it ready to print. The chat can lay the parts out on plates, change settings, slice and look at the layers, also while Slicenv runs in the tray (Linux and Windows). The address is the same for everyone and you sign in with a code from Slicenv; you can run your own Cloudflare Worker instead. Only you can start a print ([docs/RELAY.md](docs/RELAY.md), in Ukrainian).
 
 ## Why Slicenv?
 
@@ -84,11 +84,9 @@ No. The engines (both AGPL-3.0) and the optional closed-source Bambu plugin are 
 |---|---|
 | **Linux x86_64** (Wayland/X11) | Main platform. Packages tested on Arch, Fedora, Ubuntu, Debian, openSUSE and NixOS. |
 | **Windows 10/11 x64** | Works and is tested on real hardware. Installer or portable zip. |
-| **macOS** (Apple Silicon / Intel) | Experimental: the code is ported but not yet run on a real Mac. No Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
+| **macOS** (Apple Silicon) | Experimental: the code is ported but not yet run on a real Mac. For Intel Macs, build from source. No Bambu Cloud ([docs/PORTING.md](docs/PORTING.md)). |
 
 ## Install
-
-This page describes the `main` branch, which is ahead of the latest release: 0.2.0 is in preparation.
 
 Download the latest release from [slicenv.borys.app](https://slicenv.borys.app) or [GitHub Releases](https://github.com/arximus88/slicenv/releases/latest).
 

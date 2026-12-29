@@ -501,14 +501,17 @@ impl Workspace {
         let name = format!("{stem}-photo.png");
         // Знімається показана сцена: вона має лишитися тією самою.
         let shown = self.job_target().active_plate();
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target = crate::file_menu::prompt_save(
+            window,
+            "Експорт зображення",
+            &dir,
+            &name,
+            &[crate::save_flow::SaveType::Image],
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(mut target))) = target.await else {
+            let Some((target, _)) = target.await else {
                 return;
             };
-            if target.extension().is_none_or(|e| !e.eq_ignore_ascii_case("png")) {
-                target.set_extension("png");
-            }
             this.update(cx, |this, cx| {
                 use crate::widgets::ToastKind;
                 if !shown.is_current(this) || !this.renderer.photo_active() {

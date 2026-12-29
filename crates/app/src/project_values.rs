@@ -457,7 +457,7 @@ pub(crate) fn unit_suffix(sidetext: &str, kind: settings::OptionType, text: &str
 }
 
 /// Значення з одиницею схеми (для таблиць).
-fn shown_with_unit(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
+pub(crate) fn shown_with_unit(ws: &Workspace, key: &str, value: Option<&Value>) -> String {
     let text = shown_value(ws, key, value);
     let unit = ws
         .settings_schema
@@ -597,7 +597,7 @@ fn dialog(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                         .text_color(z.text),
                 )
                 .child(
-                    ui::ghost_button("project-restore", Some(IconName::Undo2), "Повернути значення проєкту")
+                    ui::ghost_button("project-restore", Some(IconName::Undo2), "Повернути значення проєкту").h(px(28.))
                         .on_click(cx.listener(|this, _, _, cx| this.restore_project_values(cx))),
                 ),
         );
@@ -611,12 +611,12 @@ fn dialog(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     let mut actions = div().flex().items_center().gap(px(6.));
     if diffs.is_empty() {
         actions = actions.child(
-            ui::ghost_button("project-close", None, "Закрити")
+            ui::ghost_button("project-close", None, "Закрити").h(px(28.))
                 .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))),
         );
     } else {
         actions = actions.child(
-            ui::ghost_button("project-keep", None, "Лишити як є").on_click(cx.listener(|this, _, _, cx| {
+            ui::ghost_button("project-keep", None, "Лишити як є").h(px(28.)).on_click(cx.listener(|this, _, _, cx| {
                 this.project_banner.dismissed = true;
                 this.project_banner.undo.clear();
                 this.close_modal(cx);

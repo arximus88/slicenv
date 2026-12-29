@@ -86,14 +86,14 @@
 >
 > This policy covers the connection between Claude and the Slicenv app through the shared server `mcp.slicenv.borys.app`. The connection is off until you turn it on.
 >
-> **What passes through the server.** When you ask Claude to work with Slicenv, the server forwards Claude's requests to the app on your computer and the answers back. These contain model files that Claude sends, names and sizes of objects, pictures of the plate and of the sliced layers, profile names, numeric print settings and slicing results. Slicenv removes file paths, printer details and custom G-code before it answers. The server does not store or log this content. The traffic is encrypted on its way to and from the server, but not end to end: the operator of the server could technically see it. The operator does not look at it.
+> **What passes through the server.** When you ask Claude to work with Slicenv, the server forwards Claude's requests to the app on your computer and the answers back. These contain model files that Claude sends, names and sizes of objects, pictures of the plate and of the sliced layers, profile names, numeric print settings and slicing results. Slicenv removes file paths, printer details and custom G-code before it answers. The server does not store or log this content. The server does not receive your name, your email address or your Claude account. The traffic is encrypted on its way to and from the server, but not end to end: the operator of the server is technically able to view it in transit. The server's source code is public.
 >
 > **What the server stores.**
 > - A random identifier of your Slicenv installation and SHA-256 hashes of its secrets and of access tokens. The secrets themselves are not stored.
 > - For each connection you approved: the name and domain of the client (for example, Claude), and when it was approved and last used.
 > - The list of tools of your Slicenv version, so that Claude can show them while Slicenv is closed.
 > - Daily counters: number of requests, files, megabytes and seconds.
-> - Hashed IP addresses, to stop code guessing and abuse.
+> - IP addresses, hashed with a random key that changes every day, to stop code guessing and abuse.
 >
 > The country the sign-in page was opened from is shown to you in Slicenv and is kept with the record of your last sign-in until the next one. The page uses one cookie, needed to sign in. There is no advertising, analytics or tracking.
 >
@@ -103,16 +103,16 @@
 >
 > **How long it is kept.** Hashed IP addresses: up to 24 hours. Sign-in codes: 5 minutes. A connection: until you disconnect it, or 90 days without use. Everything about an installation is deleted after 90 days without connecting to the server. Uploaded models are kept only on your computer, in a temporary folder, for up to one hour.
 >
-> **Your choices.** "Disconnect" in Slicenv ends Claude's access at once. Turning off "Connection to claude.ai" stops all traffic. To have the server data deleted earlier, or with any question, write to us. You can also run your own server instead of the shared one.
+> **Your choices.** "Disconnect" in Slicenv ends Claude's access at once. Turning off "Claude 3D Builds" stops all traffic. To have the server data deleted earlier, or with any question, write to us. You can also run your own server instead of the shared one.
 >
 > **Children.** The service is not directed at children under 13.
 >
 > **Changes.** We will post changes on this page and update the date above.
 >
-> **Contact:** [contact email], [name or company of the operator]
+> **Contact:** slicenv@borys.app, Borys Kharchenko
 
 Перед публікацією людина має перевірити: хто юридично є оператором, чи потрібні для її країни згадки про права за GDPR (доступ,
-видалення, скарга) і чи правдиве речення «The operator does not look at it». Це чернетка, а не юридична порада.
+видалення, скарга), і чи працює адреса slicenv@borys.app. Це чернетка, а не юридична порада.
 
 ## Питання до Anthropic
 

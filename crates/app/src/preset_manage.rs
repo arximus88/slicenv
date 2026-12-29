@@ -176,7 +176,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("overwrite-cancel", None, "Скасувати")
+                                ui::ghost_button("overwrite-cancel", None, "Скасувати").h(px(28.))
                                     .on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(
@@ -279,7 +279,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::ghost_button("duplicate-cancel", None, "Скасувати")
+                                ui::ghost_button("duplicate-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(
@@ -310,14 +310,17 @@ impl Workspace {
             }
         };
         let file = format!("{}.json", name.replace(['/', '\\', ':'], "_"));
-        let target = cx.prompt_for_new_path(&paths::home_dir(), Some(&file));
+        let target = crate::file_menu::prompt_save(
+            window,
+            "Експорт пресета",
+            &paths::home_dir(),
+            &file,
+            &[crate::save_flow::SaveType::Preset],
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(mut target))) = target.await else {
+            let Some((target, _)) = target.await else {
                 return;
             };
-            if target.extension().is_none_or(|e| !e.eq_ignore_ascii_case("json")) {
-                target.set_extension("json");
-            }
             let result = serde_json::to_vec_pretty(&json)
                 .map_err(anyhow::Error::from)
                 .and_then(|mut bytes| {
@@ -634,7 +637,7 @@ fn import_footer(
     let footer = div()
         .flex()
         .gap(px(6.))
-        .child(ui::ghost_button("import-cancel", None, "Скасувати").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+        .child(ui::ghost_button("import-cancel", None, "Скасувати").h(px(28.)).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
         .child(
             ui::accent_button("import-ok", IconName::Import, "Імпортувати", can_import).when(can_import, |d| {
                 d.on_primary(cx.listener(move |this, _, _, cx| this.finish_import(&json, &typed, cx)))
@@ -775,6 +778,13 @@ mod tests {
             compare_rows(&editor.preset.flattened(), &parent).into_iter().map(|r| r.key).collect();
         assert_eq!(compared, editor.changed_keys());
         assert!(compared.contains("layer_height"));
+
+        // Перемикачі — з налаштувань і лише для свого виду профілю.
+        let mut prefs = crate::preferences::Preferences::default();
+        prefs.editor_advanced.insert(PresetType::Process);
+        prefs.editor_changed_only.insert(PresetType::Filament);
+        editor.apply_switches(&prefs);
+        assert!(editor.advanced && !editor.filter.changed_only);
     }
 
     #[test]

@@ -35,7 +35,53 @@ pub fn role_name(kind: VolumeKind) -> &'static str {
     }
 }
 
+/// Рядок діапазону висот у списку об’єктів. Межі замість номера: після скасування дії чи правки
+/// з чату виділення не перескакує на інший діапазон, а зникає.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RangeRow {
+    pub key: InstanceRef,
+    pub min_z: f64,
+    pub max_z: f64,
+}
+
+impl RangeRow {
+    fn index(&self, project: &project::Project) -> Option<usize> {
+        project
+            .object_layer_ranges(self.key.object)?
+            .iter()
+            .position(|r| r.min_z == self.min_z && r.max_z == self.max_z)
+    }
+}
+
 impl Workspace {
+    /// Номер виділеного діапазону серед діапазонів вибраного об’єкта.
+    pub(crate) fn selected_range(&self) -> Option<usize> {
+        let row = self.selected_layer_range?;
+        if self.selected != Some(row.key) || self.selected_volume.is_some() || self.selected_instances.len() > 1 {
+            return None;
+        }
+        row.index(self.project.as_ref()?)
+    }
+
+    /// Виділяє рядок діапазону. У сцені вибраним стає сам об’єкт.
+    pub(crate) fn select_range(&mut self, key: InstanceRef, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_instance(Some(key), window, cx);
+        self.selected_layer_range = self
+            .project
+            .as_ref()
+            .and_then(|p| p.object_layer_ranges(key.object))
+            .and_then(|ranges| ranges.get(index).map(|r| RangeRow { key, min_z: r.min_z, max_z: r.max_z }));
+    }
+
+    /// Вікно налаштувань виділеного діапазону. `false` — діапазон не виділено.
+    pub(crate) fn open_range_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let range = self.selected_range();
+        if range.is_some() {
+            self.open_scoped_settings(range, window, cx);
+        }
+        range.is_some()
+    }
+
     pub fn selected_bounds(&self) -> Option<Bounds> {
         let _profile = paths::profile::Span::new("selected_bounds");
         let key = self.selected?;
@@ -96,6 +142,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.selected_volume = None;
+        self.selected_layer_range = None;
         if let Some(i) = self.selected_instances.iter().position(|k| *k == key) {
             self.selected_instances.remove(i);
         } else {
@@ -401,6 +448,7 @@ impl Workspace {
         } else {
             "Налаштування об’єкта"
         };
+        let first = fields.first().map(|(_, _, input)| input.clone());
         self.open_modal(
             Rc::new(move |_, window, cx| {
                 let mut body = div()
@@ -419,7 +467,7 @@ impl Workspace {
                 }
                 let save_fields = fields.clone();
                 let footer = ui::accent_button("scoped-save", IconName::Save, "Застосувати", true)
-                    .on_primary(cx.listener(move |this, _, _window, cx| {
+                    .on_primary(cx.listener(move |this, _, window, cx| {
                         let Some(p) = &this.project else { return };
                         let Ok(o) = p.object(key.object) else { return };
                         let mut ranges = p
@@ -443,8 +491,9 @@ impl Workspace {
                                 continue;
                             }
                             let json = serde_json::Value::String(text.clone());
-                            if let Err(err) = this.settings_schema.validate(key, &json) {
-                                this.toast(ToastKind::Error, crate::i18n::tr_rendered(&err.to_string()), cx);
+                            if this.settings_schema.validate(key, &json).is_err() {
+                                this.toast(ToastKind::Error, crate::preset_editor::refusal(this.settings_schema, key, &text), cx);
+                                crate::widgets::focus_selected(input, window, cx);
                                 return;
                             }
                             config.insert(key.to_string(), text);
@@ -474,13 +523,21 @@ impl Workspace {
                             }
                             Err(err) => this.toast(ToastKind::Error, crate::i18n::tr_rendered(&err.to_string()), cx),
                         }
-                    }))
+                    }));
+                let footer = div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(ui::ghost_button("scoped-cancel", None, "Скасувати").on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                    .child(footer)
                     .into_any_element();
                 crate::widgets::modal(title, 540., body, Some(footer))
             }),
             window,
             cx,
         );
+        if let Some(first) = first {
+            crate::widgets::focus_selected(&first, window, cx);
+        }
     }
 }
 
@@ -868,5 +925,29 @@ impl Workspace {
         self.drag_from = None;
         self.drag_moved = false;
         self.panning = None;
+    }
+}
+
+#[cfg(test)]
+mod range_row_tests {
+    use super::*;
+
+    #[test]
+    fn selected_range_follows_its_heights_not_its_number() {
+        let mut p = project::Project::default();
+        p.add_plate("1").unwrap();
+        let key = p
+            .add_mesh_object("a", project::IndexedMesh::cylinder(5., 20., 8), 1, [100.; 2], [0.; 2], [256.; 2])
+            .unwrap();
+        p.add_layer_range(key.object).unwrap();
+        p.add_layer_range(key.object).unwrap();
+        let mut ranges: Vec<_> = p.object_layer_ranges(key.object).unwrap().into_iter().cloned().collect();
+        let row = RangeRow { key, min_z: ranges[1].min_z, max_z: ranges[1].max_z };
+        assert_eq!(row.index(&p), Some(1));
+        ranges.remove(0);
+        p.replace_layer_ranges(key.object, ranges).unwrap();
+        assert_eq!(row.index(&p), Some(0));
+        p.replace_layer_ranges(key.object, Vec::new()).unwrap();
+        assert_eq!(row.index(&p), None);
     }
 }

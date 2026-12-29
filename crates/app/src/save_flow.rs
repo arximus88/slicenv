@@ -4,6 +4,7 @@
 //! бібліотеки, для 3MF — з підставленим самим файлом (свідомий перезапис чи інше місце), для
 //! STL/OBJ/STEP/G-code — з `<назва>.3mf` поруч. Після вдалого збереження через діалог шлях
 //! стає підтвердженим, і Ctrl+S далі пише туди без питань. «Зберегти як…» питає завжди.
+//! У діалозі поруч із проєктом є STL: це експорт моделі, а не збереження проєкту.
 //! Логіка без GPUI, щоб її можна було перевірити тестами.
 use std::path::{Path, PathBuf};
 
@@ -42,13 +43,74 @@ pub fn save_action(
     Some(SaveAction::Dialog { dir, name: format!("{stem}.3mf") })
 }
 
-/// Шлях із діалогу → файл, у який справді пишемо: завжди `.3mf`. `модель.stl` стає
-/// `модель.3mf`, тож вихідна модель ніколи не перезаписується 3MF-ом.
-pub fn normalize_target(mut target: PathBuf) -> PathBuf {
-    if !is_3mf(&target) {
-        target.set_extension("3mf");
+/// Тип файлу в системному діалозі збереження.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveType {
+    Project,
+    Stl,
+    Preset,
+    Image,
+    /// Нарізана пластина: `.gcode.3mf`.
+    Sliced,
+    Gcode,
+}
+
+impl SaveType {
+    /// Останнє розширення: за ним працює фільтр діалогу.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Project | Self::Sliced => "3mf",
+            Self::Stl => "stl",
+            Self::Preset => "json",
+            Self::Image => "png",
+            Self::Gcode => "gcode",
+        }
     }
-    target
+
+    /// Що дописати до імені без розширення.
+    fn suffix(self) -> &'static str {
+        if self == Self::Sliced { "gcode.3mf" } else { self.extension() }
+    }
+}
+
+/// Шлях із діалогу → файл, у який справді пишемо, і його тип. `types` — типи діалогу, перший
+/// типовий.
+///
+/// Діалог не каже, який фільтр вибрано, тож вирішує розширення в імені (Windows сам міняє його
+/// разом із фільтром). Немає відомого розширення — типовий: `модель.stl` у діалозі самого
+/// проєкту стає `модель.3mf` і не перезаписує вихідну модель, а `деталь 1.2` — `деталь 1.2.3mf`.
+pub fn resolve_target(target: PathBuf, types: &[SaveType]) -> (PathBuf, SaveType) {
+    let extension = target.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if let Some(&kind) = types.iter().find(|t| t.extension() == extension) {
+        // Зміна фільтра у Windows міняє лише останнє розширення: `a.gcode.3mf` → `a.gcode.gcode`.
+        let doubled = target.file_stem().map(Path::new).and_then(Path::extension);
+        if kind == SaveType::Gcode && doubled.is_some_and(|e| e.eq_ignore_ascii_case("gcode")) {
+            return (target.with_extension(""), kind);
+        }
+        return (target, kind);
+    }
+    let kind = types.first().copied().unwrap_or(SaveType::Project);
+    let known = ["", "3mf", "stl", "obj", "step", "stp", "gcode", "json", "png"].contains(&extension.as_str());
+    let name = if known { target.file_stem() } else { target.file_name() };
+    let mut name = name.unwrap_or_default().to_os_string();
+    name.push(".");
+    name.push(kind.suffix());
+    (target.with_file_name(name), kind)
+}
+
+/// Що потрапляє в STL активної пластини: лише об’єкти, доступні для друку.
+pub fn printable_on_plate(project: &project::Project, plate: u32) -> Vec<project::InstanceRef> {
+    project
+        .objects
+        .iter()
+        .flat_map(|o| {
+            o.instances
+                .iter()
+                .enumerate()
+                .filter(move |(_, i)| i.printable && i.plate.unwrap_or(0) == plate)
+                .map(move |(instance, _)| project::InstanceRef { object: o.id, instance })
+        })
+        .collect()
 }
 
 /// Ім’я для пластини, збереженої окремо: `<проєкт> — <пластина>.3mf`, без символів, яких
@@ -159,11 +221,56 @@ mod tests {
         );
     }
 
+    fn resolved(target: &str, types: &[SaveType]) -> (String, SaveType) {
+        let (path, kind) = resolve_target(target.into(), types);
+        (path.to_string_lossy().into_owned(), kind)
+    }
+
     #[test]
-    fn stl_target_is_not_overwritten() {
-        assert_eq!(normalize_target("/m/part.stl".into()), PathBuf::from("/m/part.3mf"));
-        assert_eq!(normalize_target("/m/part.STL".into()), PathBuf::from("/m/part.3mf"));
-        assert_eq!(normalize_target("/m/part".into()), PathBuf::from("/m/part.3mf"));
-        assert_eq!(normalize_target("/m/part.3MF".into()), PathBuf::from("/m/part.3MF"));
+    fn stl_target_is_not_overwritten_by_a_project() {
+        for (from, to) in [
+            ("/m/part.stl", "/m/part.3mf"),
+            ("/m/part.STL", "/m/part.3mf"),
+            ("/m/part", "/m/part.3mf"),
+            ("/m/part.", "/m/part.3mf"),
+            ("/m/part.3MF", "/m/part.3MF"),
+            ("/m/part v1.2", "/m/part v1.2.3mf"),
+        ] {
+            assert_eq!(resolved(from, &[SaveType::Project]), (to.into(), SaveType::Project));
+        }
+    }
+
+    #[test]
+    fn save_as_chooses_the_format_by_extension() {
+        let types = [SaveType::Project, SaveType::Stl];
+        assert_eq!(resolved("/m/a.3mf", &types), ("/m/a.3mf".into(), SaveType::Project));
+        assert_eq!(resolved("/m/a.stl", &types), ("/m/a.stl".into(), SaveType::Stl));
+        assert_eq!(resolved("/m/a.STL", &types), ("/m/a.STL".into(), SaveType::Stl));
+        assert_eq!(resolved("/m/a", &types), ("/m/a.3mf".into(), SaveType::Project));
+        assert_eq!(resolved("/m/a.obj", &types), ("/m/a.3mf".into(), SaveType::Project));
+        assert_eq!(resolved("/m/Без назви 0.2", &types), ("/m/Без назви 0.2.3mf".into(), SaveType::Project));
+    }
+
+    #[test]
+    fn sliced_plate_is_3mf_or_plain_gcode() {
+        let types = [SaveType::Sliced, SaveType::Gcode];
+        assert_eq!(resolved("/m/a.gcode.3mf", &types), ("/m/a.gcode.3mf".into(), SaveType::Sliced));
+        assert_eq!(resolved("/m/a.gcode", &types), ("/m/a.gcode".into(), SaveType::Gcode));
+        assert_eq!(resolved("/m/a.gcode.gcode", &types), ("/m/a.gcode".into(), SaveType::Gcode));
+        assert_eq!(resolved("/m/a", &types), ("/m/a.gcode.3mf".into(), SaveType::Sliced));
+    }
+
+    #[test]
+    fn stl_of_a_plate_skips_other_plates_and_unprintable_objects() {
+        let mut p = project::Project::default();
+        p.add_plate("1").unwrap();
+        p.add_plate("2").unwrap();
+        let mut add = |plate| {
+            p.add_mesh_object("a", project::IndexedMesh::cylinder(5., 5., 8), plate, [100.; 2], [0.; 2], [256.; 2]).unwrap()
+        };
+        let (first, hidden, other) = (add(1), add(1), add(2));
+        p.objects.iter_mut().find(|o| o.id == hidden.object).unwrap().instances[0].printable = false;
+        assert_eq!(printable_on_plate(&p, 1), [first]);
+        assert_eq!(printable_on_plate(&p, 2), [other]);
     }
 }

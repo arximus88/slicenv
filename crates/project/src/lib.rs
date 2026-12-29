@@ -31,6 +31,9 @@ pub use plates::{NewPlate, Placing, PlateChange, PlateContents};
 pub use primitives::{Handy, Primitive};
 pub use replace::{ModelReplacement, ReplaceOptions, ReplacedObject, SettingDifference};
 pub use threemf::{LoadLimits, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MeshSource, clean_name, read_limited};
+mod lineage;
+pub use lineage::{Lineage, SideNote};
+pub use threemf::CHAT_CHANGES;
 pub use xml::{XmlContent, XmlNode};
 
 use std::collections::BTreeMap;
@@ -61,6 +64,8 @@ pub struct Project {
     pub settings: Option<XmlNode>,
     #[doc(hidden)]
     pub source_fingerprint: Option<u64>,
+    /// Позначка застосунку поруч із проєктом у 3MF.
+    pub note: SideNote,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,6 +88,7 @@ pub struct Object {
     pub instances: Vec<Instance>,
     pub config: Config,
     pub metadata: Option<XmlNode>,
+    pub lineage: Lineage,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +101,7 @@ pub struct Volume {
     pub config: Config,
     pub metadata: Option<XmlNode>,
     pub source: Option<threemf::MeshSource>,
+    pub lineage: Lineage,
 }
 
 impl Default for Volume {
@@ -107,6 +114,7 @@ impl Default for Volume {
             config: Config::new(),
             metadata: None,
             source: None,
+            lineage: Lineage::default(),
         }
     }
 }
@@ -164,6 +172,7 @@ pub struct Plate {
     pub locked: bool,
     pub objects: Vec<InstanceRef>,
     pub metadata: Option<XmlNode>,
+    pub lineage: Lineage,
 }
 
 /// Той самий формат, що й `viewer::Mesh`, без залежності від GPU.

@@ -26,6 +26,6 @@ pkgbase = slicenv-bin
 	options = !strip
 	options = !debug
 	source_x86_64 = https://github.com/arximus88/slicenv/releases/download/v0.2.0/slicenv-0.2.0-x86_64-linux.tar.gz
-	sha256sums_x86_64 = 0000000000000000000000000000000000000000000000000000000000000000
+	sha256sums_x86_64 = a08e6d3cba02d0a0e33184a3a7268d03d74b2f5438689735e9b91fc95815567c
 
 pkgname = slicenv-bin

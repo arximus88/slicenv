@@ -123,6 +123,14 @@ impl EditorFilter {
     }
 }
 
+fn remember_switch(kinds: &mut BTreeSet<PresetType>, kind: PresetType, on: bool) {
+    if on {
+        kinds.insert(kind);
+    } else {
+        kinds.remove(&kind);
+    }
+}
+
 /// Ключ підходить під пошук: підрядок назви параметра або ключа, без регістру.
 pub(crate) fn matches_query(query: &str, key: &str, label: &str) -> bool {
     let query = query.trim().to_lowercase();
@@ -152,6 +160,13 @@ impl PresetEditor {
             lineage: Lineage::default(),
             filter: EditorFilter::default(),
         }
+    }
+
+    /// «Розширені» й «Відмінності» — як людина лишила їх для цього виду профілю.
+    pub(crate) fn apply_switches(&mut self, preferences: &crate::preferences::Preferences) {
+        let kind = self.preset.kind();
+        self.advanced = preferences.editor_advanced.contains(&kind);
+        self.filter.changed_only = preferences.editor_changed_only.contains(&kind);
     }
 
     /// Ключі для «Лише змінені»: що збережений пресет змінює відносно батька (те саме, що
@@ -243,19 +258,36 @@ impl TextKind {
     }
 }
 
-/// Чому введене не прийнято — словами; поле тим часом повернулося до попереднього значення.
+/// Чому введене не прийнято; поле тим часом повернулося до попереднього значення.
 fn refused_value(schema: &Schema, key: &str, entered: &str) -> String {
+    format!("{} {}", refusal(schema, key, entered), crate::i18n::tr("Лишилося попереднє значення."))
+}
+
+/// Чому введене не прийнято — словами.
+pub(crate) fn refusal(schema: &Schema, key: &str, entered: &str) -> String {
     let def = schema.options.get(key);
     let label = def.map_or_else(|| key.to_owned(), |d| d.label(crate::i18n::locale()).to_owned());
+    if entered.trim().is_empty() {
+        return crate::tr_format!("«{label}»: поле порожнє.");
+    }
+    let number = entered.trim().trim_end_matches('%').replace(',', ".").parse::<f64>().ok();
+    let limit = def.zip(number).and_then(|(d, n)| {
+        let text = |v: f64| crate::i18n::decimal(&v.to_string());
+        match (d.min, d.max) {
+            (Some(min), _) if n < min => Some(crate::tr_format!("найменше значення — {}", text(min))),
+            (_, Some(max)) if n > max => Some(crate::tr_format!("найбільше значення — {}", text(max))),
+            _ => None,
+        }
+    });
     let expected = match def.map(|d| d.kind.scalar()) {
         Some(OptionType::Int) => "потрібне ціле число",
         Some(OptionType::Float | OptionType::Percent) => "потрібне число",
         Some(OptionType::FloatOrPercent) => "потрібне число або відсоток",
         _ => "таке значення не підходить",
     };
-    let expected = crate::i18n::tr(expected);
+    let expected = limit.unwrap_or_else(|| crate::i18n::tr(expected));
     let entered: String = entered.chars().take(24).collect();
-    crate::tr_format!("«{label}»: {expected}, а введено «{entered}». Лишилося попереднє значення.")
+    crate::tr_format!("«{label}»: {expected}, а введено «{entered}».")
 }
 
 fn text_kind(schema: &Schema, key: &str) -> TextKind {
@@ -454,6 +486,7 @@ impl Workspace {
             |kind, name: &str| match PresetEditor::new(self.settings_schema, &store, kind, name) {
                 Ok(mut editor) => {
                     editor.lineage = Lineage::load(&store, kind, name);
+                    editor.apply_switches(&self.preferences);
                     Some(editor)
                 }
                 Err(err) => {
@@ -1420,6 +1453,8 @@ impl Workspace {
                             if let Some(editor) = this.editor_mut(kind) {
                                 editor.advanced = !advanced;
                             }
+                            remember_switch(&mut this.preferences.editor_advanced, kind, !advanced);
+                            this.save_preferences(cx);
                             cx.notify();
                         })),
                 )
@@ -1468,6 +1503,8 @@ impl Workspace {
                                 if let Some(editor) = this.editor_mut(kind) {
                                     editor.filter.changed_only = !changed_only;
                                 }
+                                remember_switch(&mut this.preferences.editor_changed_only, kind, !changed_only);
+                                this.save_preferences(cx);
                                 cx.notify();
                             })),
                     ),
@@ -1634,7 +1671,7 @@ impl Workspace {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                crate::ui::ghost_button("save-preset-cancel", None, "Скасувати")
+                                crate::ui::ghost_button("save-preset-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(
@@ -1709,9 +1746,9 @@ impl Workspace {
         self.open_modal(
             Rc::new(move |ws, window, cx| {
                 let title = match kind {
-                    PresetType::Process => crate::tr_format!("Процес · {}", ws.selection.process),
+                    PresetType::Process => crate::tr_format!("Процес · {}", crate::widgets::short_preset_label(&ws.selection.process)),
                     PresetType::Filament => {
-                        crate::tr_format!("Філамент · {}", ws.selection.filament)
+                        crate::tr_format!("Філамент · {}", crate::widgets::short_preset_label(&ws.selection.filament))
                     }
                     PresetType::Machine => crate::tr_format!("Принтер · {}", ws.selection.machine),
                 };
@@ -1785,8 +1822,8 @@ impl Workspace {
             let footer = if delete {
                 // Enter скасовує: пресет видаляється з диска назавжди.
                 div().flex().gap(px(6.))
-                    .child(crate::ui::ghost_button("preset-manage-cancel", None, "Скасувати").on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))))
-                    .child(crate::ui::danger_button("preset-manage-ok", crate::ui::IconName::Trash, "Видалити").on_click(cx.listener(action)))
+                    .child(crate::ui::ghost_button("preset-manage-cancel", None, "Скасувати").h(px(28.)).on_primary(cx.listener(|this, _, _, cx| this.close_modal(cx))))
+                    .child(crate::ui::danger_button("preset-manage-ok", crate::ui::IconName::Trash, "Видалити").h(px(28.)).on_click(cx.listener(action)))
                     .into_any_element()
             } else {
                 crate::ui::accent_button("preset-manage-ok", crate::ui::IconName::Save, "Перейменувати", true).on_primary(cx.listener(action)).into_any_element()
@@ -1895,6 +1932,8 @@ mod tests {
     fn a_refused_value_is_explained_in_plain_words() {
         let text = refused_value(schema(), "layer_height", "abc");
         assert_eq!(text, "«Висота шару»: потрібне число, а введено «abc». Лишилося попереднє значення.");
+        assert_eq!(refusal(schema(), "layer_height", "-0.2"), "«Висота шару»: найменше значення — 0, а введено «-0.2».");
+        assert_eq!(refusal(schema(), "layer_height", " "), "«Висота шару»: поле порожнє.");
         assert!(refused_value(schema(), "wall_loops", "2.5").contains("ціле число"));
         assert!(!refused_value(schema(), "layer_height", &"x".repeat(500)).contains(&"x".repeat(25)));
     }

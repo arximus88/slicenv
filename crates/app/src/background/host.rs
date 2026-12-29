@@ -57,6 +57,8 @@ pub(crate) struct ChatDoc {
     pub sliced: Vec<ChatSlice>,
     /// Ім’я теки чернетки (`super::drafts`).
     pub draft: String,
+    /// Що в налаштуваннях змінив чат: вікно покаже це перед друком.
+    pub changes: mcp::changes::Ledger,
     /// Чат щось змінив, відколи проєкт тут.
     pub changed: bool,
     /// Чернетка на диску відповідає проєктові.
@@ -77,6 +79,7 @@ impl ChatDoc {
             edited: false,
             sliced: Vec::new(),
             draft: super::drafts::new_id(),
+            changes: Default::default(),
             changed: true,
             saved: false,
         }
@@ -120,6 +123,8 @@ pub(crate) struct Headless {
     pub current: Option<usize>,
     /// Що людина вибрала в останньому вікні.
     pub selection: Option<Selection>,
+    /// Записи чату про цей вибір: він переходить у нові проєкти.
+    changes: mcp::changes::Ledger,
     loaded: Option<Loaded>,
     pub(super) drafts_read: bool,
     /// Чернетки вкладок людини: чат їх не бачить, забирає лише вікно.
@@ -188,7 +193,12 @@ impl Headless {
     /// Виконує інструмент над поточним проєктом. Невдалий нічого не змінює, крім повернення історії.
     fn run(&mut self, edit: bool, op: Operation) -> Result<Value> {
         let mut session = self.session(edit);
-        let before = session.selection().cloned();
+        let before = mcp::changes::Settings {
+            project: session.project().cloned(),
+            selection: session.selection().cloned(),
+            overrides: session.preset_overrides().clone(),
+            from_file: false,
+        };
         let result = op(&mut session);
         let history = session.take_history();
         let selection = session.selection().cloned();
@@ -199,7 +209,7 @@ impl Headless {
             (Some(i), _) => i,
             // `add_model` без відкритого проєкту створив новий.
             (None, true) if result.is_ok() => {
-                self.docs.push(ChatDoc::new(Project::default()));
+                self.docs.push(ChatDoc { changes: self.changes.clone(), ..ChatDoc::new(Project::default()) });
                 self.current = Some(self.docs.len() - 1);
                 self.docs.len() - 1
             }
@@ -209,7 +219,15 @@ impl Headless {
         doc.history = history;
         if edit && result.is_ok() && let Some((project, _, dirty)) = project {
             let changed = doc.project != project
-                || (has_settings && (doc.overrides != overrides || before != selection));
+                || (has_settings && (doc.overrides != overrides || before.selection != selection));
+            let after = mcp::changes::Settings {
+                project: Some(project.clone()),
+                selection: selection.clone(),
+                overrides: overrides.clone(),
+                from_file: false,
+            };
+            let bases = mcp::changes::Bases::new(self.loaded.as_ref().map(|l| &*l.store));
+            doc.changes.record(&before, &after, &bases);
             doc.project = project;
             doc.edited = dirty;
             if has_settings {
@@ -233,7 +251,7 @@ impl Headless {
             );
             let mut project = Project::default();
             project.add_plate("")?;
-            self.docs.push(ChatDoc::new(project));
+            self.docs.push(ChatDoc { changes: self.changes.clone(), ..ChatDoc::new(project) });
             self.current = Some(self.docs.len() - 1);
         }
         self.run(false, Box::new(|s| s.project_summary()))
@@ -350,14 +368,15 @@ impl Switch {
     }
 
     /// Вікно закривається: чат працює далі без нього над `doc` (якщо відкритим був його проєкт).
-    pub fn detach(&self, doc: Option<ChatDoc>, selection: Option<Selection>) {
+    pub fn detach(&self, doc: Option<ChatDoc>, selection: Option<(Selection, mcp::changes::Ledger)>) {
         let mut headless = self.lock();
         if let Some(doc) = doc {
             headless.docs.push(doc);
             headless.current = Some(headless.docs.len() - 1);
         }
-        if selection.is_some() {
-            headless.selection = selection;
+        if let Some((selection, changes)) = selection {
+            headless.selection = Some(selection);
+            headless.changes = changes;
         }
         *self.window.write().unwrap_or_else(|e| e.into_inner()) = None;
     }
@@ -620,6 +639,70 @@ mod tests {
         switch.call("undo", Box::new(|s| s.undo())).unwrap();
         assert_eq!(plates(&switch), 1);
         assert!(switch.lock().docs[0].changed);
+    }
+
+    fn plate_bed(plate: u32, bed: &'static str) -> Operation {
+        let args = serde_json::json!({"update": [{"plate": plate, "bed_type": bed}]});
+        Box::new(move |s| s.update_plates(serde_json::from_value(args)?))
+    }
+
+    fn rows(doc: &ChatDoc) -> Vec<mcp::changes::Row> {
+        let now = mcp::changes::Settings {
+            project: Some(doc.project.clone()),
+            selection: doc.selection.clone(),
+            overrides: doc.overrides.clone(),
+            from_file: false,
+        };
+        doc.changes.rows(&now, &mcp::changes::Bases::new(None))
+    }
+
+    /// Зміни чату без вікна доходять до вікна й переживають його закриття, undo і чернетку.
+    #[test]
+    fn settings_changed_without_a_window_are_recorded() {
+        let (switch, _events) = switch();
+        switch.set_edit(true);
+        switch.call("new_project", summary()).unwrap();
+        switch.call("update_plates", plate_bed(1, "Cool Plate")).unwrap();
+        switch.call("update_plates", plate_bed(1, "Engineering Plate")).unwrap();
+        let (jobs, _requests) = async_channel::bounded(1);
+        let doc = switch.attach(jobs).unwrap().docs.pop().unwrap();
+        let found = rows(&doc);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].before.clone(), found[0].after.clone()), (None, Some("Engineering Plate".into())));
+
+        let snapshot = super::super::drafts::Snapshot::of_chat(&doc);
+        assert_eq!(mcp::changes::Ledger::read(&snapshot.project).rows(
+            &mcp::changes::Settings { project: Some(snapshot.project.clone()), selection: None, overrides: Overrides::default(), from_file: false },
+            &mcp::changes::Bases::new(None),
+        ), found);
+
+        switch.detach(Some(doc), None);
+        switch.call("undo", Box::new(|s| s.undo())).unwrap();
+        assert_eq!(rows(&switch.lock().docs[0])[0].after, Some("Cool Plate".into()));
+        switch.call("undo", Box::new(|s| s.undo())).unwrap();
+        assert!(rows(&switch.lock().docs[0]).is_empty());
+    }
+
+    /// Профіль, який чат вибрав у вікні, переходить у новий проєкт фону разом із записом.
+    #[test]
+    fn a_new_project_keeps_the_record_of_the_profile_choice() {
+        let (switch, _events) = switch();
+        switch.set_edit(true);
+        let state = |filament: &str| mcp::changes::Settings {
+            project: None,
+            selection: Some(Selection {
+                machine: "A1".into(), process: "0.20".into(), filament: filament.into(), bed_type: "PEI".into(),
+            }),
+            overrides: Overrides::default(),
+            from_file: false,
+        };
+        let mut changes = mcp::changes::Ledger::default();
+        changes.record(&state("PLA"), &state("ABS"), &mcp::changes::Bases::new(None));
+        switch.detach(None, state("ABS").selection.map(|s| (s, changes)));
+        switch.call("new_project", summary()).unwrap();
+        let mut headless = switch.lock();
+        headless.docs[0].selection = state("ABS").selection;
+        assert_eq!(rows(&headless.docs[0]).len(), 1);
     }
 
     #[test]

@@ -49,6 +49,7 @@ mod preferences;
 mod mcp;
 mod mcp_agents;
 mod mcp_preferences;
+mod chat_changes;
 mod claude_access;
 mod claude_view;
 mod mcp_relay;

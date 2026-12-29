@@ -91,7 +91,12 @@ exit 0
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
     let engine_pid = fs::read_to_string(&pid).unwrap().trim().to_owned();
-    let running = || fs::read_to_string(format!("/proc/{engine_pid}/stat")).is_ok_and(|s| !s.contains(") Z "));
+    // `ps`, а не `/proc`: на macOS його немає. Порожньо — процесу немає, `Z` — уже завершився.
+    let running = || {
+        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &engine_pid]).output().unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        !stat.is_empty() && !stat.starts_with('Z')
+    };
     let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}});
     let note = worker.request("чат Б", cancel.clone()).await;
     worker.finish(note).await;

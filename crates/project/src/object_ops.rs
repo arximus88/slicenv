@@ -98,6 +98,7 @@ impl Project {
                     config,
                     metadata: None,
                     source: None,
+                    lineage: volume.lineage,
                 });
             }
         }

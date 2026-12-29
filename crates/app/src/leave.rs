@@ -9,7 +9,7 @@ use std::{path::PathBuf, rc::Rc};
 use gpui::{Context, SharedString, Window, div, prelude::*, px};
 
 use crate::{
-    save_flow::SaveAction,
+    save_flow::{SaveAction, SaveType},
     theme::zed,
     ui::{self, IconName, PrimaryAction as _},
     widgets::{ToastKind, modal},
@@ -115,11 +115,13 @@ impl Workspace {
                 let target = match next.save {
                     SaveAction::Silent(target) => Some(target),
                     SaveAction::Dialog { dir, name } => {
-                        let Ok(answer) = cx.update(|_, cx| cx.prompt_for_new_path(&dir, Some(&name))) else { return };
-                        match answer.await {
-                            Ok(Ok(path)) => path.map(crate::save_flow::normalize_target),
-                            _ => None,
-                        }
+                        // Лише проєкт: STL не зберіг би того, що інакше зникне.
+                        let Ok(answer) = cx.update(|window, _| {
+                            crate::file_menu::prompt_save(window, "Зберегти проєкт", &dir, &name, &[SaveType::Project])
+                        }) else {
+                            return;
+                        };
+                        answer.await.map(|(path, _)| path)
                     }
                 };
                 let saved = this.update(cx, |this, cx| this.save_before_leaving(next.document, target, cx));
@@ -174,9 +176,9 @@ fn dialog(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>) -> gp
     let footer = div()
         .flex()
         .gap(px(6.))
-        .child(ui::ghost_button("exit-cancel", None, "Скасувати").on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
+        .child(ui::ghost_button("exit-cancel", None, "Скасувати").h(px(28.)).on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))))
         .child(
-            ui::ghost_button("exit-discard", Some(IconName::Trash), "Не зберігати")
+            ui::ghost_button("exit-discard", Some(IconName::Trash), "Не зберігати").h(px(28.))
                 .border_1()
                 .border_color(z.border_variant)
                 .on_click(cx.listener(|ws, _, window, cx| ws.discard_and_leave(window, cx))),

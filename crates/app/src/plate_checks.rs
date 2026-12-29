@@ -215,7 +215,7 @@ impl Workspace {
         if let Some((_, percent)) = report.left_out.iter().find(|(k, _)| *k == key) {
             return Some(match percent {
                 Some(percent) => crate::tr_format!(
-                    "Модель не вміщується на стіл. Найбільший масштаб, що влазить: {percent} %",
+                    "Модель не вміщується на стіл. Найбільший можливий масштаб: {percent} %",
                     percent = mcp::plate_fit::percent_text(*percent)
                 ),
                 None if report.excluded.contains(&key) => {

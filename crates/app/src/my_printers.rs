@@ -23,7 +23,7 @@ use slicer::{PrinterCatalog, PrinterModel};
 use crate::{
     i18n::tr,
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::{self, ToastKind},
     workspace::Workspace,
 };
@@ -709,7 +709,7 @@ impl Workspace {
                             .gap(px(6.))
                             // Побічна дія — у лівому куті: власний профіль на основі системного.
                             .child(
-                                ui::ghost_button("my-printers-create", Some(IconName::CirclePlus), "Створити принтер…")
+                                ui::ghost_button("my-printers-create", Some(IconName::CirclePlus), "Створити принтер…").h(px(28.))
                                     .on_click(cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
                                         ws.open_create_printer(window, cx);
@@ -717,12 +717,12 @@ impl Workspace {
                             )
                             .child(div().flex_1())
                             .child(
-                                ui::ghost_button("my-printers-cancel", None, "Скасувати")
+                                ui::ghost_button("my-printers-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
                             .child(
                                 ui::accent_button("my-printers-save", IconName::Check, "Зберегти вибір", true)
-                                    .on_click(cx.listener(move |ws, _, _, cx| {
+                                    .on_primary(cx.listener(move |ws, _, _, cx| {
                                         let chosen = save.read(cx).chosen().to_vec();
                                         ws.set_my_printers(chosen, cx);
                                         ws.close_modal(cx);

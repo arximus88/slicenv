@@ -689,3 +689,18 @@ fn zip_bomb_entry_is_rejected_by_decompressed_size() {
     entry.read_to_end(&mut rest).unwrap();
     assert!(rest.is_empty());
 }
+
+/// Збереження в символічне посилання оновлює файл, на який воно вказує.
+#[cfg(unix)]
+#[test]
+fn saving_through_a_symlink_updates_its_target() {
+    let dir = Temp::new();
+    let (file, link) = (dir.0.join("real.3mf"), dir.0.join("link.3mf"));
+    std::fs::write(&file, b"old").unwrap();
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let mut project = Project::default();
+    project.add_plate("").unwrap();
+    project.save_3mf(&link).unwrap();
+    assert!(link.is_symlink());
+    assert!(std::fs::read(&file).unwrap().starts_with(b"PK"));
+}
