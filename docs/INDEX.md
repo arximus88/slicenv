@@ -19,7 +19,7 @@
 | [MATERIALS-RESEARCH.md](MATERIALS-RESEARCH.md) | Як виглядають філаменти на фото: числа за сімействами, джерела, чого бракує |
 | [WINDOW-FRAME.md](WINDOW-FRAME.md) | Рамка вікна, клієнтські декорації |
 | [IDEAS.md](IDEAS.md) | Ідеї на майбутнє (не реалізовано) |
-| [PLAN-0.3.0.md](PLAN-0.3.0.md) | План 0.2.1 і 0.3.0: склад, порядок, проби на принтері |
+| [PLAN-0.3.0.md](PLAN-0.3.0.md) | План 0.3.0: склад, порядок, проби на принтері |
 | [../packaging/README.md](../packaging/README.md) | Пакування для Linux, Windows, macOS |
 | [PUBLISHING.md](PUBLISHING.md) | Публікація у Flathub і AUR, перший реліз, оновлення версій |
 | [research/release-0-2-0-prep.md](research/release-0-2-0-prep.md) | Випуск 0.2.0: порядок для людини, що має оновити сайт |
