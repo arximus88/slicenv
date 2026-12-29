@@ -38,6 +38,7 @@ impl PrintJob {
             "sequence_id": sequence.to_string(),
             "command": "project_file",
             "param": format!("Metadata/plate_{}.gcode", self.plate.max(1)),
+            "file": self.remote_name,
             "url": format!("ftp:///{}", self.remote_name),
             "md5": self.md5,
             // Для локального друку — завжди "0" (OpenBambuAPI).
@@ -141,6 +142,7 @@ mod tests {
         assert_eq!(p["sequence_id"], "42");
         assert_eq!(p["param"], "Metadata/plate_2.gcode");
         assert_eq!(p["url"], "ftp:///Door_D.gcode.3mf");
+        assert_eq!(p["file"], "Door_D.gcode.3mf");
         assert_eq!(p["md5"], "D41D8CD98F00B204E9800998ECF8427E");
         assert_eq!(p["ams_mapping"], json!([-1, -1]));
         assert_eq!(p["use_ams"], false);

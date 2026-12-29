@@ -3084,7 +3084,7 @@
   "Адреса воркера": "Relay address",
   "Змінити": "Change",
   "воркер недоступний: перевірте адресу й інтернет": "the relay is unreachable: check the address and your internet connection",
-  "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Якщо це віртуальний принтер, наприклад Bambuddy, збережіть його сертифікат CA у файл lan-ca.pem і спробуйте ще раз": "The printer certificate is not from Bambu Lab — connection closed (possible impersonation). If this is a virtual printer such as Bambuddy, save its CA certificate to the lan-ca.pem file and try again",
+  "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Якщо це віртуальний принтер, наприклад Bambuddy, додайте його сертифікат CA": "The printer certificate is not from Bambu Lab — connection closed (possible impersonation). If this is a virtual printer such as Bambuddy, add its CA certificate",
   "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Файл lan-ca.pem прочитано, але сертифіката CA цього принтера в ньому немає": "The printer certificate is not from Bambu Lab — connection closed (possible impersonation). The lan-ca.pem file was read, but it does not contain the CA certificate of this printer",
   "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). У файлі lan-ca.pem немає цілого сертифіката PEM — збережіть його ще раз": "The printer certificate is not from Bambu Lab — connection closed (possible impersonation). The lan-ca.pem file does not contain a complete PEM certificate — save it again",
   "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Файл lan-ca.pem не вдалося прочитати": "The printer certificate is not from Bambu Lab — connection closed (possible impersonation). The lan-ca.pem file could not be read",
@@ -3260,5 +3260,17 @@
   "Об’єкти активної пластини експортовано у файл STL: {path}. Проєкт не збережено.": "The objects on the active plate were exported to an STL file: {path}. The project was not saved.",
   "Об’єкти активної пластини експортовано у файл STL: {path}": "The objects on the active plate were exported to an STL file: {path}",
   "Відкритий плагін {version} застарів: принтер із новою прошивкою може відхилити друк без повідомлення. Оновіть плагін.": "Open plugin {version} is out of date: a printer with newer firmware may reject the print without a message. Update the plugin.",
-  "Оновити плагін": "Update plugin"
+  "Оновити плагін": "Update plugin",
+  "Файл сертифіката не вдалося прочитати": "The certificate file could not be read",
+  "У цьому файлі немає сертифіката у форматі PEM": "This file has no certificate in PEM format",
+  "Цей файл не містить сертифіката CA. Потрібен саме сертифікат CA, а не сертифікат принтера": "This file has no CA certificate. A CA certificate is needed, not the certificate of the printer",
+  "Термін дії цього сертифіката CA минув": "This CA certificate has expired",
+  "Bambuddy дозволяє завантажити цей сертифікат у налаштуваннях віртуальних принтерів.": "Bambuddy offers this certificate for download in its virtual printer settings.",
+  "Вибрати файл сертифіката…": "Choose certificate file…",
+  "Вибрати інший файл…": "Choose another file…",
+  "Порівняйте відбиток SHA-256 з тим, який показує Bambuddy:": "Compare the SHA-256 fingerprint with the one Bambuddy shows:",
+  "Slicenv довірятиме цьому сертифікату під час з’єднання з будь-яким принтером Bambu в локальній мережі. Додавайте його, лише якщо відбитки однакові.": "Slicenv will trust this certificate when connecting to any Bambu printer on the local network. Add it only if the fingerprints are the same.",
+  "Довіряти й перевірити принтер": "Trust and test the printer",
+  "Сертифікат CA": "CA certificate",
+  "Сертифікат не вдалося зберегти": "The certificate could not be saved"
 }
