@@ -3078,6 +3078,7 @@ impl Workspace {
         self.cloud.printer_menu = false;
         let chat = self.chat_list();
         let material_warning = open_frame_warning(&model_id, &types);
+        let plugin_warning = crate::open_plugin::outdated_warning();
         // Маршрут друку перераховується при кожному малюванні: хмара могла підключитися, LAN —
         // упасти. Свідомий вибір користувача (`print_route`) ніколи тихо не підміняється.
         // Хмарний друк плагіном Bambu для непідписаних програм дає -26, тож хмара як маршрут —
@@ -3305,6 +3306,23 @@ impl Workspace {
                                 .pt(px(2.))
                                 .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
                                 .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(text)),
+                        )
+                    })
+                    .when_some(plugin_warning.clone(), |d, text| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(6.))
+                                .pt(px(2.))
+                                .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
+                                .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(text))
+                                .child(quiet_button("print-update-plugin", IconName::Download, "Оновити плагін").on_click(
+                                    cx.listener(|ws, _, window, cx| {
+                                        ws.close_modal(cx);
+                                        ws.open_open_plugin(window, cx);
+                                    }),
+                                )),
                         )
                     });
 
@@ -3601,7 +3619,7 @@ impl Workspace {
                     })
                     .collect::<Vec<_>>();
 
-                let show_summary = has_advices || material_warning.is_some();
+                let show_summary = has_advices || material_warning.is_some() || plugin_warning.is_some();
 
                 // Як: усі маршрути видно одразу, кожен зі станом. Вибраний розгорнуто: що
                 // станеться або чого бракує й одна дія. Порядок рядків не змінюється.

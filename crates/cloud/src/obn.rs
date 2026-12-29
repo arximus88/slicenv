@@ -37,10 +37,14 @@ pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"
 /// Код форку (для посилання в UI).
 pub const SOURCE_URL: &str = "https://github.com/persano/open-bamboo-networking";
 /// Репозиторій релізів (колеса маркетплейсу OrcaSlicer).
-pub const RELEASE_REPO: &str = "persano/open-bambu-networking-plugin";
-pub const RELEASES_URL: &str = "https://github.com/persano/open-bambu-networking-plugin/releases";
-/// Колесо для Linux x86_64 у релізі.
-pub const WHEEL_ASSET: &str = "open_bambu_networking_linux_x86_64.whl";
+pub const RELEASE_REPO: &str = "persano/bamboo-network-plugin";
+pub const RELEASES_URL: &str = "https://github.com/persano/bamboo-network-plugin/releases";
+/// Кінець назви колеса для Linux x86_64 у релізі. Початок автор уже міняв
+/// (`open_bambu_networking…` → `bamboo_network…`), тож він не звіряється.
+pub const WHEEL_ASSET: &str = "_linux_x86_64.whl";
+/// Найстаріший реліз persano, з яким друк через хмару доходить до принтера: старіші принтер із
+/// новою прошивкою (A1 01.08+) мовчки відхиляє (`err_code 84033547`), хоча плагін каже «надіслано».
+pub const MIN_RELEASE: &str = "0.2.82";
 /// Де в колесі лежать бібліотеки (так само їх копіює інсталятор маркетплейсу Orca).
 const WHEEL_BIN: &str = "open_bambu_networking/bin/linux_x64/";
 /// Серія ABI, яку вміє шим ([`crate::abi`]); бібліотека OBN звітує `<серія>.99`.
@@ -868,8 +872,11 @@ pub struct Release {
     pub page: String,
 }
 
-const API_LATEST: &str = "https://api.github.com/repos/persano/open-bambu-networking-plugin/releases/latest";
-const DOWNLOAD_PREFIX: &str = "https://github.com/persano/open-bambu-networking-plugin/releases/download/";
+/// За сталим номером репозиторію `persano/bamboo-network-plugin`: на перейменування GitHub
+/// відповідає 301, а запити до API переспрямувань не йдуть.
+const API_LATEST: &str = "https://api.github.com/repositories/1387654146/releases/latest";
+/// Власник незмінний, назва репозиторію — будь-яка.
+const DOWNLOAD_OWNER: &str = "https://github.com/persano/";
 
 fn github_headers() -> Vec<(String, String)> {
     vec![
@@ -891,11 +898,11 @@ pub fn parse_release(body: &[u8]) -> Result<Release> {
     ensure!(release_version_ok(&version), "незвичний тег релізу");
     let asset = v["assets"]
         .as_array()
-        .and_then(|a| a.iter().find(|a| a["name"] == WHEEL_ASSET))
+        .and_then(|a| a.iter().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(WHEEL_ASSET))))
         .with_context(|| format!("у релізі {tag} немає {WHEEL_ASSET}"))?;
     let url = asset["browser_download_url"].as_str().context("немає посилання")?.to_owned();
     ensure!(
-        url.starts_with(DOWNLOAD_PREFIX) && url.ends_with(WHEEL_ASSET) && !url.contains(".."),
+        release_url_ok(&url, &tag),
         "посилання не на реліз persano"
     );
     let size = asset["size"].as_u64().context("немає розміру")?;
@@ -914,6 +921,29 @@ pub fn parse_release(body: &[u8]) -> Result<Release> {
         size,
         sha256,
     })
+}
+
+/// `https://github.com/persano/<репозиторій>/releases/download/<тег>/<файл>_linux_x86_64.whl`.
+fn release_url_ok(url: &str, tag: &str) -> bool {
+    let Some(parts) = url.strip_prefix(DOWNLOAD_OWNER).map(|u| u.split('/').collect::<Vec<_>>()) else {
+        return false;
+    };
+    matches!(parts[..], [repo, "releases", "download", t, file]
+        if !repo.is_empty() && t == tag && file.ends_with(WHEEL_ASSET))
+        && !url.contains("..")
+}
+
+/// Версія плагіна persano, якщо вона старіша за [`MIN_RELEASE`]. Невідому версію не чіпаємо.
+pub fn outdated_release() -> Option<String> {
+    active()?;
+    let choice = choice()?;
+    let release = choice.release?;
+    (choice.flavor == Flavor::Persano && older_than(&release, MIN_RELEASE)).then_some(release)
+}
+
+fn older_than(version: &str, minimum: &str) -> bool {
+    let parse = |v: &str| v.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    matches!((parse(version), parse(minimum)), (Some(v), Some(m)) if v < m)
 }
 
 /// Відомості про останній реліз (лише GitHub API, без Bambu).
@@ -1281,13 +1311,43 @@ mod tests {
     }
 
     #[test]
+    fn outdated_versions_compare_as_numbers() {
+        assert!(older_than("0.2.48", MIN_RELEASE));
+        assert!(older_than("0.2.9", MIN_RELEASE));
+        assert!(!older_than("0.2.82", MIN_RELEASE));
+        assert!(!older_than("0.2.100", MIN_RELEASE));
+        assert!(!older_than("0.3.0", MIN_RELEASE));
+        // Незрозуміла версія — не привід лякати.
+        assert!(!older_than("", MIN_RELEASE));
+    }
+
+    /// Репозиторій і файл автор перейменовував: приймаються обидві назви, але лише від persano.
+    #[test]
+    fn release_survives_repository_and_file_rename() {
+        for (repo, file) in [
+            ("open-bambu-networking-plugin", "open_bambu_networking_linux_x86_64.whl"),
+            ("bamboo-network-plugin", "bamboo_network_linux_x86_64.whl"),
+        ] {
+            let url = |base: &str| format!("{base}{repo}/releases/download/v0.2.83/{file}");
+            assert!(release_url_ok(&url(DOWNLOAD_OWNER), "v0.2.83"));
+            assert!(!release_url_ok(&url(DOWNLOAD_OWNER), "v0.2.84"));
+            assert!(!release_url_ok(&url("https://github.com/persano2/"), "v0.2.83"));
+            assert!(!release_url_ok(&url("https://example.com/persano/"), "v0.2.83"));
+        }
+        assert!(!release_url_ok(
+            "https://github.com/persano/x/raw/main/v0.2.83/bamboo_network_linux_x86_64.whl",
+            "v0.2.83"
+        ));
+    }
+
+    #[test]
     fn release_json_needs_persano_url_and_published_digest() {
         let ok = serde_json::json!({
             "tag_name": "v0.2.48", "draft": false, "prerelease": false,
             "assets": [{
-                "name": WHEEL_ASSET, "size": 4454732,
+                "name": format!("bamboo_network{WHEEL_ASSET}"), "size": 4454732,
                 "digest": "sha256:c4c1c1119d37a603eaa74d7fc979af78658be691f6211a22a4d0623f40bf5d04",
-                "browser_download_url": format!("{DOWNLOAD_PREFIX}v0.2.48/{WHEEL_ASSET}")
+                "browser_download_url": format!("{DOWNLOAD_OWNER}bamboo-network-plugin/releases/download/v0.2.48/bamboo_network{WHEEL_ASSET}")
             }]
         });
         let r = parse_release(ok.to_string().as_bytes()).unwrap();
