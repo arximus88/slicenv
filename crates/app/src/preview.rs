@@ -1,5 +1,5 @@
 //! «Перегляд»: траєкторії нарізаної пластини, схеми кольорів як в Orca, повзунок шарів,
-//! повзунок рухів у верхньому шарі з маркером сопла й відтворенням, легенда.
+//! повзунок рухів у верхньому шарі з маркером сопла й відтворенням, легенда. Вигляд смуг — `strips`.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -12,6 +12,7 @@ use crate::ui::Raised as _;
 use crate::{
     jobs::{JobKind, JobTarget},
     save_flow::SaveType,
+    strips::Strip,
     theme::zed,
     ui::{self, IconName},
     widgets::{Dropdown, DropdownEvent, Slider, SliderEvent},
@@ -33,6 +34,10 @@ pub struct Preview {
     pub scheme: Entity<Dropdown>,
     /// Статистика нарізки: типи ліній, час, філамент, вартість.
     report: gcode::Report,
+    /// Час шарів і позначки для смуг.
+    pub(crate) rhythm: Arc<gcode::LayerRhythm>,
+    /// Час усередині верхнього шару; порожньо — ще не питали.
+    clock: std::cell::RefCell<Option<(usize, std::rc::Rc<gcode::LayerClock>)>>,
     /// Швидкий перегляд: лише контури, тож час, філамент і типи ліній ще невідомі.
     pub(crate) contours: bool,
     /// Частка часу екструзії в кожному кольорі градієнтної схеми.
@@ -63,6 +68,7 @@ pub(crate) struct LoadedPreview {
     built_for: ViewOptions,
     shares: Vec<f32>,
     report: gcode::Report,
+    rhythm: Arc<gcode::LayerRhythm>,
     /// Буфер «Фото», якщо режим увімкнено: інакше між пластинами блимали б звичайні шари.
     photo: Option<viewer::BuiltToolpath>,
 }
@@ -192,6 +198,28 @@ impl Preview {
         self.source.as_ref().is_some_and(|(path, _)| path == gcode)
     }
 
+    /// Повний час друку, с.
+    pub(crate) fn total_time(&self) -> f32 {
+        self.report.total_time
+    }
+
+    pub(crate) fn is_playing(&self) -> bool {
+        self.playing.is_some()
+    }
+
+    /// Час усередині шару; рахується раз на шар.
+    pub(crate) fn clock(&self, layer: usize) -> std::rc::Rc<gcode::LayerClock> {
+        let mut cached = self.clock.borrow_mut();
+        match &*cached {
+            Some((l, clock)) if *l == layer => clock.clone(),
+            _ => {
+                let clock = std::rc::Rc::new(gcode::LayerClock::new(&self.toolpath, layer));
+                *cached = Some((layer, clock.clone()));
+                clock
+            }
+        }
+    }
+
     pub fn photo_on(&self) -> bool {
         self.photo.as_ref().is_some_and(|p| p.on)
     }
@@ -253,7 +281,7 @@ fn percent(share: f32) -> String {
     }
 }
 
-fn srgb_hsla([r, g, b]: [f32; 3]) -> gpui::Hsla {
+pub(crate) fn srgb_hsla([r, g, b]: [f32; 3]) -> gpui::Hsla {
     let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
     gpui::rgb((c(r) << 16) | (c(g) << 8) | c(b)).into()
 }
@@ -466,6 +494,10 @@ impl Workspace {
                         gcode::EngineReport::read(&gcode.with_file_name("result.json"), plate);
                     toolpath.report(engine.as_ref())
                 };
+                let rhythm = {
+                    let _s = paths::profile::Span::new("preview::rhythm");
+                    Arc::new(gcode::LayerRhythm::new(&toolpath))
+                };
                 Ok::<_, anyhow::Error>(LoadedPreview {
                     source: stamp.map(|s| (gcode, s)),
                     toolpath: Arc::new(toolpath),
@@ -473,6 +505,7 @@ impl Workspace {
                     built_for: options,
                     shares,
                     report,
+                    rhythm,
                     photo,
                 })
             },
@@ -536,6 +569,7 @@ impl Workspace {
             built_for: p.built_for,
             shares: p.shares,
             report: p.report,
+            rhythm: p.rhythm,
             photo: p.photo.and_then(|photo| photo.built),
         };
         self.preview_shelf.put(loaded, next.as_deref());
@@ -563,7 +597,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let LoadedPreview { source, toolpath, built, built_for, shares, report, photo } = loaded;
+        let LoadedPreview { source, toolpath, built, built_for, shares, report, rhythm, photo } = loaded;
         let count = toolpath.layer_count();
         let top_moves = toolpath.layers.last().map_or(0, |l| l.segment_range.len());
         let layers = cx.new(|_| Slider::range(count.saturating_sub(1), true));
@@ -631,6 +665,9 @@ impl Workspace {
                 this.apply_preview_view(cx);
                 cx.notify();
             }),
+            // Кінець перетягування: смуга, з якої вказівник уже зійшов, згортається.
+            cx.observe(&layers, |this, _, cx| this.settle_strip(Strip::Layers, cx)),
+            cx.observe(&moves, |this, _, cx| this.settle_strip(Strip::Moves, cx)),
             cx.subscribe_in(&scheme, window, |this, _, e: &DropdownEvent, _, cx| {
                 let DropdownEvent::Confirm(name) = e;
                 if let Some(s) = ColorScheme::ALL
@@ -653,12 +690,15 @@ impl Workspace {
         };
         let rebuild = !same_view(&built_for, &options);
         self.remember_photo(false);
+        self.strips.forget_layer();
         self.preview = Some(Preview {
             built,
             built_for,
             source,
             options,
             report,
+            rhythm,
+            clock: Default::default(),
             contours,
             foreign,
             shares,
@@ -739,7 +779,7 @@ impl Workspace {
     }
 
     /// Повзунок рухів — на весь новий верхній шар.
-    fn reset_moves(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reset_moves(&mut self, cx: &mut Context<Self>) {
         let Some(preview) = &self.preview else { return };
         let (_, to) = preview.range(cx);
         let n = to
@@ -776,7 +816,7 @@ impl Workspace {
     }
 
     /// Відтворення: повзунок рухів іде від поточної позиції до кінця шару (~12 с на шар).
-    fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_playback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(preview) = &mut self.preview else {
             return;
         };
@@ -834,6 +874,7 @@ impl Workspace {
                 preview.layers.update(cx, |s, cx| s.set(lo, hi, cx));
                 self.stop_playback();
                 self.reset_moves(cx);
+                self.peek_strip(Strip::Layers, cx);
             }
             "left" | "right" => {
                 let k = preview.moves.read(cx).values().1;
@@ -844,6 +885,7 @@ impl Workspace {
                 };
                 preview.moves.update(cx, |s, cx| s.set(0, k, cx));
                 self.stop_playback();
+                self.peek_strip(Strip::Moves, cx);
             }
             _ => return false,
         }
@@ -1079,24 +1121,24 @@ fn unsliced_center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::Any
 /// Наскільки стиснуто рядок шару; більше значення — менше тексту.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum LayerRow {
-    /// Режим, шари, висота Z і товщина шару.
+    /// Режим, шар, висота й час від початку друку.
     Full,
-    /// Без товщини шару.
-    NoThickness,
-    /// Без Z.
+    /// Без часу.
+    NoTime,
+    /// Без висоти.
     NoHeight,
     /// Режим — іконками.
     Icons,
-    /// Лише режим іконками: шари однаково показує повзунок.
+    /// Лише режим іконками: шар показує картка біля повзунка.
     ModeOnly,
 }
 
 impl LayerRow {
     const ALL: [LayerRow; 5] =
-        [LayerRow::Full, LayerRow::NoThickness, LayerRow::NoHeight, LayerRow::Icons, LayerRow::ModeOnly];
+        [LayerRow::Full, LayerRow::NoTime, LayerRow::NoHeight, LayerRow::Icons, LayerRow::ModeOnly];
 
     /// Оцінка ширини рядка з такими підписами.
-    fn width(self, modes: &[&str; 2], layers: &str, z: &str, h: &str) -> f32 {
+    fn width(self, modes: &[&str; 2], layers: &str, z: &str, time: &str) -> f32 {
         use crate::project_bar::CHAR;
         let text = |s: &str| s.chars().count() as f32 * CHAR;
         // Дві кнопки режиму: поля, іконка, проміжок, підпис; проміжок між ними й відступ до тексту.
@@ -1108,20 +1150,20 @@ impl LayerRow {
         if self < LayerRow::NoHeight {
             width += 8. + text(z);
         }
-        if self < LayerRow::NoThickness {
-            width += 10. + text(h);
+        if self < LayerRow::NoTime {
+            width += 10. + text(time);
         }
         // Місце під спінер, поля й рамка рядка.
         width + 8. + 16. + 11.
     }
 
     /// Найповніший вигляд, що вміщається в `available`, і його ширина.
-    fn fit(available: f32, modes: &[&str; 2], layers: &str, z: &str, h: &str) -> (Self, f32) {
+    fn fit(available: f32, modes: &[&str; 2], layers: &str, z: &str, time: &str) -> (Self, f32) {
         Self::ALL
             .into_iter()
-            .map(|row| (row, row.width(modes, layers, z, h)))
+            .map(|row| (row, row.width(modes, layers, z, time)))
             .find(|(_, width)| *width <= available)
-            .unwrap_or_else(|| (LayerRow::ModeOnly, LayerRow::ModeOnly.width(modes, layers, z, h)))
+            .unwrap_or_else(|| (LayerRow::ModeOnly, LayerRow::ModeOnly.width(modes, layers, z, time)))
     }
 }
 
@@ -1134,31 +1176,46 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     };
     let toolpath = &preview.toolpath;
     let (from, to) = preview.range(cx);
-    let layer = toolpath.layers.get(to.saturating_sub(1));
+    let top = to.saturating_sub(1);
     let mono = |d: gpui::Div| d.font_family(crate::theme::MONO_FONT).text_xs();
 
     // Рядок шару плаває під панеллю проєкту, між колонкою пластин і повзунком шарів: назву файлу
     // показує вкладка в заголовку, пластину — колонка пластин, тож тут лише режим і поточний шар.
-    let layers: SharedString = if from + 1 == to {
-        crate::tr_format!("шар {to} з {}", toolpath.layer_count())
+    // Картка біля повзунка, яку показують завжди, каже те саме: тоді рядок лишається самим режимом.
+    let doubled = ws.preferences.strip_blocks.contains(&crate::strips::StripBlock::LayerValue);
+    let count = toolpath.layer_count();
+    let layers: SharedString = if from == 0 || from + 1 == to {
+        crate::tr_format!("{to} з {count}", to = to, count = count)
     } else {
-        crate::tr_format!("шари {}–{to} з {}", from + 1, toolpath.layer_count())
+        crate::tr_format!("{from}–{to} з {count}", from = from + 1, to = to, count = count)
     }
     .into();
-    let (z_text, h_text) = layer.map_or_else(Default::default, |l| {
-        (crate::tr_format!("Z {:.2} мм", l.z), crate::tr_format!("h {:.2} мм", l.height))
-    });
+    let z_text = toolpath.layers.get(top).map(|l| crate::tr_format!("{:.2} мм", l.z)).unwrap_or_default();
+    let time_text = if preview.timed() {
+        let rhythm = &preview.rhythm;
+        short_time(crate::strips::elapsed(rhythm, preview.total_time(), top, rhythm.layer_time(top)))
+    } else {
+        String::new()
+    };
     let modes = [crate::i18n::tr("Шари"), crate::i18n::tr("Фото")];
     // Ліворуч — колонка пластин, праворуч — повзунок шарів.
     let left_clear = crate::plate_strip::strip_width(ws).map_or(12., |w| 12. + w + 8.);
-    let right_clear = 76.;
+    let right_clear = crate::strips::cube_right(ws.project_bar.room()) - 4.;
     let (row, row_width) = LayerRow::fit(
-        ws.project_bar.room() - left_clear - right_clear,
+        if doubled { 0. } else { ws.project_bar.room() - left_clear - right_clear },
         &[&modes[0], &modes[1]],
         &layers,
         &z_text,
-        &h_text,
+        &time_text,
     );
+    let (row, row_width) = if doubled {
+        // Лише режим, але з підписами, якщо вони вміщаються.
+        let named = LayerRow::NoHeight.width(&[&modes[0], &modes[1]], "", "", "");
+        let room = ws.project_bar.room() - left_clear - right_clear;
+        if named <= room { (LayerRow::NoHeight, named) } else { (row, row_width) }
+    } else {
+        (row, row_width)
+    };
     let layer_row = ui::scene_control("preview-layer-row")
         .flex()
         .flex_none()
@@ -1173,7 +1230,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         .raised(ui::Layer::Bar)
         .text_sm()
         .child(div().flex_none().mr(px(4.)).child(crate::photo_mode::mode_switch(ws, row < LayerRow::Icons, cx)))
-        .when(row < LayerRow::ModeOnly, |d| d.child(div().flex_none().child(layers)))
+        .when(row < LayerRow::ModeOnly && !doubled, |d| d.child(div().flex_none().child(layers)))
         .when(row < LayerRow::NoHeight, |d| {
             d.child(
                 mono(div())
@@ -1182,7 +1239,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                     .gap(px(10.))
                     .text_color(z.text_muted)
                     .child(z_text)
-                    .when(row < LayerRow::NoThickness, |d| d.child(h_text)),
+                    .when(row < LayerRow::NoTime, |d| d.child(time_text)),
             )
         })
         // Місце під спінер перебудови зарезервоване завжди: поява й зникнення не зсувають рядок.
@@ -1198,119 +1255,10 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                 }),
         );
 
-    // Вертикальний повзунок шарів праворуч.
-    let layers_card = ui::scene_control("preview-layer-card")
-        .absolute()
-        .top(px(crate::project_bar::BELOW))
-        .bottom(px(64.))
-        .right(px(12.))
-        .w(px(52.))
-        .py(px(8.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(z.border_variant)
-        .raised(ui::Layer::Bar)
-        .child(mono(div()).text_color(z.text).child(format!("{to}")))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(preview.layers.clone()),
-        )
-        .child(
-            mono(div())
-                .text_color(z.text_muted)
-                .child(format!("{}", from + 1)),
-        );
-
-    // Повзунок рухів у верхньому шарі з кнопкою відтворення й параметрами поточного руху.
-    let (k, n) = {
-        let s = preview.moves.read(cx);
-        (s.values().1, s.max())
+    let (layers_strip, moves_strip) = {
+        let _profile = paths::profile::Span::new("preview::strips");
+        (crate::strips::layers_strip(ws, cx), crate::strips::moves_strip(ws, cx))
     };
-    let playing = preview.playing.is_some();
-    let current = preview.current_move(cx).map(|(_, s)| *s);
-    let contours = preview.contours;
-    let readout = current.map(|s| {
-        let role = if s.is_extrusion {
-            s.role.name_uk()
-        } else {
-            "Холостий хід"
-        };
-        mono(div())
-            .flex()
-            // Вузький центр: параметри руху переходять на другий рядок, а не обрізаються.
-            .flex_wrap()
-            .gap_x(px(10.))
-            .text_color(z.text_muted)
-            .child(
-                div()
-                    .text_color(z.text)
-                    .font_family(crate::theme::UI_FONT)
-                    .child(crate::i18n::tr(role)),
-            )
-            // У швидкому перегляді справжні лише форма й розмір лінії.
-            .when(!contours, |d| d.child(crate::tr_format!("{:.0} мм/с", s.speed())))
-            .when(s.is_extrusion, |d| {
-                d.child(crate::tr_format!("{:.2}×{:.2} мм", s.width, s.height))
-                    .when(!contours, |d| d.child(crate::tr_format!("{:.1} мм³/с", s.volumetric_flow())))
-            })
-            .when(!contours, |d| {
-                d.child(crate::tr_format!("вент. {} %", s.fan)).child(format!("{} °C", s.temp))
-            })
-    });
-    let moves_bar = ui::scene_control("preview-move-card")
-        .absolute()
-        .left(px(12.))
-        .right(px(76.))
-        .bottom(px(12.))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .px(px(8.))
-        .py(px(6.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(z.border_variant)
-        .raised(ui::Layer::Bar)
-        .children(readout)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    ui::icon_button(
-                        "moves-play",
-                        if playing {
-                            IconName::Pause
-                        } else {
-                            IconName::Play
-                        },
-                        if playing {
-                            "Пауза"
-                        } else {
-                            "Відтворити шар"
-                        },
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_playback(window, cx))),
-                )
-                .child(div().flex_1().child(preview.moves.clone()))
-                .when(ws.project_bar.room() >= crate::ready::TINY, |d| {
-                    d.child(
-                        mono(div())
-                            .w(px(96.))
-                            .flex_none()
-                            .text_color(z.text_muted)
-                            .child(format!("{k} / {n}")),
-                    )
-                }),
-        );
 
     div()
         .flex()
@@ -1322,8 +1270,8 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
             ws.viewport(cx)
                 .children(ws.project_bar.between(crate::project_bar::BELOW, row_width, left_clear, right_clear, layer_row))
                 .child(crate::navigation::cube(ws, cx))
-                .child(layers_card)
-                .child(moves_bar)
+                .children(moves_strip)
+                .children(layers_strip)
                 .children(strip),
         )
         .into_any_element()
@@ -2361,7 +2309,7 @@ mod tests {
     #[test]
     fn layer_row_only_tightens_as_the_centre_narrows() {
         let modes = ["Шари", "Фото"];
-        let texts = ("шари 1–1200 з 1200", "Z 240.00 мм", "h 0.20 мм");
+        let texts = ("120–1200 з 1200", "240,00 мм", "12 год 45 хв");
         let mut previous = LayerRow::Full;
         for width in (110..=900).rev() {
             let (row, needs) = LayerRow::fit(width as f32, &modes, texts.0, texts.1, texts.2);
@@ -2370,7 +2318,7 @@ mod tests {
         }
         assert_eq!(LayerRow::fit(900., &modes, texts.0, texts.1, texts.2).0, LayerRow::Full);
         assert_eq!(previous, LayerRow::ModeOnly);
-        let narrowest = 960. - 460. - 98. - 76.;
+        let narrowest = 960. - 460. - 98. - (crate::strips::cube_right(960. - 460.) - 4.);
         assert!(LayerRow::fit(narrowest, &modes, texts.0, texts.1, texts.2).0 <= LayerRow::Icons);
     }
 

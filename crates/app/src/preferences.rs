@@ -86,6 +86,9 @@ pub struct Preferences {
     /// Ширина й видимість бічних панелей (`crate::panels`): лише відмінне від типового.
     #[serde(skip_serializing_if = "crate::panels::Panels::is_default")]
     pub panels: crate::panels::Panels,
+    /// Блоки смуг шарів і ходів, які видно завжди (`crate::strips`); решта — при наведенні.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub strip_blocks: crate::strips::PinnedBlocks,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -131,6 +134,7 @@ impl Default for Preferences {
             check_updates: true,
             fast_preview: false,
             panels: Default::default(),
+            strip_blocks: Default::default(),
             extra: Default::default(),
         }
     }
@@ -984,6 +988,7 @@ mod tests {
         let mut prefs = Preferences::default();
         prefs.editor_advanced.insert(Process);
         prefs.editor_changed_only.insert(Filament);
+        prefs.strip_blocks.insert(crate::strips::StripBlock::LayerTimes);
         prefs.save_to(&path).unwrap();
         assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
     }

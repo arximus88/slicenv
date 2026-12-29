@@ -76,6 +76,7 @@
 | [research/v020-onboarding-design.md](research/v020-onboarding-design.md), [research/v020-onboarding-newcomer.md](research/v020-onboarding-newcomer.md) | Перший запуск перед 0.2.0: аудит дизайнера (22 знахідки, цільовий сценарій, тексти) і щоденник новачка |
 | [research/v020-ux.md](research/v020-ux.md) | UX перед 0.2.0: 50 знахідок; нагорі — що зроблено, а що ні |
 | [research/v020-final-qa.md](research/v020-final-qa.md) | Фінальна перевірка 0.2.0: новачок «було / стало», 12 знахідок з кроками й вагою |
+| [research/preview-sliders.md](research/preview-sliders.md) | Смуги шарів і ходів: що показують інші програми, три макети; у 0.3.0 їх поєднано |
 | [LANGUAGES.md](LANGUAGES.md) | Мови інтерфейсу |
 | [TRANSLATION-COVERAGE.md](TRANSLATION-COVERAGE.md) | Покриття англійського перекладу |
 | [SETTING-HELP.md](SETTING-HELP.md) | Довідка параметрів |

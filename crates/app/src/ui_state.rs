@@ -109,6 +109,9 @@ impl Workspace {
             }),
             "layer_count": self.preview.as_ref().map(|p| p.toolpath.layer_count()),
             "instant_drawing": self.instant.drawing(),
+            // Смуги шарів і ходів: чи розгорнуто, рядок меню, завжди показані блоки.
+            "strips": self.strips.state(),
+            "strip_blocks": self.preferences.strip_blocks,
             "photo": self.preview.as_ref().is_some_and(|p| p.photo_on()),
             "sliced": matches!(self.slice_state, crate::workspace::SliceState::Done(_)),
             "modal": self.modal.is_some(),

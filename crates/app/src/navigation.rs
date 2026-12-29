@@ -13,6 +13,9 @@ use gpui::{
 use std::time::Instant;
 
 const SIZE: f32 = 132.;
+pub(crate) const HEIGHT: f32 = SIZE + 22.;
+/// Наскільки куб у нарізаному «Перегляді» нижче за місце під панеллю режимів: під рядком шару.
+pub(crate) const PREVIEW_DROP: f32 = 36.;
 const CENTER: Vec2 = Vec2::new(66., 60.);
 const SCALE: f32 = 25.;
 #[derive(Default)]
@@ -439,16 +442,16 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let entity = cx.entity();
     let prepare = ws.page == crate::workspace::Page::Prepare;
     // Справа від куба в Preview — повзунок шарів; до нарізки його немає.
-    let right = if prepare || !ws.preview_framed() { 12. } else { 76. };
+    let right = if prepare || !ws.preview_framed() { 12. } else { crate::strips::cube_right(ws.project_bar.room()) };
     div()
         .id("navigation-cube")
         .occlude()
         .absolute()
         // Під панеллю режимів і дій проєкту, а в нарізаному «Перегляді» — ще й під рядком шару.
-        .top(px(crate::project_bar::BELOW + if prepare || !ws.preview_framed() { 0. } else { 36. }))
+        .top(px(crate::project_bar::BELOW + if prepare || !ws.preview_framed() { 0. } else { PREVIEW_DROP }))
         .right(px(right))
         .w(px(SIZE))
-        .h(px(SIZE + 22.))
+        .h(px(HEIGHT))
         .cursor_pointer()
         .on_mouse_down(
             MouseButton::Left,

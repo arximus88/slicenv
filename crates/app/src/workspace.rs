@@ -344,6 +344,8 @@ pub struct Workspace {
     pub live_drag: Option<crate::objects::LiveDrag>,
     /// Відкрите контекстне меню файлу: позиція й шлях.
     pub file_menu: Option<(gpui::Point<Pixels>, PathBuf)>,
+    /// Смуги шарів і ходів «Перегляду»: розгорнуте й меню.
+    pub(crate) strips: crate::strips::Strips,
     /// Контекстне меню 3D-сцени (правий клік без перетягування).
     pub scene_menu: Option<crate::scene_menu::SceneMenu>,
     /// Меню «⋯» панелі пресету: де відкрито й для якого пресету.
@@ -755,6 +757,7 @@ impl Workspace {
             gizmo_drag: None,
             live_drag: None,
             file_menu: None,
+            strips: Default::default(),
             scene_menu: None,
             preset_menu: None,
             context_press: None,
@@ -881,6 +884,11 @@ impl Workspace {
         }
         let key = event.keystroke.key.as_str();
         let handled = match self.page {
+            Page::Preview if self.strips.menu_open() => self.strip_menu_key(key, cx),
+            Page::Preview if key == "m" || key == "menu" => {
+                self.toggle_strip_menu(None, true, window, cx);
+                true
+            }
             Page::Preview => {
                 self.preview_key(key, event.keystroke.modifiers.shift, cx) || self.camera_key(key)
             }
@@ -1818,7 +1826,7 @@ impl Render for Workspace {
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         // Під діалогом Escape закриває діалог, а не зупиняє нарізку.
-                        if this.slicing() && !this.covered() {
+                        if this.slicing() && !this.covered() && !this.strips.menu_open() {
                             this.abort_slice();
                             cx.notify();
                             cx.stop_propagation();
@@ -1955,6 +1963,7 @@ impl Render for Workspace {
                         this.close_colour_popover(cx);
                     } else if this.wizard.is_some() {
                         this.close_wizard(window, cx)
+                    } else if this.close_strip_menu(cx) {
                     } else if this.scene_menu.is_some() {
                         this.close_scene_menu(cx)
                     } else if this.preset_menu.is_some() {
@@ -1970,7 +1979,11 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &crate::DialogPrevious, window, cx| {
                     this.cycle_dialog_focus(false, window, cx)
                 }))
-                .on_action(cx.listener(|this, _: &crate::LeaveField, window, cx| this.finish_field(window, cx)))
+                .on_action(cx.listener(|this, _: &crate::LeaveField, window, cx| {
+                    if !this.strip_menu_key("enter", cx) {
+                        this.finish_field(window, cx)
+                    }
+                }))
                 .on_action(cx.listener(|this, _: &crate::WizardNext, window, cx| {
                     if this.modal.is_none() {
                         this.wizard_next(window, cx)
