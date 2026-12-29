@@ -123,6 +123,14 @@ impl EditorFilter {
     }
 }
 
+fn remember_switch(kinds: &mut BTreeSet<PresetType>, kind: PresetType, on: bool) {
+    if on {
+        kinds.insert(kind);
+    } else {
+        kinds.remove(&kind);
+    }
+}
+
 /// Ключ підходить під пошук: підрядок назви параметра або ключа, без регістру.
 pub(crate) fn matches_query(query: &str, key: &str, label: &str) -> bool {
     let query = query.trim().to_lowercase();
@@ -152,6 +160,13 @@ impl PresetEditor {
             lineage: Lineage::default(),
             filter: EditorFilter::default(),
         }
+    }
+
+    /// «Розширені» й «Відмінності» — як людина лишила їх для цього виду профілю.
+    pub(crate) fn apply_switches(&mut self, preferences: &crate::preferences::Preferences) {
+        let kind = self.preset.kind();
+        self.advanced = preferences.editor_advanced.contains(&kind);
+        self.filter.changed_only = preferences.editor_changed_only.contains(&kind);
     }
 
     /// Ключі для «Лише змінені»: що збережений пресет змінює відносно батька (те саме, що
@@ -471,6 +486,7 @@ impl Workspace {
             |kind, name: &str| match PresetEditor::new(self.settings_schema, &store, kind, name) {
                 Ok(mut editor) => {
                     editor.lineage = Lineage::load(&store, kind, name);
+                    editor.apply_switches(&self.preferences);
                     Some(editor)
                 }
                 Err(err) => {
@@ -1437,6 +1453,8 @@ impl Workspace {
                             if let Some(editor) = this.editor_mut(kind) {
                                 editor.advanced = !advanced;
                             }
+                            remember_switch(&mut this.preferences.editor_advanced, kind, !advanced);
+                            this.save_preferences(cx);
                             cx.notify();
                         })),
                 )
@@ -1485,6 +1503,8 @@ impl Workspace {
                                 if let Some(editor) = this.editor_mut(kind) {
                                     editor.filter.changed_only = !changed_only;
                                 }
+                                remember_switch(&mut this.preferences.editor_changed_only, kind, !changed_only);
+                                this.save_preferences(cx);
                                 cx.notify();
                             })),
                     ),

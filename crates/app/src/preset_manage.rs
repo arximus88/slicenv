@@ -778,6 +778,13 @@ mod tests {
             compare_rows(&editor.preset.flattened(), &parent).into_iter().map(|r| r.key).collect();
         assert_eq!(compared, editor.changed_keys());
         assert!(compared.contains("layer_height"));
+
+        // Перемикачі — з налаштувань і лише для свого виду профілю.
+        let mut prefs = crate::preferences::Preferences::default();
+        prefs.editor_advanced.insert(PresetType::Process);
+        prefs.editor_changed_only.insert(PresetType::Filament);
+        editor.apply_switches(&prefs);
+        assert!(editor.advanced && !editor.filter.changed_only);
     }
 
     #[test]

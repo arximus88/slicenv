@@ -72,6 +72,11 @@ pub struct Preferences {
     /// Галочки діалогу друку окремо для кожного принтера (ключ — ідентифікатор пристрою).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub print_options: std::collections::BTreeMap<String, crate::device::PrintOptions>,
+    /// Редактори, де ввімкнено «Розширені» і «Відмінності»: окремо для принтера, філаменту й процесу.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub editor_advanced: std::collections::BTreeSet<settings::PresetType>,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub editor_changed_only: std::collections::BTreeSet<settings::PresetType>,
     /// «Повністю офлайн»: жодних звернень в інтернет ([`paths::offline`]); LAN і Klipper лишаються.
     pub offline: bool,
     /// «Швидкий перегляд шарів» (`crate::fast_preview`).
@@ -118,6 +123,8 @@ impl Default for Preferences {
             library_view: Default::default(),
             library_sort: Default::default(),
             print_options: Default::default(),
+            editor_advanced: Default::default(),
+            editor_changed_only: Default::default(),
             offline: false,
             fast_preview: false,
             panels: Default::default(),
@@ -963,6 +970,18 @@ mod tests {
         assert_eq!(Preferences::load_from(&path).unwrap().library_roots, None);
         std::fs::write(&path, br#"{"library_roots":[]}"#).unwrap();
         assert_eq!(Preferences::load_from(&path).unwrap().library_roots, Some(vec![]));
+    }
+
+    #[test]
+    fn editor_switches_survive_a_restart() {
+        use settings::PresetType::{Filament, Process};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let mut prefs = Preferences::default();
+        prefs.editor_advanced.insert(Process);
+        prefs.editor_changed_only.insert(Filament);
+        prefs.save_to(&path).unwrap();
+        assert_eq!(Preferences::load_from(&path).unwrap(), prefs);
     }
 
     /// Файл версії 0.1.8 з усіма її полями: 0.2.0 читає його без втрат.
