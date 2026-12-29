@@ -12,6 +12,7 @@ use project::{DQuat, DVec3, InstanceRef, Project};
 use viewer::Plate;
 
 use crate::{
+    save_flow::SaveType,
     theme::zed,
     ui::{self, IconName, PrimaryAction as _, Toggle as _, Tooltip},
     widgets::ToastKind,
@@ -597,17 +598,51 @@ impl Workspace {
             }
             Some(crate::save_flow::SaveAction::Dialog { dir, name }) => (dir, name),
         };
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        // Перед закриттям — лише проєкт: STL не зберіг би того, що інакше зникне.
+        let types: &[SaveType] = if close { &[SaveType::Project] } else { &[SaveType::Project, SaveType::Stl] };
+        let title = if force_dialog { "Зберегти як" } else { "Зберегти проєкт" };
+        // Знімок для STL до діалогу: експортується пластина, яку людина бачила.
+        let model = self.project.clone().zip(self.plates.get(self.active_plate).map(|p| p.number));
+        let unsaved = self.edited || self.untitled;
+        let target = crate::file_menu::prompt_save(window, title, &dir, &name, types);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(target))) = target.await else {
+            let Some((target, kind)) = target.await else {
                 return;
             };
-            let target = crate::save_flow::normalize_target(target);
-            // Поки діалог був відкритий, могли показати інший проєкт.
-            this.update(cx, |this, cx| this.save_document(document, target, close, cx))
-                .ok();
+            this.update(cx, |this, cx| match (kind, model) {
+                (SaveType::Stl, Some((project, plate))) => {
+                    this.save_plate_as_stl(project, plate, target, unsaved, cx)
+                }
+                // Поки діалог був відкритий, могли показати інший проєкт.
+                _ => {
+                    this.save_document(document, target, close, cx);
+                }
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// «Зберегти як» із типом STL: друковані об’єкти пластини. Проєкт лишається як був: зі своїм
+    /// шляхом і позначкою незбережених змін.
+    fn save_plate_as_stl(&mut self, project: Project, plate: u32, target: PathBuf, unsaved: bool, cx: &mut Context<Self>) {
+        let keys = crate::save_flow::printable_on_plate(&project, plate);
+        if keys.is_empty() {
+            self.toast(
+                ToastKind::Warning,
+                crate::i18n::tr("На активній пластині немає об’єктів, доступних для друку. Файл STL не записано."),
+                cx,
+            );
+            return;
+        }
+        self.write_stl(project, keys, target, cx, move |_, target| {
+            let path = crate::shorten_home(target);
+            if unsaved {
+                crate::tr_format!("Об’єкти активної пластини експортовано у файл STL: {path}. Проєкт не збережено.")
+            } else {
+                crate::tr_format!("Об’єкти активної пластини експортовано у файл STL: {path}")
+            }
+        });
     }
 
     /// Записати проєкт у `target`. Успіх — шлях підтверджено, крапка змін знімається;
@@ -684,12 +719,12 @@ impl Workspace {
         };
         project.config = self.effective_project_config();
         let (changes, state, store) = (self.chat_changes.clone(), self.chat_state(), self.presets.clone());
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target =
+            crate::file_menu::prompt_save(window, "Зберегти пластину як проєкт", &dir, &name, &[SaveType::Project]);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(target))) = target.await else {
+            let Some((target, _)) = target.await else {
                 return;
             };
-            let target = crate::save_flow::normalize_target(target);
             let file = target.clone();
             let result = if crate::save_flow::same_file(&path, &target) {
                 Err(anyhow::anyhow!(

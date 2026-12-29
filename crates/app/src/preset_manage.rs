@@ -310,14 +310,17 @@ impl Workspace {
             }
         };
         let file = format!("{}.json", name.replace(['/', '\\', ':'], "_"));
-        let target = cx.prompt_for_new_path(&paths::home_dir(), Some(&file));
+        let target = crate::file_menu::prompt_save(
+            window,
+            "Експорт пресета",
+            &paths::home_dir(),
+            &file,
+            &[crate::save_flow::SaveType::Preset],
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(mut target))) = target.await else {
+            let Some((target, _)) = target.await else {
                 return;
             };
-            if target.extension().is_none_or(|e| !e.eq_ignore_ascii_case("json")) {
-                target.set_extension("json");
-            }
             let result = serde_json::to_vec_pretty(&json)
                 .map_err(anyhow::Error::from)
                 .and_then(|mut bytes| {

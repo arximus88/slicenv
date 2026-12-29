@@ -12,6 +12,7 @@ use crate::{
     menu::{Entry, Item},
     ui::IconName,
     widgets::ToastKind,
+    save_flow::SaveType,
     workspace::{Page, Workspace},
 };
 
@@ -1119,33 +1120,43 @@ impl Workspace {
             .as_deref()
             .and_then(|p| p.parent())
             .map_or_else(|| self.library_dir.clone(), PathBuf::from);
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target = crate::file_menu::prompt_save(window, "Експорт моделі STL", &dir, &name, &[SaveType::Stl]);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(mut target))) = target.await else {
+            let Some((target, _)) = target.await else {
                 return;
             };
-            if target
-                .extension()
-                .is_none_or(|e| !e.eq_ignore_ascii_case("stl"))
-            {
-                target.set_extension("stl");
-            }
-            this.update_in(cx, |this, _, cx| {
-                match project.export_stl(&keys, &target) {
-                    Ok(count) => this.toast(
-                        ToastKind::Success,
-                        crate::tr_format!(
-                            "Експортовано {} трикутників: {}",
-                            crate::group_digits(count),
-                            crate::shorten_home(&target)
-                        ),
-                        cx,
-                    ),
-                    Err(err) => this.toast(
-                        ToastKind::Error,
-                        crate::tr_format!("Не експортовано: {err:#}"),
-                        cx,
-                    ),
+            this.update(cx, |this, cx| {
+                this.write_stl(project, keys, target, cx, |count, target| {
+                    crate::tr_format!(
+                        "Експортовано {} трикутників: {}",
+                        crate::group_digits(count),
+                        crate::shorten_home(target)
+                    )
+                })
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Пише STL у фоні; `done` — текст сповіщення за кількістю трикутників і шляхом.
+    pub(crate) fn write_stl(
+        &mut self,
+        project: Project,
+        keys: Vec<InstanceRef>,
+        target: PathBuf,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(usize, &std::path::Path) -> String + 'static,
+    ) {
+        let file = target.clone();
+        let write = cx.background_executor().spawn(async move { project.export_stl(&keys, &file) });
+        cx.spawn(async move |this, cx| {
+            let result = write.await;
+            this.update(cx, |this, cx| match result {
+                Ok(count) => this.toast(ToastKind::Success, done(count, &target), cx),
+                Err(err) => {
+                    let err = crate::i18n::tr_error(&err);
+                    this.toast(ToastKind::Error, crate::tr_format!("Не експортовано: {err:#}"), cx)
                 }
             })
             .ok();
