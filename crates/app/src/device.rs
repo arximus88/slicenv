@@ -11,6 +11,7 @@ mod lan;
 mod pages;
 mod preflight;
 pub mod print_paths;
+mod journal;
 mod sliced_facts;
 pub mod source;
 
@@ -82,6 +83,8 @@ enum CloudMsg {
     PrintUnsigned,
     /// Хмара справді прийняла завдання від плагіна: відтепер діалог пропонує й хмарний шлях.
     CloudPrintWorks,
+    /// Який файл Slicenv друкує цей принтер (`journal`); `None` — невідомо.
+    Current(DeviceId, Option<Box<prints::Current>>),
     Tasks(Vec<TaskRow>),
     /// Кадр камери в BGRA (як очікує RenderImage).
     CameraFrame(image::RgbaImage),
@@ -148,6 +151,9 @@ pub struct CloudState {
     pub tasks: Vec<TaskRow>,
     pub versions: Vec<ModuleVersion>,
     pub job: job::JobThumb<Arc<gpui::RenderImage>>,
+    /// Файл Slicenv, який зараз друкує принтер (`journal`).
+    current: Option<(DeviceId, Box<prints::Current>)>,
+    journal: Option<mpsc::Sender<journal::Snapshot>>,
     pub camera_on: bool,
     pub camera_frame: Option<Arc<gpui::RenderImage>>,
     pub camera_note: Option<SharedString>,
@@ -355,6 +361,12 @@ impl CloudState {
         {
             window.drop_image(image).ok();
         }
+    }
+
+    /// Файл Slicenv, який друкує вибраний принтер; `None` — невідомо чи не з цього комп’ютера.
+    pub fn current_print(&self) -> Option<&prints::Current> {
+        let (dev, current) = self.current.as_ref()?;
+        (self.selected.as_ref() == Some(dev)).then_some(&**current)
     }
 
     /// Короткий стан вибраного принтера для заголовка й рядка стану: текст, колір, «живий».
@@ -975,9 +987,11 @@ fn session(
                     }
                     CloudCmd::Print(request) => {
                         // Блокує потік, поки плагін вивантажує файл у хмару.
+                        let draft = journal::draft_request(prints::Route::Cloud, &request);
                         let result = client
                             .start_print(&request)
                             .map(|_| {
+                                journal::sent(draft, None);
                                 let name = &request.task_name;
                                 crate::tr_format!("Завдання «{name}» надіслано на принтер")
                             });
@@ -1344,6 +1358,7 @@ fn debug_log(msg: &CloudMsg) {
         ),
         CloudMsg::PrintSent(r) => eprintln!("[cloud] друк: {r:?}"),
         CloudMsg::PrintUnsigned => eprintln!("[cloud] друк: плагін відмовив непідписаній програмі (-26)"),
+        CloudMsg::Current(_, c) => eprintln!("[cloud] файл Slicenv: {:?}", c.as_ref().map(|c| (c.record.plate, c.strict))),
         CloudMsg::CloudPrintWorks => eprintln!("[cloud] друк: хмара прийняла завдання"),
         CloudMsg::Tasks(t) => eprintln!("[cloud] історія: {} завдань", t.len()),
         CloudMsg::CameraFrame(f) => eprintln!("[cloud] кадр {}×{}", f.width(), f.height()),
@@ -1614,8 +1629,11 @@ impl Workspace {
         // наступним повідомленням: у фоні пошуку в мережі бути не повинно.
         let (open, closed) = futures::channel::oneshot::channel::<()>();
         cx.on_release(move |_, _| drop(open)).detach();
-        let mut ui_rx =
-            futures::stream::select(futures::stream::select(ui_rx, lan_rx), klipper_rx).take_until(closed);
+        let ui_rx =
+            futures::stream::select(futures::stream::select(ui_rx, lan_rx), klipper_rx);
+        let (journal_tx, journal_rx) = journal::watch();
+        self.cloud.journal = Some(journal_tx);
+        let mut ui_rx = futures::stream::select(ui_rx, journal_rx).take_until(closed);
         self.cloud.commands = Some(cmd_tx);
         self.cloud.source = source::Phase::Starting;
         self.cloud.jog_step = 1;
@@ -1709,6 +1727,7 @@ impl Workspace {
                                     status_for = Some(dev);
                                 }
                             }
+                            CloudMsg::Current(dev, current) => cloud.current = current.map(|c| (dev, c)),
                             CloudMsg::Versions(dev, list) => {
                                 if cloud.selected.as_ref() == Some(&dev) {
                                     cloud.versions = list;
@@ -1937,6 +1956,9 @@ impl Workspace {
         let device_page = self.page == crate::workspace::Page::Device;
         let cloud = &mut self.cloud;
         if let Some(status) = &cloud.status {
+            if let Some(tx) = &cloud.journal {
+                tx.send((dev.clone(), Box::new(status.clone()), cloud.klipper.has(dev))).ok();
+            }
             let observed = cloud.job.observe(dev, status);
             if let Some(stale) = observed.release {
                 window.drop_image(stale).ok();
@@ -3031,6 +3053,8 @@ impl Workspace {
             .map(|p| p.model.clone())
             .unwrap_or_default();
         let job_name = project.clone();
+        // Дві пластини одного проєкту мають різні назви на принтері.
+        let task = prints::job_name(&project, plate, self.plates.len() > 1);
         let plate_label = crate::tr_format!("Пластина {plate}");
         // (іконка, виділене, решта): час і вага — цифри, за якими вирішують, чи друкувати.
         let job_facts: Vec<(IconName, String, String)> = vec![
@@ -3151,8 +3175,9 @@ impl Workspace {
                 dev.clone(),
                 gcode_3mf.clone(),
                 gcode_3mf.clone(),
-                project.clone(),
+                task.clone(),
             );
+            req.project_title = project.clone();
             let sent = (gcode_3mf.clone(), format!("{project} {plate}"));
             req.plate_index = plate as i32;
             req.preset_name = format!("{project}_plate_{plate}");

@@ -211,6 +211,7 @@ dependencies = [
  "moonraker",
  "notify",
  "paths",
+ "prints",
  "project",
  "rfd",
  "serde",
@@ -5211,6 +5212,21 @@ name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
+
+[[package]]
+name = "prints"
+version = "0.2.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+ "md-5",
+ "paths",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zip",
+]
 
 [[package]]
 name = "proc-macro-crate"

@@ -47,6 +47,7 @@ cloud = { path = "crates/cloud" }
 lan = { path = "crates/lan" }
 moonraker = { path = "crates/moonraker" }
 project = { path = "crates/project" }
+prints = { path = "crates/prints" }
 serde = { version = "1", features = ["derive"] }
 cc = "1"
 tempfile = "3"

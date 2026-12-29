@@ -369,7 +369,7 @@ CONFIG_BLOCK однаковий, шари, Z і філамент однаков�
 | Job | Кроки |
 |---|---|
 | `translations` | `check_translations.py` |
-| `headless` | `paths project settings slicer gcode geometry mcp cloud lan moonraker` не тягнуть `wgpu`/`gpui` (`cargo tree`), потім `cargo test` цих крейтів без GUI-бібліотек |
+| `headless` | `paths project settings slicer gcode geometry mcp cloud lan moonraker prints` не тягнуть `wgpu`/`gpui` (`cargo tree`), потім `cargo test` цих крейтів без GUI-бібліотек |
 | `workspace` | системні бібліотеки GPUI → `cargo clippy --workspace --all-targets -- -D warnings` з поіменним allow-списком → `cargo test --workspace` (GPU-тести — SKIP) → `cargo run --release -p perf -- --invariants-only` |
 
 Свідомо пропущено:

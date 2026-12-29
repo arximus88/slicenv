@@ -15,13 +15,14 @@
 | `lan` | принтери Bambu Lab у LAN на чистому Rust ([docs/LAN.md](docs/LAN.md)) |
 | `cloud` | Bambu Cloud через офіційний плагін Bambu Lab ([docs/CLOUD.md](docs/CLOUD.md)) |
 | `moonraker` | принтери Klipper через Moonraker HTTP API, без GUI ([docs/KLIPPER.md](docs/KLIPPER.md)) |
+| `prints` | журнал надісланих на друк файлів: що зараз друкується, без GUI ([docs/CURRENT-PRINT.md](docs/CURRENT-PRINT.md)) |
 | `mcp` | бінарник `slicenv-mcp` (stdio) ([docs/MCP.md](docs/MCP.md)); зв’язок із чатом claude.ai: `relay.rs`, `remote.rs` ([docs/RELAY.md](docs/RELAY.md)) |
 | `paths` | каталоги XDG / ОС, міграція `bambu-lab → slicenv`, змінні середовища |
 | `perf` | бюджети продуктивності без вікна (`cargo run --release -p perf`) |
 
 `relay/` — воркер Cloudflare (TypeScript, bun; `bun run check && bun test`), не крейт. Новий інструмент MCP віддаленому чату типово закритий: перелік у `crates/mcp/src/remote.rs`.
 
-`paths project settings slicer gcode geometry mcp cloud lan moonraker` не залежать від wgpu/GPUI — `verify` і CI це перевіряють (`cargo tree`). Не тягни туди GUI.
+`paths project settings slicer gcode geometry mcp cloud lan moonraker prints` не залежать від wgpu/GPUI — `verify` і CI це перевіряють (`cargo tree`). Не тягни туди GUI.
 
 ## Перевірка
 Перед комітом — skill `verify` (`bash .claude/skills/verify/verify.sh`): переклади, гігієна крейтів, clippy, тести, підсумок passed/failed. CI на push у `main` вимкнено (ліміт хвилин Actions): `ci.yml` — лише вручну перед релізом і на pull request, тож локальна перевірка — єдина. Окремо:

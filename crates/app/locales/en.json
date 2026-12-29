@@ -3262,5 +3262,6 @@
   "Відкритий плагін {version} застарів: принтер із новою прошивкою може відхилити друк без повідомлення. Оновіть плагін.": "Open plugin {version} is out of date: a printer with newer firmware may reject the print without a message. Update the plugin.",
   "Оновити плагін": "Update plugin",
   "Принтер не виконав команду. Виконайте її на екрані принтера.": "The printer did not carry out the command. Use the printer’s screen instead.",
-  "Відкритий плагін {version} застарів: оновіть його в налаштуваннях.": "Open plugin {version} is out of date: update it in the settings."
+  "Відкритий плагін {version} застарів: оновіть його в налаштуваннях.": "Open plugin {version} is out of date: update it in the settings.",
+  "Надіслано зі Slicenv: проєкт «{project}», пластина {plate}": "Sent from Slicenv: project “{project}”, plate {plate}"
 }

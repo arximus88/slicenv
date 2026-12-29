@@ -1,0 +1,20 @@
+[package]
+name = "prints"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Журнал надісланих на друк файлів: який файл Slicenv зараз друкується (без GUI)"
+
+[dependencies]
+paths.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+md-5 = "0.10"
+sha2 = "0.10"
+getrandom = { version = "0.3", features = ["std"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

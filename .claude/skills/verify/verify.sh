@@ -47,7 +47,7 @@ step translations python3 -I crates/app/tools/check_translations.py
 # Гігієна крейтів, як job headless у CI: крейти без GUI не тягнуть wgpu/GPUI.
 hygiene() {
   local crate bad=0
-  for crate in paths project settings slicer gcode geometry mcp cloud lan moonraker; do
+  for crate in paths project settings slicer gcode geometry mcp cloud lan moonraker prints; do
     if cargo tree -p "$crate" -e normal --prefix none | grep -Eq '^(wgpu|gpui-pre|gpui-component) '; then
       echo "$crate тягне wgpu/GPUI"; bad=1
     fi
