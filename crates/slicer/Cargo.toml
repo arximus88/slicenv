@@ -15,4 +15,5 @@ tempfile.workspace = true
 quick-xml.workspace = true
 gcode.workspace = true
 md-5 = "0.10"
+png = "0.18"
 regex = "1"

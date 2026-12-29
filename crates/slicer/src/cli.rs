@@ -942,6 +942,7 @@ impl SliceAttempt<'_> {
             let summary = crate::safe_mode::GcodeSummary {
                 print_time: Some(print_time),
                 filament_grams: Some(filament_grams),
+                objects: crate::safe_mode::labelled_objects(&gcode_path, &request.input, request.plate)?,
                 ..summary.clone()
             };
             crate::safe_mode::package_gcode(

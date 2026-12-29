@@ -6578,6 +6578,7 @@ dependencies = [
  "gcode",
  "md-5",
  "paths",
+ "png 0.18.1",
  "quick-xml 0.42.0",
  "regex",
  "serde",

@@ -3295,5 +3295,12 @@
   "Попередній вигляд": "Preliminary view",
   "Готую попередній вигляд шарів…": "Preparing the preliminary view of the layers…",
   "Режим «Фото» стане доступним після нарізки.": "Photo mode will be available after slicing.",
-  "Надіслано зі Slicenv: проєкт «{project}», пластина {plate}": "Sent from Slicenv: project “{project}”, plate {plate}"
+  "Надіслано зі Slicenv: проєкт «{project}», пластина {plate}": "Sent from Slicenv: project “{project}”, plate {plate}",
+  "номери деталей не з цього проєкту": "part numbers do not belong to this project",
+  "вичерпано номери об’єктів": "object numbers are exhausted",
+  "розмір картинки {size}": "image size {size}",
+  "розмір карти номерів": "part number map size",
+  "номер {id} не вміщується в колір": "number {id} does not fit into a colour",
+  "розмір картинки": "image size",
+  "незвичний формат картинки": "unexpected image format"
 }

@@ -312,6 +312,8 @@ pub(crate) struct GcodeSummary {
     /// Витрата по слотах філаменту (мм і г), як `; filament used [mm] = a, b`.
     pub filament_mm: Vec<f64>,
     pub filament_g: Vec<f64>,
+    /// Деталі, які принтер може пропустити: номер мітки в G-code і назва.
+    pub objects: Vec<(u32, String)>,
 }
 
 /// Шапка (`; HEADER_BLOCK`) і хвіст G-code Bambu/Orca; файл великий, тож читаємо лише краї.
@@ -329,6 +331,16 @@ pub(crate) fn summarize_gcode(path: &Path) -> Result<GcodeSummary> {
     }
     let text = String::from_utf8_lossy(&head).into_owned() + &String::from_utf8_lossy(&tail);
     Ok(parse_summary(&text))
+}
+
+/// Деталі, позначені в G-code, з назвами з `input` — 3MF, який різав рушій. Порожньо, якщо
+/// рушій міток не ставив (одна деталь, понад 64) або номери не ті, що у вхідному файлі: яка
+/// деталь за таким номером, невідомо.
+pub(crate) fn labelled_objects(gcode: &Path, input: &Path, plate: u32) -> Result<Vec<(u32, String)>> {
+    let mut head = Vec::new();
+    fs::File::open(gcode)?.take(64 * 1024).read_to_end(&mut head)?;
+    let ids = crate::object_ids::header_ids(&String::from_utf8_lossy(&head));
+    Ok(crate::object_ids::names_of(input, plate, &ids).unwrap_or_default())
 }
 
 fn parse_summary(text: &str) -> GcodeSummary {
@@ -432,6 +444,7 @@ pub struct PlateAssets {
     pub small: Option<Vec<u8>>,
     pub no_light: Option<Vec<u8>>,
     pub top: Option<Vec<u8>>,
+    /// Лише з кольорами-номерами ([`crate::pick_png`]): інші кольори принтер прочитав би як номери.
     pub pick: Option<Vec<u8>>,
     /// `plate_N.json` (рамка об’єктів, тип столу, кольори) — як пише Bambu Studio.
     pub json: Option<Vec<u8>>,
@@ -536,8 +549,12 @@ fn slice_info_xml(
         "support_used",
         if truthy(settings, "enable_support") { "true" } else { "false" },
     );
-    meta_line("label_object_enabled", "true");
+    // Без списку принтер не знає, що саме пропускати, тож і обіцяти пропуск не можна.
+    meta_line("label_object_enabled", if summary.objects.is_empty() { "false" } else { "true" });
     meta_line("filament_maps", &vec!["1"; slots].join(" "));
+    for (id, name) in &summary.objects {
+        x += &format!("    <object identify_id=\"{id}\" name=\"{}\" skipped=\"false\" />\n", xml_escape(name));
+    }
     for slot in 0..slots {
         let used_g = summary.filament_g.get(slot).copied().unwrap_or(if slots == 1 {
             summary.filament_grams.unwrap_or(0.0)
@@ -580,14 +597,17 @@ fn slice_info_xml(
 }
 
 /// `model_settings.config`: пластина з посиланнями на G-code і мініатюри.
-fn model_settings_xml(plate: u32, with_thumbnails: bool) -> String {
+fn model_settings_xml(plate: u32, with_thumbnails: bool, with_pick: bool) -> String {
     let mut x = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n  <plate>\n    <metadata key=\"plater_id\" value=\"{plate}\"/>\n    <metadata key=\"plater_name\" value=\"\"/>\n    <metadata key=\"locked\" value=\"false\"/>\n    <metadata key=\"filament_map_mode\" value=\"Auto For Flush\"/>\n    <metadata key=\"filament_maps\" value=\"1\"/>\n    <metadata key=\"gcode_file\" value=\"Metadata/plate_{plate}.gcode\"/>\n"
     );
     if with_thumbnails {
         x += &format!(
-            "    <metadata key=\"thumbnail_file\" value=\"Metadata/plate_{plate}.png\"/>\n    <metadata key=\"thumbnail_no_light_file\" value=\"Metadata/plate_no_light_{plate}.png\"/>\n    <metadata key=\"top_file\" value=\"Metadata/top_{plate}.png\"/>\n    <metadata key=\"pick_file\" value=\"Metadata/pick_{plate}.png\"/>\n"
+            "    <metadata key=\"thumbnail_file\" value=\"Metadata/plate_{plate}.png\"/>\n    <metadata key=\"thumbnail_no_light_file\" value=\"Metadata/plate_no_light_{plate}.png\"/>\n    <metadata key=\"top_file\" value=\"Metadata/top_{plate}.png\"/>\n"
         );
+    }
+    if with_pick {
+        x += &format!("    <metadata key=\"pick_file\" value=\"Metadata/pick_{plate}.png\"/>\n");
     }
     x += "  </plate>\n</config>\n";
     x
@@ -660,7 +680,7 @@ pub(crate) fn package_gcode(
     put(
         &mut zip,
         "Metadata/model_settings.config",
-        model_settings_xml(plate, false).as_bytes(),
+        model_settings_xml(plate, false, false).as_bytes(),
     )?;
     put(
         &mut zip,
@@ -707,7 +727,8 @@ pub fn attach_plate_assets(archive: &Path, plate: u32, assets: &PlateAssets) -> 
     for i in 0..source.len() {
         let entry = source.by_index_raw(i)?;
         let name = entry.name()?.into_owned();
-        if replaced.contains(&name) || files.iter().any(|(n, _)| *n == name) {
+        // Картинка номерів без нової — від попередніх мініатюр: посилання на неї вже не буде.
+        if replaced.contains(&name) || name == format!("Metadata/pick_{plate}.png") || files.iter().any(|(n, _)| *n == name) {
             continue;
         }
         zip.raw_copy_file(entry)?;
@@ -721,7 +742,7 @@ pub fn attach_plate_assets(archive: &Path, plate: u32, assets: &PlateAssets) -> 
     zip.start_file("3D/3dmodel.model", options)?;
     zip.write_all(model_xml(plate, with_thumbnails).as_bytes())?;
     zip.start_file("Metadata/model_settings.config", options)?;
-    zip.write_all(model_settings_xml(plate, with_thumbnails).as_bytes())?;
+    zip.write_all(model_settings_xml(plate, with_thumbnails, assets.pick.is_some()).as_bytes())?;
     zip.finish()?;
     drop(source);
     fs::rename(&tmp, archive)?;
@@ -971,6 +992,7 @@ mod tests {
                 layer_height: Some(0.2),
                 filament_mm: vec![38250.55],
                 filament_g: vec![115.92],
+                objects: Vec::new(),
             }
         );
         let bambu = "; model printing time: 50s; total estimated time: 1m 0s\n; total filament weight [g] : 0.01,2.5\n";
@@ -1001,6 +1023,9 @@ mod tests {
         package_gcode(&gcode, &output, 2, &summary, &settings, &PackageMeta::default()).unwrap();
         let (time, weight, _) = crate::cli::read_slice_info(&output, 2).unwrap();
         assert_eq!((time, weight), (Some(60.0), Some(1.5)));
+        // Списку деталей немає — і пропуску файл не обіцяє.
+        let info = entry(&output, "Metadata/slice_info.config");
+        assert!(info.contains(r#"key="label_object_enabled" value="false""#) && !info.contains("<object"), "{info}");
         let mut archive = zip::ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
         let mut md5 = String::new();
         archive
@@ -1028,7 +1053,11 @@ mod tests {
         let gcode = dir.path().join("plate_1.gcode");
         fs::write(&gcode, "; HEADER_BLOCK_START\n; total layer number: 198\n; HEADER_BLOCK_END\nG1 X1\n; filament used [mm] = 3990.0\n; filament used [g] = 9.98\n").unwrap();
         let summary = parse_summary(&fs::read_to_string(&gcode).unwrap());
-        let summary = GcodeSummary { print_time: Some(8185.0), ..summary };
+        let summary = GcodeSummary {
+            print_time: Some(8185.0),
+            objects: vec![(4, "Куб & Ко".into()), (9, "Б".into())],
+            ..summary
+        };
         let mut settings = Map::new();
         settings.insert("nozzle_diameter".into(), json!(["0.4"]));
         settings.insert("filament_type".into(), json!(["ABS"]));
@@ -1066,6 +1095,8 @@ mod tests {
             r#"key="weight" value="9.98""#,
             r##"tray_info_idx="GFB00" type="ABS" color="#8E9089" used_m="3.99" used_g="9.98""##,
             r#"layer_ranges="0 197""#,
+            r#"key="label_object_enabled" value="true""#,
+            r#"<object identify_id="4" name="Куб &amp; Ко" skipped="false" />"#,
         ] {
             assert!(info.contains(needle), "{needle}\n{info}");
         }
@@ -1093,6 +1124,11 @@ mod tests {
         assert!(settings_xml.contains(r#"key="thumbnail_file" value="Metadata/plate_1.png""#));
         assert!(settings_xml.contains(r#"key="pick_file" value="Metadata/pick_1.png""#));
         assert!(entry(&output, "_rels/.rels").contains("cover-thumbnail-middle"));
+        // Без картинки номерів немає й посилання на неї, а стара не лишається.
+        attach_plate_assets(&output, 1, &PlateAssets { pick: None, ..assets.clone() }).unwrap();
+        assert!(!entry(&output, "Metadata/model_settings.config").contains("pick"));
+        let zip = zip::ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
+        assert!(!zip.file_names().any(|n| n.unwrap().contains("pick")));
         // Архів рушія не переписується.
         let foreign = dir.path().join("engine.gcode.3mf");
         let mut zip = zip::ZipWriter::new(fs::File::create(&foreign).unwrap());
