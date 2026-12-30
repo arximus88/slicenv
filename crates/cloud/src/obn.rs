@@ -34,8 +34,6 @@ use std::{
 
 /// Відкритий плагін підключаємо лише там, де його збірку перевірено: Linux x86_64.
 pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
-/// Код форку (для посилання в UI).
-pub const SOURCE_URL: &str = "https://github.com/persano/open-bamboo-networking";
 /// Репозиторій релізів (колеса маркетплейсу OrcaSlicer).
 pub const RELEASE_REPO: &str = "persano/bamboo-network-plugin";
 pub const RELEASES_URL: &str = "https://github.com/persano/bamboo-network-plugin/releases";

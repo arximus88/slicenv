@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use slicer::PresetStore;
 
 use crate::{
-    Group, Line, OptionDef, Page, ParsedValue, PresetType, Schema, TypedValue, ValidationError,
+    Group, Line, OptionDef, Page, ParsedValue, PresetType, Schema, ValidationError,
 };
 
 pub struct EditablePreset<'a> {
@@ -111,14 +111,6 @@ impl<'a> EditablePreset<'a> {
             self.edits.insert(key.into(), value);
         }
         Ok(())
-    }
-
-    pub fn set_typed(
-        &mut self,
-        key: &str,
-        value: &TypedValue,
-    ) -> std::result::Result<(), ValidationError> {
-        self.set(key, self.schema.format(key, value)?)
     }
 
     pub fn is_dirty(&self, key: &str) -> bool {

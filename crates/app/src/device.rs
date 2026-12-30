@@ -2640,7 +2640,6 @@ pub(self) fn duration_text(minutes: u64) -> String {
     }
 }
 
-#[allow(dead_code)]
 fn temp(current: Option<f64>, target: Option<f64>) -> String {
     match (current, target) {
         (Some(c), Some(t)) if t > 0.0 => format!("{c:.0} / {t:.0} °C"),

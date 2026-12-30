@@ -28,7 +28,6 @@ pub struct Worker {
     next: u32,
 }
 
-#[allow(clippy::result_large_err)]
 pub async fn accept(listener: &TcpListener) -> (WebSocketStream<TcpStream>, HeaderMap) {
     let (stream, _) = tokio::time::timeout(Duration::from_secs(20), listener.accept()).await.unwrap().unwrap();
     let mut headers = HeaderMap::new();

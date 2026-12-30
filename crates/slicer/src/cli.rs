@@ -409,22 +409,6 @@ fn progress_percent(text: &str) -> Option<u8> {
     })
 }
 
-/// Імена, під якими Bambu Studio встановлюється в різних дистрибутивах.
-#[cfg(not(windows))]
-const BINARIES: &[&str] = &["bambu-studio", "bambustudio", "BambuStudio"];
-#[cfg(windows)]
-const BINARIES: &[&str] = &["bambu-studio.exe", "BambuStudio.exe"];
-
-pub fn find_bambu_studio() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("BAMBU_STUDIO") {
-        return Some(PathBuf::from(path));
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .flat_map(|dir| BINARIES.iter().map(move |b| dir.join(b)))
-        .find(|p| p.is_file())
-}
-
 #[derive(Clone, Debug)]
 pub struct SliceRequest {
     pub input: PathBuf,
@@ -501,11 +485,6 @@ impl std::fmt::Display for SliceWarning {
 const CLI_GCODE_PATH_CONFLICTS: i32 = 155;
 
 /// Нарізає одну пластину. Блокує потік на час роботи слайсера (секунди — хвилини).
-pub fn slice(store: &PresetStore, request: &SliceRequest) -> Result<SliceOutput> {
-    let engine = Engine::discover(EngineKind::Bambu)?;
-    slice_with_engine(&engine, store, request)
-}
-
 pub fn slice_with_engine(
     engine: &Engine,
     store: &PresetStore,

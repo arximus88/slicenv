@@ -117,12 +117,6 @@ pub fn default_studio_config_dir() -> Result<PathBuf> {
     Ok(paths::vendor_config_dir("BambuStudio"))
 }
 
-pub fn default_plugin_path() -> Result<PathBuf> {
-    Ok(default_studio_config_dir()?
-        .join("plugins")
-        .join(crate::plugin::LIBRARY))
-}
-
 pub(crate) fn studio_country_code(source: &Path) -> String {
     country_code_from(&source.join("BambuStudio.conf"))
 }
