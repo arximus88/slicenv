@@ -246,22 +246,92 @@ impl Specimen {
     /// Знімок зразка (RGBA, `size`×`size`) з матеріалом `material` на світлому тлі каталогу.
     /// Рендериться більшим (щонайменше [`RENDER_MIN`]) і зменшується: лінія, дрібніша за піксель,
     /// закриває його лише частково, і крізь стінку проступав би папір.
-    pub fn shot(&self, renderer: &mut Renderer, mut material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
+    pub fn shot(&self, renderer: &mut Renderer, material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
+        let big = self.render(renderer, material, (size * 2).max(RENDER_MIN))?;
+        Ok(image::imageops::resize(&big, size, size, image::imageops::FilterType::Triangle))
+    }
+
+    /// Знімок для вікна каталогу — з рендера [`RENDER_MIN`]: на 640 px його не відрізнити від
+    /// знімка з 1280 px (PSNR 47–55 дБ), а готовий він удвічі швидше.
+    pub fn quick_shot(&self, renderer: &mut Renderer, material: PhotoMaterial, size: u32) -> Result<image::RgbaImage> {
+        let big = self.render(renderer, material, size.max(RENDER_MIN))?;
+        Ok(image::imageops::resize(&big, size, size, image::imageops::FilterType::Triangle))
+    }
+
+    fn render(&self, renderer: &mut Renderer, mut material: PhotoMaterial, side: u32) -> Result<image::RgbaImage> {
         if material.is_transparent() {
             clear(&mut material);
         }
         renderer.set_toolpath(if material.lobe > 0.0 && material.metallic == 0.0 { &self.calm } else { &self.rough });
         renderer.set_visible_layers(0..(HEIGHT / LAYER) as usize);
         renderer.set_photo(Some(PhotoSettings { materials: vec![material], stage: Stage::Catalog, ..Default::default() }));
-        let side = (size * 2).max(RENDER_MIN);
-        let big = image::load_from_memory(&renderer.render_photo_png(side, side, &camera())?)?.into_rgba8();
-        Ok(image::imageops::resize(&big, size, size, image::imageops::FilterType::Triangle))
+        Ok(image::load_from_memory(&renderer.render_photo_png(side, side, &camera())?)?.into_rgba8())
     }
+}
+
+/// Файли, від яких залежить вигляд знімка (шляхи від `src/`).
+macro_rules! look {
+    ($($path:literal),* $(,)?) => {
+        #[cfg(test)]
+        const LOOK_FILES: &[&str] = &[$($path),*];
+        /// Відбиток рендера: інший, щойно змінився шейдер, пресет чи ваза. Збережені на диску
+        /// знімки каталогу з іншим відбитком застарілі. Рахується під час компіляції.
+        #[allow(long_running_const_eval)]
+        pub static LOOK: u64 = {
+            let mut h = FNV_SEED;
+            $(h = fnv(h, include_bytes!($path));)*
+            h
+        };
+    };
+}
+look![
+    "specimen.rs",
+    "renderer.rs",
+    "toolpath.rs",
+    "photo.rs",
+    "photo/accum.rs",
+    "photo/accum.wgsl",
+    "photo/bead.rs",
+    "photo/bead.wgsl",
+    "photo/clear.wgsl",
+    "photo/env.wgsl",
+    "photo/ibl.wgsl",
+    "photo/material.rs",
+    "photo/photo.wgsl",
+    "photo/shadow.wgsl",
+    "photo/trace.wgsl",
+    "../assets/photo-materials.toml",
+];
+
+const FNV_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+const fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+    let mut i = 0;
+    while i < bytes.len() {
+        h = (h ^ bytes[i] as u64).wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    h
+}
+
+/// Ім’я знімка матеріалу: стале між запусками, різне для різних параметрів.
+pub fn shot_key(material: &PhotoMaterial) -> u64 {
+    fnv(FNV_SEED, format!("{material:?}").as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Новий файл «Фото» поза [`LOOK`] лишив би на диску знімки зі старим виглядом.
+    #[test]
+    fn look_covers_every_photo_source() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/photo");
+        for file in std::fs::read_dir(dir).unwrap() {
+            let name = format!("photo/{}", file.unwrap().file_name().to_string_lossy());
+            assert!(LOOK_FILES.contains(&name.as_str()), "{name} немає в `look!`");
+        }
+    }
 
     #[test]
     fn vase_layers_are_closed_loops_within_size() {
