@@ -170,6 +170,11 @@ pub enum Control {
     Home,
 }
 
+/// Звідки лічити `sequence_id` хмарних команд. Нова прошивка відкидає підписану команду з номером, меншим
+/// за 2000, тим самим кодом 84033545, що й для невстановленого сертифіката. Studio й відкритий плагін
+/// лічать із 20000, тож наші номери стоять осторонь і від них.
+pub const FIRST_SEQUENCE: u64 = 40_000;
+
 /// Найменша ненульова ціль нагріву (як мінімум поля температури столу в Studio).
 pub const MIN_TARGET: u16 = 20;
 const XY_FEED: u32 = 3000;
@@ -322,6 +327,9 @@ fn check_target(target: u16, max: u16, what: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Прошивка відкидає підписані команди з номерами до 2000, а AMS — понад `i32::MAX`.
+    const _: () = assert!(FIRST_SEQUENCE >= 2000 && FIRST_SEQUENCE < i32::MAX as u64 / 2);
 
     fn ctx(model: &str, activity: Activity) -> ControlContext {
         ControlContext {
