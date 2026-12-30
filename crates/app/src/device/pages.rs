@@ -354,6 +354,16 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
             .child(text)
     };
     let mut stats = Vec::new();
+    if s.is_preparing() {
+        // Після завантаження принтер ще мить лишається в цьому стані з 0 чи 100 %.
+        stats.push(match s.prepare_percent.filter(|p| *p > 0. && *p < 100.) {
+            Some(p) => {
+                let p = crate::i18n::percent(format!("{p:.0}"));
+                stat(crate::tr_format!("Принтер отримує файл: {p}"))
+            }
+            None => stat(tr("Принтер готується до друку")),
+        });
+    }
     if let (Some(l), Some(t)) = (s.layer_num, s.total_layer_num)
         && active
     {
@@ -439,7 +449,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
                         ),
                 )
                 .when(active, |d| {
-                    d.child(
+                    d.when(!s.is_preparing(), |d| d.child(
                         div()
                             .flex()
                             .items_center()
@@ -452,7 +462,7 @@ pub(super) fn job_header(cloud: &CloudState, s: &PrinterStatus, cx: &mut Context
                                     .text_sm()
                                     .child(crate::i18n::percent(format!("{percent:.0}"))),
                             ),
-                    )
+                    ))
                     .child(div().flex().gap(px(16.)).children(stats))
                 })
                 .when_some(cloud.current_print().filter(|_| active), |d, current| {
@@ -482,10 +492,10 @@ fn control_panel(
     cx: &mut Context<Workspace>,
 ) -> gpui::Div {
     let z = zed();
-    let profile = cloud
-        .selected
-        .as_ref()
-        .and_then(|dev| cloud.printers.iter().find(|p| &p.dev_id == dev))
+    let printer = cloud.selected.as_ref().and_then(|dev| cloud.printers.iter().find(|p| &p.dev_id == dev));
+    // A1, A1 mini, P1P і P1S давача в камері не мають і завжди звітують 5 °C.
+    let no_chamber_sensor = printer.is_some_and(|p| matches!(p.model.as_str(), "N2S" | "N1" | "C11" | "C12"));
+    let profile = printer
         .and_then(|p| cloud::Profile::for_model(&p.model));
     let row = |icon: IconName, label: &str, value: AnyElement| {
         div()
@@ -602,6 +612,7 @@ fn control_panel(
         ))
         .children(
             s.chamber_temper
+                .filter(|_| !no_chamber_sensor)
                 .map(|c| row(IconName::Box, "Темп. камери", text(crate::tr_format!("{c:.1} °C")))),
         );
 

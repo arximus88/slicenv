@@ -3478,5 +3478,7 @@
   "Це остання версія": "This is the latest version",
   "Відкритий плагін {version} застарів: принтер може не виконувати команд зі Slicenv.": "Open plugin {version} is out of date: the printer may ignore commands from Slicenv.",
   "Змінити джерело плагіна…": "Change the plugin source…",
-  "версія {version}": "version {version}"
+  "версія {version}": "version {version}",
+  "Принтер отримує файл: {p}": "The printer is receiving the file: {p}",
+  "Принтер готується до друку": "The printer is getting ready to print"
 }
