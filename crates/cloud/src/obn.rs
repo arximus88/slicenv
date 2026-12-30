@@ -941,6 +941,11 @@ pub fn outdated_release() -> Option<String> {
     (choice.flavor == Flavor::Persano && older_than(&release, MIN_RELEASE)).then_some(release)
 }
 
+/// Чи новіша версія `version` за `installed`; незрозумілі версії не порівнюються.
+pub fn is_newer(version: &str, installed: &str) -> bool {
+    older_than(installed, version)
+}
+
 fn older_than(version: &str, minimum: &str) -> bool {
     let parse = |v: &str| v.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
     matches!((parse(version), parse(minimum)), (Some(v), Some(m)) if v < m)

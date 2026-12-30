@@ -851,18 +851,20 @@ impl Workspace {
                 }];
                 bambu.extend(bambu_plugin_row(cx).map(|row| row.into_any_element()));
                 if cloud::obn::SUPPORTED {
-                    let status = match cloud::obn::choice() {
-                        Some(c) if cloud::obn::active().is_some() => crate::tr_format!(
-                            "Підключено ({source}). Хмара: {cloud}",
-                            source = c.source.label(),
-                            cloud = if c.cloud { crate::i18n::tr("увімкнена") } else { crate::i18n::tr("вимкнена, лише LAN") }
-                        ),
-                        _ => crate::i18n::tr("Не вибрано"),
+                    // Джерело й хмару показує саме вікно плагіна: тут вони переносили назву на три рядки.
+                    let status = match cloud::obn::choice().filter(|_| cloud::obn::active().is_some()) {
+                        Some(cloud::obn::Choice { release: Some(version), .. }) => crate::tr_format!("версія {version}"),
+                        Some(_) => crate::i18n::tr("підключено"),
+                        None => crate::i18n::tr("не вибрано"),
                     };
+                    let control = div().flex().gap(px(6.))
+                        .when(self.open_plugin.outdated().is_some(), |d| d.child(
+                            crate::ui::accent_button("prefs-update-plugin", IconName::Download, "Оновити", true)
+                                .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_open_plugin(window, cx); this.obn_update(window, cx); }))));
                     bambu.push(row_owned(crate::tr_format!("Відкритий плагін: {status}"),
                         Some("Open Bamboo Networking — плагін сторонніх розробників для друку з Linux без Developer Mode. Не пов’язаний із Bambu Lab, можливе блокування облікового запису."),
-                        action("prefs-open-plugin", None, "Налаштувати…")
-                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_open_plugin(window, cx); }))).into_any_element());
+                        control.child(action("prefs-open-plugin", None, "Налаштувати…")
+                            .on_click(cx.listener(|this,_,window,cx| { this.close_modal(cx); this.open_open_plugin(window, cx); })))).into_any_element());
                 }
                 body = body.child(group("Bambu Cloud", None, bambu));
             }

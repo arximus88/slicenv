@@ -1328,6 +1328,8 @@ pub enum ToastAction {
     Arrange { epoch: u64, plate: u32 },
     /// «Скасувати» видалення всіх об’єктів, доки після нього нічого не змінено.
     UndoDeleteAll { epoch: u64, revision: u64 },
+    /// «Оновити плагін»: завантажує новіший відкритий плагін.
+    UpdatePlugin,
 }
 
 impl ToastAction {
@@ -1338,6 +1340,7 @@ impl ToastAction {
             Self::ReloadSources => "Перезавантажити",
             Self::Arrange { .. } => "Розкласти",
             Self::UndoDeleteAll { .. } => "Скасувати",
+            Self::UpdatePlugin => "Оновити плагін",
         }
     }
 }
@@ -1411,6 +1414,10 @@ impl crate::workspace::Workspace {
             Some(ToastAction::SliceWarnings) => self.show_after_slice_warnings(window, cx),
             Some(ToastAction::ShowSlice { epoch, plate }) => self.show_sliced_plate(epoch, plate, cx),
             Some(ToastAction::ReloadSources) => self.reload_pending_sources(cx),
+            Some(ToastAction::UpdatePlugin) => {
+                self.enter_page(crate::workspace::Page::Device, cx);
+                self.obn_update(window, cx);
+            }
             Some(ToastAction::Arrange { epoch, plate }) => {
                 let index = self.plates.iter().position(|p| p.number == plate);
                 if let Some(index) = index.filter(|_| epoch == self.project_epoch) {

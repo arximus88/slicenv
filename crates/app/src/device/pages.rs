@@ -19,6 +19,7 @@ pub(super) fn main_pane(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let z = zed();
+    let banner = ws.plugin_banner(cx);
     let cloud = &ws.cloud;
     let printer = cloud
         .selected
@@ -240,6 +241,7 @@ pub(super) fn main_pane(
         .min_w_0()
         .bg(z.editor)
         .child(toolbar)
+        .children(banner)
         .children(tabs)
         .child(
             div()
@@ -557,14 +559,23 @@ fn control_panel(
         .filter(|t| !t.is_empty());
     let filament_color = s.vt_tray.as_ref().and_then(super::tray_color);
     let error = match s.print_error {
-        Some(0) | None => div()
-            .text_color(z.success)
-            .child(tr("немає"))
-            .into_any_element(),
-        Some(code) => div()
+        Some(code) if code != 0 && printer_errors::pause(code).is_none() => div()
+            .id("printer-error")
+            .min_w_0()
+            .truncate()
             .text_color(z.error)
-            .child(format!("{code:#010X}"))
+            .cursor_pointer()
+            .tooltip(move |window, cx| {
+                let text = printer_errors::text(code).map_or_else(|| tr("Докладніше — на вкладці «Повідомлення»"), str::to_owned);
+                crate::ui::Tooltip::new(text).build(window, cx)
+            })
+            .on_click(cx.listener(|ws, _, _, cx| {
+                ws.cloud.tab = DeviceTab::Hms;
+                cx.notify();
+            }))
+            .child(printer_errors::short(code))
             .into_any_element(),
+        _ => div().text_color(z.success).child(tr("немає")).into_any_element(),
     };
 
     let mut panel = card("Стан і керування", Vec::new())
@@ -1129,22 +1140,32 @@ fn hms_tab(_cloud: &CloudState, s: &PrinterStatus, cx: &mut Context<Workspace>) 
             )
         })
         .child(note(
-            "Опис кожного коду відкривається на wiki Bambu Lab у браузері: локальної бази описів у застосунку немає.",
+            "Докладний опис коду відкривається на wiki Bambu Lab у браузері.",
         ));
 
     let error = match s.print_error {
         Some(code) if code != 0 => {
             let hex = format!("{:08X}", code as u32);
+            let pause = printer_errors::pause(code);
+            let text = pause.map(tr).or_else(|| printer_errors::text(code).map(str::to_owned));
+            let (title, color) = if pause.is_some() { ("Пауза", z.warning) } else { ("Помилка друку", z.error) };
             Some(
-                card("Помилка друку", Vec::new()).child(
+                card(title, Vec::new()).child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(10.))
                         .min_h(px(36.))
                         .px(px(10.))
-                        .child(ui::status_dot(z.error, false))
-                        .child(div().flex_1().child(mono(hex.clone())))
+                        .child(ui::status_dot(color, false))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .py(px(6.))
+                                .children(text.map(|t| div().text_sm().whitespace_normal().child(t)))
+                                .child(mono(printer_errors::short(code))),
+                        )
                         .child(wiki("print-error-wiki".to_owned(), wiki_url(&hex))),
                 ),
             )

@@ -10,7 +10,9 @@ mod klipper;
 mod klipper_controls;
 mod lan;
 mod live;
+mod local_time;
 mod pages;
+mod printer_errors;
 pub(crate) mod preflight;
 pub mod print_paths;
 mod journal;
@@ -63,6 +65,7 @@ pub enum CloudCmd {
 #[derive(Clone)]
 pub struct TaskRow {
     pub title: String,
+    pub dev: Option<DeviceId>,
     pub status: Option<i32>,
     pub date: String,
     pub cost_minutes: Option<u64>,
@@ -80,6 +83,8 @@ enum CloudMsg {
     Thumbnail(job::JobKey, Result<image::RgbaImage, String>),
     /// Робочий потік відхилив команду охоронцем (текст уже готовий до показу).
     Blocked(String),
+    /// Принтер відхилив команду або промовчав: прошивка так робить із командою без чинного підпису.
+    Ignored,
     PrintSent(Result<String, String>),
     /// Плагін відмовив у хмарному друці непідписаній програмі (`BAMBU_NETWORK_SIGNED_ERROR`).
     PrintUnsigned,
@@ -91,6 +96,8 @@ enum CloudMsg {
     /// Кадр камери в BGRA (як очікує RenderImage).
     CameraFrame(image::RgbaImage),
     CameraStopped(Option<String>),
+    /// Камера не відповіла; буде ще одна спроба: її номер.
+    CameraRetry(usize),
     /// Стан LAN-принтерів (`device::lan`); статус, камера й друк ідуть звичайними варіантами.
     Lan(lan::LanMsg),
     /// Стан принтерів Klipper (`device::klipper`), так само поруч зі звичайними варіантами.
@@ -1044,7 +1051,7 @@ fn session(
             }
             if awaited.as_ref().is_some_and(|(.., until)| *until <= Instant::now()) {
                 awaited = None;
-                send(CloudMsg::Blocked(command_ignored()));
+                send(CloudMsg::Ignored);
             }
             if camera_retry.is_some_and(|at| at <= Instant::now()) {
                 camera_retry = None;
@@ -1125,7 +1132,7 @@ fn session(
                     {
                         eprintln!("[cloud] принтер відхилив команду {control:?}: {reason}");
                         awaited = None;
-                        send(CloudMsg::Blocked(command_ignored()));
+                        send(CloudMsg::Ignored);
                     }
                     let modules = cloud::module_versions(payload.as_value());
                     if !modules.is_empty() && Some(&dev_id) == selected.as_ref() {
@@ -1165,6 +1172,7 @@ fn session(
                     Some(delay) => {
                         camera_failures += 1;
                         camera_retry = Some(Instant::now() + delay);
+                        send(CloudMsg::CameraRetry(camera_failures + 1));
                     }
                     // Заголовок панелі вже «Камера» — без префікса.
                     None => send(CloudMsg::CameraStopped(Some(crate::i18n::tr_rendered(&err.to_string())))),
@@ -1198,22 +1206,12 @@ fn session(
 /// після поточної лінії.
 const COMMAND_WAIT: Duration = Duration::from_secs(25);
 
-/// Принтер відхилив команду або промовчав: прошивка так робить з командою без чинного підпису.
-fn command_ignored() -> String {
-    let text = tr("Принтер не виконав команду. Виконайте її на екрані принтера.");
-    match cloud::obn::outdated_release().filter(|_| crate::open_plugin::active()) {
-        Some(version) => format!(
-            "{text} {}",
-            crate::tr_format!("Відкритий плагін {version} застарів: оновіть його в налаштуваннях.")
-        ),
-        None => text,
-    }
-}
-
 /// Пауза перед наступною спробою камери після `failures` невдач поспіль; `None` — досить.
 /// Studio чекає 5 с × номер спроби; перший раз пробуємо швидше.
+const CAMERA_RETRIES: [u64; 3] = [2, 5, 10];
+
 fn camera_retry_delay(failures: usize) -> Option<Duration> {
-    [2, 5, 10].get(failures).map(|s| Duration::from_secs(*s))
+    CAMERA_RETRIES.get(failures).map(|s| Duration::from_secs(*s))
 }
 
 /// Плагін і сесія для хмари (`cloud::setup`): керований плагін → Bambu Studio → OrcaSlicer;
@@ -1310,10 +1308,11 @@ fn send_tasks(client: &Client, send: &impl Fn(CloudMsg)) {
         .into_iter()
         .map(|t| TaskRow {
             title: t.title.or(t.design_name).unwrap_or_else(|| tr("Без назви")),
+            dev: t.dev_id,
             status: t.status,
             date: t
                 .start_time
-                .map(|s| s.chars().take(16).collect::<String>().replace('T', " "))
+                .map(|s| local_time::shown(&s))
                 .unwrap_or_default(),
             cost_minutes: t.cost_time.map(|c| (c / 60.0).round() as u64),
             weight: t.weight,
@@ -1353,6 +1352,8 @@ fn debug_log(msg: &CloudMsg) {
         CloudMsg::Versions(dev, list) => eprintln!("[cloud] {dev}: модулів {}", list.len()),
         CloudMsg::Thumbnail(_, r) => eprintln!("[cloud] мініатюра: {}", r.is_ok()),
         CloudMsg::Blocked(text) => eprintln!("[cloud] команду відхилено: {text}"),
+        CloudMsg::Ignored => {}
+        CloudMsg::CameraRetry(n) => eprintln!("[cloud] camera: attempt {n}"),
         CloudMsg::Printers(list) => eprintln!("[cloud] принтерів: {}", list.len()),
         CloudMsg::Status(dev, s) => eprintln!(
             "[cloud] {dev}: {} {:?}% шар {:?}/{:?} сопло {:?} стіл {:?}",
@@ -1580,6 +1581,7 @@ pub fn spawn_cloud(after: Option<std::thread::JoinHandle<()>>) -> (CloudLink, Cl
             });
             let task = |title: &str, status: i32, date: &str, minutes: u64, weight: f64| TaskRow {
                 title: title.into(),
+                dev: None,
                 status: Some(status),
                 date: date.into(),
                 cost_minutes: Some(minutes),
@@ -1590,6 +1592,7 @@ pub fn spawn_cloud(after: Option<std::thread::JoinHandle<()>>) -> (CloudLink, Cl
                     task("DoorD", 4, "2026-10-30 09:12", 135, 42.7),
                     task("120mm Fan Mesh", 2, "2026-10-29 21:40", 22, 5.1),
                     task("angel_medium_Body", 3, "2026-10-29 14:05", 318, 96.4),
+                    task("small", 4, "2026-10-28 10:43", 39, 5.6),
                 ]))
                 .ok();
         }
@@ -1757,6 +1760,17 @@ impl Workspace {
                                 }
                             }
                             CloudMsg::Blocked(text) => this.toast(ToastKind::Error, text, cx),
+                            CloudMsg::Ignored => {
+                                let text = tr("Принтер не виконав команду. Виконайте її на екрані принтера.");
+                                match this.open_plugin.outdated() {
+                                    Some(version) => {
+                                        let old = crate::tr_format!("Відкритий плагін {version} застарів.");
+                                        let action = crate::widgets::ToastAction::UpdatePlugin;
+                                        this.toast_with_action(ToastKind::Error, format!("{text} {old}"), action, cx);
+                                    }
+                                    None => this.toast(ToastKind::Error, text, cx),
+                                }
+                            }
                             CloudMsg::PrintUnsigned => {
                                 cloud.sending = false;
                                 cloud.cloud_print_works = false;
@@ -1779,6 +1793,10 @@ impl Workspace {
                             }
                             CloudMsg::Tasks(rows) => cloud.tasks = rows,
                             CloudMsg::CameraFrame(bgra) => cloud.show_camera_frame(bgra, window),
+                            CloudMsg::CameraRetry(n) => {
+                                let total = CAMERA_RETRIES.len() + 1;
+                                cloud.camera_note = Some(crate::tr_format!("Камера не відповіла. Спроба {n} з {total}…").into());
+                            }
                             CloudMsg::CameraStopped(note) => {
                                 cloud.camera_on = false;
                                 cloud.camera_note = note.map(Into::into);
@@ -2498,9 +2516,32 @@ fn camera_panel(cloud: &CloudState, switch: Option<gpui::AnyElement>, cx: &mut C
         )
 }
 
+/// Рядки історії, які справді ще друкуються. Хмара лишає стан «виконується» й завданням, про кінець
+/// яких принтер не повідомив, а принтер друкує лише одне: останнє своє, і лише поки він зайнятий.
+fn running_tasks(tasks: &[TaskRow], selected: Option<&DeviceId>, state: Option<&str>) -> Vec<usize> {
+    let mut seen: Vec<Option<&DeviceId>> = Vec::new();
+    let mut out = Vec::new();
+    for (i, task) in tasks.iter().enumerate() {
+        let dev = task.dev.as_ref();
+        if seen.contains(&dev) {
+            continue;
+        }
+        seen.push(dev);
+        let mine = dev.is_none() || dev == selected;
+        if matches!(task.status, Some(1 | 4)) && (!mine || job::is_active(state)) {
+            out.push(i);
+        }
+    }
+    out
+}
+
 pub(self) fn history_panel(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = zed();
-    let status = |s: Option<i32>| match s {
+    let running = running_tasks(&cloud.tasks, cloud.selected.as_ref(), cloud.status.as_ref().and_then(|s| s.gcode_state.as_deref()));
+    let paused = cloud.status.as_ref().is_some_and(|s| s.gcode_state.as_deref() == Some("PAUSE"));
+    let status = |s: Option<i32>, i: usize| match s {
+        Some(1 | 4) if !running.contains(&i) => (tr("без результату"), z.text_placeholder),
+        Some(1 | 4) if paused && cloud.tasks[i].dev.as_ref().is_none_or(|dev| Some(dev) == cloud.selected.as_ref()) => (tr("пауза"), z.warning),
         Some(1 | 4) => (tr("друкується"), z.accent),
         Some(2) => (tr("успіх"), z.success),
         Some(3) => (tr("невдача"), z.error),
@@ -2537,7 +2578,7 @@ pub(self) fn history_panel(cloud: &CloudState, cx: &mut Context<Workspace>) -> g
             )
         })
         .children(cloud.tasks.iter().enumerate().map(|(i, t)| {
-            let (label, color) = status(t.status);
+            let (label, color) = status(t.status, i);
             div()
                 .id(("task", i))
                 .flex()
@@ -3509,6 +3550,7 @@ impl Workspace {
                                     cx.listener(|ws, _, window, cx| {
                                         ws.close_modal(cx);
                                         ws.open_open_plugin(window, cx);
+                                        ws.obn_update(window, cx);
                                     }),
                                 )),
                         )
@@ -4473,6 +4515,29 @@ mod flow_tests {
         assert!(state.waiting_status());
         state.status = Some(PrinterStatus::default());
         assert!(!state.waiting_status());
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    /// Хмара лишає «виконується» завданням без кінця: друкується лише останнє свого принтера.
+    #[test]
+    fn only_the_newest_task_of_a_busy_printer_is_running() {
+        let (a, b) = (DeviceId::new("A"), DeviceId::new("B"));
+        let task = |dev: &DeviceId, status| TaskRow {
+            title: String::new(),
+            dev: Some(dev.clone()),
+            status: Some(status),
+            date: String::new(),
+            cost_minutes: None,
+            weight: None,
+        };
+        let tasks = [task(&a, 4), task(&b, 1), task(&a, 2), task(&a, 4), task(&b, 4)];
+        assert_eq!(running_tasks(&tasks, Some(&a), Some("PAUSE")), [0, 1]);
+        assert_eq!(running_tasks(&tasks, Some(&a), Some("FINISH")), [1]);
+        assert_eq!(running_tasks(&tasks[2..], Some(&a), Some("RUNNING")), [2]);
     }
 }
 
