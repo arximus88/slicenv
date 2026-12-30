@@ -3,6 +3,7 @@
 //!
 //! Самі перевірки — у крейті `project` (`fit.rs`); тут — коли їх запускати й як показати.
 //! Пластина перевіряється у фоні один раз на зміну свого вмісту чи принтера, під час жесту — ні.
+//! Там само — чи встоїть деталь (`project::Balance`); її центр мас малює `scene_labels`.
 //! Про найважливіше каже смуга під сценою (`ready`), решту видно рамками в сцені й позначками у
 //! списку об’єктів. Нарізку зауваження не забороняють: перетин буває навмисним, тож зі смуги його
 //! можна прибрати.
@@ -13,7 +14,7 @@ use std::{
 
 use gpui::{AnyElement, Context, Task, Window, prelude::*, px};
 use mcp::plate_fit::NoWork;
-use project::{BuildVolume, Fit, InstanceRef};
+use project::{Balance, BalanceCache, Brim, BuildVolume, Fit, Grip, InstanceRef, Instability, Unknown};
 
 use crate::{
     theme::zed,
@@ -30,10 +31,16 @@ pub(crate) struct PlateReport {
     left_out: Vec<(InstanceRef, Option<f64>)>,
     /// Ті з них, що стоять не за краєм столу, а у виключеній зоні.
     excluded: BTreeSet<InstanceRef>,
+    /// Деталі, що можуть упасти.
+    unstable: Vec<(InstanceRef, Instability)>,
 }
 
+/// Процес невідомий: центр мас показати можна, а попереджати немає підстав.
+const NO_PROCESS: Grip =
+    Grip { first: 0.2, layer: 0.2, brim: Brim::Other, brim_width: 0.0, supports: false, raft: false };
+
 impl PlateReport {
-    fn of(project: &project::Project, plate: u32, volume: &BuildVolume) -> Self {
+    fn of(project: &project::Project, plate: u32, volume: &BuildVolume, balance: &mut BalanceCache) -> Self {
         let left = project.left_out(plate, volume).unwrap_or_default();
         let excluded = left.iter().filter(|(_, fit)| *fit == Fit::Excluded).map(|(key, _)| *key).collect();
         let left_out = left.into_iter().map(|(key, fit)| {
@@ -47,11 +54,16 @@ impl PlateReport {
             left_out: left_out.collect(),
             excluded,
             overlaps: project.overlapping_instances(plate).unwrap_or_default(),
+            unstable: project.unstable(plate, &volume.grip.unwrap_or(NO_PROCESS), balance),
         }
     }
 
     /// Найважливіше зауваження: спершу те, чого не буде в друку, потім перетин.
-    fn problem(&self, hidden: impl Fn(&(InstanceRef, InstanceRef)) -> bool) -> Option<Problem> {
+    fn problem(
+        &self,
+        hidden: impl Fn(&(InstanceRef, InstanceRef)) -> bool,
+        steady: impl Fn(InstanceRef) -> bool,
+    ) -> Option<Problem> {
         if let Some((key, percent)) = self.left_out.iter().find_map(|(key, p)| Some((*key, (*p)?))) {
             return Some(Problem::TooBig { key, percent });
         }
@@ -59,8 +71,13 @@ impl PlateReport {
             return Some(Problem::Outside { key: *key, more: self.left_out.len() - 1 });
         }
         let mut shown = self.overlaps.iter().filter(|pair| !hidden(pair));
-        let (a, b) = *shown.next()?;
-        Some(Problem::Overlap { a, b, more: shown.count() })
+        if let Some((a, b)) = shown.next() {
+            return Some(Problem::Overlap { a: *a, b: *b, more: shown.count() });
+        }
+        // Спершу ті, що перекинуться самі.
+        let shown: Vec<_> = self.unstable.iter().filter(|(key, _)| !steady(*key)).collect();
+        let (key, why) = **shown.iter().min_by_key(|(_, why)| *why != Instability::Tips)?;
+        Some(Problem::Unstable { key, why, more: shown.iter().filter(|(_, w)| *w == why).count() - 1 })
     }
 }
 
@@ -69,6 +86,8 @@ pub(crate) enum Problem {
     TooBig { key: InstanceRef, percent: f64 },
     Outside { key: InstanceRef, more: usize },
     Overlap { a: InstanceRef, b: InstanceRef, more: usize },
+    /// `more` — ще стільки деталей із тією самою причиною.
+    Unstable { key: InstanceRef, why: Instability, more: usize },
 }
 
 pub(crate) fn no_work_text(reason: NoWork) -> String {
@@ -88,6 +107,12 @@ pub(crate) struct PlateChecks {
     /// Пластини, чиї об’єкти поза столом людина лишила так: відбиток входів перевірки. Будь-яка
     /// зміна пластини чи принтера нагадує знову.
     accepted: HashMap<u32, u64>,
+    /// Центри мас і опори; копії в тому самому положенні мають спільний запис.
+    balance: BalanceCache,
+    /// З якими шарами їх пораховано.
+    grip: Option<Grip>,
+    /// Нестійкі деталі, які людина лишила так: відбиток форми й положення.
+    steady: BTreeSet<u64>,
 }
 
 impl Workspace {
@@ -147,20 +172,26 @@ impl Workspace {
             return;
         }
         let (project, volume) = (project.clone(), self.build_volume());
+        let grip = volume.grip.unwrap_or(NO_PROCESS);
+        let mut balance = self.checks.balance.clone();
         self.checks.task = Some(cx.spawn(async move |this, cx| {
-            let reports = cx
+            let (reports, balance) = cx
                 .background_executor()
                 .spawn(async move {
                     let _s = paths::profile::Span::new("plate_checks");
-                    wanted
+                    let reports = wanted
                         .into_iter()
-                        .map(|(plate, key)| (plate, (key, PlateReport::of(&project, plate, &volume))))
-                        .collect::<Vec<_>>()
+                        .map(|(plate, key)| (plate, (key, PlateReport::of(&project, plate, &volume, &mut balance))))
+                        .collect::<Vec<_>>();
+                    balance.retain(&project, &grip);
+                    (reports, balance)
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.checks.task = None;
                 this.checks.reports.extend(reports);
+                this.checks.balance = balance;
+                this.checks.grip = Some(grip);
                 this.sync_warning_boxes();
                 cx.notify();
             })
@@ -181,6 +212,7 @@ impl Workspace {
             for plate in &self.plates {
                 if let Some(report) = self.plate_report(plate.number) {
                     keys.extend(report.left_out.iter().map(|(key, _)| *key));
+                    keys.extend(report.unstable.iter().map(|(key, _)| *key).filter(|key| !self.left_unstable(*key)));
                     keys.extend(report.overlaps.iter().filter(|p| !self.overlap_hidden(p)).flat_map(|(a, b)| [*a, *b]));
                 }
             }
@@ -201,7 +233,27 @@ impl Workspace {
         self.checks.hidden.contains(&(self.project_epoch, *a, *b))
     }
 
-    fn instance_name(&self, key: InstanceRef) -> String {
+    fn balance_signature(&self, key: InstanceRef) -> Option<u64> {
+        self.project.as_ref()?.balance_signature(key, &self.checks.grip?)
+    }
+
+    /// Центр мас і опора деталі; `None` — ще рахуються.
+    pub(crate) fn balance(&self, key: InstanceRef) -> Option<&Result<Balance, Unknown>> {
+        self.checks.balance.get(self.balance_signature(key)?)
+    }
+
+    /// Людина лишила нестійку деталь так.
+    fn left_unstable(&self, key: InstanceRef) -> bool {
+        !self.checks.steady.is_empty() && self.balance_signature(key).is_some_and(|s| self.checks.steady.contains(&s))
+    }
+
+    /// Деталі пластини, про падіння яких є підстави попередити. Для всіх деталей кадру питати раз:
+    /// чинність звіту звіряється з усією пластиною.
+    pub(crate) fn unstable_on(&self, plate: u32) -> BTreeSet<InstanceRef> {
+        self.plate_report(plate).map(|r| r.unstable.iter().map(|(key, _)| *key).collect()).unwrap_or_default()
+    }
+
+    pub(crate) fn instance_name(&self, key: InstanceRef) -> String {
         let Some(project) = &self.project else { return String::new() };
         project.object(key.object).map_or_else(|_| String::new(), |o| {
             let name = crate::objects::object_name(project, o);
@@ -224,9 +276,15 @@ impl Workspace {
                 None => crate::i18n::tr("Стоїть за краєм столу: у друк може не потрапити"),
             });
         }
-        let pair = report.overlaps.iter().find(|p| (p.0 == key || p.1 == key) && !self.overlap_hidden(p))?;
-        let other = if pair.0 == key { pair.1 } else { pair.0 };
-        Some(crate::tr_format!("Займає одне місце з «{name}»", name = self.instance_name(other)))
+        if let Some(pair) = report.overlaps.iter().find(|p| (p.0 == key || p.1 == key) && !self.overlap_hidden(p)) {
+            let other = if pair.0 == key { pair.1 } else { pair.0 };
+            return Some(crate::tr_format!("Займає одне місце з «{name}»", name = self.instance_name(other)));
+        }
+        let (_, why) = report.unstable.iter().find(|(k, _)| *k == key && !self.left_unstable(key))?;
+        Some(crate::i18n::tr(match why {
+            Instability::Tips => "Може перекинутися: центр мас за межами опори",
+            Instability::Narrow => "Опора мала для такої висоти: сопло може відірвати деталь від столу",
+        }))
     }
 
     /// Найважливіше зауваження до показаної пластини, крім тих, які людина лишила так.
@@ -234,12 +292,13 @@ impl Workspace {
         let plate = self.active_plate_number()?;
         let report = self.plate_report(plate)?;
         let hidden = |pair: &_| self.overlap_hidden(pair);
+        let steady = |key| self.left_unstable(key);
         // Рушій через це й відмовив — мовчати про причину вже не можна.
         let failed = matches!(self.slice_state, crate::workspace::SliceState::Failed(..));
         if !failed && self.checks.accepted.get(&plate) == Some(&self.plate_check_key(plate)) {
-            return PlateReport { left_out: Vec::new(), ..report.clone() }.problem(hidden);
+            return PlateReport { left_out: Vec::new(), ..report.clone() }.problem(hidden, steady);
         }
-        report.problem(hidden)
+        report.problem(hidden, steady)
     }
 
     fn is_excluded(&self, key: InstanceRef) -> bool {
@@ -294,7 +353,48 @@ impl Workspace {
                     ),
                 },
             ),
+            Problem::Unstable { key, why: Instability::Tips, more } => (
+                match more {
+                    0 => crate::tr_format!("«{name}» може перекинутися: центр мас за межами опори", name = name(key)),
+                    n => crate::tr_format!("«{name}» і ще {n} можуть перекинутися: центр мас за межами опори", name = name(key), n = n),
+                },
+                crate::i18n::tr(
+                    "Покладіть деталь на іншу грань, додайте кайму або підтримки. Деталь враховано як суцільну, без порожнин заповнення.",
+                ),
+            ),
+            Problem::Unstable { key, why: Instability::Narrow, more } => (
+                match more {
+                    0 => crate::tr_format!("«{name}» має малу опору для своєї висоти", name = name(key)),
+                    n => crate::tr_format!("«{name}» і ще {n} мають малу опору для своєї висоти", name = name(key), n = n),
+                },
+                crate::i18n::tr(
+                    "Сопло може відірвати деталь від столу. Додайте кайму або підтримки чи покладіть деталь на іншу грань.",
+                ),
+            ),
         }
+    }
+
+    /// «Покласти на грань»: вибирає деталь і вмикає інструмент.
+    pub(crate) fn lay_unstable(&mut self, key: InstanceRef, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Prepare {
+            self.enter_page(Page::Prepare, cx);
+        }
+        self.select_instance(Some(key), window, cx);
+        self.set_tool(Some(crate::tools::Tool::LayOnFace), window, cx);
+    }
+
+    /// Чи допоможе деталі кайма з налаштувань процесу: власна кайма об’єкта важливіша за них.
+    pub(crate) fn takes_process_brim(&self, key: InstanceRef) -> bool {
+        self.process_editor.is_some()
+            && self.project.as_ref().and_then(|p| p.object(key.object).ok()).is_some_and(|o| !o.config.contains_key("brim_type"))
+    }
+
+    /// «Додати кайму»: її ширину для кожної деталі вибирає рушій.
+    pub(crate) fn add_auto_brim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = settings::PresetType::Process;
+        self.commit_json(kind, "brim_type", serde_json::json!("auto_brim"), window, cx);
+        self.sync_controls(kind, "brim_type", window, cx);
+        cx.notify();
     }
 
     /// Чому на пластині немає чого різати; без редагованого проєкту це знає лише рушій.
@@ -327,6 +427,13 @@ impl Workspace {
             return;
         }
         let Some(report) = self.plate_report(plate) else { return };
+        if let Some(Problem::Unstable { .. }) = self.plate_problem() {
+            let steady: Vec<u64> = report.unstable.iter().filter_map(|(key, _)| self.balance_signature(*key)).collect();
+            self.checks.steady.extend(steady);
+            self.sync_warning_boxes();
+            cx.notify();
+            return;
+        }
         let pairs: Vec<_> = report.overlaps.iter().map(|(a, b)| (self.project_epoch, *a, *b)).collect();
         self.checks.hidden.extend(pairs);
         self.sync_warning_boxes();
@@ -395,15 +502,27 @@ mod tests {
     fn what_will_not_print_is_told_before_what_overlaps() {
         let overlaps = vec![(key(1), key(2)), (key(1), key(3)), (key(2), key(3))];
         let mut report = PlateReport { overlaps, left_out: vec![(key(4), None), (key(5), Some(64.0))], ..Default::default() };
-        assert_eq!(report.problem(|_| false), Some(Problem::TooBig { key: key(5), percent: 64.0 }));
+        assert_eq!(report.problem(|_| false, |_| false), Some(Problem::TooBig { key: key(5), percent: 64.0 }));
         report.left_out.pop();
-        assert_eq!(report.problem(|_| false), Some(Problem::Outside { key: key(4), more: 0 }));
+        assert_eq!(report.problem(|_| false, |_| false), Some(Problem::Outside { key: key(4), more: 0 }));
         report.left_out.clear();
-        assert_eq!(report.problem(|_| false), Some(Problem::Overlap { a: key(1), b: key(2), more: 2 }));
+        assert_eq!(report.problem(|_| false, |_| false), Some(Problem::Overlap { a: key(1), b: key(2), more: 2 }));
         // Навмисний перетин більше не нагадує, новий — так.
-        assert_eq!(report.problem(|p| p.1 != key(3)), Some(Problem::Overlap { a: key(1), b: key(3), more: 1 }));
-        assert_eq!(report.problem(|_| true), None);
-        assert_eq!(PlateReport::default().problem(|_| false), None);
+        assert_eq!(report.problem(|p| p.1 != key(3), |_| false), Some(Problem::Overlap { a: key(1), b: key(3), more: 1 }));
+        assert_eq!(report.problem(|_| true, |_| false), None);
+        assert_eq!(PlateReport::default().problem(|_| false, |_| false), None);
+    }
+
+    #[test]
+    fn a_part_that_tips_is_told_before_a_narrow_one_and_after_the_rest() {
+        let unstable = vec![(key(1), Instability::Narrow), (key(2), Instability::Tips), (key(3), Instability::Narrow)];
+        let mut report = PlateReport { unstable, overlaps: vec![(key(4), key(5))], ..Default::default() };
+        assert!(matches!(report.problem(|_| false, |_| false), Some(Problem::Overlap { .. })));
+        report.overlaps.clear();
+        let told = |report: &PlateReport, steady: &[u32]| report.problem(|_| false, |k| steady.contains(&k.object));
+        assert_eq!(told(&report, &[]), Some(Problem::Unstable { key: key(2), why: Instability::Tips, more: 0 }));
+        assert_eq!(told(&report, &[2]), Some(Problem::Unstable { key: key(1), why: Instability::Narrow, more: 1 }));
+        assert_eq!(told(&report, &[1, 2, 3]), None);
     }
 
     #[test]
@@ -415,11 +534,11 @@ mod tests {
         let size = project.instance_bounds(cube).unwrap().unwrap().size().x;
         project.scale(cube, project::DVec3::splat(400.0 / size)).unwrap();
         let volume = BuildVolume { hi: [256.0; 2], height: Some(256.0), ..Default::default() };
-        let report = PlateReport::of(&project, plate, &volume);
-        let Some(Problem::TooBig { key, percent }) = report.problem(|_| false) else { panic!("{report:?}") };
+        let report = PlateReport::of(&project, plate, &volume, &mut Default::default());
+        let Some(Problem::TooBig { key, percent }) = report.problem(|_| false, |_| false) else { panic!("{report:?}") };
         assert_eq!(key, cube);
         project.shrink_to_fit(cube, &volume, 6.0).unwrap();
         assert_eq!(project::scale_percent(project.instance(cube).unwrap()).round(), percent);
-        assert_eq!(PlateReport::of(&project, plate, &volume), PlateReport::default());
+        assert_eq!(PlateReport::of(&project, plate, &volume, &mut Default::default()), PlateReport::default());
     }
 }

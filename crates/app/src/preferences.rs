@@ -39,6 +39,10 @@ pub struct Preferences {
     pub reverse_zoom: bool,
     pub left_drag_moves: bool,
     pub navigation_cube: bool,
+    /// Назви деталей поверх сцени «Підготовки» (`crate::scene_labels`).
+    pub object_labels: bool,
+    /// Центр мас і контур опори там само.
+    pub balance_marks: bool,
     pub section_plane: bool,
     pub arrange_preset: project::ArrangePreset,
     pub remember_scheme: bool,
@@ -112,6 +116,8 @@ impl Default for Preferences {
             reverse_zoom: false,
             left_drag_moves: true,
             navigation_cube: true,
+            object_labels: false,
+            balance_marks: false,
             section_plane: true,
             arrange_preset: Default::default(),
             remember_scheme: true,

@@ -39,6 +39,7 @@ mod open_plugin;
 mod orient;
 mod pick;
 mod plate_checks;
+mod scene_labels;
 mod plate_controls;
 mod plate_slice;
 mod plate_strip;
