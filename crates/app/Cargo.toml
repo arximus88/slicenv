@@ -46,7 +46,7 @@ sys-locale = "0.3"
 # Системний діалог відкриття з фільтром типів (у gpui PathPromptOptions фільтрів немає).
 # Windows — IFileOpenDialog, macOS — NSOpenPanel, Linux — xdg-desktop-portal через
 # libdbus (dlopen), без GTK і без другої копії ashpd.
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 sha1 = "0.11"
 
 # Портал оформлення (color-scheme, accent-color). ashpd уже тягне gpui-component з тими ж
@@ -63,7 +63,7 @@ libc = "0.2"
 
 # Трей, канал єдиного екземпляра й автозапуск (уже в дереві через gpui).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization",
     "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes",
     "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",

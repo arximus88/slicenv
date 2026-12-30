@@ -34,7 +34,7 @@ tokio-util = "0.7"
 url = "2"
 getrandom = "0.4"
 # Зв’язок із воркером (docs/RELAY.md): WebSocket на rustls + ring, що вже є в дереві через `lan`.
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 # Та сама межа версії, що в crates/lan.
 rustls = { version = ">=0.23.46, <0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -44,7 +44,8 @@ sha2 = "0.11"
 png = "0.18"
 
 [dev-dependencies]
-reqwest = { version = "0.12", features = ["json"] }
+# Лише http://127.0.0.1: без TLS, інакше reqwest 0.13 тягне aws-lc-rs поруч із ring.
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
 # Іконка й VERSIONINFO для exe (build.rs); лише на Windows-хості.
 [target.'cfg(windows)'.build-dependencies]
