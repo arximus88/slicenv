@@ -74,7 +74,7 @@ pub(crate) fn code_text(code: &str) -> Option<&'static str> {
 }
 
 /// Повідомлення рушія для показу: відомий код — перекладеним реченням, невідомий — як є.
-pub(crate) fn message_text(warning: &SliceWarning) -> String {
+pub(crate) fn message_text(schema: &settings::Schema, warning: &SliceWarning) -> String {
     if let Some(text) = warning.engine_code().and_then(code_text) {
         return crate::i18n::tr(text);
     }
@@ -83,6 +83,7 @@ pub(crate) fn message_text(warning: &SliceWarning) -> String {
         SliceWarning::Engine(text) => {
             needs_support(text.trim()).unwrap_or_else(|| crate::i18n::tr_rendered(text.trim()))
         }
+        SliceWarning::Ignored { text, keys } => crate::own_engine::limit_text(schema, text, keys),
         other => other.to_string(),
     }
 }
@@ -140,6 +141,11 @@ pub(crate) fn changes(warnings: &[SliceWarning]) -> Vec<Change> {
 mod tests {
     use super::*;
 
+    fn schema() -> &'static settings::Schema {
+        static SCHEMA: std::sync::LazyLock<settings::Schema> = std::sync::LazyLock::new(|| settings::Schema::load_orca().unwrap());
+        &SCHEMA
+    }
+
     fn sub(key: &str, old: &str, new: &str) -> SliceWarning {
         SliceWarning::Substitution { key: key.into(), old: old.into(), new: new.into() }
     }
@@ -170,12 +176,12 @@ mod tests {
         let text = code_text("bed_temperature_too_high_than_filament").unwrap();
         assert!(text.starts_with("Температура столу зависока"));
         // Мова глобальна й інші тести можуть її змінити: порівняння з тим самим `tr`.
-        assert_eq!(message_text(&known), crate::i18n::tr(text));
+        assert_eq!(message_text(schema(), &known), crate::i18n::tr(text));
         let unknown = SliceWarning::Engine("some_new_engine_code".into());
-        assert_eq!(message_text(&unknown), "some_new_engine_code");
+        assert_eq!(message_text(schema(), &unknown), "some_new_engine_code");
         // Нависання — для новачка найкорисніше: з назвою об’єкта, навіть коли в ній є « has ».
         let engine = |name: &str, what: &str| {
-            message_text(&SliceWarning::Engine(format!(
+            message_text(schema(), &SliceWarning::Engine(format!(
                 "It seems object {name} has {what}. Please re-orient the object or enable support generation."
             )))
         };

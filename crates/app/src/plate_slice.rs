@@ -618,7 +618,9 @@ impl Workspace {
         // Аварія на всіх стадіях (зараз або вже запам’ятована для цього рушія):
         // головна дія — інший рушій, а не повтор тим самим.
         let exhausted = failure.as_ref().is_some_and(|f| {
-            f.safe_mode_exhausted
+            // Власний рушій експериментальний: те, чого він не нарізав, наріже OrcaSlicer.
+            (f.engine == "Slicenv" && f.code.is_none())
+                || f.safe_mode_exhausted
                 || (f.crashed
                     && self
                         .engine_identity

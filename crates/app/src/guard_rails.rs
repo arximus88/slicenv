@@ -356,12 +356,14 @@ fn chip(icon: IconName, color: gpui::Hsla, count: usize) -> gpui::Div {
 pub(crate) fn chips(ws: &Workspace, said: usize, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let issues = ws.guard_issues();
     let after = AfterSlice::of(ws);
-    if issues.is_empty() && after.is_none() {
+    let limits = own_limits(ws, after.is_some());
+    if issues.is_empty() && after.is_none() && limits.is_empty() {
         return None;
     }
-    let errors = issues.iter().filter(|i| i.severity == Severity::Error).count();
+    let stops = limits.iter().filter(|(stops, _)| *stops).count();
+    let errors = issues.iter().filter(|i| i.severity == Severity::Error).count() + stops;
     let messages = after.as_ref().map_or(0, |a| a.messages.len());
-    let warnings = issues.len() - errors + messages;
+    let warnings = issues.len() + limits.len() - errors + messages;
     if errors <= said && warnings == 0 && after.is_none() {
         return None;
     }
@@ -372,7 +374,7 @@ pub(crate) fn chips(ws: &Workspace, said: usize, cx: &mut Context<Workspace>) ->
     let tip: SharedString = if after.is_none() {
         crate::tr_format!(
             "Зауваження до налаштувань ({n}) — натисніть, щоб переглянути й виправити",
-            n = issues.len()
+            n = issues.len() + limits.len()
         )
     } else if issues.len() + messages == 0 {
         crate::tr_format!("Значення, які рушій не приймає, замінено: {n}", n = changes)
@@ -464,7 +466,8 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
     }
     let issues = ws.guard_issues();
     let after = AfterSlice::of(ws);
-    if issues.is_empty() && after.is_none() {
+    let limits = own_limits(ws, after.is_some());
+    if issues.is_empty() && after.is_none() && limits.is_empty() {
         return None;
     }
     let z = zed();
@@ -486,7 +489,7 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .child(match &after {
-                    None => crate::tr_format!("Зауваження до налаштувань ({n})", n = issues.len()),
+                    None => crate::tr_format!("Зауваження до налаштувань ({n})", n = issues.len() + limits.len()),
                     // Лише «Після нарізки»: заголовок і є підписом групи.
                     Some(after) if issues.is_empty() => {
                         crate::tr_format!("Після нарізки · пластина {n}", n = after.plate)
@@ -513,6 +516,10 @@ pub(crate) fn popover(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<Any
         }
     } else {
         rows.extend(issues.iter().enumerate().map(|(i, issue)| issue_row(ws, i, issue, cx)));
+        rows.extend(limits.into_iter().enumerate().map(|(i, (stops, text))| {
+            let severity = if stops { Severity::Error } else { Severity::Warning };
+            message_row_as(issues.len() + i, text, severity)
+        }));
     }
     let strip = ws.guard.strip_bounds.clone();
     let card = div()
@@ -565,7 +572,7 @@ impl AfterSlice {
         Some(Self {
             plate,
             messages: crate::engine_warnings::messages(&warnings)
-                .map(crate::engine_warnings::message_text)
+                .map(|w| crate::engine_warnings::message_text(ws.settings_schema, w))
                 .collect(),
             changes: crate::engine_warnings::changes(&warnings),
         })
@@ -589,7 +596,20 @@ fn group_label(text: String, divider: bool) -> AnyElement {
 
 /// Попередження рушія одним рядком: лише текст, дій немає.
 fn message_row(i: usize, text: String) -> AnyElement {
+    message_row_as(i, text, Severity::Warning)
+}
+
+/// Чого власний рушій не вміє для показаної пластини (чи зупиняє це нарізку, текст). Після нарізки
+/// (`sliced`) те саме вже є серед її попереджень.
+fn own_limits(ws: &Workspace, sliced: bool) -> Vec<(bool, String)> {
+    let limits = ws.own_limits();
+    let shown = limits.iter().filter(|l| l.stops || !sliced);
+    shown.map(|l| (l.stops, crate::own_engine::limit_text(ws.settings_schema, &l.text, &l.keys))).collect()
+}
+
+fn message_row_as(i: usize, text: String, severity: Severity) -> AnyElement {
     let z = zed();
+    let (icon, color) = severity_icon(severity);
     div()
         .flex()
         .items_start()
@@ -597,7 +617,7 @@ fn message_row(i: usize, text: String) -> AnyElement {
         .px(px(10.))
         .py(px(8.))
         .when(i > 0, |d| d.border_t_1().border_color(z.border_variant))
-        .child(div().pt(px(1.)).flex_none().child(ui::icon(IconName::TriangleAlert).size(px(14.)).text_color(z.warning)))
+        .child(div().pt(px(1.)).flex_none().child(ui::icon(icon).size(px(14.)).text_color(color)))
         .child(div().flex_1().min_w_0().whitespace_normal().text_xs().text_color(z.text).child(text))
         .into_any_element()
 }

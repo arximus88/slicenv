@@ -119,11 +119,11 @@ impl Workspace {
             "file": self.shown_file().map(|(_, plate)| json!([plate.number, self.file_plate_count()])),
             "layer_count": self.preview.as_ref().map(|p| p.toolpath.layer_count()),
             "instant_drawing": self.instant.drawing(),
-            // Смуги шарів і ходів: чи розгорнуто, рядок меню, завжди показані блоки.
+            // Смуги шарів і ходів: чи розгорнуто, рядок меню, закріплені смуги.
             "strips": self.strips.state(),
             "layer_events": self.layer_events_state(),
             "warnings": self.after_slice_messages(),
-            "strip_blocks": self.preferences.strip_blocks,
+            "pinned_strips": self.preferences.pinned_strips,
             "live": self.cloud.live.state(),
             "photo": self.preview.as_ref().is_some_and(|p| p.photo_on()),
             "sliced": matches!(self.slice_state, crate::workspace::SliceState::Done(_)),

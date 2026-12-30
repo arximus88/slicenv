@@ -92,7 +92,6 @@ pub(crate) struct LayerRow {
 }
 
 const NO_COMMAND: &str = "У профілі принтера немає команди паузи.";
-const ONE_FILAMENT: &str = "Для зміни філаменту в проєкті має бути щонайменше два філаменти.";
 const BY_OBJECT: &str = "З порядком друку «По об’єктах» рушій не додає пауз і змін філаменту.";
 const FIRST_LAYER: &str = "Змінити філамент можна, починаючи з другого шару.";
 const MANY_FILAMENTS: &str = "Модель на цій пластині вже друкується кількома філаментами, тому рушій не додає зміну на шарі.";
@@ -122,10 +121,9 @@ fn rows(s: &Situation) -> Vec<LayerRow> {
     if !has(LayerEventKind::Pause) {
         out.push(LayerRow { action: LayerAction::Pause, refused: (!s.pause_command).then_some(NO_COMMAND) });
     }
-    if !has(LayerEventKind::ToolChange) {
-        let refused = if s.slots < 2 {
-            Some(ONE_FILAMENT)
-        } else if s.mixed {
+    // З одним філаментом міняти нема на що: рядка немає.
+    if !has(LayerEventKind::ToolChange) && s.slots > 1 {
+        let refused = if s.mixed {
             Some(MANY_FILAMENTS)
         } else if s.first_layer {
             Some(FIRST_LAYER)
@@ -303,11 +301,11 @@ impl Workspace {
     }
 
     /// Підпис рядка меню для дії.
-    pub(crate) fn layer_action_title(&self, action: &LayerAction) -> SharedString {
+    pub(crate) fn layer_action_title(&self, action: &LayerAction, z: f64) -> SharedString {
         match action {
-            LayerAction::Pause => crate::i18n::tr("Пауза на цьому шарі"),
-            LayerAction::Filament(0) => crate::i18n::tr("Зміна філаменту на цьому шарі"),
-            LayerAction::Filament(n) => crate::tr_format!("Зміна філаменту на цьому шарі: слот {n}", n = n),
+            LayerAction::Pause => crate::tr_format!("Пауза на {z:.2} мм", z = z),
+            LayerAction::Filament(0) => crate::tr_format!("Зміна філаменту на {z:.2} мм", z = z),
+            LayerAction::Filament(n) => crate::tr_format!("Зміна філаменту на {z:.2} мм: слот {n}", z = z, n = n),
             LayerAction::Remove(_, kind) => crate::i18n::tr(removal_title(*kind)),
         }
         .into()
@@ -357,7 +355,7 @@ mod tests {
         let actions = |s: &Situation| -> Vec<(LayerAction, bool)> {
             rows(s).into_iter().map(|r| (r.action, r.refused.is_none())).collect()
         };
-        assert_eq!(actions(&s(&[], 1, 1)), [(LayerAction::Pause, true), (LayerAction::Filament(0), false)]);
+        assert_eq!(actions(&s(&[], 1, 1)), [(LayerAction::Pause, true)]);
         assert_eq!(
             actions(&s(&[(4, Pause), (5, Custom)], 3, 2)),
             [

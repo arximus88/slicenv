@@ -1199,7 +1199,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     // Рядок шару плаває під панеллю проєкту, між колонкою пластин і повзунком шарів: назву файлу
     // показує вкладка в заголовку, пластину — колонка пластин, тож тут лише режим і поточний шар.
     // Картка біля повзунка, яку показують завжди, каже те саме: тоді рядок лишається самим режимом.
-    let doubled = ws.preferences.strip_blocks.contains(&crate::strips::StripBlock::LayerValue);
+    let doubled = ws.preferences.pinned_strips.contains(&crate::strips::Strip::Layers);
     let count = toolpath.layer_count();
     let layers: SharedString = if from == 0 || from + 1 == to {
         crate::tr_format!("{to} з {count}", to = to, count = count)
@@ -2116,7 +2116,7 @@ fn failure_card(
                 if cfg!(windows) { format!("0x{:08X}", s as u32) } else { crate::tr_format!("сигнал {}", s) }
             })),
             f.details.clone(),
-            Some(f.log.clone()),
+            Some(f.log.clone()).filter(|log| log.is_file()),
             match f.engine.as_str() {
                 "bambu" => "Bambu Studio".to_owned(),
                 "orca" => "OrcaSlicer".to_owned(),

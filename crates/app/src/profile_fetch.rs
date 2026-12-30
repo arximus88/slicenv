@@ -29,7 +29,7 @@ pub(crate) struct Blob {
 
 fn repo(kind: slicer::EngineKind) -> &'static str {
     match kind {
-        slicer::EngineKind::Orca => "OrcaSlicer/OrcaSlicer",
+        slicer::EngineKind::Orca | slicer::EngineKind::Slicenv => "OrcaSlicer/OrcaSlicer",
         slicer::EngineKind::Bambu => "bambulab/BambuStudio",
     }
 }

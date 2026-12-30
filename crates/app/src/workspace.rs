@@ -210,6 +210,8 @@ pub struct Workspace {
     pub(crate) slice_exhausted: bool,
     /// Головна дія картки в такому разі (інший рушій або менеджер рушіїв).
     pub(crate) slice_fallback: Option<crate::engines::SliceFallback>,
+    /// Чого власний рушій не вміє для показаної пластини.
+    pub(crate) own_review: crate::own_engine::OwnReview,
     /// Що робити зі змінами пресетів, коли профілі рушія довантажаться.
     pub(crate) recovery_carry: Option<crate::engines::Carry>,
     pub(crate) profile_fetch: crate::engines::ProfileFetch,
@@ -679,6 +681,7 @@ impl Workspace {
             slice_after_engine_switch: None,
             slice_exhausted: false,
             slice_fallback: None,
+            own_review: Default::default(),
             recovery_carry: None,
             profile_fetch: Default::default(),
             filament_editor: None,
@@ -1820,6 +1823,7 @@ impl Render for Workspace {
         self.open_next(window, cx);
         self.ensure_plate_checks(cx);
         self.ensure_fresh_slices(cx);
+        self.ensure_own_review(cx);
         self.ensure_instant_preview(cx);
         self.show_error(cx);
         let content = match self.page {

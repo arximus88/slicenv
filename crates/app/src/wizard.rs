@@ -352,6 +352,7 @@ pub(crate) fn engine_title(kind: EngineKind) -> &'static str {
     match kind {
         EngineKind::Bambu => "Bambu Studio",
         EngineKind::Orca => "OrcaSlicer",
+        EngineKind::Slicenv => "Slicenv",
     }
 }
 
@@ -603,7 +604,7 @@ impl Workspace {
     /// Перечитує список рушіїв у майстрі (після вибору файлу чи встановлення).
     pub(crate) fn refresh_engine_lists(&mut self) {
         if let Some(w) = &mut self.wizard {
-            w.engines = crate::engines::installed();
+            w.engines = crate::engines::suggested();
         }
     }
 
@@ -614,7 +615,7 @@ impl Workspace {
         };
         match step {
             Step::Engine => {
-                let engines = crate::engines::installed();
+                let engines = crate::engines::suggested();
                 if let Some(w) = &mut self.wizard {
                     w.engines = engines;
                 }
@@ -684,7 +685,7 @@ impl Workspace {
         };
         if let Some(path) = self.packages.installed_executable.take() {
             w.install_family = None;
-            w.engines = crate::engines::installed();
+            w.engines = crate::engines::suggested();
             let kind = if family == "orca" {
                 EngineKind::Orca
             } else {

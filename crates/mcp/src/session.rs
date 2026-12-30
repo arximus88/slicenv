@@ -284,7 +284,6 @@ impl ArrangeArgs {
         let mut options = project::ArrangeOptions::new(self.preset.map(Into::into).unwrap_or_default());
         if self.preset.is_none() {
             options.spacing = 5.0;
-            options.margin = 0.0;
         }
         options.spacing = self.spacing_mm.unwrap_or(options.spacing);
         options
@@ -1581,7 +1580,7 @@ impl Session {
             return Ok(schema);
         }
         let orca = self.presets().ok().is_some_and(|p| {
-            p.engine.as_ref().map(|e| e.kind).or(p.store.engine_kind())
+            p.engine.as_ref().map(|e| e.kind.profiles()).or(p.store.engine_kind())
                 == Some(slicer::EngineKind::Orca)
         });
         let name = if orca { "orca" } else { "bambu" };
@@ -2157,7 +2156,13 @@ impl Session {
         let volume = self.volume_for_project();
         let options = args.options();
         self.edit("Розкладання пластини (MCP)", |p| {
-            p.arrange_in(args.plate, None, &volume, options, false)?;
+            // З відступом від краю деталі стають посередині столу; без нього вміщується трохи більше.
+            match p.arrange_in(args.plate, None, &volume, options, false) {
+                Err(err) if err.is::<project::ArrangeCapacity>() => {
+                    p.arrange_in(args.plate, None, &volume, project::ArrangeOptions { margin: 0.0, ..options }, false)?
+                }
+                other => other?,
+            };
             Ok(())
         })?;
         let p = &self.loaded()?.project;
@@ -2174,7 +2179,10 @@ impl Session {
     /// Повернуті деталі, що зіткнулися з сусідами чи вийшли за стіл, стають на вільне місце.
     pub fn orient_plate(&mut self, args: ArrangeArgs) -> Result<Value> {
         let (lo, hi) = self.bed_for_project().unwrap_or(([0.0; 2], [project::BED_SIZE; 2]));
-        let options = args.options();
+        let mut options = args.options();
+        if args.preset.is_none() {
+            options.margin = 0.0;
+        }
         let report = self.edit("Автоорієнтація пластини (MCP)", |p| {
             let plate = p
                 .plates
@@ -2598,7 +2606,7 @@ fn compare_schema_check()
 -> Arc<dyn Fn(&slicer::EngineKind, &str, &Value) -> Result<(), String> + Send + Sync> {
     Arc::new(|kind, key, value| {
         let name = match kind {
-            slicer::EngineKind::Orca => "orca",
+            slicer::EngineKind::Orca | slicer::EngineKind::Slicenv => "orca",
             slicer::EngineKind::Bambu => "bambu",
         };
         let Some((_, schema)) = schemas().iter().find(|(source, _)| *source == name) else {

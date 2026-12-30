@@ -22,7 +22,7 @@ spec = importlib.util.spec_from_file_location('tabs', Path(__file__).with_name('
 tabs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tabs)
 
-ALL = ['layer_value', 'layer_times', 'layer_marks', 'slow_layers', 'move_value', 'line_types', 'speed']
+ALL = ['layers', 'moves']
 
 
 def two_colours(source, target):
@@ -77,7 +77,7 @@ class App(tabs.App):
     def layer_y(self, share):
         """0 is the lowest layer."""
         _, y, _, h = self.scene_box()
-        top, bottom = y + 56 + 15, y + h - 132 - 15
+        top, bottom = y + 56 + 15, y + h - 132 - 15 - 26
         return bottom + (top - bottom) * share
 
     def move_y(self):
@@ -116,7 +116,7 @@ class App(tabs.App):
         return path
 
     def saved(self):
-        return json.loads(self.preferences.read_text()).get('strip_blocks', [])
+        return json.loads(self.preferences.read_text()).get('pinned_strips', [])
 
 
 def rest_and_hover(app):
@@ -151,52 +151,46 @@ def rest_and_hover(app):
     assert '"open":[true' not in app.log.read_text(errors='replace')[seen:], 'blinked'
 
 
-def menu(app):
-    """The menu works with the mouse and with the keyboard, and its choice survives a restart."""
+def pins(app):
+    """One pin per slider: details stay on the screen, survive a restart and go away again."""
     app.begin(app.gcode)
     app.away()
-    app.key('m')
-    assert app.strips()['menu'] == 0
-    app.look('open')
-    layers = app.state()['layers']
-    app.key('Return', 'Down', 'space')
-    assert app.state()['layers'] == layers, 'the arrow went to the layers'
-    assert app.saved() == ALL[:2], app.saved()
-    app.key('Up', 'Up')
-    app.look('keyboard')
-    app.key('Return')
-    assert app.saved() == [] and app.strips()['menu'] == 7
-    app.key('Escape')
-    assert app.strips()['menu'] is None
-    app.key('Up', 'Down')
-    # The same by the mouse: the button opens, a row toggles without closing, the button closes.
-    x, _, w, _ = app.scene_box()
-    button = (x + w - 48 - 9 - 12, app.move_y())
+    x, y, w, h = app.scene_box()
+    of_layers, of_moves = (x + w - 27, y + h - 132 - 15), (x + w - 48 - 9 - 12, app.move_y())
 
     def press(at):
         app.point(*at, .3)
         app.xdotool('click', 1)
         app.settle(.4)
-    press(button)
-    app.look('mouse')
-    for up in (57, 83, 109):
-        press((button[0] - 150, button[1] - 18 - up))
-    assert app.strips()['open'] == [False, False] and len(app.saved()) == 3, app.saved()
-    chosen = app.saved()
-    press(button)
-    assert not app.settle()['shell']['strips']['menu'], 'the button did not close the menu'
+    # A G-code file has nothing to change: no menu.
+    app.key('m')
+    assert app.strips()['menu'] is None and not app.settle()['shell']['strips']['open'][0]
+    press(of_layers)
+    assert app.saved() == ['layers'], app.saved()
     app.away()
-    app.look('pinned')
+    assert app.strips()['open'] == [False, False]
+    app.look('layers')
+    press(of_moves)
+    assert app.saved() == ALL, app.saved()
     app.xdotool('key', 'ctrl+q')
     app.exits()
     app.launch(app.gcode)
-    app.wait(lambda s: s['shell']['layers_from'], 'layers', 60)
+    app.wait(lambda s: s['shell']['layers_from'] and s['viewport'], 'layers', 60)
     app.focus()
-    assert app.state()['shell']['strip_blocks'] == chosen
+    app.xdotool('windowsize', '--sync', app.window, *app.size)
+    app.xdotool('windowmove', app.window, 0, 0)
+    app.shift = 0
+    app.settle(.5)
+    assert app.state()['shell']['pinned_strips'] == ALL
+    app.away()
+    app.look('both')
+    press(of_layers)
+    press(of_moves)
+    assert app.saved() == [], app.saved()
 
 
 def everything(app):
-    """All blocks always on."""
+    """Both sliders pinned."""
     app.begin(app.gcode)
     app.away()
     app.look('top')
@@ -234,7 +228,7 @@ def photo(app):
 
 
 def dragging_speed(app):
-    """Time of a frame while the layers are dragged with every block on."""
+    """Time of a frame while the layers are dragged with both sliders pinned."""
     app.begin(app.gcode)
     seen = len(app.log.read_text(errors='replace'))
     for end in (.1, .9, .3):
@@ -247,13 +241,13 @@ def dragging_speed(app):
 
 
 def scenarios(args):
-    every = {'strip_blocks': ALL}
+    every = {'pinned_strips': ALL}
     out = [
         (rest_and_hover, 'hover-1280', dict(size=(1280, 800))),
         (rest_and_hover, 'hover-1920', dict(size=(1920, 1080), skin='gnome')),
         (rest_and_hover, 'hover-light', dict(size=(1280, 800), theme='light', skin='gnome')),
         (rest_and_hover, 'narrow', dict(size=(960, 700))),
-        (menu, 'menu', dict(size=(1280, 800))),
+        (pins, 'pins', dict(size=(1280, 800))),
         (everything, 'all-1280', dict(size=(1280, 800), **every)),
         (everything, 'all-1920', dict(size=(1920, 1080), skin='gnome', **every)),
         (everything, 'all-light-en', dict(size=(1280, 800), theme='light', language='en', **every)),

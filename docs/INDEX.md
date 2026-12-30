@@ -40,6 +40,7 @@
 |---|---|
 | [ENGINE-COMPATIBILITY.md](ENGINE-COMPATIBILITY.md) | Сумісність Bambu Studio і Orca: схеми, CLI |
 | [ENGINE-PACKAGES.md](ENGINE-PACKAGES.md) | Менеджер рушіїв |
+| [OWN-ENGINE.md](OWN-ENGINE.md) | Нарізка власним рушієм Slicenv: звідки профілі, чого не вміє, перевірка G-code, порівняння з OrcaSlicer |
 | [PROFILE-LIBRARY.md](PROFILE-LIBRARY.md) | Бібліотека профілів |
 | [MIGRATION.md](MIGRATION.md) | Перенесення налаштувань між рушіями |
 | [AUTO-ORIENT.md](AUTO-ORIENT.md) | Автоорієнтація (Q) |

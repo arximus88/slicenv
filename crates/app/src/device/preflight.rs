@@ -194,6 +194,8 @@ pub enum Kind {
     Bed,
     /// Філамент нарізки не той, що завантажено в принтер.
     Filament,
+    /// Нарізано власним експериментальним рушієм.
+    Experimental,
 }
 
 /// Усе, що вже відомо застосунку на момент відправлення. `None` і порожні значення —
@@ -219,6 +221,8 @@ pub struct Inputs<'a> {
     pub bed_temp: Option<f64>,
     /// Типи філаменту нарізки (`PLA`, `PETG`…).
     pub filament_types: &'a [String],
+    /// Нарізано власним рушієм Slicenv.
+    pub own_engine: bool,
 }
 
 /// Поради перед відправкою. Порядок: принтер → файл → їхній зв'язок.
@@ -230,6 +234,10 @@ pub fn preflight(i: &Inputs) -> Vec<Advice> {
     out.extend(nozzle_advice(i));
     out.extend(bed_advices(i));
     out.extend(filament_advice(i));
+    if i.own_engine {
+        let text = "Модель нарізано експериментальним рушієм Slicenv. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.";
+        out.push(Advice { kind: Kind::Experimental, text: crate::i18n::tr(text), row: None });
+    }
     out
 }
 
@@ -470,6 +478,7 @@ mod tests {
             selected_bed: "textured_plate",
             bed_temp: None,
             filament_types: &[],
+            own_engine: false,
         }
     }
 
@@ -477,6 +486,7 @@ mod tests {
         advices
             .iter()
             .map(|a| match a.kind {
+                Kind::Experimental => "experimental",
                 Kind::Busy => "busy",
                 Kind::Nozzle => "nozzle",
                 Kind::Bed => "bed",
