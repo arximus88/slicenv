@@ -145,6 +145,8 @@ impl Print {
             total_layer_num: Some(self.script.layers.unwrap_or(self.times.len() as u32)),
             subtask_name: Some(self.name.clone()),
             hms: Vec::new(),
+            // Паузу, яку поставила людина, справжній принтер теж записує в код помилки.
+            print_error: Some(if self.state == "PAUSE" { 0x0300_8013 } else { 0 }),
             ..fake_status(false)
         }
     }

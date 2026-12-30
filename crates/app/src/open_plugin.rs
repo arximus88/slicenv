@@ -42,6 +42,27 @@ pub struct OpenPluginUi {
     progress: Option<f32>,
     cancel: Arc<AtomicBool>,
     error: Option<SharedString>,
+    /// Версія, щойно встановлена цим оновленням: вікно каже, що воно вдалося.
+    updated: Option<String>,
+    /// Після відповіді GitHub одразу поставити новішу версію.
+    install_next: bool,
+    /// Показано вибір іншого джерела, хоча плагін уже підключено.
+    sources: bool,
+    /// Застаріла версія для сторінки «Пристрій»; `None` — ще не читали з диска.
+    outdated: Option<Option<String>>,
+}
+
+impl OpenPluginUi {
+    /// Застаріла версія встановленого плагіна. Диск читається раз — до наступної зміни плагіна.
+    pub(crate) fn outdated(&mut self) -> Option<String> {
+        self.outdated.get_or_insert_with(cloud::obn::outdated_release).clone()
+    }
+
+    /// Новіший за встановлений реліз, якщо GitHub уже відповів.
+    fn newer(&self) -> Option<&cloud::obn::Release> {
+        let installed = cloud::obn::choice()?.release?;
+        self.release.as_ref()?.as_ref().ok().filter(|r| cloud::obn::is_newer(&r.version, &installed))
+    }
 }
 
 /// Чи вибрано відкритий плагін (для діалогу друку й LAN).
@@ -57,7 +78,13 @@ impl Workspace {
     pub fn open_open_plugin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_plugin.error = None;
         self.open_plugin.accepted = cloud::obn::choice().is_some();
+        self.open_plugin.updated = None;
+        self.open_plugin.sources = false;
         self.obn_scan(cx);
+        // Плагін уже вибрано: чи є новіший, видно одразу, без окремої кнопки.
+        if active() && !self.open_plugin.busy && !matches!(self.open_plugin.release, Some(Ok(_))) {
+            self.obn_fetch_release(false, window, cx);
+        }
         self.open_app_modal(Rc::new(|ws, _window, cx| ws.open_plugin_modal(cx)), window, cx);
     }
 
@@ -77,21 +104,54 @@ impl Workspace {
         .detach();
     }
 
-    fn obn_fetch_release(&mut self, cx: &mut Context<Self>) {
-        if ui::offline() {
+    /// «Оновити»: згоду на цей плагін людина вже дала, тож це одна дія — запит до GitHub, завантаження,
+    /// підключення. Хід і результат показують вікно плагіна й сторінка «Пристрій».
+    pub(crate) fn obn_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !active() || self.open_plugin.progress.is_some() {
             return;
         }
+        // GitHub уже питають (вікно щойно відкрилося): встановлення почнеться з його відповіддю.
+        if self.open_plugin.busy {
+            self.open_plugin.install_next = true;
+            return;
+        }
+        self.open_plugin.accepted = true;
+        self.open_plugin.updated = None;
+        if self.open_plugin.newer().is_some() {
+            self.obn_install_release(window, cx);
+        } else {
+            self.obn_fetch_release(true, window, cx);
+        }
+    }
+
+    /// `install` — одразу поставити новішу версію.
+    fn obn_fetch_release(&mut self, install: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if ui::offline() {
+            if install {
+                self.toast(ToastKind::Error, tr("Завантаження з GitHub вимкнено в режимі офлайн."), cx);
+            }
+            return;
+        }
+        self.open_plugin.install_next = install;
         self.open_plugin.release = None;
         self.open_plugin.error = None;
         self.open_plugin.busy = true;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let release = cx
                 .background_executor()
                 .spawn(async { cloud::obn::fetch_release(&cloud::http::Curl).map_err(|e| format!("{e:#}")) })
                 .await;
-            this.update(cx, |ws, cx| {
+            this.update_in(cx, |ws, window, cx| {
                 ws.open_plugin.busy = false;
+                let install = std::mem::take(&mut ws.open_plugin.install_next);
+                if install && let Err(e) = &release {
+                    let text = crate::tr_format!("Плагін не оновлено: {e}");
+                    ws.toast(ToastKind::Error, text, cx);
+                }
                 ws.open_plugin.release = Some(release);
+                if install && ws.open_plugin.newer().is_some() {
+                    ws.obn_install_release(window, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -104,6 +164,7 @@ impl Workspace {
     fn obn_changed(&mut self, result: Result<String, String>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_plugin.busy = false;
         self.open_plugin.progress = None;
+        self.open_plugin.outdated = None;
         match result {
             Ok(message) => {
                 self.open_plugin.error = None;
@@ -113,7 +174,13 @@ impl Workspace {
                 }
                 self.toast(ToastKind::Success, message, cx);
             }
-            Err(e) => self.open_plugin.error = Some(e.into()),
+            Err(e) => {
+                // Вікно плагіна може бути закрите: оновлюють і зі сторінки «Пристрій».
+                if self.modal.is_none() {
+                    self.toast(ToastKind::Error, e.clone(), cx);
+                }
+                self.open_plugin.error = Some(e.into());
+            }
         }
         cx.notify();
     }
@@ -151,6 +218,8 @@ impl Workspace {
         self.open_plugin.busy = true;
         self.open_plugin.progress = Some(0.);
         self.open_plugin.cancel = Default::default();
+        let version = release.version.clone();
+        let update = active();
         let cancel = self.open_plugin.cancel.clone();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<f32>();
         let size = release.size.max(1);
@@ -167,7 +236,6 @@ impl Workspace {
                 },
                 &cancel,
             )
-            .map(|_| tr("Відкритий плагін завантажено й підключено"))
             .map_err(|e| format!("{e:#}"))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -187,7 +255,18 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move { worker.join().unwrap_or_else(|_| Err("panic".into())) })
                 .await;
-            this.update_in(cx, |ws, window, cx| ws.obn_changed(result, window, cx)).ok();
+            let result = result.map(|_| {
+                if update {
+                    crate::tr_format!("Відкритий плагін оновлено до {version}")
+                } else {
+                    tr("Відкритий плагін завантажено й підключено")
+                }
+            });
+            this.update_in(cx, |ws, window, cx| {
+                ws.open_plugin.updated = result.is_ok().then_some(version);
+                ws.obn_changed(result, window, cx)
+            })
+            .ok();
         })
         .detach();
         cx.notify();
@@ -220,89 +299,91 @@ impl Workspace {
         self.obn_changed(result, window, cx);
     }
 
-    fn open_plugin_modal(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Версія підключеного плагіна: чи є новіша, хід оновлення і його результат — в одному рядку.
+    fn plugin_version_row(&self, cx: &mut Context<Self>) -> gpui::Div {
         let z = zed();
         let s = &self.open_plugin;
-        let choice = cloud::obn::choice();
-        let installed = cloud::obn::active().is_some();
-        let small = |text: String| div().text_xs().text_color(z.text_muted).child(text);
-        let mut body = div().flex().flex_col().gap(px(10.)).p(px(14.)).text_sm();
-
-        // Попередження — завжди першим.
-        body = body.child(
-            div()
+        let line = |icon: gpui::AnyElement, text: String| {
+            div().flex().items_center().gap(px(8.)).min_h(px(28.)).child(icon).child(div().flex_1().min_w_0().whitespace_normal().child(text))
+        };
+        let mark = |name, color| ui::icon(name).flex_none().text_color(color).into_any_element();
+        if let Some(p) = s.progress {
+            let percent = (p * 100.).round() as u32;
+            return div()
                 .flex()
-                .gap(px(8.))
-                .p(px(10.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(z.warning)
-                .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
-                .child(div().flex_1().min_w_0().whitespace_normal().child(tr(cloud::obn::WARNING_TEXT))),
-        );
-        body = body.child(small(tr(
-            "Плагін отримує ключ слайсера із сервера Bambu, ставить сертифікат на принтер і підписує команду друку. До Slicenv його не вбудовано: джерело вибираєте ви. Код — github.com/persano/open-bamboo-networking.",
-        )));
-
-        // Поточний стан.
-        if let (true, Some(c)) = (installed, &choice) {
-            let source = c.source.label();
-            let version = c.release.clone().unwrap_or_else(|| "—".into());
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(ui::icon(IconName::CircleCheck).text_color(z.success))
-                    .child(div().flex_1().child(crate::tr_format!(
-                        "Підключено: {source}, версія {version}"
-                    ))),
-            );
-            if let Some(text) = outdated_warning() {
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(8.))
-                        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
-                        .child(div().flex_1().min_w_0().text_xs().whitespace_normal().child(text)),
-                );
-            }
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .py(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(tr("Друк і стан через хмару"))
-                            .child(small(tr(
-                                "Вимкнено — друк лише в локальній мережі, без звернень до Bambu Cloud. Увімкнено — друк звідусіль: потрібен вхід в акаунт Bambu, а модель вивантажується в хмару Bambu.",
-                            ))),
-                    )
-                    .child(widgets::switch("obn-cloud", c.cloud).on_click(cx.listener(|ws, _, window, cx| ws.obn_toggle_cloud(window, cx)))),
+                .flex_col()
+                .gap(px(6.))
+                .child(line(ui::spinner("obn-updating"), crate::tr_format!("Завантаження плагіна: {percent} %")).child(self.cancel_plugin_download(cx)))
+                .child(widgets::progress((p * 100.).max(2.)));
+        }
+        if s.busy {
+            return line(ui::spinner("obn-checking"), tr("Перевіряю, чи є новіша версія…"));
+        }
+        let again = |label: &'static str, cx: &mut Context<Self>| {
+            ui::ghost_button("obn-check-again", Some(IconName::RefreshCw), label)
+                .on_click(cx.listener(|ws, _, window, cx| ws.obn_fetch_release(false, window, cx)))
+        };
+        if let Some(r) = s.newer() {
+            let text = match outdated_warning() {
+                Some(text) => text,
+                None => crate::tr_format!("Доступна нова версія {v}", v = r.version),
+            };
+            return line(mark(IconName::TriangleAlert, z.warning), text).child(
+                ui::accent_button("obn-update", IconName::Download, crate::tr_format!("Оновити до {v}", v = r.version), true)
+                    .on_click(cx.listener(|ws, _, window, cx| ws.obn_update(window, cx))),
             );
         }
-
-        // Вхід видно й з вимкненою хмарою: свіжий вхід — це явний запит на хмару, після нього
-        // вона вмикається сама (з видимим рядком і «Вимкнути» в діалозі Bambu Cloud).
-        if installed && !cloud::obn::has_session() {
-            body = body.child(
-                ui::accent_button("obn-login", IconName::Cloud, "Увійти в Bambu Cloud через відкритий плагін", !s.busy)
-                    .when(!s.busy, |d| {
-                        d.on_click(cx.listener(|ws, _, window, cx| {
-                            ws.close_modal(cx);
-                            ws.open_cloud_setup(window, cx)
-                        }))
-                    }),
-            );
+        match (&s.updated, &s.release) {
+            (Some(v), _) => line(mark(IconName::CircleCheck, z.success), crate::tr_format!("Оновлено до {v}. Принтери підключаються знову.")),
+            (None, Some(Ok(_))) => line(mark(IconName::CircleCheck, z.success), tr("Це остання версія")).child(again("Перевірити ще раз", cx)),
+            (None, Some(Err(e))) => line(mark(IconName::TriangleAlert, z.warning), crate::tr_format!("Не вдалося отримати реліз: {e}")).child(again("Перевірити ще раз", cx)),
+            (None, None) => match outdated_warning() {
+                Some(text) => line(mark(IconName::TriangleAlert, z.warning), text),
+                None => div(),
+            },
         }
+    }
 
+    fn cancel_plugin_download(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        ui::ghost_button("obn-cancel", Some(IconName::X), "Скасувати").h(px(28.)).on_click(cx.listener(|ws, _, _, cx| {
+            ws.open_plugin.cancel.store(true, Ordering::Release);
+            cx.notify();
+        }))
+    }
+
+    /// Смуга вгорі сторінки «Пристрій», коли плагін застарів або саме оновлюється.
+    pub(crate) fn plugin_banner(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let busy = self.open_plugin.busy && active();
+        let version = self.open_plugin.outdated();
+        if version.is_none() && !busy {
+            return None;
+        }
+        let z = zed();
+        let row = div().flex().flex_none().items_center().gap(px(10.)).px(px(12.)).py(px(6.)).text_sm().border_b_1().border_color(z.border_variant).bg(z.panel);
+        let text = |t: String| div().flex_1().min_w_0().whitespace_normal().child(t);
+        if busy {
+            let label = match self.open_plugin.progress {
+                Some(p) => crate::tr_format!("Завантаження плагіна: {percent} %", percent = (p * 100.).round() as u32),
+                None => tr("Перевіряю, чи є новіша версія…"),
+            };
+            return Some(row.child(ui::spinner("obn-banner")).child(text(label)).into_any_element());
+        }
+        let version = version?;
+        Some(
+            row.child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+                .child(text(crate::tr_format!(
+                    "Відкритий плагін {version} застарів: принтер може не виконувати команд зі Slicenv."
+                )))
+                .child(ui::accent_button("obn-banner-update", IconName::Download, "Оновити плагін", true).on_click(cx.listener(|ws, _, window, cx| ws.obn_update(window, cx))))
+                .into_any_element(),
+        )
+    }
+
+    /// Вибір джерела: згода, уже встановлені копії, реліз із GitHub.
+    fn plugin_sources(&self, mut body: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        let z = zed();
+        let s = &self.open_plugin;
+        let small = |text: String| div().text_xs().text_color(z.text_muted).child(text);
         // Згода.
         let accepted = s.accepted;
         body = body.child(
@@ -376,7 +457,7 @@ impl Workspace {
                     ui::ghost_button("obn-check-release", Some(IconName::Search), "Перевірити останній реліз").h(px(28.))
                         .border_1()
                         .border_color(z.border_variant)
-                        .on_click(cx.listener(|ws, _, _, cx| ws.obn_fetch_release(cx))),
+                        .on_click(cx.listener(|ws, _, window, cx| ws.obn_fetch_release(false, window, cx))),
                 );
             }
             Some(Err(e)) => {
@@ -389,12 +470,7 @@ impl Workspace {
                     .child(div().text_xs().font_family(crate::theme::MONO_FONT).text_color(z.text_muted).whitespace_normal().child(r.url.clone()))
                     .child(div().text_xs().font_family(crate::theme::MONO_FONT).text_color(z.text_muted).whitespace_normal().child(format!("SHA-256 {}", r.sha256)));
                 if let Some(p) = s.progress {
-                    body = body.child(widgets::progress((p * 100.).max(2.))).child(
-                        ui::ghost_button("obn-cancel", Some(IconName::X), "Скасувати").h(px(28.)).on_click(cx.listener(|ws, _, _, cx| {
-                            ws.open_plugin.cancel.store(true, Ordering::Release);
-                            cx.notify();
-                        })),
-                    );
+                    body = body.child(widgets::progress((p * 100.).max(2.))).child(self.cancel_plugin_download(cx));
                 } else {
                     let page = r.page.clone();
                     body = body.child(
@@ -414,6 +490,105 @@ impl Workspace {
             }
         }
         body = body.child(small(tr("Slicenv звіряє розмір і контрольну суму з опублікованими в релізі. З архіву нічого не запускається.")));
+        body
+    }
+
+    fn open_plugin_modal(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let z = zed();
+        let s = &self.open_plugin;
+        let choice = cloud::obn::choice();
+        let installed = cloud::obn::active().is_some();
+        let small = |text: String| div().text_xs().text_color(z.text_muted).child(text);
+        let mut body = div().flex().flex_col().gap(px(10.)).p(px(14.)).text_sm();
+
+        let warning = div()
+            .flex()
+            .gap(px(8.))
+            .p(px(10.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(z.warning)
+            .child(ui::icon(IconName::TriangleAlert).flex_none().text_color(z.warning))
+            .child(div().flex_1().min_w_0().whitespace_normal().child(tr(cloud::obn::WARNING_TEXT)));
+        let origin = small(tr(
+            "Плагін отримує ключ слайсера із сервера Bambu, ставить сертифікат на принтер і підписує команду друку. До Slicenv його не вбудовано: джерело вибираєте ви. Код — github.com/persano/open-bamboo-networking.",
+        ))
+        .whitespace_normal();
+        // До вибору попередження — перше; у підключеного перший — стан, а попередження нижче.
+        let (first, last) = if installed { (None, Some((warning, origin))) } else { (Some((warning, origin)), None) };
+        if let Some((warning, origin)) = first {
+            body = body.child(warning).child(origin);
+        }
+
+        // Поточний стан.
+        if let (true, Some(c)) = (installed, &choice) {
+            let source = c.source.label();
+            let version = c.release.clone().unwrap_or_else(|| "—".into());
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(ui::icon(IconName::CircleCheck).text_color(z.success))
+                    .child(div().flex_1().child(crate::tr_format!(
+                        "Підключено: {source}, версія {version}"
+                    ))),
+            );
+            body = body.child(self.plugin_version_row(cx));
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .py(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(tr("Друк і стан через хмару"))
+                            .child(small(tr(
+                                "Вимкнено — друк лише в локальній мережі, без звернень до Bambu Cloud. Увімкнено — друк звідусіль: потрібен вхід в акаунт Bambu, а модель вивантажується в хмару Bambu.",
+                            ))),
+                    )
+                    .child(widgets::switch("obn-cloud", c.cloud).on_click(cx.listener(|ws, _, window, cx| ws.obn_toggle_cloud(window, cx)))),
+            );
+        }
+
+        // Вхід видно й з вимкненою хмарою: свіжий вхід — це явний запит на хмару, після нього
+        // вона вмикається сама (з видимим рядком і «Вимкнути» в діалозі Bambu Cloud).
+        if installed && !cloud::obn::has_session() {
+            body = body.child(
+                ui::accent_button("obn-login", IconName::Cloud, "Увійти в Bambu Cloud через відкритий плагін", !s.busy)
+                    .when(!s.busy, |d| {
+                        d.on_click(cx.listener(|ws, _, window, cx| {
+                            ws.close_modal(cx);
+                            ws.open_cloud_setup(window, cx)
+                        }))
+                    }),
+            );
+        }
+
+        // Підключений плагін: інше джерело — на вимогу, щоб стан і оновлення не губилися серед кнопок.
+        if installed && !s.sources {
+            body = body.child(
+                div().flex().child(
+                    ui::ghost_button("obn-sources", Some(IconName::ArrowLeftRight), "Змінити джерело плагіна…")
+                        .border_1()
+                        .border_color(z.border_variant)
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.open_plugin.sources = true;
+                            cx.notify();
+                        })),
+                ),
+            );
+        } else {
+            body = self.plugin_sources(body, cx);
+        }
+        if let Some((warning, origin)) = last {
+            body = body.child(warning).child(origin);
+        }
 
         if let Some(e) = &s.error {
             body = body.child(div().text_color(z.error).whitespace_normal().child(e.clone()));

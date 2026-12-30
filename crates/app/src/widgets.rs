@@ -1166,6 +1166,66 @@ fn field_with(state: &Entity<InputState>, input: Input, window: &Window, cx: &Ap
         .child(input.appearance(false))
 }
 
+/// Рядок, що гортається вбік: тачпадом, Shift + коліщатком або просто коліщатком. Дійшовши до краю,
+/// коліщатко гортає сторінку далі. Край, за яким щось сховано, затінений.
+pub fn side_scroll(id: &'static str, scroll: &gpui::ScrollHandle, content: impl IntoElement) -> gpui::Div {
+    let edge = |left: bool| {
+        let scroll = scroll.clone();
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let before = -scroll.offset().x;
+                let hidden = if left { before } else { scroll.max_offset().x - before };
+                if hidden <= px(1.) {
+                    return;
+                }
+                let shade = gpui::black().opacity(if crate::theme::is_light() { 0.14 } else { 0.42 });
+                window.paint_quad(gpui::fill(
+                    bounds,
+                    gpui::linear_gradient(
+                        if left { 90. } else { 270. },
+                        gpui::linear_color_stop(shade, 0.),
+                        gpui::linear_color_stop(gpui::black().opacity(0.), 1.),
+                    ),
+                ));
+            },
+        )
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(18.))
+        .map(|c| if left { c.left_0() } else { c.right_0() })
+    };
+    // `flex_none` лишає вмісту власну ширину: інакше він стискається до рядка й гортати нічого.
+    let mut row = div().id(id).track_scroll(scroll).flex().w_full().overflow_x_scroll().child(div().flex_none().child(content));
+    // Вертикальний рух тачпада лишається сторінці; коліщатко миші — нижче.
+    row.style().restrict_scroll_to_axis = Some(true);
+    let handle = scroll.clone();
+    div()
+        .relative()
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .on_scroll(move |event, window, cx| {
+            let gpui::ScrollDelta::Lines(lines) = event.delta else { return };
+            if lines.x != 0. || lines.y == 0. {
+                return;
+            }
+            let mut offset = handle.offset();
+            // Крок — третина плитки «Нещодавніх» за поділку: рядок тексту тут замалий.
+            let next = (offset.x + px(lines.y * 28.)).clamp(-handle.max_offset().x, px(0.));
+            if next != offset.x {
+                offset.x = next;
+                handle.set_offset(offset);
+                window.refresh();
+                cx.stop_propagation();
+            }
+        })
+        .child(row)
+        .child(edge(true))
+        .child(edge(false))
+}
+
 /// Прокрутка, яку видно: доки є що гортати, смуга стоїть постійно, а край, за яким щось
 /// сховано, затінений. Займає решту висоти стовпчика.
 pub fn scroll_area(id: &'static str, scroll: &gpui::ScrollHandle, content: impl IntoElement) -> gpui::Div {
@@ -1328,6 +1388,8 @@ pub enum ToastAction {
     Arrange { epoch: u64, plate: u32 },
     /// «Скасувати» видалення всіх об’єктів, доки після нього нічого не змінено.
     UndoDeleteAll { epoch: u64, revision: u64 },
+    /// «Оновити плагін»: завантажує новіший відкритий плагін.
+    UpdatePlugin,
 }
 
 impl ToastAction {
@@ -1338,6 +1400,7 @@ impl ToastAction {
             Self::ReloadSources => "Перезавантажити",
             Self::Arrange { .. } => "Розкласти",
             Self::UndoDeleteAll { .. } => "Скасувати",
+            Self::UpdatePlugin => "Оновити плагін",
         }
     }
 }
@@ -1411,6 +1474,10 @@ impl crate::workspace::Workspace {
             Some(ToastAction::SliceWarnings) => self.show_after_slice_warnings(window, cx),
             Some(ToastAction::ShowSlice { epoch, plate }) => self.show_sliced_plate(epoch, plate, cx),
             Some(ToastAction::ReloadSources) => self.reload_pending_sources(cx),
+            Some(ToastAction::UpdatePlugin) => {
+                self.enter_page(crate::workspace::Page::Device, cx);
+                self.obn_update(window, cx);
+            }
             Some(ToastAction::Arrange { epoch, plate }) => {
                 let index = self.plates.iter().position(|p| p.number == plate);
                 if let Some(index) = index.filter(|_| epoch == self.project_epoch) {
