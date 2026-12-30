@@ -2224,6 +2224,7 @@ fn create_targets(device: &wgpu::Device, width: u32, height: u32, id: u64) -> Ta
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
