@@ -20,7 +20,10 @@ use std::{
 };
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{
+    Mat4, Vec3,
+    camera::rh::{proj, view},
+};
 use wgpu::util::DeviceExt as _;
 
 use super::{COLOR_FORMAT, DEPTH_FORMAT, FlatVertex, MeshVertex, SAMPLES, bed};
@@ -292,10 +295,10 @@ impl LightRig {
         let radius = ((hi - lo) * 0.5).length() + 2.0;
         let back = radius * 2.0 + 10.0;
         let eye = center + key * back;
-        let view = Mat4::look_at_rh(eye, center, Vec3::Z);
+        let view = view::look_at_mat4(eye, center, Vec3::Z);
         // Тінь найвищої точки падає далі за сферу — дальня площина з запасом на неї.
         let far = back + radius + (hi.z - lo.z).max(1.0) / key.z + 20.0;
-        let proj = Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.1, far);
+        let proj = proj::directx::orthographic(-radius, radius, -radius, radius, 0.1, far);
         let shadow_vp = proj * view;
 
         // Згори: XY рамки з запасом під радіус контактної тіні.
@@ -304,8 +307,8 @@ impl LightRig {
         let top_eye = Vec3::new(center.x, center.y, hi.z + 10.0);
         let near = 1.0;
         let top_far = top_eye.z - (lo.z.min(0.0) - 5.0);
-        let top_view = Mat4::look_at_rh(top_eye, center.truncate().extend(lo.z), Vec3::Y);
-        let top_proj = Mat4::orthographic_rh(-half.x, half.x, -half.y, half.y, near, top_far);
+        let top_view = view::look_at_mat4(top_eye, center.truncate().extend(lo.z), Vec3::Y);
+        let top_proj = proj::directx::orthographic(-half.x, half.x, -half.y, half.y, near, top_far);
         let occupancy_vp = top_proj * top_view;
         (
             Self {

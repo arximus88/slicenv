@@ -1,4 +1,7 @@
-use glam::{Mat3, Mat4, Vec3};
+use glam::{
+    Mat3, Mat4, Vec3,
+    camera::rh::{proj, view},
+};
 
 use crate::BED_SIZE;
 
@@ -181,10 +184,10 @@ impl Camera {
     }
 
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
-        let view = Mat4::look_at_rh(self.eye(), self.target, Vec3::Z);
+        let view = view::look_at_mat4(self.eye(), self.target, Vec3::Z);
         // Ближня площина росте з відстанню: зблизька видно окремі лінії, здалеку глибина точна.
         let near = (self.distance * 0.01).clamp(0.05, 2.0);
-        let proj = Mat4::perspective_rh(self.fov_deg.to_radians(), aspect, 5000.0, near);
+        let proj = proj::directx::perspective(self.fov_deg.to_radians(), aspect, 5000.0, near);
         proj * view
     }
 
