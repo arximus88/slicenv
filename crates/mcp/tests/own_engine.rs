@@ -165,6 +165,22 @@ fn the_own_engine_prints_what_orca_would() {
     let limits = slicer::own_engine::review(&own, &store, &p1s, &Overrides::default(), &project, 1, &Default::default()).unwrap();
     let old = ["0.5.0", "0.5.1"].contains(&own.probe().unwrap().version.as_str());
     assert_eq!(limits.iter().any(|l| l.stops && l.text.contains("зі зсувом")), old, "{limits:?}");
+    if !old {
+        for name in ["Bambu Lab P1S 0.4 nozzle", "Bambu Lab X1 Carbon 0.4 nozzle"] {
+            let selection = store.defaults_for_machine(name).unwrap();
+            let slice = |engine: &Engine| {
+                let request = SliceRequest { input: input.clone(), plate: 2, allow_newer_file: false, selection: selection.clone(), overrides: Overrides::default() };
+                slicer::slice_with_engine(engine, &store, &request).unwrap()
+            };
+            let (mine, theirs) = (slice(&own), slice(&orca));
+            let (a, b) = (printed(&gcode(&mine.gcode_3mf, 2)), printed(&gcode(&theirs.gcode_3mf, 2)));
+            for axis in 0..2 {
+                assert!((a.lo[axis] - b.lo[axis]).abs() < 0.1 && (a.hi[axis] - b.hi[axis]).abs() < 0.1, "{name}: {a:?} {b:?}");
+            }
+            let found = mcp::part_ids::find(&mine.gcode_3mf, &project, 2, lo, hi).unwrap();
+            assert_eq!(found.map_or(0, |(ids, _)| ids.len()), 2, "{name}: номери деталей");
+        }
+    }
 
     let review = |project: &Project, overrides: &Overrides| {
         slicer::own_engine::review(&own, &store, &selection, overrides, project, 1, &Default::default()).unwrap()
