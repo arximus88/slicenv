@@ -592,7 +592,8 @@ fn new_state(
         )
     });
     let stage = memory.map_or(Stage::Bed, |m| m.stage);
-    let supports = memory.map_or(SupportView::Dimmed, |m| m.supports);
+    // «Фото» показує готову деталь, а підтримки з неї знімають.
+    let supports = memory.map_or(SupportView::Hidden, |m| m.supports);
     let scene = usize::from(stage == Stage::Floor);
     let support = match supports {
         SupportView::Shown => 0,
