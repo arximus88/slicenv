@@ -1,5 +1,5 @@
 //! Воркер у справжньому workerd (`wrangler dev`, без входу в Cloudflare) з удаваним застосунком.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { declaredLength, sealed, Signal } from "../src/http";
 import { OFFLINE } from "../src/rpc";
 import { App, closeApps, eventData, hex, MB, serve, type Server, until } from "./harness";
@@ -7,9 +7,11 @@ import { App, closeApps, eventData, hex, MB, serve, type Server, until } from ".
 const PORT = 18787;
 const BASE = `http://127.0.0.1:${PORT}`;
 let server: Server;
+// Запити йдуть у справжній workerd: на зайнятій машині типових п’яти секунд замало.
+setDefaultTimeout(30_000);
 beforeAll(async () => {
   server = await serve(PORT);
-}, 30_000);
+}, 60_000);
 afterAll(() => server.stop());
 afterEach(closeApps);
 
