@@ -21,7 +21,7 @@
     },
     "conformal_infill": {
       "label": "Konforme Füllung",
-      "tooltip": "Lässt die spärliche Füllung der Kontur jeder Schicht folgen, statt parallele Linien zu verwenden. Bei länglichen oder gekrümmten Formen strahlen die Linien von einem Zentrum aus. Gilt für Zig Zag, Cross Zag, Geradlinig, Ausgerichtet geradlinig und Locked-Zag-Haut."
+      "tooltip": "Lässt die Füllung der Kontur jeder Schicht folgen, statt parallele Linien zu verwenden. Bei länglichen oder gekrümmten Formen strahlen die Linien von einem Zentrum aus. Gilt für Zig Zag, Cross Zag, Geradlinig, Ausgerichtet geradlinig und Locked-Zag-Haut."
     },
     "conformal_link_flip_layers": {
       "label": "Umgekehrte Schichten",
@@ -44,7 +44,7 @@
     },
     "conformal_ray_count": {
       "label": "Anzahl radialer Linien",
-      "tooltip": "Anzahl der radialen Linien um das Zentrum. 0 nutzt die Anzahl aus der spärlichen Fülldichte. Ein positiver Wert gibt die Anzahl der radialen Linien an, aufgerundet auf eine gerade Zahl von mindestens 4."
+      "tooltip": "Anzahl der radialen Linien um das Zentrum. 0 nutzt die Anzahl aus der Fülldichte. Ein positiver Wert gibt die Anzahl der radialen Linien an, aufgerundet auf eine gerade Zahl von mindestens 4."
     },
     "conformal_stagger": {
       "label": "Schichtversatz",
@@ -362,7 +362,7 @@
       "effect": "Festigkeit und Dichtheit des Bodens: mehr Schichten sind stabiler, aber langsamer."
     },
     "bottom_shell_thickness": {
-      "effect": "Festigkeit des Bodens: die Engine fügt Schichten hinzu, wenn sie für diese Dicke nicht ausreichen."
+      "effect": "Festigkeit des Bodens: Die Engine fügt Schichten hinzu, wenn sie für diese Dicke nicht ausreichen."
     },
     "bottom_surface_pattern": {
       "effect": "Aussehen der Unterseite. Die Festigkeit ändert sich kaum."
@@ -374,13 +374,13 @@
       "effect": "Druckbetthaftung: ein dünner Rand rund um das Teil, der nach dem Drucken abgebrochen wird."
     },
     "brim_width": {
-      "effect": "Druckbetthaftung: ein breiterer Rand hält besser, braucht aber länger zum Entfernen."
+      "effect": "Druckbetthaftung: Ein breiterer Rand hält besser, lässt sich aber langsamer entfernen."
     },
     "cool_plate_temp": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "cool_plate_temp_initial_layer": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "default_acceleration": {
       "effect": "Zeit und Qualität: höher ist schneller, kann aber Wellen an Ecken hinterlassen."
@@ -392,25 +392,25 @@
       "effect": "Ob in der Luft hängende Teile gedruckt werden können. Kostet Zeit, Kunststoff und hinterlässt Spuren nach dem Entfernen."
     },
     "eng_plate_temp": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "eng_plate_temp_initial_layer": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "filament_flow_ratio": {
       "effect": "Genauigkeit und Aussehen: zu wenig hinterlässt Lücken, zu viel bildet Knubbel."
     },
     "filament_max_volumetric_speed": {
-      "effect": "Wie schnell sich dieser Kunststoff maximal drucken lässt. Zu hoch eingestellt werden Wände schwach und lückenhaft."
+      "effect": "Wie schnell sich dieser Kunststoff maximal drucken lässt. Bei einem zu hohen Wert werden Wände schwach und lückenhaft."
     },
     "filament_retraction_length": {
       "effect": "Fädenziehen: mehr Rückzug ist sauberer, zu viel verstopft die Düse."
     },
     "filament_z_hop": {
-      "effect": "Verhindert, dass die Düse das Teil streift: sie hebt vor Bewegungen ab. Kann Fädenziehen verstärken."
+      "effect": "Verhindert, dass die Düse das Teil streift: Sie hebt vor Bewegungen ab. Kann Fädenziehen verstärken."
     },
     "fill_multiline": {
-      "effect": "Festigkeit: jede Fülllinie wird mehrfach nebeneinander gedruckt."
+      "effect": "Festigkeit: Jede Fülllinie wird mehrfach nebeneinander gedruckt."
     },
     "flush_into_infill": {
       "effect": "Spart Kunststoff: Farbreste landen im Inneren des Teils statt im Abfall."
@@ -425,10 +425,10 @@
       "effect": "Aussehen und Haptik: Wände werden rau. Maße sind weniger genau und der Druck dauert länger."
     },
     "hot_plate_temp": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "hot_plate_temp_initial_layer": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "infill_direction": {
       "effect": "Festigkeit nach Richtung: der Winkel, in dem die Fülllinien verlaufen."
@@ -437,22 +437,22 @@
       "effect": "Festigkeit: wie weit die Füllung in die Wand greift. Zu wenig löst sich ab, zu viel drückt außen durch."
     },
     "initial_layer_print_height": {
-      "effect": "Druckbetthaftung: eine dickere erste Schicht verzeiht ein unebenes Druckbett, eine dünnere ergibt eine glattere Unterseite."
+      "effect": "Druckbetthaftung: Eine dickere erste Schicht verzeiht ein unebenes Druckbett, eine dünnere ergibt eine glattere Unterseite."
     },
     "initial_layer_speed": {
       "effect": "Druckbetthaftung: langsamer ist sicherer."
     },
     "inner_wall_speed": {
-      "effect": "Zeit: diese Wände liegen innen und können schneller gedruckt werden."
+      "effect": "Zeit: Diese Wände liegen innen und können schneller gedruckt werden."
     },
     "internal_solid_infill_pattern": {
       "effect": "Festigkeit und Sauberkeit der massiven Schichten im Inneren. Von außen nicht sichtbar."
     },
     "internal_solid_infill_speed": {
-      "effect": "Zeit: diese Schichten liegen innen und beeinflussen das Aussehen nicht."
+      "effect": "Zeit: Diese Schichten liegen innen und beeinflussen das Aussehen nicht."
     },
     "ironing_type": {
-      "effect": "Aussehen: die Düse fährt noch einmal über die Oberseite, um sie zu glätten. Der Druck dauert länger."
+      "effect": "Aussehen: Die Düse fährt noch einmal über die Oberseite, um sie zu glätten. Der Druck dauert länger."
     },
     "layer_height": {
       "effect": "Zeit und Qualität: dünnere Schichten ergeben glattere Schrägen, dauern aber länger; dickere sind schneller und gröber."
@@ -467,10 +467,10 @@
       "effect": "Haftung der ersten Schicht: etwas heißer ist sicherer."
     },
     "only_one_wall_first_layer": {
-      "effect": "Aussehen der Unterseite: eine einzelne Wand lässt mehr vom Muster der ersten Schicht sichtbar."
+      "effect": "Aussehen der Unterseite: Eine einzelne Wand lässt mehr vom Muster der ersten Schicht sichtbar."
     },
     "only_one_wall_top": {
-      "effect": "Aussehen der Oberseite: eine einzelne Wand lässt mehr vom Oberseitenmuster sichtbar."
+      "effect": "Aussehen der Oberseite: Eine einzelne Wand lässt mehr vom Oberseitenmuster sichtbar."
     },
     "outer_wall_acceleration": {
       "effect": "Qualität: niedriger ergibt sauberere Ecken auf der sichtbaren Oberfläche."
@@ -485,7 +485,7 @@
       "effect": "Druckbetthaftung: eine zusätzliche Basis unter dem Teil. Langsamer, mehr Kunststoff, rauere Unterseite."
     },
     "reduce_crossing_wall": {
-      "effect": "Saubere Oberflächen: die Düse umfährt Wände, sodass weniger Fäden entstehen. Der Druck dauert etwas länger."
+      "effect": "Saubere Oberflächen: Die Düse umfährt Wände, sodass weniger Fäden entstehen. Der Druck dauert etwas länger."
     },
     "seam_position": {
       "effect": "Aussehen: wo die sichtbare Linie verläuft, an der jede Schicht entlang der Wand beginnt."
@@ -494,7 +494,7 @@
       "effect": "Sauberer Start: Linien rund um das Teil, die die Düse vorbereiten."
     },
     "slow_down_for_layer_cooling": {
-      "effect": "Qualität kleiner Teile: jede Schicht hat Zeit zum Abkühlen, aber der Druck dauert länger."
+      "effect": "Qualität kleiner Teile: Jede Schicht hat Zeit zum Abkühlen, aber der Druck dauert länger."
     },
     "sparse_infill_density": {
       "effect": "Festigkeit, Gewicht und Zeit: dichter ist stabiler, aber schwerer und langsamer. 10–20 % reichen für Alltagsteile; über 50 % sind selten nötig."
@@ -503,34 +503,34 @@
       "effect": "Festigkeit und Zeit: gitterartige und 3D-Muster tragen Lasten aus allen Richtungen, einfache Linien sind schneller."
     },
     "sparse_infill_speed": {
-      "effect": "Zeit: die Füllung ist unsichtbar, daher lässt sich hier am sichersten beschleunigen."
+      "effect": "Zeit: Die Füllung ist unsichtbar, daher lässt sich hier am sichersten beschleunigen."
     },
     "spiral_mode": {
       "effect": "Für Vasen: eine einzige durchgehende Wand ohne Naht, Füllung oder Oberseite. Glatt, aber nicht stabil."
     },
     "supertack_plate_temp": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "supertack_plate_temp_initial_layer": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "support_on_build_plate_only": {
       "effect": "Spuren am Teil: Stützen wachsen nur vom Druckbett, niemals vom Modell selbst."
     },
     "support_threshold_angle": {
-      "effect": "Menge der Stützen: ein kleinerer Winkel bedeutet weniger Stützen, aber Überhänge können durchhängen."
+      "effect": "Menge der Stützen: Ein kleinerer Winkel bedeutet weniger Stützen, aber Überhänge können durchhängen."
     },
     "support_top_z_distance": {
-      "effect": "Entfernen und Aussehen: ein größerer Abstand löst sich leichter, ein kleinerer ergibt eine glattere Oberfläche."
+      "effect": "Entfernen und Aussehen: Ein größerer Abstand löst sich leichter, ein kleinerer ergibt eine glattere Oberfläche."
     },
     "support_type": {
       "effect": "Entfernen und Kunststoff: Baumstützen lösen sich leichter und verbrauchen weniger, normale tragen flache Bereiche besser."
     },
     "textured_plate_temp": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "textured_plate_temp_initial_layer": {
-      "effect": "Druckbetthaftung: ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
     },
     "timelapse_type": {
       "effect": "Nur für Video: wie sich der Druckkopf für Zeitraffer-Aufnahmen bewegt. Kann Zeit kosten."
@@ -539,13 +539,13 @@
       "effect": "Farbtiefe: wie viele Schichten die Farbe von oben nach unten reicht."
     },
     "top_one_wall_type": {
-      "effect": "Aussehen der Oberseite: eine einzelne Wand lässt mehr Platz für das Muster. Die Festigkeit ändert sich kaum."
+      "effect": "Aussehen der Oberseite: Eine einzelne Wand lässt mehr Platz für das Muster. Die Festigkeit ändert sich kaum."
     },
     "top_shell_layers": {
       "effect": "Geschlossene Oberseite und Festigkeit: bei zu wenigen Schichten scheint die Füllung durch."
     },
     "top_shell_thickness": {
-      "effect": "Geschlossene Oberseite: die Engine fügt Schichten hinzu, wenn sie für diese Dicke nicht ausreichen."
+      "effect": "Geschlossene Oberseite: Die Engine fügt Schichten hinzu, wenn sie für diese Dicke nicht ausreichen."
     },
     "top_surface_pattern": {
       "effect": "Aussehen der Oberseite. Die Festigkeit ändert sich kaum."
