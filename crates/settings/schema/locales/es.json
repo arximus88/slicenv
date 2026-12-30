@@ -23,16 +23,16 @@
     "conformal_link_flip_layers": {
       "label": "Capas invertidas",
       "full_label": "Capas invertidas de relleno conforme",
-      "tooltip": "Número de capas consecutivas que invierten el zigzag (comienzan desde el borde opuesto). 0 desactiva la inversión. 1 directa y 1 invertida invierte cada segunda capa."
+      "tooltip": "Número de capas consecutivas con el zigzag invertido (comienzan desde el borde opuesto). 0 desactiva la inversión. Con «Capas directas» en 1 y «Capas invertidas» en 1 se invierte una de cada dos capas."
     },
     "conformal_link_keep_layers": {
       "label": "Capas directas",
       "full_label": "Capas directas de relleno conforme",
-      "tooltip": "Número de capas consecutivas que mantienen el zigzag directo. Junto con Capas invertidas se repite: N directas y luego M invertidas. 0 invierte desde la primera capa."
+      "tooltip": "Número de capas consecutivas que mantienen el zigzag directo. Junto con «Capas invertidas», el ciclo se repite: N directas y luego M invertidas. 0 invierte desde la primera capa."
     },
     "conformal_pole": {
       "label": "Centro radial",
-      "tooltip": "Origen del centro radial. Cada capa elige un centro en esa capa. Eje ajusta una única línea 3D a través de esos centros. Curva suave ajusta una curva para que el centro no salte entre capas.",
+      "tooltip": "Origen del centro radial. «Cada capa» elige un centro en cada capa. «Eje» ajusta una única línea 3D a través de esos centros. «Curva suave» ajusta una curva para que el centro no salte entre capas.",
       "enum_labels": [
         "Cada capa",
         "",
@@ -41,11 +41,11 @@
     },
     "conformal_ray_count": {
       "label": "Número de líneas radiales",
-      "tooltip": "Cuántas líneas radiales rodean el centro. 0 usa el número derivado de la densidad de relleno disperso. Un valor positivo fija el número de líneas radiales, redondeado hacia arriba al número par más cercano de al menos 4."
+      "tooltip": "Cuántas líneas radiales rodean el centro. 0 usa el número derivado de la densidad de relleno disperso. Un valor positivo fija el número de líneas radiales, redondeado hacia arriba a un número par no inferior a 4."
     },
     "conformal_stagger": {
       "label": "Desfase entre capas",
-      "tooltip": "Cómo se desplazan las capas adyacentes. Desactivado apila el mismo trazado. Alternar mantiene las mismas direcciones de línea, pero conecta cada línea con la vecina del lado opuesto, lo que mejora la adhesión entre capas.",
+      "tooltip": "Cómo se desplazan las capas adyacentes. «Desactivado» apila el mismo trazado. «Alternar» mantiene las mismas direcciones de línea, pero conecta cada línea con la vecina del lado opuesto, lo que mejora la adhesión entre capas.",
       "enum_labels": [
         "",
         "Alternar"
@@ -70,7 +70,7 @@
     },
     "default_nozzle_volume_type": {
       "tooltip": "Tipo de volumen de boquilla predeterminado para los extrusores de esta impresora",
-      "label": "Tipo de volumen de boquilla predeterminado."
+      "label": "Tipo de volumen de boquilla predeterminado"
     },
     "diameter_limit": {
       "tooltip": "Límite de diámetro"
@@ -149,7 +149,7 @@
       "tooltip": "Indica si hay un conmutador de filamento conectado a la impresora"
     },
     "head_wrap_detect_zone": {
-      "label": "Zona de detección de envoltura del cabezal"
+      "label": "Zona de detección de acumulación en el cabezal"
     },
     "hole_coef_1": {
       "tooltip": "Coeficiente de orificio 1"
@@ -169,12 +169,12 @@
     "host_type": {
       "enum_labels": [
         "PrusaLink",
-        "OctoPrint",
-        "Duet",
-        "FlashAir",
-        "AstroBox",
-        "Repetier",
-        "AstroBox",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
         "Repetier",
         "",
         "",
