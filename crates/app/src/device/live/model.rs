@@ -49,6 +49,28 @@ pub fn read_gcode(path: &Path, plate: u32) -> anyhow::Result<String> {
     Ok(text)
 }
 
+/// Кінець сегмента з кроком 0,02 мм: 6 байтів замість 12. Переїзд має від’ємну висоту.
+#[derive(Clone, Copy)]
+struct End([i16; 3]);
+
+impl End {
+    const STEP: f32 = 0.02;
+
+    fn new(s: &gcode::Segment) -> Self {
+        let [x, y, z] = (s.to / Self::STEP).round().to_array().map(|v| v as i16);
+        Self([x, y, if s.is_extrusion { z.max(0) } else { -1 - z.max(0) }])
+    }
+
+    fn at(self) -> Vec3 {
+        let [x, y, z] = self.0;
+        Vec3::new(f32::from(x), f32::from(y), f32::from(if z < 0 { -1 - z } else { z })) * Self::STEP
+    }
+
+    fn is_extrusion(self) -> bool {
+        self.0[2] >= 0
+    }
+}
+
 /// Те з траєкторії, що потрібно під час друку. Самі сегменти після побудови буферів звільняються:
 /// вони займають більше, ніж усе інше разом.
 pub struct Track {
@@ -56,12 +78,15 @@ pub struct Track {
     layers: Toolpath,
     /// Час кожного сегмента, с.
     times: Vec<f32>,
+    /// Куди веде кожен сегмент.
+    ends: Vec<End>,
     clock: Option<(usize, LayerClock)>,
 }
 
 impl Track {
     pub fn new(toolpath: Toolpath) -> Self {
         let times = toolpath.segments.iter().map(|s| s.time).collect();
+        let ends = toolpath.segments.iter().map(End::new).collect();
         let layers = Toolpath {
             segments: Vec::new(),
             markers: Vec::new(),
@@ -69,7 +94,7 @@ impl Track {
             filament: Vec::new(),
             ..toolpath
         };
-        Self { layers, times, clock: None }
+        Self { layers, times, ends, clock: None }
     }
 
     pub fn layer_count(&self) -> usize {
@@ -92,6 +117,26 @@ impl Track {
         }
         let moves = self.clock.as_ref().map_or(0, |(_, clock)| clock.moves_at(inside));
         (0..shown, (segments.start + moves).min(segments.end))
+    }
+
+    /// Лінії (звідки, куди), надруковані перед сегментом `until`, найновіша перша: не довше
+    /// за `length` мм і не далі початку верхнього шару. Якщо в ньому ще нічого немає — остання лінія
+    /// попереднього: головка саме там.
+    pub fn lines_before(&self, until: usize, layers: &Range<usize>, length: f32) -> Vec<[Vec3; 2]> {
+        let start = layers.end.checked_sub(1).map_or(0, |top| self.layer(top).segment_range.start);
+        let (mut lines, mut left) = (Vec::new(), length);
+        for i in (1..until.min(self.ends.len())).rev() {
+            if left <= 0.0 || (i < start && !lines.is_empty()) {
+                break;
+            }
+            if !self.ends[i].is_extrusion() {
+                continue;
+            }
+            let line = [self.ends[i - 1].at(), self.ends[i].at()];
+            left -= line[0].distance(line[1]);
+            lines.push(line);
+        }
+        lines
     }
 
     /// Кінець шару `layer` (номер від принтера): далі рухати нічого.
@@ -148,9 +193,19 @@ pub struct Model {
     /// Показане зараз: шари й сегмент, на якому зупинено верхній.
     shown: Option<(Range<usize>, usize)>,
     pub dirty: bool,
+    /// Останні надруковані лінії: на них стоїть позначка місця друку.
+    lines: Vec<[Vec3; 2]>,
+    /// Друк стоїть: позначка сіра.
+    pub paused: bool,
 }
 
 impl Model {
+    /// Позначка місця друку для чинної камери; викликати перед кожним кадром.
+    pub fn mark_head(&mut self, size: (u32, u32), scale: f32) {
+        let mark = viewer::head_mark::head_mark(&self.camera, size, scale, &self.lines, self.paused);
+        self.renderer.set_overlay(&mark);
+    }
+
     /// Ставить модель на місце друку; `true` — картинка змінилася.
     pub fn place(&mut self, layer: u32, inside: f32) -> bool {
         let place = self.track.place(layer, inside);
@@ -163,6 +218,11 @@ impl Model {
         // Габарит майбутньої моделі: поки перший шар не почався, на столі порожньо.
         let growing = !layers.is_empty() && layers.end < self.track.layer_count();
         self.renderer.set_hover(growing.then_some(self.bounds));
+        self.lines = if layers.is_empty() {
+            Vec::new()
+        } else {
+            self.track.lines_before(until, &layers, viewer::head_mark::TRAIL)
+        };
         self.shown = Some(place);
         self.dirty = true;
         true
@@ -243,6 +303,8 @@ pub fn load(
         bed,
         shown: None,
         dirty: true,
+        lines: Vec::new(),
+        paused: false,
     })))
 }
 
@@ -291,6 +353,27 @@ mod tests {
         // Номер, більший за кількість шарів, за межі не виводить.
         assert_eq!(track.place(9, 1e6), (0..3, ranges[2].end));
         assert_eq!(track.end_of(0), 0);
+    }
+
+    #[test]
+    fn the_mark_follows_the_last_printed_lines() {
+        let toolpath = three_layers();
+        let ranges: Vec<_> = toolpath.layers.iter().map(|l| l.segment_range.clone()).collect();
+        let last = |until| {
+            let i = (0..until).rev().find(|i| toolpath.segments[*i].is_extrusion).unwrap();
+            [toolpath.segments[i].from, toolpath.segments[i].to]
+        };
+        let expected = [last(ranges[1].end), last(ranges[1].start)];
+        let track = Track::new(toolpath);
+        let lines = track.lines_before(ranges[1].end, &(0..2), 60.0);
+        assert_eq!(lines.len(), 4, "лише верхній шар");
+        let near = |a: [Vec3; 2], b: [Vec3; 2]| a[0].distance(b[0]) < 0.03 && a[1].distance(b[1]) < 0.03;
+        assert!(near(lines[0], expected[0]), "{lines:?}");
+        assert_eq!(track.lines_before(ranges[1].end, &(0..2), 15.0).len(), 2);
+        // Шар щойно почався: головка там, де закінчила попередній.
+        let lines = track.lines_before(ranges[1].start, &(0..2), 60.0);
+        assert!(lines.len() == 1 && near(lines[0], expected[1]), "{lines:?}");
+        assert!(track.lines_before(0, &(0..1), 60.0).is_empty());
     }
 
     #[test]

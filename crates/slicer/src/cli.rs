@@ -1338,10 +1338,11 @@ fn engine_warnings<'a>(messages: Vec<String>, log: impl Iterator<Item = &'a str>
 }
 
 /// Рядок журналу рушія, вартий показу як попередження. «No substitutions performed» —
-/// звіт про те, що нічого не замінено, а не попередження.
+/// звіт про те, що нічого не замінено, а «load_presets enter, substitution_rule 1, …»
+/// (OrcaSlicer 2.5.5) — слід виклику функції; обидва не попередження.
 fn log_warning(line: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
-    if lower.contains("no substitutions") {
+    if lower.contains("no substitutions") || lower.contains("substitution_rule") {
         return None;
     }
     ["unknown option", "unrecognized", "substitut", "out of range"]
@@ -1387,6 +1388,7 @@ mod tests {
     #[test]
     fn log_warning_skips_reports_of_no_substitutions() {
         assert_eq!(log_warning("no substitutions performed from file machine.json"), None);
+        assert_eq!(log_warning("load_presets enter, substitution_rule 1, preferred printer_model_id "), None);
         assert_eq!(log_warning("[info] loading model"), None);
         assert_eq!(
             log_warning("substituted value of layer_height").as_deref(),
