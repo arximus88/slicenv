@@ -107,6 +107,8 @@ impl Workspace {
                 (_, true) => "file",
                 _ => "slice",
             }),
+            // Готовий `.gcode.3mf`: показана пластина й скільки їх у файлі.
+            "file": self.shown_file().map(|(_, plate)| json!([plate.number, self.file_plate_count()])),
             "layer_count": self.preview.as_ref().map(|p| p.toolpath.layer_count()),
             "instant_drawing": self.instant.drawing(),
             // Смуги шарів і ходів: чи розгорнуто, рядок меню, завжди показані блоки.

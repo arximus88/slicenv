@@ -791,7 +791,7 @@ impl Workspace {
     ) {
         let known: Vec<_> = paths.into_iter().filter(|p| crate::library::is_library_file(p)).collect();
         let (gcode, paths): (Vec<_>, Vec<_>) =
-            known.iter().cloned().partition(|p| crate::workspace::is_gcode(p));
+            known.iter().cloned().partition(|p| crate::workspace::is_gcode(p) || crate::ready_file::is_sliced_name(p));
         if known.is_empty() {
             self.toast(ToastKind::Warning, crate::i18n::tr("Slicenv відкриває STL, OBJ, 3MF і G-code"), cx);
             return;

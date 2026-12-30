@@ -61,6 +61,7 @@ mod preset_manage;
 mod profile_fetch;
 mod process_hints;
 mod ready;
+mod ready_file;
 mod project_bar;
 mod project_values;
 mod tabs;

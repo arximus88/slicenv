@@ -1,12 +1,160 @@
-//! Поради перед відправкою на друк (IDEAS, «Preflight перед відправкою»): зайнятий
-//! принтер, інше сопло чи тип столу, інший філамент. Лише поради — нічого не блокує,
-//! кнопка «Друкувати» лишається доступною. Дані беруться лише з того, що застосунок уже
-//! знає (останній знімок стану принтера, метадані нарізки, вибір користувача): жодних
-//! нових команд чи запитів до принтера. Даних нема або є сумнів — поради нема.
+//! Перевірки перед відправкою на друк. Дві окремі частини:
+//!
+//! - [`clear`] вирішує, чи можна надсилати взагалі. Без її дозволу ([`Cleared`]) завдання не
+//!   приймає жоден маршрут: ні мережа, ні хмара, ні Klipper, ні Bambu Connect.
+//! - [`preflight`] — поради (IDEAS, «Preflight перед відправкою»): зайнятий принтер, інше сопло чи
+//!   тип столу, інший філамент. Вони нічого не блокують. Даних нема або є сумнів — поради нема.
+//!
+//! Дані беруться лише з того, що застосунок уже знає (останній знімок стану принтера, метадані
+//! нарізки, вибір користувача): жодних нових команд чи запитів до принтера.
 
 use cloud::PrinterStatus;
 
 use super::{bed_type_label, job, print_paths};
+
+/// Дозвіл надіслати файл. Створює його лише [`clear`], тож новий маршрут не може оминути перевірку.
+#[derive(Clone, Copy, Debug)]
+pub struct Cleared(());
+
+#[cfg(test)]
+impl Cleared {
+    pub fn for_test() -> Self {
+        Self(())
+    }
+}
+
+/// Куди йде файл.
+#[derive(Clone, Copy, Debug)]
+pub enum Target<'a> {
+    /// Принтер Bambu Lab через локальну мережу чи хмару; `nozzle` — діаметр, який він повідомив.
+    Printer { model: &'a str, nozzle: Option<f64> },
+    Klipper,
+    /// Bambu Connect: принтер вибирають там. У Slicenv теж може бути вибраний — його модель і сопло.
+    Connect { selected: Option<(&'a str, Option<f64>)> },
+}
+
+/// Що надсилається.
+#[derive(Clone, Copy, Debug)]
+pub struct Check<'a> {
+    /// Готовий файл, нарізаний раніше чи в іншій програмі, а не пластина відкритого проєкту.
+    pub file: bool,
+    /// Код моделі принтера, для якої нарізано.
+    pub model: Option<&'a str>,
+    /// Діаметр сопла нарізки, мм.
+    pub nozzle: Option<f64>,
+    /// Скільки різних філаментів витрачає пластина; 0 — невідомо.
+    pub filaments: usize,
+    pub to: Target<'a>,
+}
+
+/// Чому надсилати не можна.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stop {
+    /// Файл не каже, для якого принтера його нарізано, або такої моделі Slicenv не знає.
+    ModelUnknown,
+    /// Модель вибраного принтера ще невідома.
+    PrinterUnknown,
+    /// Нарізано для іншої моделі: назви моделі файлу й принтера.
+    OtherModel { file: bool, sliced: String, target: String },
+    /// На принтері інше сопло, мм.
+    OtherNozzle { sliced: f64, target: f64 },
+    /// Скільки філаментів потрібно; зіставити їх із котушками діалог не вміє.
+    Filaments(usize),
+    FilamentsUnknown,
+    /// Моделі принтера з Klipper Slicenv не знає.
+    Klipper,
+}
+
+impl Stop {
+    /// Пояснення в діалозі: що не так і що зробити.
+    pub fn text(&self) -> String {
+        let tr = crate::i18n::tr;
+        let mm = |v: &f64| crate::i18n::decimal(&v.to_string());
+        match self {
+            Self::ModelUnknown => tr("У файлі не вказано відомої моделі принтера, тому перевірити, чи підходить він для вибраного принтера, неможливо. Наріжте модель заново для свого принтера."),
+            Self::PrinterUnknown => tr("Модель принтера ще невідома: виберіть її на сторінці «Пристрій»"),
+            Self::OtherModel { file: false, sliced, target } => crate::tr_format!(
+                "Модель нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте модель для {target}."
+            ),
+            Self::OtherModel { file: true, sliced, target } => crate::tr_format!(
+                "Файл нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте модель заново для {target}."
+            ),
+            Self::OtherNozzle { sliced, target } => {
+                let (sliced, target) = (mm(sliced), mm(target));
+                crate::tr_format!(
+                    "Файл нарізано для сопла {sliced} мм, а на принтері встановлено сопло {target} мм. Установіть сопло {sliced} мм або наріжте модель заново."
+                )
+            }
+            Self::Filaments(n) => crate::tr_format!(
+                "Ця пластина потребує кількох філаментів ({n}). Slicenv надсилає готовий файл лише для друку однією зовнішньою котушкою й не може зіставити філаменти файлу зі слотами AMS. Надішліть цей файл із Bambu Studio."
+            ),
+            Self::FilamentsUnknown => tr("У файлі не вказано, які філаменти потрібні пластині, тому зіставити їх із котушками принтера неможливо. Наріжте модель заново."),
+            Self::Klipper => tr("Slicenv не знає моделі принтера з Klipper, тому не може перевірити, чи нарізано файл саме для нього. Завантажте файл через вебінтерфейс принтера."),
+        }
+    }
+
+    /// Коротка причина поруч із неактивною кнопкою.
+    pub fn short(&self) -> &'static str {
+        match self {
+            Self::ModelUnknown => "Модель принтера у файлі невідома",
+            Self::PrinterUnknown => "Модель вибраного принтера невідома",
+            Self::OtherModel { .. } => "Файл нарізано для іншого принтера",
+            Self::OtherNozzle { .. } => "На принтері встановлено інше сопло",
+            Self::Filaments(_) => "Пластина потребує кількох філаментів",
+            Self::FilamentsUnknown => "Філаменти пластини невідомі",
+            Self::Klipper => "Файл не можна перевірити для цього принтера",
+        }
+    }
+
+    /// Стан маршруту: він справний, але саме цей файл ним не піде.
+    pub fn status(&self) -> &'static str {
+        match self {
+            Self::OtherModel { .. } => "Інша модель",
+            _ => "Файл не підходить",
+        }
+    }
+}
+
+/// Чи можна надіслати файл. Нарізку проєкту зупиняє лише інша модель принтера, і тільки там, де
+/// принтер вибрано в Slicenv: решту людина щойно бачила в налаштуваннях. Про готовий файл відомо
+/// тільки те, що він сам каже, тож невідоме теж зупиняє.
+pub fn clear(c: &Check) -> Result<Cleared, Stop> {
+    let name = |code: &str| ::lan::model_name(code.trim()).to_owned();
+    let other = |model: &str, target: &str| Stop::OtherModel { file: c.file, sliced: name(model), target: name(target) };
+    if !c.file {
+        return match (c.to, c.model) {
+            (Target::Printer { model, .. }, Some(sliced)) if print_paths::model_mismatch(sliced, model) => {
+                Err(other(sliced, model))
+            }
+            _ => Ok(Cleared(())),
+        };
+    }
+    let target = match c.to {
+        Target::Klipper => return Err(Stop::Klipper),
+        Target::Printer { model, nozzle } => Some((model, nozzle)),
+        Target::Connect { selected } => selected,
+    };
+    let sliced = c.model.map(str::trim).filter(|m| !m.is_empty()).ok_or(Stop::ModelUnknown)?;
+    let known = |code: &str| ::lan::model_name(code) != code;
+    match target {
+        Some((model, _)) if model.trim().is_empty() => return Err(Stop::PrinterUnknown),
+        // Новіша за Slicenv модель, однакова з обох боків, — не перешкода.
+        Some((model, _)) if !print_paths::model_mismatch(sliced, model) => {}
+        _ if !known(sliced) => return Err(Stop::ModelUnknown),
+        Some((model, _)) => return Err(other(sliced, model)),
+        None => {}
+    }
+    if let (Some(sliced), Some((_, Some(target)))) = (c.nozzle, target)
+        && (sliced - target).abs() > 0.02
+    {
+        return Err(Stop::OtherNozzle { sliced, target });
+    }
+    match c.filaments {
+        0 => Err(Stop::FilamentsUnknown),
+        1 => Ok(Cleared(())),
+        n => Err(Stop::Filaments(n)),
+    }
+}
 
 /// Одна порада: про що вона й готовий текст для показу.
 pub struct Advice {
@@ -51,6 +199,8 @@ pub enum Kind {
 /// Усе, що вже відомо застосунку на момент відправлення. `None` і порожні значення —
 /// «невідомо», відповідної поради не буде.
 pub struct Inputs<'a> {
+    /// Готовий файл: налаштування відкритого проєкту його не стосуються.
+    pub file: bool,
     /// Останній знімок стану вибраного принтера; `None` — стану ще не отримано.
     pub status: Option<&'a PrinterStatus>,
     /// Код моделі, для якої нарізано файл (`printer_model_id` у slice_info), напр. `N2S`.
@@ -129,6 +279,18 @@ fn nozzle_advice(i: &Inputs) -> Option<Advice> {
         .is_some_and(|m| print_paths::model_mismatch(m, i.printer_model))
     {
         return None;
+    }
+    if i.file {
+        // Відоме інше сопло блокує друк ([`clear`]); невідоме людина має перевірити сама.
+        let text = match (i.sliced_nozzle.map(nozzle_mm), i.status.and_then(|s| s.nozzle_diameter)) {
+            (Some(_), Some(_)) => return None,
+            (Some(sliced), None) => {
+                let sliced = crate::i18n::decimal(&sliced.to_string());
+                crate::tr_format!("Файл нарізано для сопла {sliced} мм. Діаметр сопла, установленого на принтері, невідомий. Перевірте його перед друком.")
+            }
+            (None, _) => crate::i18n::tr("У файлі не вказано діаметр сопла. Перевірте перед друком, для якого сопла його нарізано."),
+        };
+        return Some(Advice { kind: Kind::Nozzle, text, row: None });
     }
     let (sliced, selected) = (nozzle_mm(i.sliced_nozzle?), nozzle_mm(i.selected_nozzle?));
     if (sliced - selected).abs() <= 0.02 {
@@ -298,6 +460,7 @@ mod tests {
 
     fn inputs<'a>() -> Inputs<'a> {
         Inputs {
+            file: false,
             status: None,
             sliced_model: Some("N2S"),
             printer_model: "N2S",
@@ -327,6 +490,72 @@ mod tests {
             gcode_state: Some(state.into()),
             ..Default::default()
         }
+    }
+
+    const A1: Target = Target::Printer { model: "N2S", nozzle: Some(0.4) };
+
+    fn file() -> Check<'static> {
+        Check { file: true, model: Some("N2S"), nozzle: Some(0.4), filaments: 1, to: A1 }
+    }
+
+    #[test]
+    fn a_ready_file_goes_only_to_the_printer_it_was_sliced_for() {
+        assert!(clear(&file()).is_ok());
+        let stop = |c: Check| clear(&c).unwrap_err();
+        for model in [None, Some(""), Some("  "), Some("Voron_24")] {
+            assert_eq!(stop(Check { model, ..file() }), Stop::ModelUnknown, "{model:?}");
+        }
+        let other = Stop::OtherModel { file: true, sliced: "P1S".into(), target: "A1".into() };
+        assert_eq!(stop(Check { model: Some("C12"), ..file() }), other);
+        assert!(other.text().contains("P1S") && other.text().contains("A1"));
+        // Bambu Connect не обхід: вибраний у Slicenv принтер звіряється й там.
+        let connect = Target::Connect { selected: Some(("N2S", Some(0.4))) };
+        assert_eq!(stop(Check { model: Some("C12"), to: connect, ..file() }), other);
+        assert_eq!(stop(Check { model: None, to: Target::Connect { selected: None }, ..file() }), Stop::ModelUnknown);
+        assert!(clear(&Check { to: connect, ..file() }).is_ok());
+        assert!(clear(&Check { to: Target::Connect { selected: None }, ..file() }).is_ok());
+        assert_eq!(stop(Check { to: Target::Printer { model: "", nozzle: None }, ..file() }), Stop::PrinterUnknown);
+        assert_eq!(stop(Check { to: Target::Klipper, ..file() }), Stop::Klipper);
+        // Модель, новіша за Slicenv: той самий код з обох боків.
+        let new = Target::Printer { model: "Z9", nozzle: None };
+        assert!(clear(&Check { model: Some("Z9"), to: new, ..file() }).is_ok());
+    }
+
+    #[test]
+    fn a_ready_file_needs_the_same_nozzle_and_a_single_filament() {
+        let with = |nozzle| Target::Printer { model: "N2S", nozzle };
+        let other = Check { to: with(Some(0.6)), ..file() };
+        let stop = clear(&other).unwrap_err();
+        assert_eq!(stop, Stop::OtherNozzle { sliced: 0.4, target: 0.6 });
+        assert!(stop.text().contains("0,4 мм") && stop.text().contains("0,6 мм"), "{}", stop.text());
+        // Невідоме з будь-якого боку не блокує: про нього каже порада.
+        assert!(clear(&Check { to: with(None), ..file() }).is_ok());
+        assert!(clear(&Check { nozzle: None, ..other }).is_ok());
+        for to in [A1, Target::Connect { selected: None }] {
+            assert_eq!(clear(&Check { filaments: 3, to, ..file() }).unwrap_err(), Stop::Filaments(3));
+            assert_eq!(clear(&Check { filaments: 0, to, ..file() }).unwrap_err(), Stop::FilamentsUnknown);
+        }
+    }
+
+    #[test]
+    fn a_project_slice_is_stopped_only_by_another_model() {
+        let slice = Check { file: false, model: Some("N7"), nozzle: Some(0.6), filaments: 4, to: A1 };
+        assert!(matches!(clear(&slice), Err(Stop::OtherModel { file: false, .. })));
+        assert!(clear(&Check { to: Target::Connect { selected: Some(("N2S", None)) }, ..slice }).is_ok());
+        assert!(clear(&Check { to: Target::Klipper, ..slice }).is_ok());
+        assert!(clear(&Check { model: None, ..slice }).is_ok());
+        assert!(clear(&Check { model: Some("N2S"), ..slice }).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_nozzle_of_a_ready_file_is_an_advice() {
+        let known = PrinterStatus { nozzle_diameter: Some(0.4), ..status("IDLE") };
+        let mut i = Inputs { file: true, sliced_nozzle: Some("0.4"), selected_bed: "", ..inputs() };
+        assert_eq!(kinds(&preflight(&i)), ["nozzle"]);
+        i.status = Some(&known);
+        assert!(preflight(&i).is_empty());
+        i.sliced_nozzle = None;
+        assert_eq!(kinds(&preflight(&i)), ["nozzle"]);
     }
 
     #[test]

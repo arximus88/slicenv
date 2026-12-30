@@ -19,6 +19,24 @@ pub(super) struct SlicedFacts {
 }
 
 impl SlicedFacts {
+    /// Те, що каже про себе готовий файл.
+    pub fn of(plate: &slicer::sliced::Plate) -> Self {
+        let mut types: Vec<String> = Vec::new();
+        for kind in plate.filaments.iter().map(|f| &f.kind).filter(|k| !k.is_empty()) {
+            if !types.contains(kind) {
+                types.push(kind.clone());
+            }
+        }
+        Self {
+            bed_type: plate.bed_type.map(str::to_owned),
+            model_id: plate.model.clone(),
+            nozzle: plate.nozzle.map(|d| d.to_string()),
+            filament_types: types,
+            bed_temps: plate.bed_type.zip(plate.bed_temp).into_iter().collect(),
+            slots: plate.slots,
+        }
+    }
+
     pub fn read(gcode_3mf: &Path, plate: u32) -> Self {
         let Some(mut zip) = std::fs::File::open(gcode_3mf).ok().and_then(|file| zip::ZipArchive::new(file).ok()) else {
             return Self::default();
