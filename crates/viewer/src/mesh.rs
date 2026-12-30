@@ -424,6 +424,59 @@ mod scene_tests {
         assert_eq!(mesh.normals[0], [0., 0., 1.]);
     }
 
+    /// Мініатюра пакета — від нарізаної пластини, а її колір не лишається на чужих мініатюрах.
+    #[test]
+    fn plate_images_show_the_sliced_plate_and_leave_no_colour_behind() {
+        if crate::test_renderer("plate_images_show_the_sliced_plate_and_leave_no_colour_behind").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two.3mf");
+        let mut project = Project::default();
+        for (plate, height) in [(1, 10.0), (2, 90.0)] {
+            project.add_plate("").unwrap();
+            let mesh = project::IndexedMesh::cylinder(8.0, height, 24);
+            project.add_mesh_object("t", mesh, plate, [128.0; 2], [0.0; 2], [256.0; 2]).unwrap();
+        }
+        project.save_3mf(&path).unwrap();
+        // Мініатюра «Головної»: колір вона бере той, що лишився в спільному рендерері.
+        let cube = Mesh::calibration_cube();
+        let usual = || {
+            let mut lock = THUMBNAIL_RENDERER.lock().unwrap();
+            let renderer = lock.get_or_insert_with(|| crate::Renderer::new().unwrap());
+            renderer.render_mesh_thumbnail(&cube, 64).unwrap()
+        };
+        let before = usual();
+        let red = Some([1.0, 0.0, 0.0]);
+        let height = |plate| {
+            let (lo, hi) = plate_images(&path, plate, red).unwrap().bounds;
+            (hi.z - lo.z).round()
+        };
+        assert_eq!((height(1), height(2)), (10.0, 90.0));
+        assert_eq!(usual(), before);
+        assert_ne!(mesh_image(&cube, 64, red).unwrap(), before);
+        assert_eq!(usual(), before);
+        plate_snapshot(&cube, ([0.0; 2], [256.0; 2]), 64, false, red).unwrap();
+        assert_eq!(usual(), before);
+    }
+
+    /// Змінений файл отримує іншу назву в кеші, тож стара картинка його не представляє.
+    #[test]
+    fn a_changed_file_never_takes_the_old_thumbnail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.stl");
+        let write = |text: &str, secs: u64| {
+            let file = std::fs::File::create(&path).unwrap();
+            std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+            thumbnail_cache_path(&path).unwrap()
+        };
+        let first = write("one", 1000);
+        assert_eq!(first, write("one", 1000));
+        assert_ne!(first, write("two", 2000), "той самий розмір, інший час");
+        assert_ne!(first, write("three", 1000), "той самий час, інший розмір");
+    }
+
     #[test]
     fn far_local_coordinates_survive_f32_after_rebasing() {
         // Вершини 1e8 і 1e8+1 у f32 злипаються; відносно центру рамки — ні.

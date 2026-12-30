@@ -213,22 +213,21 @@ fn plates(zip: &mut Zip, numbers: &BTreeSet<u32>) -> Result<Vec<Plate>> {
     numbers
         .iter()
         .map(|&number| {
-            // Два описи однієї пластини суперечать один одному: не вірити жодному.
-            let mut own = info.iter().filter(|p| p.number == number);
-            let mut plate = match (own.next(), own.next()) {
-                (Some(plate), None) => plate.clone(),
+            // Два описи однієї пластини або опис, що суперечить сам собі: не вірити нічому з них.
+            let own: Vec<&Described> = info.iter().filter(|d| d.numbers.contains(&number)).collect();
+            let contradictory = own.len() > 1 || own.iter().any(|d| d.contradictory);
+            let mut plate = match own.first() {
+                Some(described) if !contradictory => described.plate.clone(),
                 _ => Plate { number, ..Plate::default() },
             };
-            // Два суперечливі описи пластини назва не виправляє.
-            let contradictory = info.iter().filter(|p| p.number == number).count() > 1;
+            // Суперечливого опису назва з налаштувань не виправляє.
             plate.model = printer_model(plate.model.take(), settings["printer_model"].as_str()).filter(|_| !contradictory);
             let json: Value = optional(zip, &format!("Metadata/plate_{number}.json"), MAX_CONFIG)?
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or_default();
-            let bed = json["bed_type"].as_str().and_then(bed_code).or_else(|| {
+            let bed = json["bed_type"].as_str().and_then(known_bed).map(|(code, ..)| *code).or_else(|| {
                 // У JSON пластини типу немає (сумісний режим) — він у налаштуваннях файлу.
-                let name = settings["curr_bed_type"].as_str()?;
-                BEDS.iter().find(|(_, label, _)| *label == name).map(|(code, ..)| *code)
+                bed_code(settings["curr_bed_type"].as_str()?)
             });
             plate.bed_type = bed;
             plate.bed_temp = bed.and_then(|code| {
@@ -244,10 +243,22 @@ fn plates(zip: &mut Zip, numbers: &BTreeSet<u32>) -> Result<Vec<Plate>> {
         .collect()
 }
 
-fn bed_code(code: &str) -> Option<&'static str> {
-    // Ту саму пластину програми називають по-різному.
+/// Рядок [`BEDS`] за кодом із файлу.
+fn known_bed(code: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    // Slicenv до 0.3.0 писав Engineering Plate кодом, якого рушії не знають.
     let code = if code == "engineering_plate" { "eng_plate" } else { code };
-    BEDS.iter().find(|(known, ..)| *known == code).map(|(known, ..)| *known)
+    BEDS.iter().find(|(known, ..)| *known == code)
+}
+
+/// Код завдання друку за назвою типу столу («Cool Plate» → `cool_plate`).
+pub fn bed_code(bed_type: &str) -> Option<&'static str> {
+    let key = crate::bed_type_key(bed_type);
+    BEDS.iter().find(|(_, label, _)| *label == key).map(|(code, ..)| *code)
+}
+
+/// Назва типу столу за кодом (`cool_plate` → «Cool Plate»).
+pub fn bed_label(code: &str) -> Option<&'static str> {
+    known_bed(code).map(|(_, label, _)| *label)
 }
 
 fn hottest(value: &Value) -> Option<f64> {
@@ -268,24 +279,46 @@ fn attribute(event: &BytesStart, key: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
+/// Один `<plate>` із `slice_info.config`.
+#[derive(Default)]
+struct Described {
+    plate: Plate,
+    /// Усі номери, якими він себе назвав; у справного файлу — один.
+    numbers: Vec<u32>,
+    /// Перше значення кожного ключа, за яким файл звіряють із принтером.
+    seen: Vec<(String, String)>,
+    /// Той самий ключ має в ньому різні значення.
+    contradictory: bool,
+}
+
 /// Пластини `slice_info.config`: кожна зі своїм принтером, часом і філаментами.
-fn slice_info(xml: &str) -> Result<Vec<Plate>> {
+fn slice_info(xml: &str) -> Result<Vec<Described>> {
     let mut reader = quick_xml::Reader::from_str(xml);
-    let (mut plates, mut current) = (Vec::new(), None::<Plate>);
+    let (mut plates, mut current) = (Vec::new(), None::<Described>);
     loop {
         match reader.read_event().context("slice_info.config")? {
-            Event::Start(e) if e.name().as_ref() == "plate" => current = Some(Plate::default()),
+            Event::Start(e) if e.name().as_ref() == "plate" => current = Some(Described::default()),
             Event::End(e) if e.name().as_ref() == "plate" => {
-                plates.extend(current.take().filter(|p| p.number > 0));
+                plates.extend(current.take().filter(|d| !d.numbers.is_empty()));
                 ensure!(plates.len() <= MAX_PLATES, "slice_info.config: too many plates");
             }
             Event::Start(e) | Event::Empty(e) => {
-                let Some(plate) = &mut current else { continue };
+                let Some(described) = &mut current else { continue };
+                let plate = &mut described.plate;
                 match e.name().as_ref() {
                     "metadata" => {
                         let (Some(key), Some(value)) = (attribute(&e, "key"), attribute(&e, "value")) else { continue };
+                        if matches!(key.as_str(), "index" | "printer_model_id" | "nozzle_diameters") {
+                            match described.seen.iter().find(|(k, _)| *k == key) {
+                                Some((_, first)) => described.contradictory |= *first != value,
+                                None => described.seen.push((key.clone(), value.clone())),
+                            }
+                        }
                         match key.as_str() {
-                            "index" => plate.number = value.parse().unwrap_or(0),
+                            "index" => {
+                                plate.number = value.parse().unwrap_or(0);
+                                described.numbers.extend(Some(plate.number).filter(|n| *n > 0));
+                            }
                             "printer_model_id" => plate.model = Some(value),
                             "nozzle_diameters" => plate.nozzle = first_number(&value),
                             "prediction" => {
@@ -431,6 +464,89 @@ mod tests {
             ("Metadata/slice_info.config", &format!("<config>{plate}{}</config>", plate.replace("N2S", "N7"))),
         ]);
         assert_eq!(read(&path).unwrap().plates[0].model, None);
+    }
+
+    /// Один ключ із різними значеннями в тому самому `<plate>`: жодному не вірити, і назва
+    /// принтера в налаштуваннях цього не виправляє.
+    #[test]
+    fn a_plate_that_contradicts_itself_says_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.gcode.3mf");
+        let plates = |metadata: &[(&str, &str)]| {
+            let lines: String = metadata.iter().map(|(k, v)| format!(r#"<metadata key="{k}" value="{v}"/>"#)).collect();
+            pack(&path, &[
+                ("Metadata/plate_1.gcode", "G1"),
+                ("Metadata/plate_2.gcode", "G1"),
+                ("Metadata/slice_info.config", &format!(r#"<config><plate>{lines}<filament id="1" type="PLA"/></plate></config>"#)),
+                ("Metadata/project_settings.config", r#"{"printer_model":"Bambu Lab A1"}"#),
+            ]);
+            read(&path).unwrap().plates
+        };
+        let good = [("index", "1"), ("printer_model_id", "N2S"), ("nozzle_diameters", "0.4")];
+        let facts = |p: &Plate| (p.model.clone(), p.nozzle, p.filaments.len());
+        assert_eq!(facts(&plates(&good)[0]), (Some("N2S".into()), Some(0.4), 1));
+        // Повтор того самого значення — не суперечність.
+        assert_eq!(facts(&plates(&[&good[..], &good[..]].concat())[0]), (Some("N2S".into()), Some(0.4), 1));
+        for extra in [("printer_model_id", "C12"), ("nozzle_diameters", "0.6"), ("index", "2"), ("index", "x")] {
+            for metadata in [[&good[..], &[extra]].concat(), [&[extra], &good[..]].concat()] {
+                let read = plates(&metadata);
+                assert_eq!(facts(&read[0]), (None, None, 0), "{metadata:?}");
+                assert_eq!(read[0].number, 1);
+                // Другий номер теж не отримує опису, якому вірити не можна.
+                assert_eq!((read[1].number, read[1].nozzle, read[1].filaments.len()), (2, None, 0), "{metadata:?}");
+            }
+        }
+    }
+
+    /// Пакет сумісного режиму, з кодом моделі й без нього, з описом пластини й без: ті самі факти.
+    #[test]
+    fn our_own_package_reads_like_an_engine_archive() {
+        use crate::safe_mode::{GcodeSummary, PackageMeta, PlateAssets, attach_plate_assets, package_gcode};
+        let dir = tempfile::tempdir().unwrap();
+        let gcode = dir.path().join("plate_2.gcode");
+        std::fs::write(&gcode, "G1 X1\n").unwrap();
+        let settings = serde_json::json!({
+            "printer_model": "Bambu Lab A1", "nozzle_diameter": ["0.6"], "curr_bed_type": "Engineering Plate",
+            "filament_type": ["PLA", "PETG"], "filament_settings_id": ["a", "b"],
+            "eng_plate_temp": ["60", "70"], "eng_plate_temp_initial_layer": ["65", "75"],
+        });
+        let summary = GcodeSummary { print_time: Some(60.0), filament_grams: Some(3.5), filament_g: vec![0.0, 3.5], ..Default::default() };
+        let expected = Plate {
+            number: 2,
+            model: Some("N2S".into()),
+            nozzle: Some(0.6),
+            print_secs: Some(60),
+            grams: Some(3.5),
+            filaments: vec![Filament { slot: 2, kind: "PETG".into() }],
+            bed_type: Some("eng_plate"),
+            bed_temp: Some(75.0),
+            slots: 2,
+        };
+        for code in ["N2S", ""] {
+            let path = dir.path().join("a.gcode.3mf");
+            let meta = PackageMeta { printer_model_id: code.into(), ..Default::default() };
+            package_gcode(&gcode, &path, 2, &summary, settings.as_object().unwrap(), &meta).unwrap();
+            assert_eq!(read(&path).unwrap().plates, std::slice::from_ref(&expected), "{code:?}");
+            let json = format!(r#"{{"bed_type":"{}"}}"#, bed_code("Engineering Plate").unwrap());
+            attach_plate_assets(&path, 2, &PlateAssets { json: Some(json.into_bytes()), ..Default::default() }).unwrap();
+            assert_eq!(read(&path).unwrap().plates, std::slice::from_ref(&expected), "{code:?}");
+        }
+    }
+
+    /// Назва, код і старий код Slicenv — одна таблиця.
+    #[test]
+    fn every_bed_has_one_code_and_one_name() {
+        for (code, label, _) in BEDS {
+            assert_eq!((bed_code(label), bed_label(code)), (Some(code), Some(label)));
+        }
+        assert!(crate::BED_TYPES.iter().all(|label| bed_code(label).is_some()));
+        assert_eq!(bed_code("Smooth PEI Plate"), Some("hot_plate"));
+        assert_eq!(bed_label("engineering_plate"), Some("Engineering Plate"));
+        assert_eq!((bed_code("Custom"), bed_label("pei_plate_x")), (None, None));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.gcode.3mf");
+        pack(&path, &[("Metadata/plate_1.gcode", "G1"), ("Metadata/plate_1.json", r#"{"bed_type":"engineering_plate"}"#)]);
+        assert_eq!(read(&path).unwrap().plates[0].bed_type, Some("eng_plate"));
     }
 
     #[test]

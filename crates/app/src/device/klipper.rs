@@ -22,7 +22,7 @@ use futures::channel::mpsc as async_mpsc;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 use gpui_component::input::InputState;
 use moonraker::{
-    Client, Command, JobStatus, KlippyState, MoonrakerError, PrintState, Probe, SavedPrinter,
+    Activity, Client, Command, JobStatus, KlippyState, MoonrakerError, PrintState, Probe, SavedPrinter,
     UploadOptions, mdns,
 };
 
@@ -279,7 +279,8 @@ pub fn check(
 }
 
 /// Охоронець керування (і в інтерфейсі, і в робітнику перед відправкою): лише коли Klipper
-/// готовий; під час друку чи паузи — тільки температури; джог — лише осей, що вдома.
+/// готовий; доки принтер не назвав себе вільним (друк, пауза, невідомий чи суперечливий стан) —
+/// тільки температури; джог — лише осей, що вдома.
 pub fn command_block(
     up: bool,
     ready: bool,
@@ -293,10 +294,20 @@ pub fn command_block(
         return Err(tr("Klipper не готовий: керування недоступне"));
     }
     let job = job.ok_or_else(|| tr("Чекаю на стан принтера…"))?;
-    if job.state.is_active() && !command.allowed_while_printing() {
-        return Err(tr(
-            "Під час друку можна змінювати лише температури: рух, хоумінг, вентилятор і консоль заблоковано",
-        ));
+    if !command.allowed_while_printing() {
+        match job.activity() {
+            Activity::Idle => {}
+            Activity::Busy => {
+                return Err(tr(
+                    "Під час друку можна змінювати лише температури: рух, хоумінг, вентилятор і консоль заблоковано",
+                ));
+            }
+            Activity::Unknown => {
+                return Err(tr(
+                    "Принтер не повідомив, чи він вільний. Рух, хоумінг, вентилятор і консоль заблоковано, доки стан не стане відомим. Перевірте його в Mainsail чи Fluidd",
+                ));
+            }
+        }
     }
     if let Command::Jog(axis, _) = command
         && !job.homed(*axis)
@@ -339,11 +350,13 @@ pub fn error_text(error: &MoonrakerError) -> String {
 /// Стан Moonraker у форму знімка Bambu, яку вже вміє показувати сторінка «Пристрій».
 pub fn to_printer_status(s: &JobStatus) -> PrinterStatus {
     let state = match &s.state {
-        PrintState::Printing => "RUNNING",
-        PrintState::Paused => "PAUSE",
-        PrintState::Complete => "FINISH",
-        PrintState::Error => "FAILED",
-        PrintState::Standby | PrintState::Cancelled | PrintState::Other(_) => "IDLE",
+        _ if s.activity() == Activity::Unknown => None,
+        PrintState::Printing => Some("RUNNING"),
+        PrintState::Paused => Some("PAUSE"),
+        PrintState::Complete => Some("FINISH"),
+        PrintState::Error => Some("FAILED"),
+        PrintState::Standby | PrintState::Cancelled => Some("IDLE"),
+        PrintState::Other(_) => None,
     };
     let active = s.state.is_active();
     let homed = s.homed_axes.to_ascii_lowercase();
@@ -357,7 +370,7 @@ pub fn to_printer_status(s: &JobStatus) -> PrinterStatus {
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty());
     PrinterStatus {
-        gcode_state: Some(state.into()),
+        gcode_state: state.map(str::to_owned),
         mc_percent: s.progress.map(|p| p * 100.0),
         mc_remaining_time: s.remaining_secs().map(|secs| (secs / 60.0).round()),
         layer_num: s.current_layer.filter(|_| active),
@@ -1697,7 +1710,7 @@ mod tests {
             current_layer: Some(10),
             total_layer: Some(20),
             extruder: Heater { temperature: Some(214.0), target: Some(215.0) },
-            bed: Heater { temperature: Some(60.0), target: Some(60.0) },
+            bed: Heater { temperature: Some(59.0), target: Some(60.0) },
             homed_axes: "xz".into(),
             ..Default::default()
         };
@@ -1708,7 +1721,8 @@ mod tests {
         assert_eq!((p.layer_num, p.total_layer_num), (Some(10), Some(20)));
         assert_eq!(p.subtask_name.as_deref(), Some("cube.gcode"));
         assert_eq!(p.home_flag, Some(0b101));
-        assert_eq!(p.nozzle_target_temper, Some(215.0));
+        assert_eq!((p.nozzle_temper, p.nozzle_target_temper), (Some(214.0), Some(215.0)));
+        assert_eq!((p.bed_temper, p.bed_target_temper), (Some(59.0), Some(60.0)));
         for (state, bambu) in [
             (PrintState::Paused, "PAUSE"),
             (PrintState::Complete, "FINISH"),
@@ -1720,6 +1734,104 @@ mod tests {
             assert_eq!(p.gcode_state.as_deref(), Some(bambu));
             assert_eq!(p.layer_num, None);
         }
+        // Невідомий чи суперечливий стан не показуємо як «Очікує».
+        for (state, sd_active) in [(PrintState::Other("weird".into()), None), (PrintState::default(), None), (PrintState::Standby, Some(true))] {
+            let p = to_printer_status(&JobStatus { state, sd_active, ..Default::default() });
+            assert_eq!(p.gcode_state, None);
+        }
+    }
+
+    /// Збережений принтер на фейковому Moonraker і робітник, який його вибрав.
+    fn worker(server: &moonraker::fake::FakeServer) -> (Worker, async_mpsc::UnboundedReceiver<CloudMsg>, mpsc::Receiver<Internal>, DeviceId) {
+        let (ui, ui_rx) = async_mpsc::unbounded();
+        let (internal, internal_rx) = mpsc::channel();
+        let printer = SavedPrinter::new("E3", &server.address(), "").unwrap();
+        let dev = DeviceId::new(printer.id.clone());
+        let worker = Worker {
+            ui,
+            internal,
+            selected: Some(printer.id.clone()),
+            saved: vec![printer],
+            online: HashMap::new(),
+            polling: HashSet::new(),
+            next_poll: HashMap::new(),
+            backoff: Duration::from_secs(5),
+            status: None,
+            camera: None,
+            printing: None,
+            last_entries: None,
+        };
+        (worker, ui_rx, internal_rx, dev)
+    }
+
+    /// Команду поставлено в чергу, поки принтер був вільний, а до виконання стан змінився:
+    /// робітник звіряє її заново, і до принтера вона не доходить.
+    #[test]
+    fn a_queued_command_is_checked_again_by_the_worker() {
+        use moonraker::{Home, fake::{FakeServer, FakeState}};
+        let server = FakeServer::start(FakeState { homed: "xyz".into(), ..Default::default() }).unwrap();
+        let (mut worker, mut ui, internal, dev) = worker(&server);
+        let poll = |worker: &mut Worker| {
+            let client = worker.client(dev.as_str()).unwrap();
+            let result = client.probe().and_then(|probe| Ok((probe, Some(client.status()?))));
+            worker.on_polled(dev.as_str().to_owned(), result);
+        };
+        let run = |command: Command| KlipperCmd::Run { dev: dev.clone(), commands: vec![command], console: None };
+        let commands = || [Command::Home(Home::All), Command::Jog(moonraker::Axis::X, 1.0), Command::PartFan(50), Command::Raw("G28".into())];
+
+        for (state, sd_active) in [("printing", None), ("paused", None), ("unexpected", None), ("", None), ("standby", Some(true))] {
+            for command in commands() {
+                server.with(|s| (s.print_state, s.sd_active) = ("standby".into(), None));
+                poll(&mut worker);
+                assert!(command_block(true, true, worker.status.as_ref(), &command).is_ok());
+                server.with(|s| (s.print_state, s.sd_active) = (state.into(), sd_active));
+                poll(&mut worker);
+                while ui.try_recv().is_ok() {}
+                worker.command(run(command.clone()));
+                let refused = matches!(ui.try_recv(), Ok(CloudMsg::Klipper(KlipperMsg::Ran { result: Err(_), .. })));
+                assert!(refused, "{state:?}: {command:?}");
+            }
+        }
+        assert!(server.with(|s| s.scripts.is_empty()));
+
+        // Температури дозволено й під час друку; вільному принтеру — усе.
+        worker.command(run(Command::Heater(moonraker::HeaterKind::Nozzle, 0)));
+        assert!(matches!(internal.recv(), Ok(Internal::Ran { result: Ok(()), .. })));
+        server.with(|s| (s.print_state, s.sd_active) = ("standby".into(), None));
+        poll(&mut worker);
+        worker.command(run(Command::Home(Home::All)));
+        assert!(matches!(internal.recv(), Ok(Internal::Ran { result: Ok(()), .. })));
+        assert_eq!(server.with(|s| s.scripts.len()), 2);
+    }
+
+    /// Єдина точка, через яку йдуть кнопки: заборонене не потрапляє нікуди, дозволене — лише
+    /// робітникові Klipper, а не в хмару.
+    #[test]
+    fn dispatch_guards_a_klipper_printer_and_never_uses_the_cloud() {
+        let (tx, rx) = mpsc::channel();
+        let (cloud_tx, cloud_rx) = mpsc::channel();
+        let dev = DeviceId::new("klipper:10.0.0.2:7125");
+        let printer = cloud::Printer { dev_id: dev.clone(), name: "E3".into(), model: MODEL.into(), online: true };
+        let mut state = CloudState { commands: Some(cloud_tx), selected: Some(dev.clone()), connected: true, ..Default::default() };
+        state.klipper.commands = Some(tx);
+        state.klipper.up.insert(dev.clone());
+        state.klipper.entries = vec![Entry { printer: printer.clone(), address: "10.0.0.2:7125".into(), has_key: false }];
+        state.printers = vec![printer];
+        state.updated = Some(Instant::now());
+        for (gcode, control, ok) in [
+            (Some("IDLE"), Control::Pause, false),
+            (Some("IDLE"), Control::Stop, false),
+            (Some("RUNNING"), Control::Resume, false),
+            (Some("RUNNING"), Control::Home, false),
+            (None, Control::Stop, false),
+            (Some("RUNNING"), Control::Pause, true),
+            (Some("PAUSE"), Control::Stop, true),
+        ] {
+            state.status = Some(PrinterStatus { gcode_state: gcode.map(str::to_owned), home_flag: Some(0b111), ..Default::default() });
+            assert_eq!(state.dispatch(control).is_ok(), ok, "{gcode:?} {control:?}");
+            assert_eq!(matches!(rx.try_recv(), Ok(KlipperCmd::Control(..))), ok, "{gcode:?} {control:?}");
+        }
+        assert!(cloud_rx.try_recv().is_err());
     }
 
     #[test]
@@ -1762,6 +1874,14 @@ mod tests {
         assert!(ui.route(Some(&dev), CloudCmd::Camera(true)).is_none());
         assert!(matches!(rx.try_recv(), Ok(KlipperCmd::Camera(true))));
         assert!(ui.route(Some(&dev), CloudCmd::Versions).is_none());
+        // Завдання друку для Klipper не має шляху в хмару Bambu: свою команду шле його діалог.
+        let request = || {
+            let file = PathBuf::from("/nonexistent/a.gcode.3mf");
+            cloud::PrintRequest::new(dev.clone(), file.clone(), file, "a".into())
+        };
+        assert!(ui.route(Some(&dev), CloudCmd::Print(Box::new(request()))).is_none());
+        assert!(ui.route(None, CloudCmd::Print(Box::new(request()))).is_none());
+        assert!(rx.try_recv().is_err());
         assert!(matches!(ui.route(None, CloudCmd::Select(dev.clone())), Some(CloudCmd::Select(_))));
         assert!(matches!(rx.try_recv(), Ok(KlipperCmd::Select(_))));
         let bambu = DeviceId::new("03919C000000");

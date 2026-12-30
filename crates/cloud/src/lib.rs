@@ -847,7 +847,7 @@ impl Drop for Client {
 
 /// Архіви створює слайсер: filename — sliced .gcode.3mf, config_filename — його config 3MF.
 /// ams_mapping та інші mapping-поля — JSON-рядки у форматі Bambu; bed_type — gcode-ім'я,
-/// наприклад textured_plate, hot_plate, cool_plate або engineering_plate.
+/// наприклад textured_plate, hot_plate, cool_plate або eng_plate.
 #[derive(Clone)]
 pub struct PrintRequest {
     pub dev_id: DeviceId,

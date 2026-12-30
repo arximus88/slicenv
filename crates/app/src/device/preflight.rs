@@ -542,7 +542,11 @@ mod tests {
         assert!(clear(&Check { to: with(None), ..file() }).is_ok());
         assert!(clear(&Check { nozzle: None, ..other }).is_ok());
         for to in [A1, Target::Connect { selected: None }] {
-            assert_eq!(clear(&Check { filaments: 3, to, ..file() }).unwrap_err(), Stop::Filaments(3));
+            // Уже друга котушка вимагає зіставлення з AMS.
+            for filaments in [2, 3] {
+                assert_eq!(clear(&Check { filaments, to, ..file() }).unwrap_err(), Stop::Filaments(filaments));
+            }
+            assert!(clear(&Check { filaments: 1, to, ..file() }).is_ok());
             assert_eq!(clear(&Check { filaments: 0, to, ..file() }).unwrap_err(), Stop::FilamentsUnknown);
         }
     }
@@ -809,9 +813,10 @@ mod tests {
         assert!(out[0].text.contains("PLA"), "{}", out[0].text);
         assert!(out[0].text.contains("PETG"), "{}", out[0].text);
         // Той самий матеріал — без поради; PLA-HF і «pla» — той самий PLA.
-        for sliced in ["PETG", "PLA-HF", "pla"] {
+        let pla = spool("PLA");
+        for (loaded, sliced) in [(&petg, "PETG"), (&pla, "PLA-HF"), (&pla, "pla")] {
             let sliced_types = types(&[sliced]);
-            let i = Inputs { filament_types: &sliced_types, ..inputs() };
+            let i = Inputs { status: Some(loaded), filament_types: &sliced_types, ..inputs() };
             assert!(preflight(&i).is_empty(), "{sliced}");
         }
         // PC і PCTG — різні матеріали.
@@ -874,6 +879,14 @@ mod tests {
         let sliced_types = types(&["PLA"]);
         i.filament_types = &sliced_types;
         assert!(preflight(&i).is_empty());
+    }
+
+    #[test]
+    fn a_slice_of_our_own_engine_is_always_called_experimental() {
+        assert!(preflight(&Inputs { own_engine: false, ..inputs() }).is_empty());
+        let out = preflight(&Inputs { own_engine: true, ..inputs() });
+        assert_eq!(kinds(&out), ["experimental"]);
+        assert!(out[0].text.contains("експериментальним рушієм") && out[0].row.is_none(), "{}", out[0].text);
     }
 
     #[test]

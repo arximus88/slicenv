@@ -104,6 +104,11 @@ impl Doc {
         known.then(|| self.selection.clone())
     }
 
+    /// Закриття без запису втратило б зміни цього проєкту.
+    fn loses_changes(&self) -> bool {
+        self.edited && self.project.is_some()
+    }
+
     fn drop_draft(&mut self) {
         if let Some(draft) = self.origin.draft.take() {
             crate::background::drafts::discard(&draft);
@@ -804,7 +809,7 @@ impl Workspace {
                 Tab::Active if self.edited && self.project.is_some() => {
                     of(self.project_epoch, &self.model_name, self.path.as_deref(), self.save_target.as_deref())
                 }
-                Tab::Parked(doc) if doc.edited && doc.project.is_some() => {
+                Tab::Parked(doc) if doc.loses_changes() => {
                     of(doc.epoch, &doc.name, Some(&doc.path), doc.save_target.as_deref())
                 }
                 _ => None,
@@ -1063,6 +1068,105 @@ impl Workspace {
                     .when(gnome, |d| d.size(px(34.)).rounded(px(9.)))
                     .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
             )
+    }
+}
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Припаркований змінений проєкт із вибраними профілями й двома правками.
+    fn doc(path: &Path, editors: [Option<PresetEditor>; 3], waiting: Option<slicer::Overrides>) -> Doc {
+        let mut project = project::Project::default();
+        let plate = project.add_plate("").unwrap();
+        project.add_mesh_object("куб", project::Primitive::Cube.mesh(), plate, [128.0; 2], [0.0; 2], [256.0; 2]).unwrap();
+        Doc {
+            origin: Origin::default(),
+            chat_changes: Default::default(),
+            waiting,
+            chat_slices: None,
+            fit: false,
+            path: path.to_owned(),
+            name: "a".into(),
+            project: Some(project),
+            plates: Vec::new(),
+            history: Default::default(),
+            edited: true,
+            untitled: true,
+            save_target: Some(path.to_owned()),
+            active_plate: 0,
+            camera: Default::default(),
+            page: Page::Prepare,
+            selection: slicer::Selection {
+                machine: "Принтер".into(),
+                process: "Процес".into(),
+                filament: "Філамент".into(),
+                bed_type: "Cool Plate".into(),
+            },
+            editors,
+            plate_slicing: Default::default(),
+            epoch: 1,
+            selected: None,
+            selected_instances: Vec::new(),
+            collapsed_objects: Default::default(),
+            photo_memory: None,
+            project_banner: Default::default(),
+        }
+    }
+
+    fn editors() -> [Option<PresetEditor>; 3] {
+        use settings::PresetType::{Filament, Machine, Process};
+        let editor = |kind, name: &str, base: serde_json::Value, key: &str, value: serde_json::Value| {
+            let base = base.as_object().unwrap().clone();
+            let mut preset = settings::EditablePreset::new(crate::preset_editor::schema(), kind, name, base);
+            preset.set(key, value).unwrap();
+            Some(PresetEditor::from_preset(preset))
+        };
+        [
+            editor(Machine, "Принтер", json!({"printer_model": "Bambu Lab A1"}), "nozzle_diameter", json!(["0.6"])),
+            editor(Process, "Процес", json!({"layer_height": "0.2"}), "wall_loops", json!("7")),
+            editor(Filament, "Філамент", json!({"filament_type": ["PETG"]}), "nozzle_temperature", json!(["241"])),
+        ]
+    }
+
+    /// Файл проєкту з іншої вкладки має ті самі профілі й правки, що мав би активний.
+    #[test]
+    fn a_parked_project_is_saved_with_its_profiles_and_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.3mf");
+        let mut waiting = slicer::Overrides::default();
+        waiting.machine.insert("nozzle_diameter".into(), json!(["0.6"]));
+        waiting.process.insert("wall_loops".into(), json!("7"));
+        waiting.filament.insert("nozzle_temperature".into(), json!(["241"]));
+        for (name, editors, waiting) in [("редактори", editors(), None), ("правки чекають рушія", [None, None, None], Some(waiting))] {
+            let full = waiting.is_none();
+            let mut doc = doc(&target, editors, waiting);
+            doc.save(None, &target).unwrap();
+            assert!(!doc.edited && !doc.untitled && !doc.loses_changes(), "{name}");
+            let config = project::Project::load_3mf(&target).unwrap().config;
+            assert_eq!(config["printer_settings_id"], json!("Принтер"), "{name}");
+            assert_eq!(config["print_settings_id"], json!("Процес"), "{name}");
+            assert!(config["filament_settings_id"].to_string().contains("Філамент"), "{name}");
+            assert_eq!(config["curr_bed_type"], json!("Cool Plate"), "{name}");
+            for (key, value) in [("nozzle_diameter", json!(["0.6"])), ("wall_loops", json!("7")), ("nozzle_temperature", json!(["241"]))] {
+                assert_eq!(config[key], value, "{name}: {key}");
+            }
+            if full {
+                assert_eq!((&config["layer_height"], &config["filament_type"]), (&json!("0.2"), &json!(["PETG"])));
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_parked_project_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut doc = doc(&dir.path().join("a.3mf"), [None, None, None], None);
+        assert!(doc.loses_changes());
+        // Теки немає: записати нікуди.
+        assert!(doc.save(None, &dir.path().join("missing/a.3mf")).is_err());
+        assert!(doc.edited && doc.untitled && doc.loses_changes());
+        assert_eq!((doc.save_target, doc.path), (None, dir.path().join("a.3mf")));
     }
 }
 

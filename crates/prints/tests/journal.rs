@@ -227,7 +227,10 @@ fn klipper_matches_the_file_path_even_without_layers() {
     let seen = Seen { printer: "klipper:host", task: None, ..printing("Куб_plate1.gcode", 80, 2 * HOUR) };
     let current = bench.open().observe(&seen, T0 + 60).unwrap();
     assert!(current.strict && current.verified_copy().unwrap().ends_with("file.gcode"));
-    assert!(!bench.open().observe(&Seen { layers: None, ..seen }, T0 + 60).unwrap().strict);
+    // Нуль шарів — те саме невідоме, що й відсутнє число: збіг лишається, але не суворий.
+    for layers in [None, Some(0)] {
+        assert!(!bench.open().observe(&Seen { layers, ..seen }, T0 + 60).unwrap().strict, "{layers:?}");
+    }
     assert_eq!(bench.open().observe(&Seen { name: "sub/Куб_plate1.gcode", ..seen }, T0 + 60), None);
 }
 

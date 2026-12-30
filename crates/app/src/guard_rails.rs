@@ -37,6 +37,11 @@ use crate::{
 
 type Key = ([(u64, u64); 3], String, bool, usize);
 
+/// Від чого залежить перевірка: `presets` — принтер, філамент і процес.
+fn key(presets: [&settings::EditablePreset; 3], bed_type: &str, checks_bed: bool, schema: &settings::Schema) -> Key {
+    (presets.map(|p| p.revision()), bed_type.to_owned(), checks_bed, std::ptr::from_ref(schema) as usize)
+}
+
 /// Стан запобіжників документа: кеш перевірки, спливне вікно й параметр, до якого вели «Показати».
 #[derive(Default)]
 pub(crate) struct GuardState {
@@ -71,12 +76,8 @@ impl Workspace {
             store.engine_kind() == Some(slicer::EngineKind::Bambu)
                 || store.vendor_for_machine(machine.preset.parent()).as_deref() == Some("BBL")
         });
-        let key: Key = (
-            [machine.preset.revision(), filament.preset.revision(), process.preset.revision()],
-            self.selection.bed_type.clone(),
-            checks_bed,
-            std::ptr::from_ref(self.settings_schema) as usize,
-        );
+        let presets = [&machine.preset, &filament.preset, &process.preset];
+        let key = key(presets, &self.selection.bed_type, checks_bed, self.settings_schema);
         if let Some((cached, issues)) = &*self.guard.cache.borrow()
             && *cached == key
         {
@@ -736,4 +737,31 @@ pub(crate) fn count_mark(issues: &[&Issue]) -> Option<AnyElement> {
             .child(issues.len().to_string())
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Правка будь-якого з трьох профілів, інший профіль, стіл чи рушій — перевірка заново.
+    #[test]
+    fn any_change_of_the_profiles_asks_for_a_new_check() {
+        let schema = crate::preset_editor::schema();
+        let preset = |kind| settings::EditablePreset::new(schema, kind, "p", Default::default());
+        let mut presets = KINDS.map(preset);
+        let now = |p: &[settings::EditablePreset; 3], bed, checks| key([&p[0], &p[1], &p[2]], bed, checks, schema);
+        let base = now(&presets, "Cool Plate", true);
+        assert!(base == now(&presets, "Cool Plate", true));
+        assert!(base != now(&presets, "High Temp Plate", true) && base != now(&presets, "Cool Plate", false));
+        for (i, (name, value)) in [("nozzle_diameter", serde_json::json!(["0.6"])), ("nozzle_temperature", serde_json::json!(["241"])), ("layer_height", serde_json::json!("0.3"))].into_iter().enumerate() {
+            let before = now(&presets, "Cool Plate", true);
+            presets[i].set(name, value).unwrap();
+            let edited = now(&presets, "Cool Plate", true);
+            assert!(before != edited, "{name}");
+            presets[i].reset(name);
+            assert!(edited != now(&presets, "Cool Plate", true), "{name}: скидання");
+            presets[i] = preset(KINDS[i]);
+            assert!(before != now(&presets, "Cool Plate", true), "{name}: інший профіль");
+        }
+    }
 }

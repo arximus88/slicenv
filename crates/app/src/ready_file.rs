@@ -201,6 +201,11 @@ pub(crate) fn bed_text(plate: &Plate) -> String {
     plate.bed_type.map_or_else(|| tr("Тип столу невідомий"), |code| crate::device::bed_type_label(code).to_owned())
 }
 
+fn used_filaments(plate: &Plate, toolpath: Option<&gcode::Toolpath>) -> usize {
+    let tools: std::collections::BTreeSet<u8> = toolpath.into_iter().flat_map(|t| &t.filament).map(|f| f.tool).collect();
+    plate.filaments.len().max(tools.len())
+}
+
 impl Workspace {
     /// Готовий файл, чиї шари зараз на екрані, і його показана пластина.
     pub(crate) fn shown_file(&self) -> Option<(&ReadyFile, &Plate)> {
@@ -214,11 +219,7 @@ impl Workspace {
 
     /// Скільки філаментів справді витрачає показана пластина файлу: опис у файлі може й бракувати.
     fn file_filaments(&self, plate: &Plate) -> usize {
-        let used = self.preview.as_ref().map_or(0, |p| {
-            let tools: std::collections::BTreeSet<u8> = p.toolpath.filament.iter().map(|f| f.tool).collect();
-            tools.len()
-        });
-        plate.filaments.len().max(used)
+        used_filaments(plate, self.preview.as_ref().map(|p| &*p.toolpath))
     }
 
     /// Те, що надрукує «Друкувати»: показана пластина готового файлу або нарізка проєкту.
@@ -401,6 +402,25 @@ mod tests {
         assert!(subject.gcode_3mf.is_file());
         drop(subject);
         assert!(!package.exists());
+    }
+
+    /// Файл описує одну котушку, а його G-code бере дві: без зіставлення з AMS друкувати не можна.
+    #[test]
+    fn a_second_tool_in_the_gcode_stops_the_print() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.gcode.3mf");
+        two_plates(&path);
+        let file = ReadyFile::open(&path).unwrap();
+        let plate = file.info.plate(1).unwrap();
+        assert_eq!(plate.filaments.len(), 1);
+        for (text, used) in [("M83\nT0\nG1 X1 E1 F600\n", 1), ("M83\nT0\nG1 X1 E1 F600\nT1\nG1 X9 E1\n", 2)] {
+            let toolpath = gcode::parse(text).unwrap();
+            assert_eq!(used_filaments(plate, Some(&toolpath)), used, "{text}");
+            let printer = Target::Printer { model: "N2S", nozzle: Some(0.4) };
+            let stop = file.subject(1, used_filaments(plate, Some(&toolpath))).unwrap().clear(None, printer).err();
+            assert_eq!(stop, (used > 1).then_some(Stop::Filaments(used)));
+        }
+        assert_eq!(used_filaments(plate, None), 1);
     }
 
     #[test]
