@@ -3317,11 +3317,10 @@
   "Смуга ходів": "Move slider",
   "До нарізки відомі лише номер і висота шару.": "Before slicing, only the layer number and height are known.",
   "Типовий вигляд": "Default view",
-  "номери деталей не з цього проєкту": "part numbers do not belong to this project",
-  "вичерпано номери об’єктів": "object numbers are exhausted",
   "розмір картинки {size}": "image size {size}",
   "розмір карти номерів": "part number map size",
   "номер {id} не вміщується в колір": "number {id} does not fit into a colour",
   "розмір картинки": "image size",
-  "незвичний формат картинки": "unexpected image format"
+  "незвичний формат картинки": "unexpected image format",
+  "номери деталей не з цього проєкту": "part numbers do not belong to this project"
 }

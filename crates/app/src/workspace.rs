@@ -2095,9 +2095,13 @@ fn pick_image(
         return Ok(None);
     }
     let project = project::Project::load(input)?;
-    let mut ids = project.plate_identify_ids(plate);
-    ids.retain(|id, _| labelled.contains(id));
-    anyhow::ensure!(ids.len() == labelled.len(), "номери деталей не з цього проєкту");
+    // Поле навколо деталей: стінка біля самого краю кадру не має випасти з нього.
+    let [from, to] = [(lo, -5.0), (hi, 5.0)].map(|(p, edge)| [f64::from(p.x) + edge, f64::from(p.y) + edge]);
+    let Some((ids, _)) = mcp::part_ids::find(archive, &project, plate, from, to)?
+        .filter(|(ids, _)| ids.keys().eq(&labelled))
+    else {
+        anyhow::bail!("номери деталей не з цього проєкту");
+    };
     let mut camera = viewer::Camera { pitch: 89f32.to_radians(), yaw: -90f32.to_radians(), ..Default::default() };
     camera.frame_tight(lo, hi);
     let matrix = camera.view_proj(1.0).as_dmat4();
@@ -2133,18 +2137,25 @@ mod package_tests {
         let input = dir.path().join("in.3mf");
         project.save_3mf(&input).unwrap();
         let archive = dir.path().join("out.gcode.3mf");
+        // Номери рушія випадкові: чия вони, каже лише місце стінок.
+        let wall = |id: u32, x: f64, y: f64| {
+            let (a, b, c, d) = (x - 5.0, y - 5.0, x + 5.0, y + 5.0);
+            format!("; start printing object, unique label id: {id}\n; FEATURE: Outer wall\nG1 X{a} Y{b} E1\nG1 X{c} Y{b} E1\nG1 X{c} Y{d} E1\nG1 X{a} Y{d} E1\n; stop printing object, unique label id: {id}\n")
+        };
+        let gcode = format!("; model label id: 1,8,40\n{}{}{}", wall(40, 60.0, 60.0), wall(1, 150.0, 60.0), wall(8, 90.0, 170.0));
         let package = |label: &str| {
             let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
             for (name, text) in [
                 ("3D/3dmodel.model", r#"<model><metadata name="Slicenv">0</metadata></model>"#.to_owned()),
                 ("Metadata/slice_info.config", format!(r#"<config><plate><metadata key="index" value="2"/>{label}</plate></config>"#)),
+                ("Metadata/plate_2.gcode", gcode.clone()),
             ] {
                 zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
                 zip.write_all(text.as_bytes()).unwrap();
             }
             zip.finish().unwrap();
         };
-        package(r#"<metadata key="label_object_enabled" value="true"/><object identify_id="1"/><object identify_id="2"/><object identify_id="3"/>"#);
+        package(r#"<metadata key="label_object_enabled" value="true"/><object identify_id="1"/><object identify_id="8"/><object identify_id="40"/>"#);
         if let Err(e) = super::attach_thumbnails(&input, &archive, 2, "") {
             eprintln!("пропущено: немає GPU ({e:#})");
             return;
@@ -2158,14 +2169,14 @@ mod package_tests {
         let differ = top.pixels().zip(&pick).filter(|(t, id)| (t.0[3] > 127) != (**id != 0)).count();
         let covered = pick.iter().filter(|id| **id != 0).count();
         assert!(covered > 3000 && differ * 50 < covered, "різняться {differ} з {covered}");
-        // Ліва куля — 1, права — 2, циліндр угорі — 3.
+        // Ліва куля — 40, права — 1, циліндр угорі — 8.
         let center = |id: u32| {
             let at: Vec<_> = (0u32..).zip(&pick).filter(|(_, v)| **v == id).map(|(i, _)| (i % PICK_SIZE, i / PICK_SIZE)).collect();
             (at.iter().map(|p| p.0).sum::<u32>() / at.len() as u32, at.iter().map(|p| p.1).sum::<u32>() / at.len() as u32)
         };
-        let (left, right, tall) = (center(1), center(2), center(3));
+        let (left, right, tall) = (center(40), center(1), center(8));
         assert!(left.0 + 50 < right.0 && left.1.abs_diff(right.1) < 5 && tall.1 + 50 < left.1, "{left:?} {right:?} {tall:?}");
-        assert!(pick.iter().all(|id| *id <= 3));
+        assert!(pick.iter().all(|id| [0, 1, 8, 40].contains(id)));
 
         package(r#"<metadata key="label_object_enabled" value="false"/>"#);
         super::attach_thumbnails(&input, &archive, 2, "").unwrap();

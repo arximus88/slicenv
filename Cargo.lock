@@ -6577,6 +6577,7 @@ dependencies = [
  "anyhow",
  "gcode",
  "md-5",
+ "memchr",
  "paths",
  "png 0.18.1",
  "quick-xml 0.42.0",

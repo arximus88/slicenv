@@ -74,6 +74,16 @@ SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ig
 `crates/slicer/tests/layer_ranges_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — діапазон висот без
 `layer_height`, на якому самі рушії падають із сигналом 11: нарізається, стінки й заповнення діють до верху деталі.
 
+<a id="object-ids"></a>
+`crates/mcp/tests/object_ids_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`; типово — найновіший керований
+рушій кожного виду) — номер деталі однаковий у мітках G-code, `slice_info.config` і `pick_N.png` та належить
+деталі, яка стоїть на цьому місці в проєкті: копії, дві пластини, 64 деталі, налаштування об’єкта, друк по
+об’єктах, сумісний режим. Номери веде рушій, а чиї вони — `mcp::part_ids` дізнається з місця зовнішніх стінок.
+Якщо певності немає (деталі одна над одною, понад 64), `slicer::object_ids::skippable_ids` порожній. Тут же —
+що всі копії об’єкта дістають його налаштування й у проєкті, створеному в Slicenv (`copy_settings.rs`).
+OrcaSlicer малює `pick_N.png` лише з дисплеєм; без вікна на робочому столі —
+`WLR_BACKENDS=headless cage -- <команда>` із власним `XDG_RUNTIME_DIR`.
+
 `crates/mcp/tests/fit_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи ріже рушій модель, яку зменшила порада
 «Зменшити до N %»: шари 0.08–0.28, X/Y і Z, підкладка, спідниця, заборонені зони. Довго, тож ділиться на
 окремі процеси: `SLICENV_FIT_SHARD=1/4` … `4/4`.

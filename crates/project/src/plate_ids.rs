@@ -17,41 +17,44 @@ pub fn engine_top_view(lo: [f64; 2], hi: [f64; 2], size: u32) -> impl PlateView 
 }
 
 impl Project {
-    /// `identify_id` друкованих копій пластини — ті самі, що дістає рушій у
-    /// [`Project::save_3mf_for_engine`].
-    pub fn plate_identify_ids(&self, plate: u32) -> BTreeMap<u32, InstanceRef> {
-        let mut project = self.clone();
-        project.ensure_identify_ids();
-        let mut ids = BTreeMap::new();
-        for object in &project.objects {
-            for (instance, placed) in object.instances.iter().enumerate() {
-                let id = placed.metadata.as_ref().and_then(|m| m.metadata().get("identify_id")?.parse().ok());
-                if let Some(id) = id
-                    && placed.plate == Some(plate)
-                    && placed.printable
-                {
-                    ids.insert(id, InstanceRef { object: object.id, instance });
-                }
-            }
-        }
-        ids
+    /// Копії пластини, які рушій має надрукувати, — у сталому порядку.
+    pub fn printable_copies(&self, plate: u32) -> Vec<InstanceRef> {
+        let of = |object: &crate::Object| {
+            let placed = object.instances.iter().enumerate();
+            let printed = placed.filter(|(_, i)| i.plate == Some(plate) && i.printable);
+            printed.map(|(instance, _)| InstanceRef { object: object.id, instance }).collect::<Vec<_>>()
+        };
+        self.objects.iter().flat_map(of).collect()
     }
 
     /// Номери `ids` у кадрі `size`×`size`: 0 — порожньо, перекриті деталі — ближча до камери.
     pub fn plate_id_map(&self, ids: &BTreeMap<u32, InstanceRef>, size: u32, view: &impl PlateView) -> Result<Vec<u32>> {
+        Ok(self.draw_ids(ids, size, view)?.0)
+    }
+
+    /// Те саме, якщо жодні дві деталі не закривають одна одну; інакше `None`.
+    pub fn separate_id_map(
+        &self,
+        ids: &BTreeMap<u32, InstanceRef>,
+        size: u32,
+        view: &impl PlateView,
+    ) -> Result<Option<Vec<u32>>> {
+        let (map, overlap) = self.draw_ids(ids, size, view)?;
+        Ok((!overlap).then_some(map))
+    }
+
+    fn draw_ids(&self, ids: &BTreeMap<u32, InstanceRef>, size: u32, view: &impl PlateView) -> Result<(Vec<u32>, bool)> {
         ensure!((1..=4096).contains(&size), "розмір картинки {size}");
         let mut map = vec![0; (size * size) as usize];
         let mut depth = vec![f64::NEG_INFINITY; map.len()];
+        let mut overlap = false;
+        let mut points = Vec::new();
         for (&id, &key) in ids {
             let (object, instance) = (self.object(key.object)?, self.instance(key)?);
             for volume in object.volumes.iter().filter(|v| v.kind == VolumeKind::Part) {
                 let transform = instance.transform * volume.transform;
-                let points: Vec<_> = volume
-                    .mesh
-                    .positions
-                    .iter()
-                    .map(|p| view(transform.transform_point3(DVec3::from(*p))))
-                    .collect();
+                points.clear();
+                points.extend(volume.mesh.positions.iter().map(|p| view(transform.transform_point3(DVec3::from(*p)))));
                 for triangle in &volume.mesh.triangles {
                     let [Some(a), Some(b), Some(c)] =
                         triangle.map(|i| points.get(i as usize).copied().flatten())
@@ -59,6 +62,7 @@ impl Project {
                         continue;
                     };
                     fill(size, [a, b, c], |pixel, z| {
+                        overlap |= map[pixel] != 0 && map[pixel] != id;
                         if z > depth[pixel] {
                             depth[pixel] = z;
                             map[pixel] = id;
@@ -67,7 +71,7 @@ impl Project {
                 }
             }
         }
-        Ok(map)
+        Ok((map, overlap))
     }
 }
 
@@ -118,8 +122,10 @@ mod tests {
         let off = project.duplicate_instance(low).unwrap();
         project.instance_mut(off).unwrap().printable = false;
         project.instance_mut(off).unwrap().transform.translation.y = 200.0;
-        let ids = project.plate_identify_ids(1);
-        assert_eq!(ids.keys().copied().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(project.printable_copies(1), [low, copy]);
+        assert!(project.printable_copies(2).is_empty());
+        let ids = BTreeMap::from([(1, low), (2, copy)]);
+        assert!(project.separate_id_map(&ids, 512, &engine_top_view(lo, hi, 512)).unwrap().is_some());
         let map = project.plate_id_map(&ids, 512, &engine_top_view(lo, hi, 512)).unwrap();
         let at = |x: f64, y: f64| map[(512 - (y * 2.0) as usize) * 512 + (x * 2.0) as usize];
         assert_eq!((at(60.0, 60.0), at(160.0, 60.0)), (1, 2));
@@ -132,6 +138,6 @@ mod tests {
         let map = project.plate_id_map(&ids, 512, &engine_top_view(lo, hi, 512)).unwrap();
         assert_eq!(map.iter().filter(|v| **v == 2).count(), 1600);
         assert_eq!(map.iter().filter(|v| **v == 1).count(), 800);
-        assert!(project.plate_identify_ids(2).is_empty());
+        assert!(project.separate_id_map(&ids, 512, &engine_top_view(lo, hi, 512)).unwrap().is_none());
     }
 }

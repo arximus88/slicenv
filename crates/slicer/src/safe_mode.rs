@@ -312,8 +312,6 @@ pub(crate) struct GcodeSummary {
     /// Витрата по слотах філаменту (мм і г), як `; filament used [mm] = a, b`.
     pub filament_mm: Vec<f64>,
     pub filament_g: Vec<f64>,
-    /// Деталі, які принтер може пропустити: номер мітки в G-code і назва.
-    pub objects: Vec<(u32, String)>,
 }
 
 /// Шапка (`; HEADER_BLOCK`) і хвіст G-code Bambu/Orca; файл великий, тож читаємо лише краї.
@@ -331,16 +329,6 @@ pub(crate) fn summarize_gcode(path: &Path) -> Result<GcodeSummary> {
     }
     let text = String::from_utf8_lossy(&head).into_owned() + &String::from_utf8_lossy(&tail);
     Ok(parse_summary(&text))
-}
-
-/// Деталі, позначені в G-code, з назвами з `input` — 3MF, який різав рушій. Порожньо, якщо
-/// рушій міток не ставив (одна деталь, понад 64) або номери не ті, що у вхідному файлі: яка
-/// деталь за таким номером, невідомо.
-pub(crate) fn labelled_objects(gcode: &Path, input: &Path, plate: u32) -> Result<Vec<(u32, String)>> {
-    let mut head = Vec::new();
-    fs::File::open(gcode)?.take(64 * 1024).read_to_end(&mut head)?;
-    let ids = crate::object_ids::header_ids(&String::from_utf8_lossy(&head));
-    Ok(crate::object_ids::names_of(input, plate, &ids).unwrap_or_default())
 }
 
 fn parse_summary(text: &str) -> GcodeSummary {
@@ -444,7 +432,7 @@ pub struct PlateAssets {
     pub small: Option<Vec<u8>>,
     pub no_light: Option<Vec<u8>>,
     pub top: Option<Vec<u8>>,
-    /// Лише з кольорами-номерами ([`crate::pick_png`]): інші кольори принтер прочитав би як номери.
+    /// Лише з кольорами-номерами ([`crate::object_ids::pick_png`]): інші кольори принтер прочитав би як номери.
     pub pick: Option<Vec<u8>>,
     /// `plate_N.json` (рамка об’єктів, тип столу, кольори) — як пише Bambu Studio.
     pub json: Option<Vec<u8>>,
@@ -549,12 +537,10 @@ fn slice_info_xml(
         "support_used",
         if truthy(settings, "enable_support") { "true" } else { "false" },
     );
-    // Без списку принтер не знає, що саме пропускати, тож і обіцяти пропуск не можна.
-    meta_line("label_object_enabled", if summary.objects.is_empty() { "false" } else { "true" });
+    // Без списку принтер не знає, що саме пропускати, тож і обіцяти пропуск не можна. Чиї номери
+    // в G-code, видно лише з геометрії проєкту — [`with_objects`].
+    meta_line("label_object_enabled", "false");
     meta_line("filament_maps", &vec!["1"; slots].join(" "));
-    for (id, name) in &summary.objects {
-        x += &format!("    <object identify_id=\"{id}\" name=\"{}\" skipped=\"false\" />\n", xml_escape(name));
-    }
     for slot in 0..slots {
         let used_g = summary.filament_g.get(slot).copied().unwrap_or(if slots == 1 {
             summary.filament_grams.unwrap_or(0.0)
@@ -594,6 +580,26 @@ fn slice_info_xml(
     }
     x += "  </plate>\n</config>\n";
     x
+}
+
+/// `slice_info.config` пакета Slicenv зі списком деталей, які принтер може пропустити.
+pub(crate) fn with_objects(info: &str, objects: &std::collections::BTreeMap<u32, String>) -> String {
+    let mut out = String::new();
+    for line in info.lines().filter(|l| !l.trim_start().starts_with("<object ")) {
+        if line.contains("key=\"label_object_enabled\"") {
+            out += "    <metadata key=\"label_object_enabled\" value=\"true\"/>\n";
+            continue;
+        }
+        out += line;
+        out.push('\n');
+        if line.contains("key=\"filament_maps\"") {
+            for (id, name) in objects {
+                let name = name.replace(['\n', '\r', '\t'], " ");
+                out += &format!("    <object identify_id=\"{id}\" name=\"{}\" skipped=\"false\" />\n", xml_escape(&name));
+            }
+        }
+    }
+    out
 }
 
 /// `model_settings.config`: пластина з посиланнями на G-code і мініатюри.
@@ -992,7 +998,6 @@ mod tests {
                 layer_height: Some(0.2),
                 filament_mm: vec![38250.55],
                 filament_g: vec![115.92],
-                objects: Vec::new(),
             }
         );
         let bambu = "; model printing time: 50s; total estimated time: 1m 0s\n; total filament weight [g] : 0.01,2.5\n";
@@ -1026,6 +1031,12 @@ mod tests {
         // Списку деталей немає — і пропуску файл не обіцяє.
         let info = entry(&output, "Metadata/slice_info.config");
         assert!(info.contains(r#"key="label_object_enabled" value="false""#) && !info.contains("<object"), "{info}");
+        let listed = with_objects(&info, &[(4, "Куб\n& Ко".to_owned()), (9, "Б".to_owned())].into());
+        assert!(listed.contains(r#"key="label_object_enabled" value="true""#), "{listed}");
+        assert!(listed.contains(r#"<object identify_id="4" name="Куб &amp; Ко" skipped="false" />"#), "{listed}");
+        // Повторний запис список замінює.
+        let listed = with_objects(&listed, &[(9, "Б".to_owned())].into());
+        assert_eq!(listed.matches("<object ").count(), 1, "{listed}");
         let mut archive = zip::ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
         let mut md5 = String::new();
         archive
@@ -1053,11 +1064,7 @@ mod tests {
         let gcode = dir.path().join("plate_1.gcode");
         fs::write(&gcode, "; HEADER_BLOCK_START\n; total layer number: 198\n; HEADER_BLOCK_END\nG1 X1\n; filament used [mm] = 3990.0\n; filament used [g] = 9.98\n").unwrap();
         let summary = parse_summary(&fs::read_to_string(&gcode).unwrap());
-        let summary = GcodeSummary {
-            print_time: Some(8185.0),
-            objects: vec![(4, "Куб & Ко".into()), (9, "Б".into())],
-            ..summary
-        };
+        let summary = GcodeSummary { print_time: Some(8185.0), ..summary };
         let mut settings = Map::new();
         settings.insert("nozzle_diameter".into(), json!(["0.4"]));
         settings.insert("filament_type".into(), json!(["ABS"]));
@@ -1095,8 +1102,6 @@ mod tests {
             r#"key="weight" value="9.98""#,
             r##"tray_info_idx="GFB00" type="ABS" color="#8E9089" used_m="3.99" used_g="9.98""##,
             r#"layer_ranges="0 197""#,
-            r#"key="label_object_enabled" value="true""#,
-            r#"<object identify_id="4" name="Куб &amp; Ко" skipped="false" />"#,
         ] {
             assert!(info.contains(needle), "{needle}\n{info}");
         }

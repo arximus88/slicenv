@@ -3,6 +3,7 @@
 mod cli;
 pub mod compare;
 pub mod condition;
+mod copy_settings;
 mod enclosure;
 mod engine;
 mod layer_ranges;
