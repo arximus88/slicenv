@@ -146,6 +146,11 @@ impl SliceCancellation {
         self.0.lock().unwrap().stage = Some(stage.to_owned());
     }
 
+    /// Файли, у яких рушій пише поступ.
+    pub(crate) fn watch_logs(&self, logs: Vec<PathBuf>) {
+        self.0.lock().unwrap().logs = logs;
+    }
+
     fn watch_gcode(&self, path: Option<PathBuf>) {
         let mut state = self.0.lock().unwrap();
         state.gcode = path;
@@ -389,6 +394,10 @@ fn status_line(text: &str) -> Option<Status> {
 
 fn progress_percent(text: &str) -> Option<u8> {
     text.lines().rev().find_map(|line| {
+        // Власний рушій: «progress 40».
+        if let Some(value) = line.strip_prefix("progress ") {
+            return value.trim().parse().ok().filter(|v| *v <= 100);
+        }
         let before = line.split_once('%')?.0;
         let digits: String = before
             .chars()
@@ -1449,6 +1458,7 @@ mod tests {
     fn coarse_progress_uses_last_percentage() {
         assert_eq!(progress_percent("Slicing 15%\nExporting 92%\n"), Some(92));
         assert_eq!(progress_percent("Slicing..."), None);
+        assert_eq!(progress_percent("progress 12\nprogress 40\n"), Some(40));
         let status = |percent, stage: &str, layer| Some(Status { percent, stage: stage.into(), layer });
         let log = "[debug] default_status_callback: percent=10, warning_step=-1, message=Slicing mesh, message_type=0\n[debug] default_status_callback: percent=45, warning_step=-1, message=Generating perimeters, message_type=0\n[trace] x\n";
         assert_eq!(status_line(log), status(Some(45), "Generating perimeters", None));

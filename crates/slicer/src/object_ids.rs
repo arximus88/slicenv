@@ -76,7 +76,7 @@ fn labelled(xml: &str, plate: u32) -> Result<BTreeSet<u32>> {
 
 /// Скільки деталей має бути на пластині для пропуску: єдину не пропускають, а більш як 64 маска
 /// `M624` не вміщує. OrcaSlicer 2.5.0 мітки ставить і тоді.
-const PARTS: std::ops::RangeInclusive<usize> = 2..=64;
+pub(crate) const PARTS: std::ops::RangeInclusive<usize> = 2..=64;
 
 /// Клітинка сліду, мм, і їх на сторону: від −64 до 448 мм за кожною віссю.
 const CELL: f64 = 0.5;
