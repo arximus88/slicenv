@@ -1,9 +1,11 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slicer::Kind;
+
+use crate::words::Words;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -101,12 +103,19 @@ pub enum Mode {
     Develop,
 }
 
-/// Metadata language. Missing Ukrainian strings fall back to the English source.
+/// Metadata language. Missing strings of every other language fall back to the English source.
+/// Українські поля лежать у самій схемі (`uk`), решта мов — у [`Words`], який читає лише
+/// вибрану.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Locale {
     #[default]
     En,
     Uk,
+    De,
+    Es,
+    Fr,
+    PtBr,
+    ZhCn,
 }
 
 /// Smallest config unit that accepts the setting. Region settings can be applied
@@ -135,15 +144,11 @@ pub struct LocalizedOption {
 /// Ланцюжок мов поля: вивірений переклад схеми → власний переклад Slicenv → англійська.
 /// Каталог `.mo` установленого рушія потрапляє в першу ланку: `fill_ukrainian` заповнює
 /// лише порожні `uk`-поля, а `own_uk` читається лише тоді, коли `uk` досі порожній.
-fn localized<'a>(english: &'a str, ukrainian: &'a str, own: &'a str, locale: Locale) -> &'a str {
-    if locale == Locale::Uk {
-        if !ukrainian.is_empty() {
-            ukrainian
-        } else if !own.is_empty() {
-            own
-        } else {
-            english
-        }
+fn localized<'a>(english: &'a str, ukrainian: &'a str, own: &'a str) -> &'a str {
+    if !ukrainian.is_empty() {
+        ukrainian
+    } else if !own.is_empty() {
+        own
     } else {
         english
     }
@@ -194,6 +199,12 @@ pub struct OptionDef {
     /// Коротший підпис і речення «на що впливає» (`schema/plain.json`), наші слова обома мовами.
     #[serde(skip)]
     pub plain: PlainText,
+    /// Ключ параметра: за ним шукаються власні переклади Slicenv у [`Words`].
+    #[serde(skip)]
+    pub key: String,
+    /// Мови, крім української й англійської.
+    #[serde(skip)]
+    pub words: Arc<Words>,
     /// `print_config_def` or `bambu_compatibility`; the latter is preserved legacy data.
     #[serde(default)]
     pub origin: String,
@@ -205,48 +216,64 @@ pub struct OptionDef {
 
 impl OptionDef {
     pub fn label(&self, locale: Locale) -> &str {
-        if locale == Locale::Uk && !self.plain.label_uk.is_empty() {
-            return &self.plain.label_uk;
-        }
-        self.engine_label(locale)
+        let short = match locale {
+            Locale::En => None,
+            Locale::Uk => Some(self.plain.label_uk.as_str()).filter(|s| !s.is_empty()),
+            _ => self.words.plain(locale, &self.key).map(|p| p.label.as_str()).filter(|s| !s.is_empty()),
+        };
+        short.unwrap_or_else(|| self.engine_label(locale))
     }
     /// На що параметр впливає — одне-два речення без термінів; порожньо, якщо ще не написано.
     pub fn effect(&self, locale: Locale) -> &str {
-        if locale == Locale::Uk { &self.plain.effect_uk } else { &self.plain.effect_en }
+        match locale {
+            Locale::En => &self.plain.effect_en,
+            Locale::Uk => &self.plain.effect_uk,
+            _ => self
+                .words
+                .plain(locale, &self.key)
+                .map(|p| p.effect.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&self.plain.effect_en),
+        }
+    }
+    /// Поле мовою `locale`: українські джерела схеми або [`Words`]; немає — англійська.
+    fn field<'a>(
+        &'a self,
+        locale: Locale,
+        english: &'a str,
+        pick: impl Fn(&'a LocalizedOption) -> Option<&'a str>,
+    ) -> &'a str {
+        match locale {
+            Locale::En => english,
+            Locale::Uk => localized(english, pick(&self.uk).unwrap_or_default(), pick(&self.own_uk).unwrap_or_default()),
+            _ if english.is_empty() => english,
+            _ => self
+                .words
+                .get(locale, english)
+                .or_else(|| self.words.own(locale, &self.key).and_then(pick).filter(|s| !s.is_empty()))
+                .unwrap_or(english),
+        }
     }
     /// Підпис, як у самому рушії: за ним параметр шукають ті, хто прийшов з Bambu Studio.
     pub fn engine_label(&self, locale: Locale) -> &str {
-        localized(&self.label, &self.uk.label, &self.own_uk.label, locale)
+        self.field(locale, &self.label, |o| Some(&o.label))
     }
     pub fn full_label(&self, locale: Locale) -> &str {
-        localized(&self.full_label, &self.uk.full_label, &self.own_uk.full_label, locale)
+        self.field(locale, &self.full_label, |o| Some(&o.full_label))
     }
     pub fn tooltip(&self, locale: Locale) -> &str {
-        localized(&self.tooltip, &self.uk.tooltip, &self.own_uk.tooltip, locale)
+        self.field(locale, &self.tooltip, |o| Some(&o.tooltip))
     }
     pub fn sidetext(&self, locale: Locale) -> &str {
-        localized(&self.sidetext, &self.uk.sidetext, &self.own_uk.sidetext, locale)
+        self.field(locale, &self.sidetext, |o| Some(&o.sidetext))
     }
     pub fn category(&self, locale: Locale) -> &str {
-        localized(&self.category, &self.uk.category, &self.own_uk.category, locale)
+        self.field(locale, &self.category, |o| Some(&o.category))
     }
     pub fn enum_label(&self, index: usize, locale: Locale) -> Option<&str> {
-        self.enum_labels.get(index).map(|english| {
-            localized(
-                english,
-                self.uk
-                    .enum_labels
-                    .get(index)
-                    .map(String::as_str)
-                    .unwrap_or_default(),
-                self.own_uk
-                    .enum_labels
-                    .get(index)
-                    .map(String::as_str)
-                    .unwrap_or_default(),
-                locale,
-            )
-        })
+        self.enum_labels
+            .get(index)
+            .map(|english| self.field(locale, english, |o| o.enum_labels.get(index).map(String::as_str)))
     }
     pub fn enum_labels(&self, locale: Locale) -> impl Iterator<Item = &str> {
         (0..self.enum_labels.len()).map(move |i| self.enum_label(i, locale).unwrap())
@@ -297,6 +324,8 @@ pub struct Page {
     pub title_uk: String,
     pub icon: String,
     pub groups: Vec<Group>,
+    #[serde(skip)]
+    pub words: Arc<Words>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -306,17 +335,28 @@ pub struct Group {
     pub title_uk: String,
     pub icon: String,
     pub lines: Vec<Line>,
+    #[serde(skip)]
+    pub words: Arc<Words>,
+}
+
+/// Назва сторінки чи групи: мови, крім української, — з каталогів [`Words`].
+fn title<'a>(english: &'a str, ukrainian: &'a str, words: &'a Words, locale: Locale) -> &'a str {
+    match locale {
+        Locale::En => english,
+        Locale::Uk => localized(english, ukrainian, ""),
+        _ => words.get(locale, english).unwrap_or(english),
+    }
 }
 
 impl Page {
     pub fn title(&self, locale: Locale) -> &str {
-        localized(&self.title, &self.title_uk, "", locale)
+        title(&self.title, &self.title_uk, &self.words, locale)
     }
 }
 
 impl Group {
     pub fn title(&self, locale: Locale) -> &str {
-        localized(&self.title, &self.title_uk, "", locale)
+        title(&self.title, &self.title_uk, &self.words, locale)
     }
 }
 
@@ -386,9 +426,26 @@ impl Schema {
                 def.plain = text;
             }
         }
+        for (key, def) in &mut options {
+            def.key.clone_from(key);
+        }
         let mut schema = Self { options, layout };
+        schema.set_words(Arc::new(Words::default()));
         schema.unescape_percent();
         Ok(schema)
+    }
+
+    /// Каталоги решти мов: свої для кожного встановленого рушія ([`Words::for_engine`]).
+    pub fn set_words(&mut self, words: Arc<Words>) {
+        for def in self.options.values_mut() {
+            def.words = words.clone();
+        }
+        for page in self.layout.values_mut().flatten() {
+            page.words = words.clone();
+            for group in &mut page.groups {
+                group.words = words.clone();
+            }
+        }
     }
 
     /// Частина перекладів рушія зберігає `%%` від printf, хоча англійський текст уже має `%`:

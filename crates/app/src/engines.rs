@@ -132,15 +132,21 @@ pub(crate) fn known_version(engine: &Engine) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn catalogs() -> &'static Mutex<std::collections::HashMap<String, Arc<settings::mo::Catalog>>> {
-    static CATALOGS: OnceLock<Mutex<std::collections::HashMap<String, Arc<settings::mo::Catalog>>>> =
-        OnceLock::new();
+type Catalogs = (Arc<settings::mo::Catalog>, Arc<settings::Words>);
+
+fn catalogs() -> &'static Mutex<std::collections::HashMap<String, Catalogs>> {
+    static CATALOGS: OnceLock<Mutex<std::collections::HashMap<String, Catalogs>>> = OnceLock::new();
     CATALOGS.get_or_init(Default::default)
 }
 
-/// Український каталог рушія (`EngineInfo::identity`), прочитаний під час його активації.
-pub(crate) fn engine_catalog(identity: &str) -> Option<Arc<settings::mo::Catalog>> {
-    catalogs().lock().unwrap().get(identity).cloned()
+/// Англійський текст рушія (`EngineInfo::identity`) мовою інтерфейсу — словами його каталогу.
+pub(crate) fn engine_text(identity: &str, english: &str) -> Option<String> {
+    let (ukrainian, words) = catalogs().lock().unwrap().get(identity).cloned()?;
+    match crate::i18n::locale() {
+        settings::Locale::Uk => ukrainian.get(english),
+        locale => words.get(locale, english),
+    }
+    .map(str::to_owned)
 }
 
 /// Версія, схема й профілі рушія; запускає його бінарник, тож не на потоці інтерфейсу.
@@ -205,7 +211,10 @@ pub(crate) fn runtime_schema(
     // Підписи, підказки й категорії — словами самого рушія з його `resources/i18n/uk/*.mo`
     // (у схемі Orca власних українських підписів немає). Вивірені переклади схеми лишаються.
     let catalog = Arc::new(settings::mo::engine_catalog(&engine.path, "uk"));
-    catalogs().lock().unwrap().insert(identity.to_owned(), catalog.clone());
+    // Решта мов читається з того самого рушія, коли їх уперше показують.
+    let words = Arc::new(settings::Words::for_engine(&engine.path));
+    schema.set_words(words.clone());
+    catalogs().lock().unwrap().insert(identity.to_owned(), (catalog.clone(), words));
     let mut filled = schema.fill_ukrainian(&catalog);
     if engine.kind == EngineKind::Orca {
         filled += schema.fill_ukrainian_from(&settings::Schema::load()?);

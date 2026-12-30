@@ -268,7 +268,7 @@ impl Workspace {
             return Some(match percent {
                 Some(percent) => crate::tr_format!(
                     "Модель не вміщується на стіл. Найбільший можливий масштаб: {percent} %",
-                    percent = mcp::plate_fit::percent_text(*percent)
+                    percent = crate::i18n::decimal(&mcp::plate_fit::percent_text(*percent))
                 ),
                 None if report.excluded.contains(&key) => {
                     crate::i18n::tr("Стоїть у зоні, де принтер не друкує")
@@ -320,7 +320,7 @@ impl Workspace {
                 crate::tr_format!(
                     "«{name}» влізе, якщо зменшити до {percent} %.",
                     name = self.instance_name(key),
-                    percent = mcp::plate_fit::percent_text(percent)
+                    percent = crate::i18n::decimal(&mcp::plate_fit::percent_text(percent))
                 ),
             ),
             Problem::Outside { key, more: 0 } if self.is_excluded(key) => (

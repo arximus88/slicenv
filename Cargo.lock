@@ -6197,6 +6197,7 @@ name = "settings"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "paths",
  "serde",
  "serde_json",

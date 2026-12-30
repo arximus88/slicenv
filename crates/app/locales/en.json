@@ -159,7 +159,7 @@
   "? — повний опис": "? — full description",
   "Відкрити Wiki ↗": "Open Wiki ↗",
   "Мова": "Language",
-  "Українська": "Ukrainian",
+  "Українська": "Українська",
   "3D-рендерер не стартував: {err:#}": "3D renderer failed to start: {err:#}",
   "шрифти IBM Plex не завантажились: {err:#}": "Could not load IBM Plex fonts: {err:#}",
   "тема — валідний JSON": "Theme must be valid JSON",
@@ -3223,5 +3223,6 @@
   "версія {version}": "version {version}",
   "Принтер отримує файл: {p}": "The printer is receiving the file: {p}",
   "Принтер готується до друку": "The printer is getting ready to print",
-  "Ця версія рушія Slicenv друкує на цьому принтері зі зсувом. Оновіть рушій або виберіть OrcaSlicer.": "This version of the Slicenv engine prints with an offset on this printer. Update the engine or choose OrcaSlicer."
+  "Ця версія рушія Slicenv друкує на цьому принтері зі зсувом. Оновіть рушій або виберіть OrcaSlicer.": "This version of the Slicenv engine prints with an offset on this printer. Update the engine or choose OrcaSlicer.",
+  "Для китайської мови потрібен шрифт із китайськими ієрогліфами, наприклад Noto Sans CJK SC. Встановіть його й перезапустіть Slicenv.": "Chinese requires a font with Chinese characters, for example Noto Sans CJK SC. Install one and restart Slicenv."
 }

@@ -288,10 +288,57 @@ impl Mask {
 const FONT: &[u8] = include_bytes!("../../app/assets/fonts/IBMPlexSans-SemiBold.ttf");
 
 fn svg_options() -> resvg::usvg::Options<'static> {
-    let mut options = resvg::usvg::Options::default();
-    options.fontdb_mut().load_font_data(FONT.to_vec());
-    options.font_family = "IBM Plex Sans".into();
+    let mut options = resvg::usvg::Options { font_family: "IBM Plex Sans".into(), ..Default::default() };
+    options.fontdb = fonts::plex().clone();
+    options.font_resolver.select_fallback = Box::new(fonts::fallback);
     options
+}
+
+mod fonts {
+    use resvg::usvg::{
+        FontResolver,
+        fontdb::{Database, FaceInfo, ID, Style, Weight},
+    };
+    use std::sync::{Arc, OnceLock};
+
+    pub fn plex() -> &'static Arc<Database> {
+        static PLEX: OnceLock<Arc<Database>> = OnceLock::new();
+        PLEX.get_or_init(|| {
+            let mut fonts = Database::new();
+            fonts.load_font_data(super::FONT.to_vec());
+            fonts.into()
+        })
+    }
+
+    /// Знаки, яких немає у вшитому шрифті (китайські назви пластин), — із системного. Системні
+    /// шрифти читаються раз і лише тоді, коли такий знак трапився.
+    pub fn fallback(c: char, used: &[ID], fonts: &mut Arc<Database>) -> Option<ID> {
+        static SYSTEM: OnceLock<Arc<Database>> = OnceLock::new();
+        *fonts = SYSTEM
+            .get_or_init(|| {
+                let mut system = Database::new();
+                system.load_system_fonts();
+                let mut faces: Vec<FaceInfo> = system.faces().cloned().collect();
+                faces.sort_by_key(rank);
+                // Копія бази Plex: `used` лишаються дійсними.
+                let mut all = (**plex()).clone();
+                faces.into_iter().for_each(|face| {
+                    all.push_face_info(face);
+                });
+                all.into()
+            })
+            .clone();
+        FontResolver::default_fallback_selector()(c, used, fonts)
+    }
+
+    pub const HAN: [&str; 5] = ["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC"];
+
+    /// usvg бере перший шрифт, у якому знак є: спершу спрощені ієрогліфи без зарубок,
+    /// накреслення — як у вшитого.
+    fn rank(face: &FaceInfo) -> (usize, bool, u16) {
+        let family = HAN.iter().position(|name| face.families.iter().any(|(family, _)| family == name));
+        (family.unwrap_or(HAN.len()), face.style != Style::Normal, face.weight.0.abs_diff(Weight::SEMIBOLD.0))
+    }
 }
 
 /// RGBA (неперемножена альфа) не більше `limit` по довшій стороні.
@@ -826,6 +873,23 @@ mod tests {
         let (w2, h2, _) = rasterize_text("01", 64).unwrap();
         assert_eq!(h2, h);
         assert!(w2 < w / 5);
+    }
+
+    /// Вшитий шрифт не має ієрогліфів: назву показує системний, а без нього — не панікує.
+    #[test]
+    fn chinese_plate_names_use_a_system_font() {
+        // Не через `fallback`: інакше зламаний резерв виглядав би як брак шрифту.
+        let mut system = resvg::usvg::fontdb::Database::new();
+        system.load_system_fonts();
+        if !system.faces().any(|face| face.families.iter().any(|(name, _)| fonts::HAN.contains(&name.as_str()))) {
+            eprintln!("SKIP chinese_plate_names_use_a_system_font: немає системного шрифту з ієрогліфами");
+            rasterize_text("底座", 64).unwrap();
+            return;
+        }
+        // Квадратики замість відсутніх знаків були б однакові.
+        let pixels = |text: &str| rasterize_text(text, 64).unwrap().2;
+        assert_ne!(pixels("底"), pixels("座"));
+        assert_ne!(pixels("A 底"), pixels("A 座"));
     }
 
     #[test]

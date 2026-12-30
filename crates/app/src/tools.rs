@@ -590,7 +590,7 @@ impl Workspace {
                 (
                     base,
                     scale_in_frame(g.scale_axes(), factors),
-                    format!("{} {:.0} %", ["X", "Y", "Z"][i], f * 100.0),
+                    format!("{} {}", ["X", "Y", "Z"][i], crate::i18n::percent(format!("{:.0}", f * 100.0))),
                 )
             }
             Handle::CutMove => return,
@@ -613,7 +613,7 @@ impl Workspace {
                 (
                     base,
                     DAffine3::from_scale(glam::DVec3::splat(f64::from(f))),
-                    format!("{:.0} %", f * 100.0),
+                    crate::i18n::percent(format!("{:.0}", f * 100.0)),
                 )
             }
         };

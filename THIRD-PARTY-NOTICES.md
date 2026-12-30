@@ -16,6 +16,8 @@ Bambu Studio (Bambu Lab) та OrcaSlicer (SoftFever і учасники).
 |---|---|---|
 | `crates/settings/src/rules.rs` | Bambu Studio 79df7ae, `src/slic3r/GUI/ConfigManipulation.cpp` | ручний порт `toggle_print_fff_options` (доступність і видимість полів) |
 | `crates/settings/schema/**`, `crates/settings/schema-orca/**` | Bambu Studio / OrcaSlicer: `src/libslic3r/PrintConfig.{cpp,hpp}`, `Preset.cpp`, `Tab.cpp`, `bbl/i18n/uk/BambuStudio_uk.po` | метадані опцій, сторінки налаштувань і український переклад, згенеровані `crates/settings/tools/generate.py` |
+| `crates/settings/schema/engine-i18n/*.json.gz` | OrcaSlicer d28c71c `localization/i18n/*/OrcaSlicer_*.po`, Bambu Studio 79df7ae `bbl/i18n/*/BambuStudio_*.po` (AGPL-3.0) | німецькі, іспанські, французькі, португальські й китайські підписи та підказки параметрів, вибрані `crates/settings/tools/engine_i18n.py`; хеші джерел — у `source.json` |
+| `tools/translate/glossary.json` | переклади OrcaSlicer / Bambu Studio (ті самі файли) | терміни словника |
 | `crates/gcode/src/time.rs` (і використання в `model.rs`, `report.rs`) | Bambu Studio, `GCodeProcessor::TimeMachine` (походить від PrusaSlicer) | порт планувальника оцінки часу друку |
 | `crates/gcode/src/report.rs` | Bambu Studio, `ExtrusionEntity::role_to_string` | назви ролей ліній як ключі статистики |
 | `crates/gcode/src/view.rs` | OrcaSlicer / PrusaSlicer | колірна шкала «синій → червоний» і схеми кольорів перегляду |

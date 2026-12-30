@@ -2054,7 +2054,7 @@ impl Render for Workspace {
                 .map(|d| crate::theme::window_corners(d, window, true, true))
                 .text_color(z.text)
                 .text_sm()
-                .font_family(crate::theme::UI_FONT)
+                .font(crate::i18n::ui_font())
                 .child(self.title_bar(window, cx))
                 .child(
                     div()

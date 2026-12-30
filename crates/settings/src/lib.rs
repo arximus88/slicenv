@@ -8,6 +8,7 @@ mod migration;
 mod rules;
 mod schema;
 mod value;
+mod words;
 
 pub use editable::{
     EditablePreset, GroupView, LineView, OptionView, PageView, SavedPreset, UserPresetInfo,
@@ -24,6 +25,7 @@ pub use schema::{
     Scope,
 };
 pub use value::{ParsedValue, TypedValue, ValidationError};
+pub use words::Words;
 
 use serde_json::{Map, Value};
 
