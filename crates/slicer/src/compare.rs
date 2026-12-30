@@ -261,7 +261,7 @@ pub fn config_diff(base: &BTreeMap<String, String>, other: &BTreeMap<String, Str
 /// філаменту; метрики, яких немає в одного з рушіїв, — `None` (обидва «не знаю»
 /// не виглядають як нульова різниця).
 pub fn deltas(base: &EngineMetrics, other: &EngineMetrics) -> Deltas {
-    let pct = |base: f64, other: f64| (base > 0.0).then(|| (other - base) / base * 100.0);
+    let pct = |base: f64, other: f64| (base > 0.0).then_some((other - base) / base * 100.0);
     let both = |a: Option<f64>, b: Option<f64>| a.zip(b);
     Deltas {
         total_time_pct: pct(base.total_time_s, other.total_time_s),

@@ -35,7 +35,8 @@ url = "2"
 getrandom = "0.3"
 # Зв’язок із воркером (docs/RELAY.md): WebSocket на rustls + ring, що вже є в дереві через `lan`.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Та сама межа версії, що в crates/lan.
+rustls = { version = ">=0.23.46, <0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 sha2 = "0.10"

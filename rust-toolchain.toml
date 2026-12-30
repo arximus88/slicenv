@@ -2,5 +2,5 @@
 # cargo в дереві, і локальний clippy бачить ті самі лінти, що й CI. Оновлення — окремим
 # комітом разом з усіма dtolnay/rust-toolchain@… і виправленням нових лінтів.
 [toolchain]
-channel = "1.100.0"
+channel = "1.101.0"
 components = ["clippy", "rustfmt"]
