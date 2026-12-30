@@ -3398,5 +3398,8 @@
   "Паузи на висоті {z:.2} мм немає в G-code: рушій її пропустив, і друк не зупиниться.": "The pause at {z:.2} mm is not in the G-code: the engine skipped it, and the print will not stop.",
   "Зміну філаменту на висоті {z:.2} мм рушій пропустив: моделі на пластині вже друкуються кількома філаментами.": "The engine skipped the filament change at {z:.2} mm: the models on the plate already print with several filaments.",
   "З порядком друку «По об’єктах» рушій не додає пауз і змін філаменту.": "The engine adds no pauses or filament changes with the print sequence “By object”.",
-  "Рентген: показати, що всередині (X)": "X-ray: show what is inside (X)"
+  "Рентген: показати, що всередині (X)": "X-ray: show what is inside (X)",
+  "Вигляд без перспективи (P)": "Orthographic view (P)",
+  "Вигляд без перспективи": "Orthographic view",
+  "Розмір деталі на екрані не залежить від відстані до неї. У режимі «Фото» перспектива лишається.": "The size of a part on screen does not depend on its distance. Photo mode keeps the perspective."
 }

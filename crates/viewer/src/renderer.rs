@@ -1542,7 +1542,7 @@ impl Renderer {
             let ordered = if lod || shadow {
                 vec![range]
             } else {
-                toolpath_order(&tp.layer_ranges, &tp.layer_z, range, camera.eye().z)
+                toolpath_order(&tp.layer_ranges, &tp.layer_z, range, camera.view_point().z)
             };
             // 6 вершин (два трикутники) на сегмент; індекс у шматку — vertex_index / 6.
             for range in ordered {
@@ -1573,6 +1573,11 @@ impl Renderer {
         self.render_frames(width, height, camera, clear, show_bed, None)
     }
 
+    /// Камера кадру: «Фото» має перспективу завжди.
+    fn lens(&self, camera: &Camera) -> Camera {
+        Camera { orthographic: camera.orthographic && self.photo.is_none(), ..camera.clone() }
+    }
+
     /// Синхронний кадр. `converge` у «Фото» — той самий ракурс малюється, доки не
     /// накопичиться стільки кадрів (з урахуванням уже накопичених); `None` — один кадр.
     fn render_frames(
@@ -1584,6 +1589,7 @@ impl Renderer {
         show_bed: bool,
         converge: Option<u32>,
     ) -> Vec<u8> {
+        let camera = &self.lens(camera);
         let photo_frames = converge.unwrap_or(photo::accum::LIVE_FRAMES);
         let started = Instant::now();
         self.check_device().expect("viewer device lost");
@@ -1630,6 +1636,7 @@ impl Renderer {
         if self.pending.is_some() {
             return Ok(false);
         }
+        let camera = &self.lens(camera);
         let started = Instant::now();
         let targets = {
             let _s = crate::profile::Span::new("viewer::take_targets");
@@ -1864,7 +1871,7 @@ impl Renderer {
             view_proj: camera
                 .view_proj(width as f32 / height as f32)
                 .to_cols_array_2d(),
-            eye: camera.eye().extend(1.0).to_array(),
+            eye: camera.view_point().extend(1.0).to_array(),
             light_top: top.extend(0.0).to_array(),
             light_front: front.extend(0.0).to_array(),
             model_color: self.model_color,
@@ -1890,7 +1897,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         // Згори стіл — тло, малюється першим; знизу — напівпрозора плита поверх моделі.
-        let bed_last = camera.eye().z < 0.0;
+        let bed_last = camera.view_point().z < 0.0;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(state) = &self.photo {
@@ -2360,13 +2367,7 @@ fn create_targets(device: &wgpu::Device, width: u32, height: u32, id: u64) -> Ta
 
 /// Напрямки світла Orca (задані в просторі камери) у світових координатах.
 fn light_dirs(camera: &Camera) -> (glam::Vec3, glam::Vec3) {
-    let forward = (camera.target - camera.eye()).normalize_or_zero();
-    let mut right = forward.cross(glam::Vec3::Z);
-    if right.length_squared() < 1e-8 {
-        right = glam::Vec3::X;
-    }
-    let right = right.normalize();
-    let up = right.cross(forward);
+    let (right, up, forward) = camera.screen_axes();
     let to_world = |v: glam::Vec3| (right * v.x + up * v.y - forward * v.z).normalize();
     (
         to_world(glam::Vec3::new(-0.457_495_7, 0.457_495_7, 0.762_492_9)),

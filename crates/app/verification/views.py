@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""View modes of the scene: x-ray on «Підготовка» and «Перегляд».
+"""View modes of the scene: x-ray and no perspective on «Підготовка» and «Перегляд».
 
   cargo run --release -p viewer --example views -- sample /tmp/sample.3mf
   python3 -I crates/app/verification/views.py --binary target/release/slicenv --model /tmp/sample.3mf \\
@@ -57,7 +57,7 @@ def prepare_xray(app):
     assert app.state()['xray'], 'X does not turn the x-ray on'
     on = app.look('on')
     assert same(before, on) > 2000, 'the x-ray changes nothing'
-    app.press(2)
+    app.press(3)
     assert not app.state()['xray'], 'the button does not turn the x-ray off'
     app.away()
     assert same(before, app.look('off-again')) < 50, 'the usual view did not come back'
@@ -83,6 +83,80 @@ def preview_xray(app):
     assert app.state()['xray'], 'X acts in «Фото»'
 
 
+def flat(app):
+    return app.state()['orthographic']
+
+
+def prepare_flat(app):
+    """The choice is kept, the scale at the point of rotation stays, standard views show one side."""
+    app.model()
+    app.away()
+    before = app.look('perspective')
+    app.key('p')
+    assert flat(app), 'P does not turn the perspective off'
+    assert app.preferences.exists() and strips.json.loads(app.preferences.read_text())['orthographic'], 'not saved'
+    assert same(before, app.look('flat')) > 2000, 'the picture is the same'
+    for key, name in (('3', 'front'), ('1', 'top')):
+        app.key(key)
+        app.settle(.5)
+        app.look(name)
+    # The part is picked where it is seen: the bottom of the scene shows its middle.
+    x, y, w, h = app.scene_box()
+    app.point(x + w * .5, y + h * .5)
+    app.xdotool('click', 1)
+    app.wait(lambda s: s['selected'], 'the part under the pointer')
+    app.key('m')
+    app.look('gizmo')
+    app.key('Escape')
+    app.key('0')
+    app.press(2)
+    assert not flat(app), 'the button does not bring the perspective back'
+
+
+def zoom_flat(app):
+    """The wheel keeps the point under the pointer: in and back out is the same picture."""
+    app.model()
+    app.key('p')
+    x, y, w, h = app.scene_box()
+    app.point(x + w * .45, y + h * .55)
+    before = app.look('zoom-start')
+    app.point(x + w * .45, y + h * .55)
+    start = app.state()['camera'][2]
+    for button in (4, 4, 4):
+        app.xdotool('click', button)
+    app.settle(.5)
+    assert app.state()['camera'][2] < start * .9, 'the wheel does not zoom'
+    app.look('zoom-in')
+    app.point(x + w * .45, y + h * .55)
+    for button in (5, 5, 5):
+        app.xdotool('click', button)
+    app.settle(.5)
+    assert abs(app.state()['camera'][2] - start) < start * .01
+    assert same(before, app.look('zoom-back')) < 1500, 'zooming in and out moved the scene'
+
+
+def preview_flat(app):
+    """«Фото» has perspective, and the choice returns after it."""
+    app.begin(app.gcode)
+    assert flat(app), 'the saved choice is not used'
+    app.key('3')
+    app.away()
+    app.look('front')
+    app.key('1')
+    app.key('x')
+    app.away()
+    app.look('top-xray')
+    x, y, w, _ = app.scene_box()
+    app.point(x + w * .5 - 95, y + 71, .3)
+    app.xdotool('click', 1)
+    app.wait(lambda s: s['shell']['photo'] and not s['orthographic'], 'perspective in «Фото»')
+    app.settle(2.)
+    app.look('photo')
+    app.point(x + w * .5 - 185, y + 71, .3)
+    app.xdotool('click', 1)
+    app.wait(lambda s: not s['shell']['photo'] and s['orthographic'], 'no perspective after «Фото»')
+
+
 def scenarios(args):
     light = dict(theme='light', skin='gnome')
     out = [
@@ -90,6 +164,10 @@ def scenarios(args):
         (prepare_xray, 'prepare-xray-light', light),
         (preview_xray, 'preview-xray', {}),
         (preview_xray, 'preview-xray-light', dict(language='en', **light)),
+        (prepare_flat, 'prepare-flat', {}),
+        (prepare_flat, 'prepare-flat-light', light),
+        (zoom_flat, 'zoom-flat', {}),
+        (preview_flat, 'preview-flat', dict(orthographic=True)),
     ]
     only = set(filter(None, args.only.split(',')))
     return [s for s in out if not only or s[1] in only]

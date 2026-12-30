@@ -63,6 +63,8 @@ impl Workspace {
                     // «Фото» доводить нерухомий кадр (накопичення зі зсувом, згладжування).
                     || self.renderer.photo_refining())
             {
+                // Маніпулятори й позначки нижче рахуються вже за камерою цього кадру.
+                self.sync_view_modes(cx);
                 if self.page == crate::workspace::Page::Prepare {
                     let _s = settings::profile::Span::new("viewport::refresh_overlay");
                     self.refresh_overlay();
@@ -77,7 +79,6 @@ impl Workspace {
                     self.sync_plate_icons();
                     self.sync_bed_look();
                 }
-                self.sync_view_modes();
                 let _submit = settings::profile::Span::new("viewport::submit");
                 match self.renderer.submit_frame(width, height, &self.camera) {
                     Ok(true) => {

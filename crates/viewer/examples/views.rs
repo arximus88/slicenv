@@ -114,6 +114,12 @@ fn shots(renderer: &mut Renderer, dir: &Path, gcode: Option<&Path>) -> anyhow::R
             save(renderer, format!("xray-mesh-{theme}-{view}"), &camera)?;
         }
     }
+    renderer.set_xray(false);
+    for (view, mut camera) in cameras(lo, hi) {
+        camera.set_orthographic(true, (lo + hi) / 2.);
+        save(renderer, format!("flat-mesh-{view}"), &camera)?;
+    }
+    renderer.set_xray(true);
     renderer.set_modifiers(&Mesh::default());
     renderer.set_mesh(&Mesh::default());
     let Some(gcode) = gcode else { return Ok(()) };
@@ -126,6 +132,11 @@ fn shots(renderer: &mut Renderer, dir: &Path, gcode: Option<&Path>) -> anyhow::R
         for (view, camera) in cameras(lo, hi) {
             save(renderer, format!("xray-lines-{theme}-{view}"), &camera)?;
         }
+    }
+    renderer.set_xray(false);
+    for (view, mut camera) in cameras(lo, hi) {
+        camera.set_orthographic(true, (lo + hi) / 2.);
+        save(renderer, format!("flat-lines-{view}"), &camera)?;
     }
     Ok(())
 }

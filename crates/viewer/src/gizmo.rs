@@ -76,7 +76,8 @@ impl Screen<'_> {
 
     /// Світова довжина, що біля точки `p` займає `pixels` на екрані.
     pub fn world_size(&self, p: Vec3, pixels: f32) -> f32 {
-        let distance = (self.camera.eye() - p).length();
+        let camera = self.camera;
+        let distance = if camera.orthographic { camera.distance } else { (camera.eye() - p).length() };
         let fov = 35f32.to_radians();
         distance * (fov / 2.0).tan() * 2.0 * pixels / self.height
     }
