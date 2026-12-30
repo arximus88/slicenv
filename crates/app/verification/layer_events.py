@@ -95,6 +95,10 @@ def pause(app):
     """Add at the chosen layer, undo and redo in place, slice, save, remove."""
     app.begin(project(app.models / 'a.3mf'))
     app.to_layer(.5)
+    # The button next to the chosen layer: visible under the pointer only.
+    app.point(app.layer_x(), app.layer_y(.5))
+    app.look('button')
+    app.away()
     app.key('m')
     app.look('menu')
     app.key('Return')
@@ -123,10 +127,10 @@ def pause(app):
     app.until(target.exists, 'saved file')
     text = zipfile.ZipFile(target).read(EVENTS).decode()
     assert 'type="1"' in text and f'top_z="{round(z, 3):g}"' in text, text
-    # The right button on the mark selects its layer and opens the menu there.
+    # A click on the mark selects its layer and offers to remove the event.
     app.to_layer(.9)
     app.point(app.layer_x() - 36, app.layer_y((layer - 1) / 99), .4)
-    app.xdotool('click', 3)
+    app.xdotool('click', 1)
     app.settle(.4)
     app.look('menu-remove')
     app.key('Down', 'Return')

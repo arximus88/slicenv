@@ -477,8 +477,8 @@ python3 -I crates/app/verification/strips.py --binary target/release/slicenv --g
 cargo run --release -p gcode --example rhythm -- plate_1.gcode   # скільки коштують проходи по сегментах
 ```
 
-Сценарій сам вставляє в копію G-code дві заміни філаменту, перевіряє появу й зникнення блоків, меню з миші й
-клавіатури та збереження вибору, лишає знімки (1280×800, 1920×1080, 960×700, обидві шкіри, світла тема, англійська, «Фото»)
+Сценарій сам вставляє в копію G-code дві заміни філаменту, перевіряє появу й зникнення подробиць, шпильки та
+збереження вибору, лишає знімки (1280×800, 1920×1080, 960×700, обидві шкіри, світла тема, англійська, «Фото»)
 і друкує час кадру під час перетягування. Запускати й з debug-збіркою: частину помилок розмітки GPUI ловить лише вона.
 Блоки до нарізки — `instant_preview.py --only sliders`.
 
@@ -486,12 +486,12 @@ cargo run --release -p gcode --example rhythm -- plate_1.gcode   # скільк�
   сусіднього. Доріжка — за номером ходу, а час у підписах — справжній, тож довжини відрізків йому не пропорційні.
 - **Гістограма**: найдовший шар рядка, шкала — 99-й процентиль без першого шару й замін філаменту.
 - **Час від початку** приведено до повного часу з нарізки, щоб останній шар збігався зі статистикою.
-- `ui_state`: `shell.strips` (`open` — смуги шарів і ходів, `menu` — рядок меню), `shell.strip_blocks`.
+- `ui_state`: `shell.strips` (`open` — смуги шарів і ходів, `menu` — рядок меню дій), `shell.pinned_strips`.
 
 ### Паузи на шарі
 
 `crates/project/src/layer_events.rs` — запис у `Metadata/custom_gcode_per_layer.xml`, `crates/app/src/layer_actions.rs` — дії
-меню смуги, `crates/mcp/src/layer_events.rs` — звірка з готовим G-code, `crates/slicer/src/layer_events.rs` — позначка для Bambu Studio.
+кнопки «+» біля вибраного шару (також клавіша M, правий клік по смузі, клік по позначці), `crates/mcp/src/layer_events.rs` — звірка з готовим G-code, `crates/slicer/src/layer_events.rs` — позначка для Bambu Studio.
 
 ```bash
 # Справжні рушії (близько 10 с на рушій): SLICENV_REGRESSION_ENGINES="bambu=<AppRun>;orca=<AppRun>"

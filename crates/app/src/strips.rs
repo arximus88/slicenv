@@ -1,9 +1,9 @@
 //! Смуги «Перегляду»: повзунок шарів праворуч і повзунок ходів унизу.
 //!
-//! У спокої видно лише доріжки, час шару й рядок під панеллю режимів. Решта — блоки
-//! ([`StripBlock`]): з’являються, коли вказівник на смузі чи її тягнуть, а позначені в меню
-//! «Показувати завжди» видно весь час. Розгорнуте лягає поверх сцени: доріжки, куб навігації й
-//! панелі не рухаються, місце для них відведено наперед ([`cube_right`], [`LAYERS_BOTTOM`]).
+//! У спокої видно лише доріжки, час шару й рядок під панеллю режимів. Подробиці з’являються, коли
+//! вказівник на смузі чи її тягнуть, а зі шпилькою ([`PinnedStrips`]) видно весь час. Розгорнуте
+//! лягає поверх сцени: доріжки, куб навігації й панелі не рухаються, місце для них відведено
+//! наперед ([`cube_right`], [`LAYERS_BOTTOM`]). Дії над шаром — кнопка «+» біля повзунка шарів.
 
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
@@ -20,67 +20,19 @@ use crate::{
     preview::{Preview, short_time, srgb_hsla},
     theme::zed,
     ui::{self, IconName, Raised as _, Toggle as _, Tooltip},
-    widgets,
     workspace::{Page, Workspace},
 };
 
-/// Що може показати смуга понад доріжку. Назви йдуть у `preferences.json`.
+/// Назви йдуть у `preferences.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum StripBlock {
-    LayerValue,
-    LayerTimes,
-    LayerMarks,
-    SlowLayers,
-    MoveValue,
-    LineTypes,
-    Speed,
-}
-
-/// Блоки, які людина показує завжди; типово — жодного.
-pub type PinnedBlocks = std::collections::BTreeSet<StripBlock>;
-
-impl StripBlock {
-    pub const ALL: [StripBlock; 7] = [
-        StripBlock::LayerValue,
-        StripBlock::LayerTimes,
-        StripBlock::LayerMarks,
-        StripBlock::SlowLayers,
-        StripBlock::MoveValue,
-        StripBlock::LineTypes,
-        StripBlock::Speed,
-    ];
-
-    fn strip(self) -> Strip {
-        match self {
-            StripBlock::LayerValue | StripBlock::LayerTimes | StripBlock::LayerMarks | StripBlock::SlowLayers => Strip::Layers,
-            StripBlock::MoveValue | StripBlock::LineTypes | StripBlock::Speed => Strip::Moves,
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            StripBlock::LayerValue => "Номер, висота й час вибраного шару",
-            StripBlock::LayerTimes => "Час кожного шару",
-            StripBlock::LayerMarks => "Заміна філаменту й висоти шару",
-            StripBlock::SlowLayers => "Найповільніші шари",
-            StripBlock::MoveValue => "Параметри вибраного ходу",
-            StripBlock::LineTypes => "Типи ліній",
-            StripBlock::Speed => "Швидкість і потік",
-        }
-    }
-
-    /// Потребує часу, а його до нарізки немає.
-    fn timed(self) -> bool {
-        matches!(self, StripBlock::LayerTimes | StripBlock::SlowLayers | StripBlock::LineTypes | StripBlock::Speed)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strip {
     Layers,
     Moves,
 }
+
+/// Смуги, подробиці яких видно завжди; типово — жодної.
+pub type PinnedStrips = std::collections::BTreeSet<Strip>;
 
 /// Перед появою й зникненням: вказівник, що лише перетинає смугу, нічого не вмикає.
 const SHOW_AFTER: Duration = Duration::from_millis(120);
@@ -98,8 +50,8 @@ struct Reveal {
 
 #[derive(Clone, Copy)]
 struct Menu {
-    /// Нижній правий кут меню.
-    at: Point<Pixels>,
+    /// Верхній правий кут меню; `None` — під кнопкою «+».
+    at: Option<Point<Pixels>>,
     /// Рядок, вибраний клавішами.
     row: Option<usize>,
 }
@@ -152,6 +104,8 @@ const COLUMN: f32 = 100.;
 const COLUMN_GAP: f32 = 4.;
 /// Від краю картки до краю доріжки: рамка, поле картки й поле самого повзунка.
 const TRACK_INSET: f32 = 15.;
+/// Місце під шпильку внизу картки шарів.
+const PIN: f32 = 26.;
 /// Правий край смуги ходів: ліворуч від картки шарів у спокої.
 const MOVES_RIGHT: f32 = EDGE + CARD + 8.;
 /// Низ смуги шарів: над розгорнутою смугою ходів, щоб обидві вміщалися разом.
@@ -240,13 +194,23 @@ impl Workspace {
         })
     }
 
-    /// Блок зараз на екрані: завжди показаний або смугу розгорнуто. Даних немає — і блоку немає.
-    fn shows_block(&self, block: StripBlock, timed: bool) -> bool {
-        let open = match block.strip() {
-            Strip::Layers => self.strips.layers.open,
+    /// Подробиці смуги зараз на екрані: її розгорнуто, закріплено або відкрито меню шару.
+    fn shows_strip(&self, strip: Strip) -> bool {
+        let open = match strip {
+            Strip::Layers => self.strips.layers.open || self.strips.menu_open(),
             Strip::Moves => self.strips.moves.open,
         };
-        (timed || !block.timed()) && (open || self.preferences.strip_blocks.contains(&block))
+        open || self.preferences.pinned_strips.contains(&strip)
+    }
+
+    fn toggle_pin(&mut self, strip: Strip, cx: &mut Context<Self>) {
+        let pinned = &mut self.preferences.pinned_strips;
+        if !pinned.remove(&strip) {
+            pinned.insert(strip);
+        }
+        self.save_preferences(cx);
+        self.notify_viewport(cx);
+        cx.notify();
     }
 
     fn strip_pointer(&mut self, strip: Strip, inside: bool, cx: &mut Context<Self>) {
@@ -296,34 +260,33 @@ impl Workspace {
     }
 
     pub(crate) fn toggle_strip_menu(&mut self, at: Option<Point<Pixels>>, keyboard: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_strip_menu(cx) || self.preview.is_none() || self.page != Page::Preview {
+        if self.close_strip_menu(cx) || self.page != Page::Preview || self.layer_rows(cx).is_none() {
             return;
         }
-        let button = self.strips.menu_button.get();
-        let at = at.unwrap_or(point(button.right(), button.top() - px(6.)));
         self.strips.menu = Some(Menu { at, row: keyboard.then_some(0) });
         // Клавіші меню слухає сцена.
         window.focus(&self.focus, cx);
+        self.notify_viewport(cx);
         cx.notify();
     }
 
     pub(crate) fn close_strip_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.strips.menu.take().is_some();
         if open {
+            self.notify_viewport(cx);
             cx.notify();
         }
         open
     }
 
-    /// Рядки дій над вибраним шаром — перші в меню.
+    /// Рядки меню: дії над вибраним шаром.
     fn action_rows(&self, cx: &gpui::App) -> (f64, Vec<LayerRow>) {
         self.layer_rows(cx).map_or((0., Vec::new()), |(_, z, rows)| (z, rows))
     }
 
     /// Клавіша, поки меню відкрите: жодна не доходить до сцени.
     pub(crate) fn strip_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        // Спершу дії над шаром, останній рядок — «Типовий вигляд».
-        let rows = self.action_rows(cx).1.len() + StripBlock::ALL.len() + 1;
+        let rows = self.action_rows(cx).1.len().max(1);
         let Some(menu) = &mut self.strips.menu else { return false };
         match (key, menu.row) {
             ("down" | "tab", row) => menu.row = Some(row.map_or(0, |r| (r + 1) % rows)),
@@ -340,26 +303,10 @@ impl Workspace {
 
     fn press_strip_row(&mut self, row: usize, cx: &mut Context<Self>) {
         let (z, actions) = self.action_rows(cx);
-        if let Some(LayerRow { action, refused }) = actions.get(row) {
-            if refused.is_none() {
-                self.run_layer_action(action.clone(), z, cx);
-                self.close_strip_menu(cx);
-            }
-            return;
+        if let Some(LayerRow { action, refused: None }) = actions.get(row) {
+            self.run_layer_action(action.clone(), z, cx);
+            self.close_strip_menu(cx);
         }
-        let row = row - actions.len();
-        let blocks = &mut self.preferences.strip_blocks;
-        match StripBlock::ALL.get(row) {
-            Some(block) => {
-                if !blocks.remove(block) {
-                    blocks.insert(*block);
-                }
-            }
-            None if blocks.is_empty() => return,
-            None => blocks.clear(),
-        }
-        self.save_preferences(cx);
-        cx.notify();
     }
 
     fn go_to_layer(&mut self, layer: usize, cx: &mut Context<Self>) {
@@ -381,7 +328,7 @@ fn mono() -> gpui::Div {
 }
 
 /// Стежить, чи вказівник у межах елемента: і під час перетягування, і над його власними кнопками.
-/// Розмір елемента, що змінився після малювання, просить ще один кадр.
+/// Розгорнута смуга шарів тримається й тоді, коли вказівник іде до підписів чи кнопки «+» ліворуч.
 fn tracker(strip: Strip, cx: &Context<Workspace>) -> impl IntoElement + use<> {
     let ws = cx.entity().downgrade();
     canvas(
@@ -392,11 +339,17 @@ fn tracker(strip: Strip, cx: &Context<Workspace>) -> impl IntoElement + use<> {
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                let inside = bounds.contains(&event.position);
                 let _ = ws.update(cx, |ws, cx| {
                     // Камеру обертають повз смугу, а діалог її закриває: це не наведення.
                     let busy = event.pressed_button.is_some() || ws.covered();
                     let open = ws.strips.reveal(strip).open;
+                    let mut zone = bounds;
+                    if open && strip == Strip::Layers {
+                        let labels = px(COLUMN_GAP + COLUMN);
+                        zone.origin.x -= labels;
+                        zone.size.width += labels;
+                    }
+                    let inside = zone.contains(&event.position);
                     ws.strip_pointer(strip, inside && (open || !busy), cx)
                 });
             });
@@ -409,14 +362,39 @@ fn tracker(strip: Strip, cx: &Context<Workspace>) -> impl IntoElement + use<> {
     .inset_0()
 }
 
-fn menu_on_right_click(card: gpui::Stateful<gpui::Div>, cx: &Context<Workspace>) -> gpui::Stateful<gpui::Div> {
-    card.on_mouse_up(
-        MouseButton::Right,
-        cx.listener(|ws, event: &gpui::MouseUpEvent, window, cx| {
-            ws.strips.menu = None;
-            ws.toggle_strip_menu(Some(event.position), false, window, cx);
-            cx.stop_propagation();
-        }),
+/// Шпилька: подробиці смуги видно завжди чи лише під вказівником.
+fn pin(ws: &Workspace, strip: Strip, cx: &Context<Workspace>) -> gpui::Stateful<gpui::Div> {
+    let (id, tip) = match strip {
+        Strip::Layers => ("pin-layers", "Завжди показувати подробиці шарів"),
+        Strip::Moves => ("pin-moves", "Завжди показувати подробиці ходів"),
+    };
+    ui::icon_button(id, IconName::Pin, tip)
+        .toggled(ws.preferences.pinned_strips.contains(&strip))
+        .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_pin(strip, cx)))
+}
+
+/// «+» біля картки вибраного шару: відкриває дії над ним.
+fn action_button(ws: &Workspace, cx: &Context<Workspace>) -> impl IntoElement + use<> {
+    let z = zed();
+    let place = ws.strips.menu_button.clone();
+    div().flex_none().rounded(px(6.)).border_1().border_color(z.border_variant).raised(ui::Layer::Bar).child(
+        ui::icon_button("layer-actions", IconName::Plus, "Дії над цим шаром (M)")
+            .relative()
+            .toggled(ws.strips.menu_open())
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        // Меню малюється раніше за кнопку: новому місцю потрібен ще один кадр.
+                        if place.replace(bounds) != bounds {
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_click(cx.listener(|ws, _, window, cx| ws.toggle_strip_menu(None, false, window, cx))),
     )
 }
 
@@ -441,7 +419,7 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
     let preview = ws.preview.as_ref()?;
     let timed = preview.timed();
     let rhythm = &preview.rhythm;
-    let shows = |block| ws.shows_block(block, timed);
+    let shown = ws.shows_strip(Strip::Layers);
     let (from, to) = preview.range(cx);
     let top = to.saturating_sub(1);
     let (max, track) = {
@@ -449,14 +427,9 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
         (s.max(), f32::from(s.track().size.height))
     };
     let share = |layer: usize| if max == 0 { 0. } else { layer as f32 / max as f32 };
-    let (value, times, marks, slow) = (
-        shows(StripBlock::LayerValue),
-        shows(StripBlock::LayerTimes),
-        shows(StripBlock::LayerMarks),
-        shows(StripBlock::SlowLayers) && !rhythm.slowest.is_empty(),
-    );
-    let marks: &[gcode::LayerMark] = if marks { &rhythm.marks } else { &[] };
-    let wide = times || slow || !marks.is_empty();
+    let (times, slow) = (shown && timed, shown && timed && !rhythm.slowest.is_empty());
+    let marks: &[gcode::LayerMark] = if shown { &rhythm.marks } else { &[] };
+    let wide = times || !marks.is_empty();
     let room = ws.project_bar.room();
     let cube = ws.preferences.navigation_cube && room >= crate::ready::TINY;
 
@@ -484,36 +457,45 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
             .on_click(cx.listener(move |ws, _, _, cx| ws.go_to_layer(layer, cx)))
     };
     let chip = |id, index, layer: usize| tipped(id, index, layer, crate::tr_format!("Перейти до шару {n}", n = layer + 1).into());
-    if value {
+    // Закріплена смуга лишається спокійною: «+» є лише під вказівником або з відкритим меню.
+    let actions = (ws.strips.layers.open || ws.strips.menu_open()) && ws.layer_rows(cx).is_some();
+    if shown {
         let lines = if timed { 3. } else { 2. };
         // Картка сама лишається в межах доріжки: на верхньому шарі її верх збігається з верхом доріжки.
         let height = lines * 16. + 10.;
         labels.push(Label { middle: height / 2. + (1. - share(top)) * (track - height).max(0.), height });
         let z_text = preview.toolpath.layers.get(top).map(|l| crate::tr_format!("{:.2} мм", l.z)).unwrap_or_default();
         chips.push(
-            ui::scene_control("layer-value")
+            div()
                 .flex()
-                .flex_col()
-                .h(px(height))
-                .px(px(6.))
-                .py(px(4.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(z.border_variant)
-                .raised(ui::Layer::Bar)
-                .font_family(crate::theme::MONO_FONT)
-                .text_xs()
-                .line_height(px(16.))
-                .whitespace_nowrap()
-                .text_color(z.text_muted)
+                .items_start()
+                .gap(px(4.))
+                .children(actions.then(|| action_button(ws, cx)))
                 .child(
-                    div()
-                        .flex()
-                        .child(div().text_color(z.text).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{to}")))
-                        .child(format!(" / {}", preview.toolpath.layer_count())),
+                ui::scene_control("layer-value")
+                    .flex()
+                    .flex_col()
+                    .h(px(height))
+                    .px(px(6.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(z.border_variant)
+                    .raised(ui::Layer::Bar)
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_xs()
+                    .line_height(px(16.))
+                    .whitespace_nowrap()
+                    .text_color(z.text_muted)
+                    .child(
+                        div()
+                            .flex()
+                            .child(div().text_color(z.text).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{to}")))
+                            .child(format!(" / {}", preview.toolpath.layer_count())),
+                    )
+                    .child(z_text)
+                    .when(timed, |d| d.child(short_time(elapsed(rhythm, preview.total_time(), top, rhythm.layer_time(top))))),
                 )
-                .child(z_text)
-                .when(timed, |d| d.child(short_time(elapsed(rhythm, preview.total_time(), top, rhythm.layer_time(top)))))
                 .into_any_element(),
         );
         if from > 0 && from < top {
@@ -523,16 +505,15 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
     }
     // Події проєкту видно й у спокої — самою піктограмою; з рештою позначок — іще й висота.
     let events = ws.shown_events(preview);
-    let named = shows(StripBlock::LayerMarks);
     let file_pauses = rhythm.marks.iter().filter(|m| preview.foreign && m.event == LayerEvent::Pause).map(|m| (m.layer, None));
-    for (i, (layer, shown)) in events.iter().map(|e| (e.layer, Some(e))).chain(file_pauses).enumerate() {
-        let look = EventLook::of(shown, &preview.options.filaments);
+    for (i, (layer, own)) in events.iter().map(|e| (e.layer, Some(e))).chain(file_pauses).enumerate() {
+        let look = EventLook::of(own, &preview.options.filaments);
         ticks.push(Tick { at: share(layer), color: look.color, kind: TickKind::Line(2.) });
         labels.push(small(layer));
-        let height = shown.map(|e| e.event.top_z).or_else(|| preview.toolpath.layers.get(layer).map(|l| f64::from(l.z)));
+        let height = own.map(|e| e.event.top_z).or_else(|| preview.toolpath.layers.get(layer).map(|l| f64::from(l.z)));
         let height = height.map(|z| crate::tr_format!("{:.2} мм", z)).unwrap_or_default();
         chips.push(
-            tipped("layer-event", i, layer, look.tip(&height, shown.is_some()).into())
+            tipped("layer-event", i, layer, look.tip(&height, own.is_some()).into())
                 .on_mouse_up(
                     MouseButton::Right,
                     cx.listener(move |ws, event: &gpui::MouseUpEvent, window, cx| {
@@ -542,8 +523,15 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
                         cx.stop_propagation();
                     }),
                 )
+                // Перехід до шару робить сам підпис, а подію проєкту ще й можна прибрати.
+                .when(own.is_some(), |d| {
+                    d.on_click(cx.listener(|ws, event: &gpui::ClickEvent, window, cx| {
+                        ws.strips.menu = None;
+                        ws.toggle_strip_menu(Some(event.position()), false, window, cx);
+                    }))
+                })
                 .child(ui::icon(look.icon).size(px(11.)).text_color(look.color))
-                .when(named, |d| d.child(height))
+                .when(shown, |d| d.child(height))
                 .into_any_element(),
         );
     }
@@ -585,9 +573,9 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
         }
     }
     // До першого кадру висота доріжки невідома.
-    let places = if track > 0. { fit_labels(&labels, labels_from(room, cube), track, value) } else { vec![None; labels.len()] };
+    let places = if track > 0. { fit_labels(&labels, labels_from(room, cube), track, shown) } else { vec![None; labels.len()] };
     let chips = chips.into_iter().zip(places).filter_map(|(chip, top)| {
-        Some(div().absolute().top(px(TRACK_INSET + top?)).right_0().max_w(px(COLUMN)).child(chip))
+        Some(div().absolute().top(px(TRACK_INSET + top?)).right_0().child(chip))
     });
 
     let card_width = if wide { CARD_WIDE } else { CARD };
@@ -597,12 +585,20 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
         canvas(|_, _, _| (), move |bounds, (), window, _| paint_histogram(bounds, rhythm.as_deref(), selected, &ticks, window))
             .absolute()
             .top(px(TRACK_INSET - 1.))
-            .bottom(px(TRACK_INSET - 1.))
+            .bottom(px(TRACK_INSET - 1. + PIN))
             .right(px(18.))
             // Вузька картка: риски подій — ліворуч від доріжки.
             .w(px(if wide { HISTOGRAM } else { CARD - 20. }))
     });
-    let card = menu_on_right_click(ui::scene_control("preview-layer-card"), cx)
+    let card = ui::scene_control("preview-layer-card")
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(|ws, event: &gpui::MouseUpEvent, window, cx| {
+                ws.strips.menu = None;
+                ws.toggle_strip_menu(Some(event.position), false, window, cx);
+                cx.stop_propagation();
+            }),
+        )
         .absolute()
         .top_0()
         .bottom_0()
@@ -613,7 +609,8 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
         .border_color(z.border_variant)
         .raised(ui::Layer::Bar)
         .children(histogram)
-        .child(div().absolute().top(px(8.)).bottom(px(8.)).right(px(3.)).child(preview.layers.clone()))
+        .child(div().absolute().top(px(8.)).bottom(px(8. + PIN)).right(px(3.)).child(preview.layers.clone()))
+        .child(div().absolute().bottom(px(2.)).right(px(1.)).child(pin(ws, Strip::Layers, cx)))
         .child(tracker(Strip::Layers, cx));
     Some(
         div()
@@ -662,7 +659,7 @@ impl EventLook {
         if self.lost {
             crate::tr_format!("{title} на висоті {height}. Шару з такою висотою немає.", title = title, height = height)
         } else if own {
-            crate::tr_format!("{title} на висоті {height}. Щоб її прибрати, натисніть праву кнопку миші.", title = title, height = height)
+            crate::tr_format!("{title} на висоті {height}. Натисніть, щоб прибрати.", title = title, height = height)
         } else {
             crate::tr_format!("{title} на висоті {height}", title = title, height = height)
         }
@@ -723,13 +720,12 @@ fn fit_legend(widths: &[f32], available: f32) -> usize {
     }).count()
 }
 
-/// Повзунок ходів: відтворення, доріжка, час усередині шару, меню; над доріжкою — склад шару.
+/// Повзунок ходів: відтворення, доріжка, час усередині шару, шпилька; над доріжкою — склад шару.
 pub(crate) fn moves_strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let z = zed();
     let timed = ws.preview.as_ref()?.timed();
-    let types = ws.shows_block(StripBlock::LineTypes, timed);
-    let speed = ws.shows_block(StripBlock::Speed, timed);
-    let makeup = (types || speed).then(|| ws.layer_makeup(cx)).flatten();
+    let shown = ws.shows_strip(Strip::Moves);
+    let makeup = (shown && timed).then(|| ws.layer_makeup(cx)).flatten();
     let preview = ws.preview.as_ref()?;
     let (k, n, track) = {
         let s = preview.moves.read(cx);
@@ -741,12 +737,12 @@ pub(crate) fn moves_strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Op
     let has_time = ws.project_bar.room() >= crate::ready::TINY;
     let playing = preview.is_playing();
 
-    // Поля доріжки в рядку: до неї — кнопка відтворення, після — час і меню.
+    // Поля доріжки в рядку: до неї — кнопка відтворення, після — час і шпилька.
     let before = 24. + 8. + 6.;
     let after = 6. + 8. + 24. + if has_time { 96. + 8. } else { 0. };
     let on_track = || div().w_full().pl(px(before)).pr(px(after));
 
-    let legend = makeup.as_ref().filter(|_| types).map(|m| {
+    let legend = makeup.as_ref().map(|m| {
         let mut items: Vec<(Option<Hsla>, String, f32)> = m
             .roles
             .iter()
@@ -788,7 +784,7 @@ pub(crate) fn moves_strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Op
             }))
             .when(hidden > 0, |d| d.child(mono().flex_none().text_color(z.text_muted).child(format!("+{hidden}"))))
     });
-    let speed_text = makeup.as_ref().filter(|_| speed).and_then(|m| {
+    let speed_text = makeup.as_ref().and_then(|m| {
         let (lo, hi) = m.speed_range?;
         let speed = if hi - lo < 1. {
             crate::tr_format!("Швидкість друку {v:.0} мм/с", v = hi)
@@ -807,11 +803,8 @@ pub(crate) fn moves_strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Op
         )
     });
     let graph = makeup.map(|m| {
-        let height = if speed { 20. } else { 0. } + if types { 6. } else { 0. } + if speed && types { 2. } else { 0. };
         on_track().child(
-            canvas(|_, _, _| (), move |bounds, (), window, _| paint_makeup(bounds, &m, speed, types, share, window))
-                .w_full()
-                .h(px(height)),
+            canvas(|_, _, _| (), move |bounds, (), window, _| paint_makeup(bounds, &m, share, window)).w_full().h(px(28.)),
         )
     });
 
@@ -819,7 +812,6 @@ pub(crate) fn moves_strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Op
         let clock = preview.clock(top);
         move_time(clock.at(k), clock.total(), k >= n)
     });
-    let button = ws.strips.menu_button.clone();
     let row = div()
         .flex()
         .items_center()
@@ -837,16 +829,10 @@ pub(crate) fn moves_strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Op
         .when(has_time, |d| {
             d.child(mono().w(px(96.)).flex_none().whitespace_nowrap().text_color(z.text_muted).children(time))
         })
-        .child(
-            ui::icon_button("strip-menu-button", IconName::SlidersHorizontal, "Дії над шаром і вигляд смуг (M)")
-                .relative()
-                .toggled(ws.strips.menu_open())
-                .child(canvas(move |bounds, _, _| button.set(bounds), |_, _, _, _| {}).absolute().inset_0())
-                .on_click(cx.listener(|ws, _, window, cx| ws.toggle_strip_menu(None, false, window, cx))),
-        );
+        .child(pin(ws, Strip::Moves, cx));
 
     // Картка ходу їде за повзунком і лишається в межах доріжки.
-    let value = ws.shows_block(StripBlock::MoveValue, true).then(|| preview.current_move(cx)).flatten().map(|(_, s)| {
+    let value = shown.then(|| preview.current_move(cx)).flatten().map(|(_, s)| {
         let width = if track > 0. { MOVE_CARD.min(track) } else { MOVE_CARD };
         let numbers = |parts: Vec<String>| mono().flex().flex_wrap().gap_x(px(10.)).text_color(z.text_muted).children(parts);
         let mut first = Vec::new();
@@ -884,7 +870,7 @@ pub(crate) fn moves_strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Op
             ),
         )
     });
-    let card = menu_on_right_click(ui::scene_control("preview-move-card"), cx)
+    let card = ui::scene_control("preview-move-card")
         .relative()
         .flex()
         .flex_col()
@@ -919,14 +905,14 @@ fn precise_time(secs: f32) -> String {
     if secs < 60. { crate::tr_format!("{:.1} с", secs) } else { short_time(secs) }
 }
 
-fn paint_makeup(bounds: Bounds<Pixels>, m: &gcode::LayerMakeup, speed: bool, types: bool, done: f32, window: &mut Window) {
+fn paint_makeup(bounds: Bounds<Pixels>, m: &gcode::LayerMakeup, done: f32, window: &mut Window) {
     let z = zed();
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let mut bar = |x: f32, y: f32, w: f32, h: f32, color: Hsla| {
         window.paint_quad(gpui::fill(Bounds::new(bounds.origin + point(px(x), px(y)), size(px(w), px(h))), color));
     };
     let fastest = m.speed.iter().copied().fold(0., f32::max);
-    if speed && fastest > 0. {
+    if fastest > 0. {
         let step = width / m.speed.len() as f32;
         for (i, v) in m.speed.iter().enumerate().filter(|(_, v)| **v > 0.) {
             let h = (v / fastest * 20.).max(1.);
@@ -935,11 +921,9 @@ fn paint_makeup(bounds: Bounds<Pixels>, m: &gcode::LayerMakeup, speed: bool, typ
             bar(i as f32 * step, 20. - h, step, h, color);
         }
     }
-    if types {
-        for band in &m.bands {
-            let [r, g, b, _] = band.role.color_srgb();
-            bar(band.from * width, height - 6., (band.to - band.from) * width, 6., srgb_hsla([r, g, b]));
-        }
+    for band in &m.bands {
+        let [r, g, b, _] = band.role.color_srgb();
+        bar(band.from * width, height - 6., (band.to - band.from) * width, 6., srgb_hsla([r, g, b]));
     }
 }
 
@@ -967,45 +951,20 @@ impl Workspace {
 
 // ---- меню ----
 
-/// Меню «Показувати завжди» поверх вікна.
+/// Меню дій над вибраним шаром поверх вікна.
 pub(crate) fn menu(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyElement> {
     let menu = ws.strips.menu.filter(|_| ws.page == Page::Preview && !ws.covered())?;
-    let timed = ws.preview.as_ref()?.timed();
+    let (_, height, rows) = ws.layer_rows(cx)?;
+    let button = ws.strips.menu_button.get();
+    let at = menu.at.unwrap_or(point(button.right(), button.bottom() + px(5.)));
     let z = zed();
-    let pinned = &ws.preferences.strip_blocks;
-    let picked = |row: usize| menu.row == Some(row);
-    let selected = ws.layer_rows(cx);
-    let actions = selected.as_ref().map_or(0, |(.., rows)| rows.len());
-    let line = |id: gpui::Stateful<gpui::Div>, row: usize| {
-        id.w_full()
-            .h(px(26.))
-            .px(px(8.))
-            .rounded(px(4.))
-            .when(picked(row), |d| d.bg(z.element_selected))
-    };
-    let block = |row: usize, block: StripBlock, cx: &mut Context<Workspace>| {
-        let row = actions + row;
-        let on = pinned.contains(&block);
-        line(widgets::checkbox(("strip-block", row), on, false), row)
-            // `ghost_button` нижче має власне наведення, а задати його вдруге GPUI не дає.
-            .hover(|s| s.bg(z.element_hover))
-            .role(gpui::Role::MenuItemCheckBox)
-            .aria_label(crate::i18n::tr(block.title()))
-            .child(div().min_w_0().truncate().child(crate::i18n::tr(block.title())))
-            .on_click(cx.listener(move |ws, _, _, cx| ws.press_strip_row(row, cx)))
-    };
-    let title = |text: &str| {
-        div().px(px(8.)).pt(px(6.)).pb(px(2.)).text_xs().text_color(z.text_muted).child(crate::i18n::tr(text))
-    };
-    let note = |text: &str| {
-        div().px(px(8.)).pb(px(4.)).text_xs().text_color(z.text_muted).whitespace_normal().child(crate::i18n::tr(text))
-    };
     let mut body = div()
         .id("strip-menu")
         .occlude()
         .relative()
         .child(ui::menu_area())
-        .w(px(316.))
+        .min_w(px(180.))
+        .max_w(px(316.))
         .flex()
         .flex_col()
         .p(px(4.))
@@ -1016,73 +975,53 @@ pub(crate) fn menu(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyEle
         .text_color(z.text)
         .text_sm()
         .on_mouse_down_out(cx.listener(|ws, event: &gpui::MouseDownEvent, _, cx| {
-            // Кнопка меню закриває його власним кліком.
+            // Кнопка «+» закриває його власним кліком.
             if !ws.strips.menu_button.get().contains(&event.position) {
                 ws.close_strip_menu(cx);
             }
         }));
-    let heading = |text: String| div().px(px(8.)).pt(px(5.)).pb(px(2.)).font_weight(gpui::FontWeight::SEMIBOLD).child(text);
-    if let Some((layer, height, rows)) = selected {
-        body = body.child(heading(crate::tr_format!("Шар {n} · {z:.2} мм", n = layer + 1, z = height)));
-        for (row, LayerRow { action, refused }) in rows.into_iter().enumerate() {
-            let title = ws.layer_action_title(&action);
-            let mark = match action {
-                LayerAction::Pause => ui::icon(IconName::Pause),
-                LayerAction::Filament(n) => {
-                    let colour = n.checked_sub(1).and_then(|n| ws.filament_slot_colour(n as usize));
-                    let icon = ui::icon(IconName::Spool);
-                    match colour {
-                        Some(c) => icon.text_color(srgb_hsla(c)),
-                        None => icon,
-                    }
+    for (row, LayerRow { action, refused }) in rows.into_iter().enumerate() {
+        let title = ws.layer_action_title(&action, height);
+        let mark = match action {
+            LayerAction::Pause => ui::icon(IconName::Pause),
+            LayerAction::Filament(n) => {
+                let colour = n.checked_sub(1).and_then(|n| ws.filament_slot_colour(n as usize));
+                let icon = ui::icon(IconName::Spool);
+                match colour {
+                    Some(c) => icon.text_color(srgb_hsla(c)),
+                    None => icon,
                 }
-                LayerAction::Remove(..) => ui::icon(IconName::Trash),
-            };
-            let button = line(div().id(("strip-action", row)), row)
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .role(gpui::Role::MenuItem)
-                .aria_label(title.clone())
-                .child(mark.size(px(14.)))
-                .child(div().min_w_0().truncate().child(title));
-            body = body.child(if refused.is_some() {
-                button.inert(true)
-            } else {
-                button
-                    .cursor_pointer()
-                    .hover(|s| s.bg(z.element_hover))
-                    .on_click(cx.listener(move |ws, _, _, cx| ws.press_strip_row(row, cx)))
-            });
-            body = body.children(refused.map(note));
-        }
-        body = body.child(note("Друк зупиняється або змінює філамент перед початком цього шару.")).child(ui::divider().my(px(4.)));
+            }
+            LayerAction::Remove(..) => ui::icon(IconName::Trash),
+        };
+        let button = div()
+            .id(("strip-action", row))
+            .w_full()
+            .h(px(26.))
+            .px(px(8.))
+            .rounded(px(4.))
+            .when(menu.row == Some(row), |d| d.bg(z.element_selected))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .role(gpui::Role::MenuItem)
+            .aria_label(title.clone())
+            .child(mark.size(px(14.)))
+            .child(div().min_w_0().truncate().child(title));
+        body = body.child(if refused.is_some() {
+            button.inert(true)
+        } else {
+            button
+                .cursor_pointer()
+                .hover(|s| s.bg(z.element_hover))
+                .on_click(cx.listener(move |ws, _, _, cx| ws.press_strip_row(row, cx)))
+        });
+        body = body.children(refused.map(|why| {
+            div().px(px(8.)).pb(px(4.)).text_xs().text_color(z.text_muted).whitespace_normal().child(crate::i18n::tr(why))
+        }));
     }
-    body = body
-        .child(heading(crate::i18n::tr("Показувати завжди")))
-        .child(note("Решта блоків з’являється, коли вказівник наведено на смугу."));
-    let mut last = None;
-    for (row, b) in StripBlock::ALL.into_iter().enumerate() {
-        if last.replace(b.strip()) != Some(b.strip()) {
-            body = body.child(title(match b.strip() {
-                Strip::Layers => "Смуга шарів",
-                Strip::Moves => "Смуга ходів",
-            }));
-        }
-        body = body.child(block(row, b, cx));
-    }
-    let reset = actions + StripBlock::ALL.len();
-    let default = pinned.is_empty();
-    body = body
-        .when(!timed, |d| d.child(note("До нарізки відомі лише номер і висота шару.").pt(px(4.))))
-        .child(ui::divider().my(px(4.)))
-        .child(
-            line(ui::ghost_button("strip-default", Some(IconName::Undo), "Типовий вигляд"), reset)
-                .inert(default)
-                .on_click(cx.listener(move |ws, _, _, cx| ws.press_strip_row(reset, cx))),
-        );
     Some(
-        deferred(anchored().anchor(gpui::Anchor::BottomRight).position(menu.at).snap_to_window_with_margin(px(4.)).child(body))
+        deferred(anchored().anchor(gpui::Anchor::TopRight).position(at).snap_to_window_with_margin(px(4.)).child(body))
             .with_priority(3)
             .into_any_element(),
     )
@@ -1152,10 +1091,10 @@ mod tests {
     }
 
     #[test]
-    fn block_names_are_stable_in_the_file() {
-        let all: PinnedBlocks = StripBlock::ALL.into_iter().collect();
+    fn strip_names_are_stable_in_the_file() {
+        let all = PinnedStrips::from([Strip::Layers, Strip::Moves]);
         let text = serde_json::to_string(&all).unwrap();
-        assert_eq!(text, r#"["layer_value","layer_times","layer_marks","slow_layers","move_value","line_types","speed"]"#);
-        assert_eq!(serde_json::from_str::<PinnedBlocks>(&text).unwrap(), all);
+        assert_eq!(text, r#"["layers","moves"]"#);
+        assert_eq!(serde_json::from_str::<PinnedStrips>(&text).unwrap(), all);
     }
 }

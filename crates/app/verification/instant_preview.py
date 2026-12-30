@@ -242,7 +242,7 @@ def sliders(app):
     """Blocks that need time stay away before slicing though they are always on; the slice brings them."""
     folder = app.home / 'c/slicenv'
     prefs = json.loads((folder / 'preferences.json').read_text())
-    prefs['strip_blocks'] = ['layer_value', 'layer_times', 'layer_marks', 'slow_layers', 'move_value', 'line_types', 'speed']
+    prefs['pinned_strips'] = ['layers', 'moves']
     (folder / 'preferences.json').write_text(json.dumps(prefs))
     app.start(cubes(app.models / 'a.3mf', [20]))
     app.key('ctrl+3')

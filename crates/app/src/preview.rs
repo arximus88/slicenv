@@ -1199,7 +1199,7 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     // Рядок шару плаває під панеллю проєкту, між колонкою пластин і повзунком шарів: назву файлу
     // показує вкладка в заголовку, пластину — колонка пластин, тож тут лише режим і поточний шар.
     // Картка біля повзунка, яку показують завжди, каже те саме: тоді рядок лишається самим режимом.
-    let doubled = ws.preferences.strip_blocks.contains(&crate::strips::StripBlock::LayerValue);
+    let doubled = ws.preferences.pinned_strips.contains(&crate::strips::Strip::Layers);
     let count = toolpath.layer_count();
     let layers: SharedString = if from == 0 || from + 1 == to {
         crate::tr_format!("{to} з {count}", to = to, count = count)
