@@ -13,8 +13,7 @@ Open Bamboo Networking (OBN) від persano. Цей форк друкує з **D
   - «Додати принтер» → «Bambu Cloud» (вікно `Scope::AddPrinter` майстра);
   - діалог друку на Linux без плагіна.
 
-Попередній експеримент з усіма варіантами друку через інтернет — `docs/LINUX-CLOUD-PRINT.md`
-у гілці `t3/linux-bambu-studio-handoff`.
+Попередній експеримент з усіма варіантами друку через інтернет — [LINUX-CLOUD-PRINT.md](LINUX-CLOUD-PRINT.md).
 
 ## Правило проєкту
 

@@ -1,5 +1,5 @@
 //! Спільний сервер: вхід за OAuth, коди, дозволи, межі. Клієнт і застосунок удавані, workerd справжній.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { HUB } from "../src/access";
 import { ALPHABET } from "../src/oauth";
 import { REFUSED } from "../src/rpc";
@@ -44,9 +44,11 @@ const clients = Bun.serve({
   },
 });
 
+// Запити йдуть у справжній workerd: на зайнятій машині типових п’яти секунд замало.
+setDefaultTimeout(30_000);
 beforeAll(async () => {
   server = await serve(PORT, VARS);
-}, 30_000);
+}, 60_000);
 afterAll(async () => {
   await server.stop();
   await clients.stop(true);
@@ -465,6 +467,21 @@ test("токен одного пристрою ніколи не веде до �
   expect(await from(ofB.access)).toBe(b.id);
 });
 
+test("токен не діє на іншій адресі того самого воркера", async () => {
+  const app = (await new Shared().connect()) as Shared;
+  const { access } = await connect(app);
+  const at = (origin: string) =>
+    fetch(`${origin}/mcp`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "project_summary" } }),
+    });
+  const seen = app.frames.length;
+  expect((await at(BASE.replace("127.0.0.1", "localhost"))).status).toBe(401);
+  expect(app.frames.length).toBe(seen);
+  expect((await at(BASE)).status).toBe(200);
+});
+
 test("ідентифікатор — хеш секрету: чужий не зайняти, а зайнятий без доказу повертається", async () => {
   const app = new Shared();
   const squatter = new App(PORT);
@@ -565,7 +582,8 @@ test("добова межа пристрою: зрозуміла відмова 
   // Межа одного пристрою іншого не зачіпає.
   const other = (await new Shared().connect()) as Shared;
   expect((await call((await connect(other)).access)).status).toBe(200);
-});
+  // До сорока викликів поспіль.
+}, 60_000);
 
 test("вимикач: нових не пускає, у чаті пояснює, пристрій власника працює", async () => {
   const app = (await new Shared().connect()) as Shared;

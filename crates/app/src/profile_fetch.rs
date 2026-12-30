@@ -3,8 +3,8 @@
 //! `slicer::opc` без мережі, а цей модуль — запасний шлях (кеш невідомої версії) і
 //! довантаження з налаштувань. JSON беремо з офіційного git-тегу випуску: дерево — GitHub API, файли —
 //! raw.githubusercontent.com одним процесом `curl --parallel`, кожен перевіряється за git-SHA1
-//! з дерева. Каталог з’являється атомарно (`<library>/<family>/<version>`), як у
-//! `manage_engines.py install_profiles`, тож `PresetStore` знаходить його без змін.
+//! з дерева. Каталог з’являється атомарно (`<library>/<family>/<version>`), де його
+//! шукає `PresetStore`.
 //! Тека рушія користувача не змінюється.
 use anyhow::{Context as _, Result, bail, ensure};
 use cloud::http::{Request, Transport as _};

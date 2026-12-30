@@ -27,7 +27,7 @@ Snap Store, COPR, PPA — ручні кроки з чек-листа внизу.
 | Flatpak (Flathub) | `packaging/flatpak/app.borys.slicenv.yml`, `tools/package.sh flatpak` | ✅ зібрано офлайн (GNOME 51 + rust-stable), `flatpak-builder-lint manifest` чистий; нарізка OrcaSlicer 2.5.0 і Bambu Studio 2.9 у пісочниці | `cargo-sources.json` — `tools/flatpak-cargo-sources.sh`; рушії й дозволи — розділ «Flatpak» |
 | Snap | `packaging/snap/snapcraft.yaml` | ⚠️ лише конфіг | snapcraft не встановлено; classic confinement потребує схвалення |
 | Nix | `flake.nix` | ✅ `nix build`/`nix run` на NixOS 26.05 | рушії OrcaSlicer/Bambu Studio і плагін Bambu у FHS — перевірено |
-| CI | `.github/workflows/package.yml` | ✅ запускався (run 42422379868); job `flatpak` додано 2026-11-09, ще не запускався | `workflow_dispatch` і теги `v*`; лише `upload-artifact` |
+| CI | `.github/workflows/package.yml` | ✅ усі три job (`linux`, `flatpak`, `aur`) пройшли для v0.2.0 (run 52553205183) | `workflow_dispatch` і теги `v*`; лише `upload-artifact` |
 
 ## Як Slicenv упізнає спосіб встановлення
 
@@ -77,8 +77,8 @@ objdump>)`, а пакети для розповсюдження треба зб�
   свідомо **не** бандляться: плагін Bambu, підключений dlopen, мусить отримати хостову
   (новішу) libstdc++. Vulkan-loader, Mesa й libwayland теж хостові.
 - `AppRun` зберігає початкові `PATH`, `LD_LIBRARY_PATH`, `XDG_DATA_DIRS`,
-  `PYTHONHOME`… у `SLICENV_ORIG_*`. Для дочірніх процесів (рушії, `python3
-  manage_engines.py`, `curl`, `tar`, `xdg-open`) `paths::host::command` прибирає
+  `PYTHONHOME`… у `SLICENV_ORIG_*`. Для дочірніх процесів (рушії, `curl`,
+  `tar`, `xdg-open`) `paths::host::command` прибирає
   `APPDIR`/`APPIMAGE`/`ARGV0`/`OWD` і відновлює ці змінні — рушії-AppImage не бачать
   нашого бандла. Перезапуск після майстра запускає сам `$APPIMAGE`.
 - `Slicenv.AppImage mcp [--allow-edit]` запускає `slicenv-mcp` з того самого образу.
@@ -208,7 +208,7 @@ Xwayland). Скриншоти для Flathub знято саме з цього �
 | Що | Результат |
 |---|---|
 | `manifest packaging/flatpak/app.borys.slicenv.yml` | ✅ без зауважень |
-| `repo dist/flatpak/repo` | ⚠️ `appstream-missing-screenshots`, `appstream-screenshots-not-mirrored-in-ostree` — скриншоти за URL `raw.githubusercontent.com/…/v0.1.0/…` недоступні, поки репозиторій приватний і тегу немає. Зникнуть після кроків 1–2 [docs/PUBLISHING.md](../docs/PUBLISHING.md); на інфраструктурі Flathub скриншоти дзеркаляться автоматично. |
+| `repo dist/flatpak/repo` | ⚠️ `appstream-missing-screenshots`, `appstream-screenshots-not-mirrored-in-ostree` — лінтер запускався 2026-11-09, коли репозиторій був приватним і скриншоти за URL з тегом не відкривалися. Тепер він публічний; лінтер відтоді не повторювали. На інфраструктурі Flathub скриншоти дзеркаляться автоматично. |
 | `finish-args-unnecessary-xdg-config-*` (лише старий linter) | ⚠️ правило про підтеки `xdg-config` Flathub прибрав 2026-10-23; образ CI може мати старішу версію, тому CI передає `packaging/flatpak/lint-exceptions.json`. На Flathub виняток не потрібен. |
 | `appstream <metainfo>` | ⚠️ лише `url-not-reachable` / `screenshot-image-not-found` — та сама причина |
 | `appstreamcli validate --pedantic --no-net` | ✅ |
@@ -235,7 +235,7 @@ libxkbcommon). `packages.default` — `buildFHSEnv`: рушії-AppImage й за
 Перевірено 2026-11-08 на NixOS 26.05 (nixpkgs nixos-unstable, ще з manifold 3.5.4;
 перевизначення на 4.0 у Nix не збирали):
 `nix build`, `nix build .#unwrapped`, `nix run`, `nix run .#mcp`, `nix flake check`. У FHS
-`manage_engines.py` ставить OrcaSlicer 2.5.0 і Bambu Studio 2.9.1 (AppImage, розпаковка
+встановлено OrcaSlicer 2.5.0 і Bambu Studio 2.9.1 (AppImage, розпаковка
 `unsquashfs`), обидва CLI запускаються; плагін Bambu 02.08.04.60 відкривається dlopen.
 
 - `buildFHSEnv` кладе в `/usr/lib` лише **перелічені** пакети, не їхні залежності: тому
@@ -305,13 +305,14 @@ tar.gz, AppImage, .deb, .rpm зібрано локально в контейне
 Що з коду працює на цих ОС і що перевірено лише в CI — [`docs/PORTING.md`](../docs/PORTING.md).
 Збирає `.github/workflows/package-cross.yml` (лише `workflow_dispatch`, лише
 `upload-artifact`): macos-15 (aarch64; збірки для Intel Mac не випускаємо з 0.2.0),
-windows-latest. Rust 1.101.0, як у CI (gpui потребує ≥ 1.100). **Ще не запускався.**
+windows-latest. Rust 1.101.0, як у CI (gpui потребує ≥ 1.100). Останній успішний
+прогін — 2026-12-15 (run 49447539359).
 
 | Артефакт | Файли | Стан |
 |---|---|---|
-| macOS `.app` → `.zip`, `.dmg` | `tools/package-macos.sh`, `packaging/macos/Info.plist.in` | ⚠️ лише CI; ad-hoc підпис (`codesign -s -`), без нотаризації |
-| Windows портативний `.zip` | `tools/package-windows.ps1` | ⚠️ лише CI; без підпису |
-| Windows інсталятор Inno Setup | `packaging/windows/slicenv.iss` | ⚠️ лише CI (iscc з образу windows-latest); per-user, без адміністратора |
+| macOS `.app` → `.zip`, `.dmg` | `tools/package-macos.sh`, `packaging/macos/Info.plist.in` | ✅ CI, на Mac не запускалося; ad-hoc підпис (`codesign -s -`), без нотаризації |
+| Windows портативний `.zip` | `tools/package-windows.ps1` | ✅ CI й Windows-машина; без підпису |
+| Windows інсталятор Inno Setup | `packaging/windows/slicenv.iss` | ✅ CI (iscc з образу windows-latest); per-user, без адміністратора |
 | winget | `packaging/winget/Borys.Slicenv.yaml` | 📝 шаблон, не публікується |
 | scoop | `packaging/scoop/slicenv.json` | 📝 шаблон, не публікується |
 
@@ -321,8 +322,8 @@ windows-latest. Rust 1.101.0, як у CI (gpui потребує ≥ 1.100). **Щ
   `crates/app/assets/app/slicenv.svg` (resvg або rsvg-convert → `iconutil`), LICENSE і
   THIRD-PARTY-NOTICES. DMG — `hdiutil create -format UDZO` з посиланням на `/Applications`.
 - **Windows:** `slicenv.exe` у release зібрано з `windows_subsystem = "windows"` (без
-  консольного вікна); `--version` видно лише з перенаправленим stdout. Іконки в `.exe` поки
-  немає (потрібен `.ico` і ресурс через `winresource`).
+  консольного вікна); `--version` видно лише з перенаправленим stdout. Іконку й
+  VERSIONINFO вбудовує `crates/app/build.rs` (winresource).
 - **Без підпису:** на macOS Gatekeeper скаже «неможливо перевірити розробника» —
   правий клік → «Відкрити», або `xattr -dr com.apple.quarantine /Applications/Slicenv.app`.
   На Windows SmartScreen: «Докладніше» → «Однаково запустити».
@@ -366,40 +367,15 @@ Windows — варіанти:
   Власний bucket (репозиторій `scoop-slicenv`) — `scoop bucket add slicenv <url>`; до
   `extras` — лише після стабільних релізів.
 
-## Чек-лист майбутньої публікації
+## Що лишилося для публікації
 
-Загальне:
-- [ ] Вирішити, що робити з приватним репозиторієм: AGPL вимагає давати джерельний код
-      кожному, хто отримав бінарник, — для публічних каналів потрібен публічний репозиторій
-      (або архів джерел поруч із кожним релізом).
-- [x] Homepage, bugtracker, vcs-browser, branding, скриншоти в metainfo (2026-11-09);
-      URL запрацюють, коли репозиторій стане публічним і з’явиться тег `v0.1.0`.
-- [x] `Maintainer` у `deb/control.in`, `Packager` і `%changelog` у `rpm/slicenv.spec` —
-      `Borys Kharchenko <7512615+arximus88@users.noreply.github.com>` (2026-11-09).
-- [ ] Ключ підпису: GPG для AUR-тегів/релізів, підпис AppImage (`appimagetool --sign`),
-      ключ репозиторію для apt/rpm, якщо буде власний.
-- [ ] Збірки для релізу — лише з CI (ubuntu-22.04), не з машини розробника (glibc 2.44).
-- [ ] Іконки рушіїв Bambu Studio/OrcaSlicer — торговельні марки; для Flathub/Snap Store
-      оцінити ризик (правило «назви й іконки не порушують торговельні марки»).
+Порядок релізу, AUR і Flathub — у [docs/PUBLISHING.md](../docs/PUBLISHING.md). GitHub Release і AUR уже працюють. Незроблене:
 
-GitHub Release:
-- [ ] Тег `vX.Y.Z` → `package.yml` → вручну завантажити artifacts у реліз (workflow
-      навмисно не має `contents: write`).
-- [ ] macOS/Windows: вручну запустити `package-cross.yml` для того самого коміту; підписати й
-      нотаризувати (розділ «Підпис») перед завантаженням у реліз.
-
-AUR і Flathub — покроково в [docs/PUBLISHING.md](../docs/PUBLISHING.md) (кроки 3–6):
-- [ ] AUR: акаунт, SSH-ключ; `slicenv-bin` — після релізу (sha256), `slicenv-git` — після
-      відкриття репозиторію.
-- [ ] Flathub: PR у `flathub/flathub` (база `new-pr`) з маніфестом і `cargo-sources.json`;
-      після прийняття — `https://borys.app/.well-known/org.flathub.VerifiedApps.txt` з
-      токеном з Developer Portal. Зараз (2026-11-09) там 404 — очікувано.
-- [ ] Обґрунтування дозволів і завантаження рушіїв/плагіна — в описі PR (текст у PUBLISHING.md).
-
-Snap Store:
-- [ ] Акаунт Ubuntu One, `snapcraft register slicenv`.
-- [ ] Запит на classic confinement на forum.snapcraft.io (обґрунтування — розділ «Snap»).
-
-COPR / PPA:
-- [ ] spec зі збіркою з джерел (COPR) / `debian/` для Launchpad (PPA вимагає збірку з
-      джерел і офлайн-вендоринг крейтів) — не підготовлено.
+- [ ] Ключ підпису: GPG для тегів і релізів, підпис AppImage (`appimagetool --sign`), ключ репозиторію для apt/rpm, якщо
+      буде власний.
+- [ ] Підпис Windows і нотаризація macOS (розділ «Підпис»).
+- [ ] Іконки рушіїв Bambu Studio й OrcaSlicer — торговельні марки: оцінити ризик для Flathub і Snap Store.
+- [ ] Flathub: маніфест і PR у `flathub/flathub` (база `new-pr`) подає людина; після прийняття —
+      `https://borys.app/.well-known/org.flathub.VerifiedApps.txt` з токеном із Developer Portal.
+- [ ] winget і scoop: шаблони вище.
+- [ ] Snap Store: акаунт Ubuntu One, `snapcraft register slicenv`, схвалення classic confinement.

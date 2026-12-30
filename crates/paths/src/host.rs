@@ -2,8 +2,8 @@
 //!
 //! Усередині AppImage рантайм і наш `AppRun` виставляють `APPDIR`, `APPIMAGE`, `ARGV0`,
 //! `OWD` і дописують шляхи бандла в `LD_LIBRARY_PATH`/`PATH`/`XDG_DATA_DIRS`. Дочірні
-//! процеси (рушії-AppImage, `python3 manage_engines.py`, `curl`, `xdg-open`…) успадковують
-//! це й ламаються: чужий AppImage підхоплює наші `.so`, python — не той `PYTHONHOME`.
+//! процеси (рушії-AppImage, `curl`, `xdg-open`…) успадковують
+//! це й ламаються: чужий AppImage підхоплює наші `.so`, `python3` — не той `PYTHONHOME`.
 //!
 //! `AppRun` (packaging/appimage/AppRun) зберігає початкові значення у
 //! `SLICENV_ORIG_<ЗМІННА>` (порожнє значення = змінної не було). Тут ми їх відновлюємо,
