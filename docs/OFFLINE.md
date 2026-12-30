@@ -90,7 +90,10 @@
 
 ## Тести
 
-- `paths::offline::tests` — перекриття для потоку (`force_for_thread`) і передача в дочірній процес.
+- `paths::offline::tests` — перекриття для потоку (`force_for_thread`). Там само перевірено `pass_to`, але застосунок
+  цієї функції ніде не кличе: дочірні процеси (`--cloud-probe`, вхід і нік у майстрі, `--obn-local-print`) режиму з налаштувань
+  **не успадковують**, лише `SLICENV_OFFLINE`, якщо її задано для самого застосунку. Хмарних процесів у режимі офлайн
+  не запускає батьківський (`setup_phase`, `CloudStage::Offline`), а `--obn-local-print` друкує в локальній мережі.
 - `cloud::http::tests::offline_mode_blocks_requests_before_curl` — `Curl` і обкладинки
   повертають `Offline`, не запускаючи `curl`.
 - `app::profile_fetch::tests::offline_mode_fetches_nothing` — профілі, проба сервера,

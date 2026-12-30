@@ -1,5 +1,9 @@
 # Illustrated Help & Setting Visuals Architecture
 
+> This is the original design, kept for the upstream audit. What exists differs: illustrations live in
+> `crates/app/assets/help`, pattern icons in `crates/app/assets/patterns`, the code is `crates/app/src/setting_help.rs`;
+> see "First integrated slice" at the end. The `assets/tooltip` and `assets/icons` directories were never created.
+
 ## Executive Summary
 
 This document specifies the technical design for introducing illustrated tooltips, rich parameter cards, and enum pattern icons into the `slicenv` desktop application. It is based on a read-only audit of upstream implementations in **BambuStudio** and **OrcaSlicer**, cross-referenced with `crates/app/src/setting_help.rs`, `preset_editor.rs`, and `crates/settings/tools/generate.py`.
@@ -297,6 +301,5 @@ set, not a claim that all 39 upstream illustrations or per-value tips are wired.
 
 Native acceptance: `/tmp/bambu-help-replay` captures bounded illustrated hover
 cards in Light/Dark, the full help modal with Wiki and the SVG pattern menu.
-`crates/app/verification/help.py` reproduces the captures with cloud disabled.
 Mapping tests passed in the workspace run; this first set does not add the
 structured ParamTooltip bullet details/value tips yet.

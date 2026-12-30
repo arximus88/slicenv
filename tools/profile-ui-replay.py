@@ -27,7 +27,7 @@ def click(x, y):
     time.sleep(DELAY)
 
 
-window = xd("search", "--name", "^Bambu").splitlines()[-1].decode()
+window = xd("search", "--name", "Slicenv").splitlines()[-1].decode()
 xd("windowfocus", window)
 pid = int(xd("getwindowpid", window))
 time.sleep(2)

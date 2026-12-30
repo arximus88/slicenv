@@ -24,7 +24,7 @@ ls -d ~/.local/share/slicenv/engines/*/*/AppRun /usr/bin/bambustudio /usr/bin/or
 R=$HOME
 E=""
 for f in bambu orca; do
-  a=$(ls -d "$R"/.local/share/slicenv/engines/$f/*/AppRun 2>/dev/null | tail -1)
+  a=$(ls -d "$R"/.local/share/slicenv/engines/$f/*/AppRun 2>/dev/null | grep -Ev -- '-(alpha|beta|rc)' | sort -V | tail -1)
   [ -n "$a" ] && E="$E$f=$a;"
 done
 T=$(mktemp -d)
@@ -48,10 +48,11 @@ rm -rf "$T"
 R=$HOME; T=$(mktemp -d)
 HOME=$T XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d XDG_CACHE_HOME=$T/k XDG_STATE_HOME=$T/s \
 RUSTUP_HOME=$R/.rustup CARGO_HOME=$R/.cargo SLICENV_CLOUD_OFF=1 SLICENV_LAN_OFF=1 \
+SLICENV_OFFLINE=1 SLICENV_UPDATE_CHECK=off \
   cargo run -p app -- model.3mf &
 echo "PID $!"     # зупиняти: kill <PID>, ніколи pkill -f
 ```
-`SLICENV_CLOUD_OFF=1` — без Bambu Cloud, `SLICENV_LAN_OFF=1` — без LAN-пошуку принтерів, `SLICENV_FAKE_PRINTER=1` (або `=idle`) — фіктивний принтер, команди нікуди не йдуть. З тимчасовим HOME керованих рушіїв не видно: встанови рушій у тимчасовий HOME через менеджер або скопіюй теку версії в `$T/d/slicenv/engines/<family>/`.
+`SLICENV_CLOUD_OFF=1` — без Bambu Cloud, `SLICENV_LAN_OFF=1` — без LAN-пошуку принтерів, `SLICENV_OFFLINE=1` — без жодних звернень в інтернет, `SLICENV_FAKE_PRINTER=1` (або `=idle`) — фіктивний принтер, команди нікуди не йдуть. З тимчасовим HOME керованих рушіїв не видно: встанови рушій у тимчасовий HOME через менеджер або скопіюй теку версії в `$T/d/slicenv/engines/<family>/`.
 
 **Xvfb в ізольованій мережі — лише з власною `/tmp/.X11-unix`.** З іншого netns не видно абстрактних сокетів хоста, тому `Xvfb -displayfd` вважає `:0` вільним, замінює файли сокетів робочого столу, а на виході стирає їх. Безпечно: `bwrap --dev-bind / / --tmpfs /tmp/.X11-unix --unshare-net --die-with-parent -- <скрипт із Xvfb і slicenv>`.
 

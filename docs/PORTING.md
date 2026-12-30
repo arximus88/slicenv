@@ -1,19 +1,19 @@
 # Перенесення на macOS і Windows
 
-Стан на 2026-11-08. Windows 11 перевірено на справжній машині (розділ «Windows: перевірка
-на залізі» нижче). Машини з macOS немає: усе, що нижче позначено «лише CI»,
-перевіриться тільки запуском `.github/workflows/package-cross.yml` (workflow_dispatch).
+Стан на 2026-12-30. Windows 11 перевірено на справжній машині (розділ «Windows: перевірка на залізі» нижче). На macOS
+Slicenv ще не запускався: збірка й headless-тести проходять у `.github/workflows/package-cross.yml`
+(workflow_dispatch; успішний прогін — 2026-12-15).
 
 ## Що де перевірено
 
 | Перевірка | Linux x86_64 | Windows x86_64 (msvc) | macOS aarch64 | macOS x86_64 |
 |---|---|---|---|---|
-| `cargo clippy --workspace --all-targets` з allow-list CI | ✅ локально, 1.97.1 | — | — | — |
-| `cargo clippy` lib/bins/tests усього workspace | ✅ | ✅ локально, 1.97.1 (1) | ✅ локально, 1.99.1 (1)(2)(3) | — |
-| `cargo check` lib/bins/tests усього workspace | ✅ | ✅ локально, 1.99.1 (1) | ✅ локально, 1.99.1 (1)(2) | ✅ локально, 1.99.1 (1)(2) |
-| `cargo build --release`, лінкування | ✅ локально | ✅ Windows-машина, 1.99.1 + VS Build Tools 2022 | лише CI | лише CI |
-| `cargo test` headless-крейтів | ✅ локально (тимчасовий HOME/XDG) | ✅ `slicer` на Windows-машині, решта — CI | лише CI | лише CI |
-| Пакет | tar/AppImage/deb/rpm (`package.yml`) | zip + Inno Setup, лише CI | .app → zip/dmg, лише CI | те саме |
+| `cargo clippy --workspace --all-targets` з allow-list CI | ✅ локально й CI | — | — | — |
+| `cargo clippy` lib/bins/tests усього workspace | ✅ | ✅ крос-перевірка (1) | ✅ крос-перевірка (1)(2) | — |
+| `cargo check` lib/bins/tests усього workspace | ✅ | ✅ крос-перевірка (1) | ✅ крос-перевірка (1)(2) | ✅ крос-перевірка (1)(2) |
+| `cargo build --release`, лінкування | ✅ локально | ✅ Windows-машина (VS Build Tools 2022) і CI | ✅ CI | збірку не випускаємо з 0.2.0 |
+| `cargo test` headless-крейтів | ✅ локально (тимчасовий HOME/XDG) | ✅ Windows-машина і CI | ✅ CI | — |
+| Пакет | tar/AppImage/deb/rpm (`package.yml`) | zip — Windows-машина й CI, Inno Setup — CI | .app → zip/dmg, CI | — |
 | Запуск GUI | ✅ (раніше) | ✅ Windows-машина (RX 6800 XT, Vulkan, 115 %) | ніколи | ніколи |
 
 (1) Крос-перевірка з Linux без SDK цілі: C/C++ build-скрипти `ring` і `manifold3d-sys`
@@ -25,12 +25,8 @@
 (`#[cfg(target_os = "macos")]` у build.rs), тож для локального `check` у `target/` підкладено
 порожні `shaders.metallib`/`stitched_shaders.metal`. На CI їх компілює справжній `xcrun metal`.
 
-(3) Clippy 1.99 додав `chunks_exact_to_as_chunks` і `needless_late_init`; з переходом на 1.100
-вони виправлені в коді, окремі дозволи для крос-перевірки більше не потрібні. `package-cross.yml`
-clippy не запускає.
-
 **Rust: ≥ 1.100 для всіх ОС.** `gpui 0.3.0` і `gpui-macros 0.3.0` вживають `std::mem::DropGuard` і
-`str::trim_prefix`, нестабільні до 1.100 (`error[E0658]: trim_prefix_suffix` на 1.97.1 і 1.99.1).
+`str::trim_prefix`, нестабільні до 1.100 (`error[E0658]: trim_prefix_suffix`).
 Розробка й CI на 1.101.0 (`rust-toolchain.toml`; мінімум для збірки — `rust-version` у `Cargo.toml`): той самий
 toolchain у `ci.yml`, `package.yml` і `package-cross.yml` для всіх ОС.
 
@@ -38,9 +34,9 @@ toolchain у `ci.yml`, `package.yml` і `package-cross.yml` для всіх ОС
 
 | Можливість | Linux | macOS | Windows | Чому / що потрібно |
 |---|---|---|---|---|
-| Вікно, 3D, Preview (gpui + wgpu) | ✅ Wayland/X11, Vulkan/GL | лише CI: Metal (gpui), wgpu → Metal | лише CI: DirectX 11 (gpui), wgpu → DX12/Vulkan | viewer рендерить через wgpu окремо від gpui і віддає картинку — платформної інтеграції не треба |
+| Вікно, 3D, Preview (gpui + wgpu) | ✅ Wayland/X11, Vulkan/GL | збирається, не запускалося: Metal (gpui), wgpu → Metal | ✅ Windows-машина: DirectX 11 (gpui), wgpu → DX12/Vulkan | viewer рендерить через wgpu окремо від gpui і віддає картинку — платформної інтеграції не треба |
 | Текст у gpui | ✅ | `font-kit` увімкнено (`Cargo.toml`) | ✅ DirectWrite | без `font-kit` gpui_macos «no text will be rendered» |
-| Нарізання CLI (Bambu Studio / Orca) | ✅ | ✅ Orca 2.4.2; ❌ Orca 2.3.0 падає (0xC0000005) | лише CI | ті самі аргументи; пошук рушія — нижче |
+| Нарізання CLI (Bambu Studio / Orca) | ✅ | не перевірено | ✅ Orca 2.4.2; Orca 2.3.0 падає (0xC0000005) — сумісний режим | ті самі аргументи; пошук рушія — нижче |
 | Прогрес і номер шару | ✅ з логу `--debug 4` | ✅ з логу | ✅ з логу | `--pipe` не використовується: номера шару в ньому немає (`slicer/src/cli.rs`) |
 | Пошук встановлених рушіїв | `PATH`, `/opt` | `PATH`, `/Applications`, `~/Applications` | `PATH`, `%ProgramFiles%`, `%LOCALAPPDATA%\Programs` | плюс `BAMBU_STUDIO`/`ORCA_SLICER` і ручний вибір файлу |
 | Менеджер рушіїв (завантаження з GitHub) | ✅ AppImage/tar | ⚠️ dmg (`hdiutil`), на Mac не перевірено | ✅ portable zip Orca і Bambu | `app/src/engine_manager.rs`; тека `paths::data_dir()/engines` |
@@ -53,7 +49,7 @@ toolchain у `ci.yml`, `package.yml` і `package-cross.yml` для всіх ОС
 | Тема: портал (колір, акцент) | ✅ GNOME/KDE | — | — | xdg-desktop-portal |
 | Тема: світла/темна ОС наживо | через портал | `observe_window_appearance` | `observe_window_appearance` | gpui дає appearance вікна |
 | «Показати у теці» | FileManager1 / xdg-open | `open -R` | `explorer /select,` | `file_menu::reveal` |
-| MCP stdio (`slicenv-mcp`) | ✅ | ✅ Windows-машина (open_project, slice_plate) | лише CI | ізоляція stdout через `dup2` — лише Unix (на Windows плагін не вантажиться) |
+| MCP stdio (`slicenv-mcp`) | ✅ | лише CI | ✅ Windows-машина (open_project, slice_plate) | ізоляція stdout через `dup2` — лише Unix (на Windows плагін не вантажиться) |
 | Support Fins | ✅ | лише CI | лише CI | `curl` і `tar` є в macOS і Windows 10+; bun, Node.js або Deno людина встановлює сама |
 
 ## Каталоги
@@ -118,11 +114,11 @@ Studio й OrcaSlicer кладуть свій `data_dir`. Перевірено з
   допоможе: `g_cli_callback_mgr.start(pipe_name)` в обох рушіях стоїть під
   `#if defined(__linux__)` (`BambuStudio.cpp`, `OrcaSlicer.cpp`), на macOS теж. Прогрес там —
   `progress_percent` з логу.
-- **Менеджер рушіїв** (`app/src/engine_manager.rs`, порт `manage_engines.py` на Rust):
+- **Менеджер рушіїв** (`app/src/engine_manager.rs`, [ENGINE-PACKAGES.md](ENGINE-PACKAGES.md)):
   Linux — AppImage (`unsquashfs` або `--appimage-extract`) і tar; Windows — portable zip
   (`OrcaSlicer_Windows_*_x64_portable.zip`, `Bambu_Studio_win-*.zip`: exe у корені, без
   інсталятора, реєстру й ярликів; `.pdb` не розпаковуються); macOS — `hdiutil attach` → `ditto`
-  `.app` (лише в коді, на справжньому Mac не перевірено). Python-скрипт лишився CLI для Linux.
+  `.app` (лише в коді, на справжньому Mac не перевірено).
 
 ## Хмара
 
@@ -184,18 +180,12 @@ Studio й OrcaSlicer кладуть свій `data_dir`. Перевірено з
 
 ## Що лишилось
 
-1. **Перший прогін `package-cross.yml`** і виправлення того, що покаже справжнє лінкування
-   й тести на macOS/Windows (C++ `manifold`, `ring` на MSVC, тести зі шляхами `/`).
-2. **Запуск GUI** на macOS і Windows: рендер wgpu → gpui, шрифти, діалоги файлів, перезапуск
-   після майстра, `--cloud-probe`-дочірній процес.
-3. **Нарізання на справжніх рушіях** macOS/Windows: лог обгортки Windows без консолі,
-   коди виходу, шлях до profiles у `.app`.
-4. **Менеджер рушіїв** для dmg/zip/exe.
-5. **Хмара:** шим під libc++ (macOS) і MSVC (Windows), перевірка ABI на справжньому плагіні
-   (`docs/CLOUD.md`), `LoadLibraryW` замість `dlopen`.
-6. **Іконка в `.exe`** (`.ico` + ресурс через `winresource`/`embed-resource`); зараз іконка
-   лише в ярликах Inno Setup за замовчуванням.
-7. **Підпис і нотаризація** — `packaging/README.md`, розділ «macOS і Windows».
+1. **Запуск на справжньому Mac**: рендер wgpu → gpui, шрифти, діалоги файлів, перезапуск після майстра, нарізка
+   рушієм із `.app`, менеджер рушіїв для dmg.
+2. **Хмара на macOS:** шим під libc++ (`docs/CLOUD.md`). На Windows її перевірено.
+3. **0.3.0 на Windows:** шари до нарізки, смуги, сповіщення про версію й власний рушій там ще не перевірено
+   ([PLAN-0.3.0.md](PLAN-0.3.0.md)).
+4. **Підпис і нотаризація** — `packaging/README.md`, розділ «macOS і Windows».
 
 ## Windows: перевірка на залізі (2026-11-08)
 

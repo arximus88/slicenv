@@ -14,21 +14,30 @@ Workspace render не включає layout/paint GPUI.
 
 ## Відтворення
 
+Лише з тимчасовими HOME/XDG і без мережі: сценарій клацає й змінює параметри, а `slicenv` без цього відкрився б зі
+справжньою конфігурацією.
+
 ```sh
 cargo build --release
-cargo test --workspace
-python3 tools/profile-ui-fixture.py
+python3 -I tools/profile-ui-fixture.py
 Xvfb :84 -screen 0 1600x1000x24 &
 xvfb_pid=$!
-env -u WAYLAND_DISPLAY DISPLAY=:84 SLICENV_CLOUD_OFF=1 \
+T=$(mktemp -d)
+env -u WAYLAND_DISPLAY DISPLAY=:84 \
+  HOME=$T XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d XDG_CACHE_HOME=$T/k XDG_STATE_HOME=$T/s \
+  SLICENV_CLOUD_OFF=1 SLICENV_LAN_OFF=1 SLICENV_OFFLINE=1 SLICENV_UPDATE_CHECK=off \
   SLICENV_PROFILE=1 SLICENV_PROFILE_ALL=1 \
   ./target/release/slicenv /tmp/bambu-perf-100k.stl >> /tmp/app-profile.log 2>&1 &
 app_pid=$!
 # Дочекатися повного завантаження моделі й профілів.
-python3 tools/profile-ui-replay.py /tmp/app-profile.log
+python3 -I tools/profile-ui-replay.py /tmp/app-profile.log
 DISPLAY=:84 import -window root /tmp/perf-x.png
 kill "$app_pid" "$xvfb_pid"
+rm -rf "$T"
 ```
+
+З тимчасовим HOME керованих рушіїв не видно: їх треба покласти в `$T/d/slicenv/engines/<family>/`
+(skill `real-engine-test`), інакше профілів немає, а перший запуск відкриває майстер, який слід закрити до replay.
 
 Replay розрахований на початкові доки та вкладку Quality, координати при
 1600×1000. Він редагує layer height (Enter), п’ять разів перемикає checkbox,
