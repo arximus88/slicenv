@@ -1,5 +1,552 @@
 {
-  "options": {},
-  "plain": {},
+  "options": {
+    "adaptive_layer_height": {
+      "label": "Altura de capa adaptativa"
+    },
+    "bottom_surface_pattern": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Línea monotónica global"
+      ]
+    },
+    "conformal_hub_radius": {
+      "label": "Radio de la región central",
+      "tooltip": "Radio de la región central que usa relleno rectilíneo normal; fuera de este círculo el relleno sigue siendo radial. 0 elige el radio automáticamente. Un valor positivo se expresa en milímetros."
+    },
+    "conformal_infill": {
+      "label": "Relleno conforme",
+      "tooltip": "Hace que el relleno disperso siga el contorno de cada capa en lugar de usar un único conjunto de líneas paralelas. En formas alargadas o curvas, las líneas irradian desde un centro. Se aplica a Zig Zag, Cross Zag, Rectilinear, Aligned Rectilinear y Locked Zag skin."
+    },
+    "conformal_link_flip_layers": {
+      "label": "Capas invertidas",
+      "full_label": "Capas invertidas de relleno conforme",
+      "tooltip": "Número de capas consecutivas con el zigzag invertido (comienzan desde el borde opuesto). 0 desactiva la inversión. Con «Capas directas» en 1 y «Capas invertidas» en 1 se invierte una de cada dos capas."
+    },
+    "conformal_link_keep_layers": {
+      "label": "Capas directas",
+      "full_label": "Capas directas de relleno conforme",
+      "tooltip": "Número de capas consecutivas que mantienen el zigzag directo. Junto con «Capas invertidas», el ciclo se repite: N directas y luego M invertidas. 0 invierte desde la primera capa."
+    },
+    "conformal_pole": {
+      "label": "Centro radial",
+      "tooltip": "Origen del centro radial. «Cada capa» elige un centro en cada capa. «Eje» ajusta una única línea 3D a través de esos centros. «Curva suave» ajusta una curva para que el centro no salte entre capas.",
+      "enum_labels": [
+        "Cada capa",
+        "",
+        "Curva suave"
+      ]
+    },
+    "conformal_ray_count": {
+      "label": "Número de líneas radiales",
+      "tooltip": "Cuántas líneas radiales rodean el centro. 0 usa el número derivado de la densidad de relleno disperso. Un valor positivo fija el número de líneas radiales, redondeado hacia arriba a un número par no inferior a 4."
+    },
+    "conformal_stagger": {
+      "label": "Desfase entre capas",
+      "tooltip": "Cómo se desplazan las capas adyacentes. «Desactivado» apila el mismo trazado. «Alternar» mantiene las mismas direcciones de línea, pero conecta cada línea con la vecina del lado opuesto, lo que mejora la adhesión entre capas.",
+      "enum_labels": [
+        "",
+        "Alternar"
+      ]
+    },
+    "counter_coef_1": {
+      "tooltip": "Coeficiente de contorno 1"
+    },
+    "counter_coef_2": {
+      "label": "Coef. contorno 2",
+      "tooltip": "Coeficiente de contorno 2"
+    },
+    "counter_coef_3": {
+      "label": "Coef. contorno 3",
+      "tooltip": "Coeficiente de contorno 3"
+    },
+    "counter_limit_max": {
+      "tooltip": "Límite máximo de contorno"
+    },
+    "counter_limit_min": {
+      "tooltip": "Límite mínimo de contorno"
+    },
+    "default_nozzle_volume_type": {
+      "tooltip": "Tipo de volumen de boquilla predeterminado para los extrusores de esta impresora",
+      "label": "Tipo de volumen de boquilla predeterminado"
+    },
+    "diameter_limit": {
+      "tooltip": "Límite de diámetro"
+    },
+    "draft_shield": {
+      "enum_labels": [
+        "",
+        "Limitado"
+      ]
+    },
+    "enable_filament_dynamic_map": {
+      "tooltip": "Admite asignar el filamento a una boquilla distinta"
+    },
+    "extruder_ams_count": {
+      "label": "Cantidad de AMS por extrusor",
+      "tooltip": "Número de unidades AMS por extrusor"
+    },
+    "extruder_clearance_radius": {
+      "label": "Radio de holgura del extrusor"
+    },
+    "extruder_height_gap": {
+      "label": "Holgura de altura del extrusor"
+    },
+    "extruder_nozzle_count": {
+      "label": "Número de boquillas del extrusor",
+      "tooltip": "Número de boquillas del extrusor"
+    },
+    "extruder_nozzle_volume_type": {
+      "label": "Tipo de volumen de boquilla del extrusor",
+      "tooltip": "Tipo de volumen de boquilla del extrusor"
+    },
+    "extruder_type": {
+      "tooltip": "Este ajuste solo se usa como valor inicial para la calibración manual del avance de presión. Un extrusor Bowden suele tener un valor de PA mayor. Este ajuste no influye en el laminado normal"
+    },
+    "extruder_variant_list": {
+      "label": "Lista de variantes de extrusor",
+      "tooltip": "Lista de variantes de extrusor"
+    },
+    "filament_extruder_variant": {
+      "label": "Variante de extrusor del filamento",
+      "tooltip": "Variante de extrusor del filamento"
+    },
+    "filament_long_retractions_when_ec": {
+      "label": "Retracción larga al cambiar de extrusor"
+    },
+    "filament_map_2": {
+      "label": "Mapa de filamentos ampliado para múltiples boquillas",
+      "tooltip": "Asigna el filamento al índice identificado por el extrusor y nozzle_volume_type"
+    },
+    "filament_map_mode": {
+      "tooltip": "Modo de asignación de filamentos usado como parámetro de placa"
+    },
+    "filament_retraction_distances_when_ec": {
+      "label": "Distancia de retracción al cambiar de extrusor"
+    },
+    "filament_scarf_gap": {
+      "sidetext": "mm/%"
+    },
+    "filament_scarf_height": {
+      "sidetext": "mm/%"
+    },
+    "filament_self_index": {
+      "label": "Índice propio del filamento",
+      "tooltip": "Índice propio del filamento"
+    },
+    "gcode_flavor": {
+      "enum_labels": [
+        "Marlin (heredado)",
+        "",
+        "RepRapFirmware",
+        "Repetier",
+        "Marlin 2"
+      ]
+    },
+    "has_filament_switcher": {
+      "tooltip": "Indica si hay un conmutador de filamento conectado a la impresora"
+    },
+    "head_wrap_detect_zone": {
+      "label": "Zona de detección de acumulación en el cabezal"
+    },
+    "hole_coef_1": {
+      "tooltip": "Coeficiente de orificio 1"
+    },
+    "hole_coef_2": {
+      "tooltip": "Coeficiente de orificio 2"
+    },
+    "hole_coef_3": {
+      "tooltip": "Coeficiente de orificio 3"
+    },
+    "hole_limit_max": {
+      "tooltip": "Límite máximo de orificio"
+    },
+    "hole_limit_min": {
+      "tooltip": "Límite mínimo de orificio"
+    },
+    "inherits": {
+      "tooltip": "Nombre del perfil padre"
+    },
+    "internal_solid_infill_pattern": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Línea monotónica global"
+      ]
+    },
+    "layer_time_smoothing": {
+      "label": "Suavizado de tiempo de capa"
+    },
+    "layer_time_smoothing_threshold": {
+      "label": "Umbral de suavizado de tiempo de capa"
+    },
+    "locked_skeleton_infill_pattern": {
+      "label": "Patrón de relleno de esqueleto"
+    },
+    "locked_skin_infill_pattern": {
+      "label": "Patrón de relleno de piel"
+    },
+    "machine_max_speed_e": {
+      "tooltip": "Velocidad máxima del eje E"
+    },
+    "machine_max_speed_x": {
+      "tooltip": "Velocidad máxima del eje X"
+    },
+    "machine_max_speed_y": {
+      "tooltip": "Velocidad máxima del eje Y"
+    },
+    "machine_max_speed_z": {
+      "tooltip": "Velocidad máxima del eje Z"
+    },
+    "master_extruder_id": {
+      "label": "ID del extrusor principal",
+      "tooltip": "ID del extrusor predeterminado para colocar el filamento"
+    },
+    "modifier_ignore_infill": {
+      "label": "Ignorar ajustes de relleno",
+      "full_label": "El modificador ignora los ajustes de relleno",
+      "tooltip": "No aplica los ajustes de relleno de este modificador (patrón, densidad, relleno conforme y opciones relacionadas). Los perímetros y demás sobrescrituras siguen aplicándose. El relleno se toma de la región padre."
+    },
+    "nozzle_volume_type": {
+      "tooltip": "Tipo de volumen de boquilla"
+    },
+    "periodic_modifier": {
+      "label": "Modificador periódico",
+      "tooltip": "Aplica este modificador en un ciclo repetitivo de capas. En las capas omitidas se ignora, como si este modificador no existiera."
+    },
+    "periodic_modifier_apply_layers": {
+      "label": "Aplicar durante",
+      "full_label": "Capas de aplicación del modificador periódico",
+      "tooltip": "Número de capas consecutivas en cada ciclo en las que este modificador se aplica por completo. El ciclo empieza en la capa 0: primero «Aplicar durante» y luego «Omitir durante»."
+    },
+    "periodic_modifier_skip_layers": {
+      "label": "Omitir durante",
+      "full_label": "Capas omitidas del modificador periódico",
+      "tooltip": "Número de capas consecutivas en las que este modificador no se aplica. 0 significa que el modificador se aplica en todas las capas."
+    },
+    "physical_extruder_map": {
+      "label": "Asignar extrusor lógico a extrusor físico",
+      "tooltip": "Asignar extrusor lógico a extrusor físico"
+    },
+    "print_extruder_id": {
+      "label": "ID del extrusor de impresión",
+      "tooltip": "ID del extrusor de impresión"
+    },
+    "print_extruder_variant": {
+      "label": "Variante de extrusor de impresión",
+      "tooltip": "Variante de extrusor de impresión"
+    },
+    "printer_extruder_id": {
+      "label": "ID del extrusor de la impresora",
+      "tooltip": "ID del extrusor de la impresora"
+    },
+    "printer_extruder_variant": {
+      "label": "Variante de extrusor de la impresora",
+      "tooltip": "Variante de extrusor de la impresora"
+    },
+    "printer_model": {
+      "tooltip": "Tipo de impresora"
+    },
+    "seam_slope_gap": {
+      "sidetext": "mm/%"
+    },
+    "seam_slope_start_height": {
+      "sidetext": "mm/%"
+    },
+    "sparse_infill_anchor": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "sparse_infill_anchor_max": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "sub_top_surface_pattern": {
+      "tooltip": "Patrón de líneas de la capa sólida que sostiene una superficie superior visible. Sus líneas pueden traslucirse y marcar la cara superior, por lo que un patrón monotónico da el resultado más liso. Toda el área sólida que alcanza una superficie superior usa este patrón, no solo la zona justo debajo.",
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Línea monotónica global"
+      ]
+    },
+    "top_surface_pattern": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Línea monotónica global"
+      ]
+    },
+    "wall_infill_order": {
+      "label": "Orden de perímetros y relleno"
+    },
+    "extruder_nozzle_stats": {
+      "label": "Estadísticas de boquillas del extrusor",
+      "tooltip": "Cantidad física de boquillas por extrusor, indexada por tipo de volumen de boquilla."
+    },
+    "high_precision_gcode": {
+      "label": "G-code de alta precisión (experimental)",
+      "tooltip": "Escribe X, Y, Z, I y J con 4 decimales en lugar de 3, y E con 6 en lugar de 5, para reducir errores de redondeo en el G-code. Con distancias E relativas, el error de redondeo de cada movimiento se acumula en el siguiente. Los soportes se retiran tras imprimir, por lo que mantienen la precisión estándar. Puede ayudar a estabilizar la extrusión con boquillas pequeñas (p. ej. 0,2 mm) y capas finas (p. ej. 0,08 mm o menos), donde cada movimiento extruye muy poco material y el redondeo influye más. El efecto depende mucho de lo bien calibrado que esté el resto del perfil y puede ser difícil de notar si no está bien ajustado. El archivo G-code crece alrededor de un 10 %, lo que puede ralentizar impresoras que procesan el G-code con lentitud."
+    },
+    "infill_anchor": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "infill_anchor_max": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "thumbnails_format": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "ColPic"
+      ]
+    }
+  },
+  "plain": {
+    "alternate_extra_wall": {
+      "effect": "Resistencia: las capas se sujetan mejor entre sí con muy poco tiempo adicional."
+    },
+    "bottom_color_penetration_layers": {
+      "effect": "Profundidad de color: cuántas capas hacia arriba penetra el pintado desde la base."
+    },
+    "bottom_shell_layers": {
+      "effect": "Resistencia y estanqueidad de la base: más capas dan más resistencia, pero tardan más."
+    },
+    "bottom_shell_thickness": {
+      "effect": "Resistencia de la base: el motor añade capas cuando no bastan para alcanzar este grosor."
+    },
+    "bottom_surface_pattern": {
+      "effect": "Aspecto de la cara inferior. La resistencia apenas cambia."
+    },
+    "bridge_speed": {
+      "effect": "Calidad de los puentes: cuán uniformemente cruza el plástico un hueco."
+    },
+    "brim_type": {
+      "effect": "Adhesión a la cama: un borde fino alrededor de la pieza que se desprende después."
+    },
+    "brim_width": {
+      "effect": "Adhesión a la cama: un borde más ancho sujeta mejor, pero tarda más en quitarse."
+    },
+    "cool_plate_temp": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "cool_plate_temp_initial_layer": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "default_acceleration": {
+      "effect": "Tiempo y calidad: un valor más alto es más rápido, pero puede dejar ondas en las esquinas."
+    },
+    "enable_prime_tower": {
+      "effect": "Colores limpios: una torre que limpia la boquilla tras un cambio de filamento. Añade tiempo y plástico."
+    },
+    "enable_support": {
+      "effect": "Permite imprimir partes suspendidas en el aire. Añade tiempo, plástico y marcas al retirarlos."
+    },
+    "eng_plate_temp": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "eng_plate_temp_initial_layer": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "filament_flow_ratio": {
+      "effect": "Precisión y aspecto: demasiado poco deja huecos; demasiado deja grumos."
+    },
+    "filament_max_volumetric_speed": {
+      "effect": "Lo más rápido que puede imprimirse este plástico. Si es demasiado alto, los perímetros salen débiles y con huecos."
+    },
+    "filament_retraction_length": {
+      "effect": "Hilos: más retracción deja un resultado más limpio; demasiada obstruye la boquilla."
+    },
+    "filament_z_hop": {
+      "effect": "Evita que la boquilla golpee la pieza: se eleva antes de moverse. Puede aumentar los hilos."
+    },
+    "fill_multiline": {
+      "effect": "Resistencia: cada línea de relleno se imprime varias veces una junto a otra."
+    },
+    "flush_into_infill": {
+      "effect": "Ahorra plástico: el color sobrante va dentro de la pieza en lugar de desecharse."
+    },
+    "flush_into_objects": {
+      "effect": "Ahorra plástico, pero este objeto saldrá con colores mezclados porque los restos van en él."
+    },
+    "flush_into_support": {
+      "effect": "Ahorra plástico: el color sobrante va a los soportes en lugar de desecharse."
+    },
+    "fuzzy_skin": {
+      "effect": "Aspecto y tacto: las paredes quedan rugosas. Las dimensiones son menos exactas y la impresión tarda más."
+    },
+    "hot_plate_temp": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "hot_plate_temp_initial_layer": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "infill_direction": {
+      "effect": "Resistencia según la dirección: el ángulo en el que se trazan las líneas de relleno."
+    },
+    "infill_wall_overlap": {
+      "effect": "Resistencia: cuánto penetra el relleno en el perímetro. Muy poco y se despega; demasiado y se marca por fuera."
+    },
+    "initial_layer_print_height": {
+      "effect": "Adhesión a la cama: una primera capa más gruesa perdona una cama irregular; una más fina deja una base más lisa."
+    },
+    "initial_layer_speed": {
+      "effect": "Adhesión a la cama: más lento es más seguro."
+    },
+    "inner_wall_speed": {
+      "effect": "Tiempo: estos perímetros quedan ocultos, así que pueden imprimirse más rápido."
+    },
+    "internal_solid_infill_pattern": {
+      "effect": "Resistencia y limpieza de las capas sólidas interiores. No son visibles desde fuera."
+    },
+    "internal_solid_infill_speed": {
+      "effect": "Tiempo: estas capas están en el interior y no afectan al aspecto."
+    },
+    "ironing_type": {
+      "effect": "Aspecto: la boquilla pasa de nuevo sobre la parte superior para alisarla. La impresión tarda más."
+    },
+    "layer_height": {
+      "effect": "Tiempo y calidad: capas más finas suavizan las pendientes pero tardan más; capas más gruesas son más rápidas y toscas."
+    },
+    "line_width": {
+      "effect": "Resistencia y detalle: líneas más anchas son más resistentes; líneas más estrechas muestran detalles más finos."
+    },
+    "nozzle_temperature": {
+      "effect": "Resistencia y limpieza: más calor une mejor las capas pero genera más hilos; menos calor hace lo contrario."
+    },
+    "nozzle_temperature_initial_layer": {
+      "effect": "Adhesión de la primera capa: un poco más caliente es más seguro."
+    },
+    "only_one_wall_first_layer": {
+      "effect": "Aspecto de la cara inferior: un solo perímetro deja ver más del patrón de la primera capa."
+    },
+    "only_one_wall_top": {
+      "effect": "Aspecto de la cara superior: un solo perímetro deja ver más del patrón de la superficie superior."
+    },
+    "outer_wall_acceleration": {
+      "effect": "Calidad: un valor menor da esquinas más limpias en la superficie visible."
+    },
+    "outer_wall_speed": {
+      "effect": "Calidad y tiempo: más lento da una superficie visible más limpia; más rápido acorta la impresión pero puede dejar ondas."
+    },
+    "print_sequence": {
+      "effect": "Orden: todas las piezas a la vez capa por capa, o una tras otra. Esto último deja menos hilos, pero requiere espacio entre piezas."
+    },
+    "raft_layers": {
+      "effect": "Adhesión a la cama: una base adicional bajo la pieza. Más lento, más plástico y cara inferior más áspera."
+    },
+    "reduce_crossing_wall": {
+      "effect": "Superficies limpias: la boquilla rodea los perímetros para reducir hilos. La impresión tarda algo más."
+    },
+    "seam_position": {
+      "effect": "Aspecto: por dónde corre la línea visible que deja el inicio de cada capa en la pared."
+    },
+    "skirt_loops": {
+      "effect": "Un inicio limpio: líneas alrededor de la pieza que ceban la boquilla."
+    },
+    "slow_down_for_layer_cooling": {
+      "effect": "Calidad en piezas pequeñas: cada capa tiene tiempo para enfriarse, pero la impresión tarda más."
+    },
+    "sparse_infill_density": {
+      "effect": "Resistencia, peso y tiempo: más densidad da más resistencia, pero más peso y tiempo. Entre 10 y 20 % basta para piezas cotidianas; rara vez hace falta más del 50 %."
+    },
+    "sparse_infill_pattern": {
+      "effect": "Resistencia y tiempo: los patrones en rejilla y 3D soportan cargas en todas direcciones; las líneas simples son más rápidas."
+    },
+    "sparse_infill_speed": {
+      "effect": "Tiempo: el relleno queda oculto, así que es el lugar más seguro para acelerar."
+    },
+    "spiral_mode": {
+      "effect": "Para jarrones: un único perímetro continuo sin costura, relleno ni tapa superior. Liso, pero poco resistente."
+    },
+    "supertack_plate_temp": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "supertack_plate_temp_initial_layer": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "support_on_build_plate_only": {
+      "effect": "Marcas en la pieza: los soportes nacen solo desde la cama, nunca desde el propio modelo."
+    },
+    "support_threshold_angle": {
+      "effect": "Cantidad de soportes: un ángulo menor genera menos soportes, pero los voladizos pueden colgarse."
+    },
+    "support_top_z_distance": {
+      "effect": "Retirada y aspecto: una separación mayor se despega más fácil; una menor deja una superficie más lisa."
+    },
+    "support_type": {
+      "effect": "Retirada y plástico: los soportes tipo árbol se quitan más fácil y gastan menos; los normales sujetan mejor zonas planas."
+    },
+    "textured_plate_temp": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "textured_plate_temp_initial_layer": {
+      "effect": "Adhesión a la cama: una cama más caliente sujeta mejor; demasiado calor estropea la cara inferior."
+    },
+    "timelapse_type": {
+      "effect": "Solo vídeo: cómo se mueve el cabezal para los fotogramas del timelapse. Puede añadir tiempo."
+    },
+    "top_color_penetration_layers": {
+      "effect": "Profundidad de color: cuántas capas hacia abajo penetra el pintado desde arriba."
+    },
+    "top_one_wall_type": {
+      "effect": "Aspecto de la cara superior: un solo perímetro deja más espacio para el patrón. La resistencia apenas cambia."
+    },
+    "top_shell_layers": {
+      "effect": "Parte superior cerrada y resistencia: con muy pocas capas se transparenta el relleno."
+    },
+    "top_shell_thickness": {
+      "effect": "Parte superior cerrada: el motor añade capas cuando no bastan para alcanzar este grosor."
+    },
+    "top_surface_pattern": {
+      "effect": "Aspecto de la superficie superior. La resistencia apenas cambia."
+    },
+    "top_surface_speed": {
+      "effect": "Aspecto de la cara superior y tiempo: más lento queda más liso."
+    },
+    "travel_speed": {
+      "effect": "Tiempo: velocidad a la que se mueve el cabezal sin imprimir. Demasiado rápido puede derribar una pieza fina."
+    },
+    "wall_generator": {
+      "effect": "Calidad en piezas finas: Arachne imprime mejor paredes estrechas y letras; Classic es más predecible."
+    },
+    "wall_loops": {
+      "effect": "Resistencia: más perímetros hacen la pieza más resistente, pero consumen más plástico y tiempo. Influye más que la densidad de relleno."
+    },
+    "wall_sequence": {
+      "effect": "Precisión y voladizos: perímetro externo primero da dimensiones más fieles; perímetro interno primero mejora los voladizos."
+    }
+  },
   "titles": {}
 }
