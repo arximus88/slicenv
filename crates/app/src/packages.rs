@@ -79,6 +79,8 @@ pub struct Packages {
     pub installed_executable: Option<std::path::PathBuf>,
     /// Родини, для яких розгорнуто «Старші версії».
     pub older_open: std::collections::BTreeSet<String>,
+    /// Рушій, який вмикають просто зі списку версій: перевіряється або вже завантажується.
+    pub switching: Option<std::path::PathBuf>,
 }
 impl Default for Packages {
     fn default() -> Self {
@@ -96,6 +98,7 @@ impl Default for Packages {
             pending_family: None,
             installed_executable: None,
             older_open: Default::default(),
+            switching: None,
         }
     }
 }
@@ -163,6 +166,30 @@ fn active(ws: &Workspace, manifest: &Value) -> bool {
         directory.is_some_and(|d| actual.starts_with(std::fs::canonicalize(&d).unwrap_or(d)))
     })
 }
+/// Стан встановленої версії в рядку списку: активна, вмикається чи «Використовувати».
+fn installed_state(ws: &Workspace, manifest: &Value, id: String, cx: &mut Context<Workspace>) -> gpui::AnyElement {
+    if active(ws, manifest) {
+        return crate::engines::active_badge().into_any_element();
+    }
+    let Some(path) = manifest["executable_path"].as_str().map(std::path::PathBuf::from) else {
+        return div().into_any_element();
+    };
+    if ws.packages.switching.as_ref() == Some(&path) {
+        return ui::spinner(SharedString::from(id)).into_any_element();
+    }
+    let kind = if manifest["family"] == "orca" { slicer::EngineKind::Orca } else { slicer::EngineKind::Bambu };
+    let busy = ws.packages.busy || ws.engine_loading || ws.packages.switching.is_some();
+    ui::ghost_button(SharedString::from(id), None, "Використовувати")
+        .border_1()
+        .border_color(zed().border_variant)
+        .inert(busy)
+        .when(!busy, |d| {
+            d.on_click(cx.listener(move |this, _, window, cx| {
+                this.use_engine(slicer::Engine { kind, path: path.clone() }, window, cx)
+            }))
+        })
+        .into_any_element()
+}
 /// Менеджер рушіїв (`crate::engine_manager`): Linux — AppImage, Windows — portable zip,
 /// macOS — dmg (на Mac не перевірено).
 pub(crate) const MANAGER_SUPPORTED: bool = true;
@@ -204,9 +231,14 @@ pub(crate) fn newest_stable<'a>(releases: &'a [Value], family: &str) -> Option<&
         .max_by_key(|r| version_key_numbers(r["tag"].as_str().unwrap_or("")))
 }
 
-/// Збірка, яку майстер ставить «в один клік»: на Linux — AppImage для новішої Ubuntu, деінде —
-/// перший пакет для цієї системи з SHA256 (без контрольної суми менеджер установку відхиляє).
+/// Збірка випуску для цієї системи. Людина її не вибирає: на Linux це AppImage для найновішої
+/// Ubuntu, яку тягне тутешня glibc, деінде — перший пакет із SHA256 (без контрольної суми
+/// менеджер установку відхиляє).
 pub(crate) fn recommended_asset(release: &Value) -> Option<&Value> {
+    recommended_for(release, glibc_version())
+}
+
+fn recommended_for(release: &Value, glibc: Option<(u32, u32)>) -> Option<&Value> {
     let assets: Vec<&Value> = release["assets"]
         .as_array()
         .into_iter()
@@ -220,12 +252,51 @@ pub(crate) fn recommended_asset(release: &Value) -> Option<&Value> {
             .to_lowercase()
             .replace(['-', '_', '.'], "")
     };
-    assets
+    let mut images: Vec<(u32, &Value)> = assets
         .iter()
-        .find(|a| ubuntu_release(&name(a)) == Some("24") && name(a).ends_with("appimage"))
-        .or_else(|| assets.iter().find(|a| name(a).ends_with("appimage")))
-        .or_else(|| assets.first())
-        .copied()
+        .filter(|a| name(a).ends_with("appimage"))
+        .filter_map(|a| Some((ubuntu_release(&name(a))?, *a)))
+        .collect();
+    images.sort_by_key(|(ubuntu, _)| *ubuntu);
+    images
+        .iter()
+        .rfind(|(ubuntu, _)| glibc.is_none_or(|have| ubuntu_glibc(*ubuntu) <= have))
+        // Система старша за всі збірки: найстаріша має найбільше шансів запуститись.
+        .or_else(|| images.first())
+        .map(|(_, a)| *a)
+        .or_else(|| assets.iter().find(|a| name(a).ends_with("appimage")).copied())
+        .or_else(|| assets.first().copied())
+}
+
+/// glibc, з якою зібрано пакети для цього випуску Ubuntu.
+fn ubuntu_glibc(release: u32) -> (u32, u32) {
+    match release {
+        20 => (2, 31),
+        22 => (2, 35),
+        _ => (2, 39),
+    }
+}
+
+/// glibc цієї системи; `None` — не Linux з glibc.
+fn glibc_version() -> Option<(u32, u32)> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: повертає статичний рядок із нулем на кінці.
+        let version = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+        let mut parts = version.to_str().ok()?.split('.').map(|p| p.parse().ok());
+        Some((parts.next()??, parts.next()??))
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    None
+}
+
+/// Єдина збірка, яку випуск показує у списку: встановлена, інакше — рекомендована.
+fn shown_asset<'a>(managed: &[Value], release: &'a Value) -> Option<&'a Value> {
+    let assets = || release["assets"].as_array().into_iter().flatten();
+    assets()
+        .find(|a| managed.iter().any(|m| m["family"] == release["family"] && m["asset_id"].is_u64() && m["asset_id"] == a["id"]))
+        .or_else(|| recommended_asset(release))
+        .or_else(|| assets().next())
 }
 
 /// Порядок показу: OrcaSlicer, потім Bambu Studio; у межах родини — від найновішої версії.
@@ -278,46 +349,10 @@ pub(crate) fn engine_logo(family: &str) -> gpui::AnyElement {
 }
 /// Випуск Ubuntu в назві пакета без роздільників: і `ubuntu24`, і скорочене `ubu24`
 /// (так називає файли Bambu Studio 02.09).
-fn ubuntu_release(name: &str) -> Option<&'static str> {
-    ["20", "22", "24"]
+fn ubuntu_release(name: &str) -> Option<u32> {
+    [20, 22, 24]
         .into_iter()
         .find(|v| name.contains(&format!("ubuntu{v}")) || name.contains(&format!("ubu{v}")))
-}
-pub(crate) fn asset_label(asset: &Value) -> String {
-    let name = asset["name"].as_str().unwrap_or("");
-    let lower = name.to_lowercase();
-    let platform_name = lower.replace(['-', '_', '.'], "");
-    let platform = if let Some(release) = ubuntu_release(&platform_name) {
-        match release {
-            "20" => "Ubuntu 20.04",
-            "22" => "Ubuntu 22.04",
-            _ => "Ubuntu 24.04",
-        }
-    } else if lower.ends_with(".zip") {
-        if crate::engine_manager::asset_arch(name) == Some(crate::engine_manager::Arch::Arm64) {
-            "Windows ARM64"
-        } else {
-            "Windows x64"
-        }
-    } else if lower.ends_with(".dmg") {
-        "macOS"
-    } else {
-        "Linux x86_64"
-    };
-    let format = if lower.ends_with(".appimage") {
-        "AppImage"
-    } else if lower.ends_with(".zip") {
-        "Portable ZIP"
-    } else if lower.ends_with(".dmg") {
-        "DMG"
-    } else {
-        "Архів"
-    };
-    crate::tr_format!(
-        "{platform} · {} · {:.0} МБ",
-        crate::i18n::tr(format),
-        asset["size"].as_f64().unwrap_or(0.) / 1048576.
-    )
 }
 
 /// Сторінка завантаження Bambu Studio (коли на GitHub немає portable-збірки).
@@ -591,34 +626,32 @@ impl Workspace {
                 if !first && !open && !has_installed {continue;}
                 let channel=release["channel"].as_str().unwrap_or("stable");
                 let url=release["html_url"].as_str().unwrap_or("").to_owned();
-                let mut card=div().flex().flex_col().p(px(10.)).gap(px(8.)).rounded(px(6.)).border_1().border_color(z.border_variant).bg(z.element.opacity(0.45))
-                    .child(div().flex().items_center().gap(px(8.)).child(engine_logo(family))
-                        .child(div().flex_1().text_sm().child(format!("{} · {tag}",if family=="orca" {"OrcaSlicer"} else {"Bambu Studio"})))
-                        .child(div().text_xs().px(px(6.)).py(px(2.)).rounded(px(4.)).bg(z.element_selected).child(channel.to_owned()))
-                        .when(url.starts_with("https://"),|d|d.child(ui::icon_button(("package-changelog",ri),IconName::ExternalLink,"Джерело та changelog").on_click(move|_,_,cx|cx.open_url(&url)))));
-                for(ai,asset) in release["assets"].as_array().into_iter().flatten().enumerate() {
-                    let manifest=installed(&ws.packages.managed,release,asset);
-                    let active=manifest.is_some_and(|m|active(ws,m));
-                    let exact=manifest.is_some_and(|m|m["asset_id"].as_u64()==asset["id"].as_u64());
-                    let loading=ws.packages.active_asset.as_deref()==Some(asset_key(family,asset).as_str());
-                    let valid=asset["sha256"].as_str().is_some_and(|v|v.len()==64);
-                    let release=release.clone();let asset=asset.clone();
-                    let mut row=div().flex().items_center().gap(px(8.)).min_h(px(28.)).child(div().flex_1().text_sm().child(asset_label(&asset)));
-                    if loading {
-                        row=row.child(ui::spinner(SharedString::from(format!("package-row-loading-{ri}-{ai}")))).child(div().text_xs().child(ws.packages.progress.as_ref().map(|p|p.label()).unwrap_or_else(||crate::i18n::tr("Підготовка…"))));
-                    } else if let Some(manifest)=manifest {
-                        let manifest=manifest.clone();
-                        row=row.child(ui::icon(IconName::CircleCheck).text_color(z.success))
-                            .child(div().text_xs().text_color(z.success).child(crate::i18n::tr(if active {"Активна"} else if exact {"Встановлено"} else {"Інша збірка встановлена"})))
-                            .child(ui::icon_button(SharedString::from(format!("package-remove-{ri}-{ai}")),IconName::Trash,if active {"Спочатку виберіть інший рушій"} else {"Видалити цю версію"})
-                                .inert(active || ws.packages.busy).when(!active && !ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.remove_package(manifest.clone(),window,cx)))));
-                    } else {
-                        let offline=ui::offline();
-                        row=row.child(ui::ghost_button(SharedString::from(format!("package-install-{ri}-{ai}")),Some(IconName::Download),if valid {"Встановити"} else {"Немає SHA256"})
-                            .when(offline,ui::offline_blocked)
-                            .inert(!valid || ws.packages.busy).when(valid && !ws.packages.busy && !offline,|d|d.on_click(cx.listener(move|this,_,window,cx|this.install_asset(&release,&asset,window,cx)))));
-                    }
-                    card=card.child(row);
+                let Some(asset)=shown_asset(&ws.packages.managed,release) else {continue;};
+                let manifest=installed(&ws.packages.managed,release,asset);
+                let active=manifest.is_some_and(|m|active(ws,m));
+                let loading=ws.packages.active_asset.as_deref()==Some(asset_key(family,asset).as_str());
+                let valid=asset["sha256"].as_str().is_some_and(|v|v.len()==64);
+                let kind=if family=="orca" {slicer::EngineKind::Orca} else {slicer::EngineKind::Bambu};
+                let mut card=div().flex().items_center().gap(px(8.)).min_h(px(48.)).px(px(10.)).py(px(8.)).rounded(px(6.)).border_1().border_color(z.border_variant).bg(z.element.opacity(0.45))
+                    .child(engine_logo(family))
+                    .child(div().text_sm().child(crate::engines::engine_name(kind,crate::engine_manager::clean_tag(tag))))
+                    .when(channel!="stable",|d|d.child(div().text_xs().px(px(6.)).py(px(2.)).rounded(px(4.)).bg(z.element_selected).child(channel.to_owned())))
+                    .child(div().flex_1().text_xs().text_color(z.text_muted).child(crate::tr_format!("{size:.0} МБ",size=asset["size"].as_f64().unwrap_or(0.)/1048576.)))
+                    .when(url.starts_with("https://"),|d|d.child(ui::icon_button(("package-changelog",ri),IconName::ExternalLink,"Джерело та changelog").on_click(move|_,_,cx|cx.open_url(&url))));
+                let release=release.clone();let asset=asset.clone();
+                if loading {
+                    card=card.child(ui::spinner(SharedString::from(format!("package-row-loading-{ri}")))).child(div().text_xs().child(ws.packages.progress.as_ref().map(|p|p.label()).unwrap_or_else(||crate::i18n::tr("Підготовка…"))));
+                } else if let Some(manifest)=manifest {
+                    let manifest=manifest.clone();
+                    card=card.when(active,|d|d.bg(z.accent_bg).border_color(z.accent_border))
+                        .child(installed_state(ws,&manifest,format!("package-use-{ri}"),cx))
+                        .child(ui::icon_button(SharedString::from(format!("package-remove-{ri}")),IconName::Trash,if active {"Спочатку виберіть інший рушій"} else {"Видалити цю версію"})
+                            .inert(active || ws.packages.busy).when(!active && !ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.remove_package(manifest.clone(),window,cx)))));
+                } else {
+                    let offline=ui::offline();
+                    card=card.child(ui::ghost_button(SharedString::from(format!("package-install-{ri}")),Some(IconName::Download),if valid {"Встановити"} else {"Немає SHA256"})
+                        .when(offline,ui::offline_blocked)
+                        .inert(!valid || ws.packages.busy).when(valid && !ws.packages.busy && !offline,|d|d.on_click(cx.listener(move|this,_,window,cx|this.install_asset(&release,&asset,window,cx)))));
                 }
                 rows=rows.child(card);
                 // «Старші версії (N)» — одразу після найновішої версії родини.
@@ -632,9 +665,10 @@ impl Workspace {
                 let is_active=active(ws,m);let manifest=m.clone();let url=m["source_url"].as_str().unwrap_or("").to_owned();
                 rows=rows.child(div().flex().items_center().gap(px(8.)).p(px(10.)).border_1().border_color(z.border_variant).rounded(px(6.))
                     .child(engine_logo(m["family"].as_str().unwrap_or("")))
-                    .child(div().flex_1().text_sm().child(format!("{} · {}",product_name(m["family"].as_str().unwrap_or("")),m["version"].as_str().unwrap_or(""))))
-                    .child(div().text_xs().text_color(z.success).child(crate::i18n::tr(if is_active {"Активна"}else{"Встановлено"})))
+                    .child(div().flex_1().text_sm().child(crate::engines::engine_name(if m["family"]=="orca" {slicer::EngineKind::Orca} else {slicer::EngineKind::Bambu},m["version"].as_str().unwrap_or(""))))
+                    .when(is_active,|d|d.bg(z.accent_bg).border_color(z.accent_border))
                     .when(url.starts_with("https://"),|d|d.child(ui::icon_button(("package-other-source",i),IconName::ExternalLink,"Джерело та changelog").on_click(move|_,_,cx|cx.open_url(&url))))
+                    .child(installed_state(ws,m,format!("package-other-use-{i}"),cx))
                     .child(ui::icon_button(("package-other-remove",i),IconName::Trash,"Видалити").inert(is_active || ws.packages.busy)
                         .when(!is_active && !ws.packages.busy,|d|d.on_click(cx.listener(move|this,_,window,cx|this.remove_package(manifest.clone(),window,cx))))));
             }
@@ -654,9 +688,9 @@ impl Workspace {
             } else {status=status.child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(&ws.packages.status)));}
             let mut body=div().flex().flex_col().p(px(12.)).gap(px(10.))
                 .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(match crate::engine_manager::Os::CURRENT {
-                    crate::engine_manager::Os::Windows => "Офіційні збірки для Windows: без інсталятора й прав адміністратора. Нова версія стане поруч зі старою; активний рушій вибирається окремо.",
-                    crate::engine_manager::Os::Mac => "Офіційні збірки для macOS (DMG). Нова версія стане поруч зі старою; активний рушій вибирається окремо.",
-                    crate::engine_manager::Os::Linux => "Офіційні збірки для Linux x86_64. Нова версія стане поруч зі старою; активний рушій вибирається окремо.",
+                    crate::engine_manager::Os::Windows => "Офіційні збірки для Windows: без інсталятора й прав адміністратора. Нова версія стане поруч зі старою.",
+                    crate::engine_manager::Os::Mac => "Офіційні збірки для macOS (DMG). Нова версія стане поруч зі старою.",
+                    crate::engine_manager::Os::Linux => "Офіційні збірки для Linux x86_64. Нова версія стане поруч зі старою.",
                 })))
                 .when(offline,|d|d.child(ws.offline_note("package-leave-offline","Список випусків і встановлення рушіїв потребують інтернету. Встановлені версії можна вибрати чи видалити.",cx)))
                 // В офлайні канали й оновлення недоступні, а рядок статусу лише повторив би банер:
@@ -725,18 +759,26 @@ mod tests {
         );
     }
     #[test]
-    fn asset_labels_distinguish_upstream_platform_spellings() {
-        for (name, expected) in [
-            ("BambuStudio_ubuntu22.04.AppImage", "Ubuntu 22.04"),
-            ("BambuStudio_ubu22_v02.09.01.70-20261103183404.AppImage", "Ubuntu 22.04"),
-            ("BambuStudio_ubu24-v02.09.01.70-20261103183404.AppImage", "Ubuntu 24.04"),
-            ("BambuStudio_ubuntu-24.04.AppImage", "Ubuntu 24.04"),
-            ("Orca_Ubuntu2404.AppImage", "Ubuntu 24.04"),
+    fn the_build_follows_the_system_and_is_never_asked_about() {
+        let asset = |id: u64, name: &str| serde_json::json!({"id":id,"name":name,"sha256":"a".repeat(64)});
+        for (old, new) in [
+            ("BambuStudio_ubu22_v02.09.01.70-20261103183404.AppImage", "BambuStudio_ubu24-v02.09.01.70-20261103183404.AppImage"),
+            ("BambuStudio_ubuntu22.04.AppImage", "BambuStudio_ubuntu-24.04.AppImage"),
+            ("Orca_Ubuntu2204.AppImage", "Orca_Ubuntu2404.AppImage"),
         ] {
-            assert!(
-                asset_label(&serde_json::json!({"name":name,"size":1048576})).starts_with(expected)
-            );
+            let release = serde_json::json!({"family":"bambu","tag":"v1","assets":[asset(1, old), asset(2, new)]});
+            let picked = |glibc| recommended_for(&release, glibc).unwrap()["id"].as_u64().unwrap();
+            assert_eq!(picked(Some((2, 44))), 2);
+            assert_eq!(picked(Some((2, 39))), 2);
+            assert_eq!(picked(Some((2, 36))), 1, "Debian 12: збірка для 24.04 не запуститься");
+            assert_eq!(picked(Some((2, 31))), 1);
+            assert_eq!(picked(None), 2);
+            // Уже встановлена інша збірка тієї самої версії — показуємо її.
+            let managed = [serde_json::json!({"family":"bambu","version":"1","asset_id":1})];
+            assert_eq!(shown_asset(&managed, &release).unwrap()["id"], 1);
         }
+        let zip = serde_json::json!({"assets":[asset(7, "OrcaSlicer_Windows_V2.5.0_x64_portable.zip")]});
+        assert_eq!(recommended_for(&zip, None).unwrap()["id"], 7);
     }
     #[test]
     fn newest_stable_is_chosen_by_version_not_by_order() {
@@ -749,7 +791,6 @@ mod tests {
         ];
         assert_eq!(newest_stable(&releases, "orca").unwrap()["tag"], "v2.5.0");
         assert_eq!(newest_stable(&releases, "bambu").unwrap()["tag"], "v02.09.01.70");
-        assert!(asset_label(&serde_json::json!({"name":"OrcaSlicer_Windows_V2.5.0_arm64_portable.zip","size":1})).starts_with("Windows ARM64"));
     }
     #[test]
     fn progress_keeps_unknown_lengths_indeterminate() {
