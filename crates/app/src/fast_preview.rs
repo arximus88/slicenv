@@ -156,7 +156,7 @@ pub(crate) fn draw(mut input: Input, stop: impl Fn() -> bool) -> Result<Output> 
     ensure!(!mesh.positions.is_empty(), "пластина порожня");
     let dir = tempfile::tempdir()?;
     let (stl, gcode) = (dir.path().join("plate.stl"), dir.path().join("fast.gcode"));
-    slicer::own_engine::write_stl(&mesh.positions, &stl)?;
+    slicer::own_engine::write_stl(&mesh.positions, &[], &stl)?;
     drop(mesh);
     ensure!(!stop(), "{}", cancelled());
     let viewer = viewer(&input.executable);

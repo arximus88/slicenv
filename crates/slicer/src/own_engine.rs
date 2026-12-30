@@ -78,11 +78,24 @@ fn version_rank(version: &str) -> (bool, Vec<u64>) {
     (stable, digits)
 }
 
-/// Чи вміє встановлена версія рушія нарізати; каже сам рушій, а не номер версії.
+/// Що вміє встановлена версія рушія; каже він сам, а не номер версії.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Abilities {
+    slice: bool,
+    /// `slice --progress`: рядки `progress N` у stderr.
+    progress: bool,
+    /// Мітки деталей: принтер може пропустити зіпсовану.
+    labels: bool,
+}
+
 pub fn can_slice(path: &Path) -> bool {
-    type Known = HashMap<(PathBuf, u64, Option<SystemTime>), bool>;
+    abilities(path).slice
+}
+
+fn abilities(path: &Path) -> Abilities {
+    type Known = HashMap<(PathBuf, u64, Option<SystemTime>), Abilities>;
     static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Default::default);
-    let Ok(meta) = fs::metadata(path) else { return false };
+    let Ok(meta) = fs::metadata(path) else { return Abilities::default() };
     let key = (path.to_owned(), meta.len(), meta.modified().ok());
     if let Some(known) = KNOWN.lock().unwrap().get(&key) {
         return *known;
@@ -90,7 +103,11 @@ pub fn can_slice(path: &Path) -> bool {
     let able = ask(path, "capabilities", &SliceCancellation::default())
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .is_some_and(|commands| commands["slice"].as_u64() == Some(SLICE));
+        .map(|commands| {
+            let has = |name: &str, version| commands[name].as_u64() == Some(version);
+            Abilities { slice: has("slice", SLICE), progress: has("progress", 1), labels: has("labels", 1) }
+        })
+        .unwrap_or_default();
     KNOWN.lock().unwrap().insert(key, able);
     able
 }
@@ -134,26 +151,6 @@ impl Limit {
         self
     }
 }
-
-/// Параметри, яких рушій 0.5.0 не враховує й сам про це не каже (позначка 🔇 у його
-/// `docs/SETTINGS.md`). Решту неврахованого рушій називає у звіті (`ignored`).
-const SILENT: &[&str] = &[
-    "accel_to_decel_enable", "accel_to_decel_factor", "additional_fan_full_speed_layer", "align_infill_direction_to_model",
-    "bottom_surface_fill_order", "bridge_line_width", "brim_flow_ratio", "brim_use_efc_outline", "center_of_surface_pattern",
-    "combine_brims", "default_jerk", "detect_narrow_internal_solid_infill", "detect_overhang_wall", "detect_thin_wall",
-    "dont_filter_internal_bridges", "elefant_foot_layers_density", "ensure_vertical_shell_thickness", "extra_brim_width",
-    "fan_direction", "fan_speedup_overhangs", "farthest_point_timelapse", "gap_fill_target", "independent_support_layer_height",
-    "infill_anchor", "infill_anchor_max", "infill_complete_top", "infill_jerk", "initial_layer_jerk", "initial_layer_travel_jerk",
-    "inner_wall_jerk", "leading_brim_length", "machine_min_extruding_rate", "machine_min_travel_rate", "min_width_top_surface",
-    "minimum_sparse_infill_area", "outer_wall_jerk", "part_cooling_fan_min_pwm", "precise_outer_wall", "relative_bridge_angle",
-    "resolution", "retract_after_wipe", "retract_lift_below", "retract_when_changing_layer", "separated_infills", "skirt_start_angle",
-    "slice_closing_radius", "slicing_mode", "small_support_perimeter_speed", "small_support_perimeter_threshold",
-    "support_bottom_interface_spacing", "support_fast_purge_mode", "support_object_first_layer_gap", "support_remove_small_overhang",
-    "support_threshold_overlap", "top_bottom_infill_wall_overlap", "top_surface_fill_order", "top_surface_jerk", "travel_jerk",
-    "travel_slope", "tree_support_angle_slow", "tree_support_auto_brim", "tree_support_branch_angle_organic",
-    "tree_support_branch_diameter_organic", "tree_support_branch_distance_organic", "tree_support_brim_width",
-    "tree_support_with_infill", "unsupported_wall_last", "wall_direction", "wipe_inward", "wipe_inward_distance", "z_hop_types",
-];
 
 /// Принтери з особливою кінематикою: рушій про ці параметри не знає взагалі.
 const SPECIAL_PRINTERS: &[&str] = &["belt_printer", "is_imex", "build_plate_tilt_x", "build_plate_tilt_y", "bed_exclude_volumes"];
@@ -217,10 +214,9 @@ fn same(a: &str, b: &str) -> bool {
     a == b || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Повний набір параметрів пластини й те, що в них змінила людина порівняно з профілем рушія.
+/// Повний набір параметрів пластини.
 struct Settings {
     all: Map<String, Value>,
-    changed: BTreeSet<String>,
 }
 
 fn defaults(orca: &Engine) -> Result<Map<String, Value>> {
@@ -246,7 +242,6 @@ fn settings(
 ) -> Result<Settings> {
     let mut all = defaults(orca)?;
     let mut profiles = Map::new();
-    let mut changed = BTreeSet::new();
     for (kind, name, own) in [
         (Kind::Machine, &selection.machine, &overrides.machine),
         (Kind::Process, &selection.process, &overrides.process),
@@ -254,23 +249,12 @@ fn settings(
     ] {
         let mut profile = store.flatten(kind, name)?;
         profile.extend(own.clone());
-        let system = store.system_ancestor(kind, name).and_then(|base| store.flatten(kind, &base).ok()).unwrap_or_default();
-        changed.extend(
-            profile
-                .iter()
-                .filter(|(key, value)| {
-                    let base = system.get(*key).or_else(|| all.get(*key));
-                    !same(&first(value), &base.map(first).unwrap_or_default())
-                })
-                .map(|(key, _)| key.clone()),
-        );
         profiles.extend(profile);
     }
     let mut config = project.config.clone().into_iter().collect::<Map<_, _>>();
     crate::normalize_orca_config(&mut config);
     crate::cli::drop_stale_keys(store, selection, &profiles, &mut config);
     config.retain(|key, _| all.contains_key(key) && !profiles.contains_key(key));
-    changed.extend(config.iter().filter(|(key, value)| !same(&first(value), &first(&all[*key]))).map(|(key, _)| key.clone()));
     all.extend(config);
     all.extend(profiles);
     crate::normalize_orca_config(&mut all);
@@ -287,8 +271,7 @@ fn settings(
     if let Some((one, rest)) = objects.split_first() {
         for (key, value) in object_settings(&one.config, &all) {
             if rest.iter().all(|o| o.config.get(&key) == Some(&value)) {
-                all.insert(key.clone(), json!(value));
-                changed.insert(key);
+                all.insert(key, json!(value));
             }
         }
     }
@@ -322,7 +305,7 @@ fn settings(
     if all.contains_key("enable_prime_tower") {
         all.insert("enable_prime_tower".into(), json!("0"));
     }
-    Ok(Settings { all, changed })
+    Ok(Settings { all })
 }
 
 /// Обмеження швидкостей і прискорень, які OrcaSlicer сам накладає під час нарізки з командного рядка
@@ -416,16 +399,37 @@ fn mesh(project: &Project, plate: u32) -> Result<Vec<[f32; 3]>> {
 /// Наскільки модель може зайти під стіл через похибку, мм.
 const SUNK: f32 = 0.02;
 
-/// Бінарний STL: по три вершини на трикутник.
-pub fn write_stl(positions: &[[f32; 3]], path: &Path) -> Result<()> {
+/// Номер деталі для кожного трикутника [`mesh`]: копії по черзі. Порожньо — міток не треба: єдину
+/// деталь не пропускають, а понад 64 принтер не розрізняє.
+fn labels(project: &Project, plate: u32) -> Vec<u16> {
+    let copies: Vec<usize> = project
+        .objects
+        .iter()
+        .flat_map(|o| {
+            let parts = o.volumes.iter().filter(|v| v.kind == VolumeKind::Part);
+            let triangles = parts.map(|v| v.mesh.triangles.len()).sum::<usize>();
+            o.instances.iter().filter(|i| i.plate == Some(plate) && i.printable).map(move |_| triangles)
+        })
+        .filter(|n| *n > 0)
+        .collect();
+    if !crate::object_ids::PARTS.contains(&copies.len()) {
+        return Vec::new();
+    }
+    copies.into_iter().zip(1u16..).flat_map(|(n, id)| std::iter::repeat_n(id, n)).collect()
+}
+
+/// Бінарний STL: по три вершини на трикутник. `labels` — номери деталей у запасних байтах
+/// трикутників; порожньо — без них.
+pub fn write_stl(positions: &[[f32; 3]], labels: &[u16], path: &Path) -> Result<()> {
     let mut out = std::io::BufWriter::new(fs::File::create(path)?);
     out.write_all(&[0; 80])?;
     out.write_all(&u32::try_from(positions.len() / 3)?.to_le_bytes())?;
-    for triangle in positions.as_chunks::<3>().0 {
+    for (i, triangle) in positions.as_chunks::<3>().0.iter().enumerate() {
         let mut record = [0u8; 50];
         for (slot, v) in record[12..48].as_chunks_mut::<4>().0.iter_mut().zip(triangle.iter().flatten()) {
             *slot = v.to_le_bytes();
         }
+        record[48..].copy_from_slice(&labels.get(i).copied().unwrap_or(0).to_le_bytes());
         out.write_all(&record)?;
     }
     out.flush()?;
@@ -498,9 +502,9 @@ fn limits(
     }
     let dir = tempfile::tempdir()?;
     let (stl, gcode, config) = (dir.path().join("probe.stl"), dir.path().join("probe.gcode"), dir.path().join("settings.txt"));
-    write_stl(&small_box([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]), &stl)?;
+    write_stl(&small_box([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]), &[], &stl)?;
     fs::write(&config, config_block(all))?;
-    let mut keys = match run(engine, &stl, &gcode, &config, cancellation)? {
+    let mut keys = match run(engine, &stl, &gcode, &config, false, cancellation)? {
         Ok(report) => {
             match audit(&fs::read_to_string(&gcode)?, all) {
                 Ok(()) => {}
@@ -519,13 +523,6 @@ fn limits(
             Vec::new()
         }
     };
-    let supports = on(all, "enable_support");
-    keys.extend(
-        SILENT
-            .iter()
-            .filter(|key| settings.changed.contains(**key) && (supports || !key.contains("support")))
-            .map(|key| (*key).to_owned()),
-    );
     if all.get("seam_position").is_some_and(|v| first(v) == "aligned_back") {
         keys.push("seam_position".into());
     }
@@ -645,9 +642,14 @@ fn run(
     stl: &Path,
     gcode: &Path,
     config: &Path,
+    progress: bool,
     cancellation: &SliceCancellation,
 ) -> Result<std::result::Result<Report, Refused>> {
     let (out, err) = (gcode.with_extension("report"), gcode.with_extension("errors"));
+    let progress = progress && abilities(&engine.path).progress;
+    if progress {
+        cancellation.watch_logs(vec![err.clone()]);
+    }
     let status = cancellation
         .run(
             paths::host::command(&engine.path)
@@ -656,6 +658,7 @@ fn run(
                 .arg(gcode)
                 .arg("--settings")
                 .arg(config)
+                .args(progress.then_some("--progress"))
                 .stdin(Stdio::null())
                 .stdout(fs::File::create(&out)?)
                 .stderr(fs::File::create(&err)?),
@@ -664,7 +667,9 @@ fn run(
         .with_context(|| format!("не запустився {}", engine.path.display()))?;
     let text = |path: &Path| fs::read(path).map(|b| String::from_utf8_lossy(&b).trim().to_owned()).unwrap_or_default();
     if !status.success() {
-        return Ok(Err(Refused { text: text(&err), signal: paths::host::exit_signal(&status), code: status.code() }));
+        let said = text(&err);
+        let said: Vec<&str> = said.lines().filter(|l| !l.starts_with("progress ")).collect();
+        return Ok(Err(Refused { text: said.join("\n").trim().to_owned(), signal: paths::host::exit_signal(&status), code: status.code() }));
     }
     let report: Value = serde_json::from_str(&text(&out)).context("звіт рушія Slicenv не читається")?;
     // Немає `ignored` — невідомо, що пропущено: мовчати про це не можна.
@@ -940,7 +945,11 @@ impl Job<'_> {
             return Err(failure(title, hint.into(), Some(-50), kind, Vec::new(), log));
         }
         let (stl, raw, config) = (work.join("plate.stl"), work.join("own.gcode"), work.join("settings.txt"));
-        write_stl(&points, &stl)?;
+        let mut labels = if abilities(&engine.path).labels { labels(project, plate) } else { Vec::new() };
+        if labels.len() != points.len() / 3 {
+            labels.clear();
+        }
+        write_stl(&points, &labels, &stl)?;
         drop(points);
         let block = config_block(&settings.all);
         fs::write(&config, &block)?;
@@ -956,7 +965,7 @@ impl Job<'_> {
             }))?,
         )?;
         cancellation.set_stage("Generating G-code");
-        let report = match run(engine, &stl, &raw, &config, cancellation)? {
+        let report = match run(engine, &stl, &raw, &config, true, cancellation)? {
             Ok(report) => report,
             Err(refused) => {
                 let (limit, code) = refusal(&refused);
@@ -1107,6 +1116,25 @@ mod tests {
     }
 
     #[test]
+    fn every_copy_has_its_own_label() {
+        let mut project = cube();
+        assert!(labels(&project, 1).is_empty(), "єдину деталь не пропускають");
+        let mut copy = project.objects[0].instances[0].clone();
+        copy.transform.translation.x += 40.0;
+        project.objects[0].instances.push(copy.clone());
+        copy.printable = false;
+        project.objects[0].instances.push(copy);
+        let labels = labels(&project, 1);
+        assert_eq!(labels.len(), mesh(&project, 1).unwrap().len() / 3);
+        assert_eq!((labels[0], labels[labels.len() / 2 - 1], labels[labels.len() / 2]), (1, 1, 2));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.stl");
+        write_stl(&mesh(&project, 1).unwrap(), &labels, &path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!((bytes.len(), &bytes[132..134], &bytes[bytes.len() - 2..]), (84 + 50 * labels.len(), &[1, 0][..], &[2, 0][..]));
+    }
+
+    #[test]
     fn different_settings_of_objects_are_named() {
         let mut settings = a1();
         settings.insert("wall_loops".into(), json!("2"));
@@ -1190,6 +1218,8 @@ mod tests {
             path
         };
         assert!(can_slice(&engine("new", "echo '{\"preview\":1,\"slice\":1}'")));
+        let newer = abilities(&engine("newer", "echo '{\"preview\":1,\"slice\":1,\"progress\":1,\"labels\":1}'"));
+        assert_eq!(newer, Abilities { slice: true, progress: true, labels: true });
         assert!(!can_slice(&engine("other", "echo '{\"preview\":1,\"slice\":2}'")));
         assert!(!can_slice(&engine("old", "echo unknown command >&2; exit 2")));
         assert!(!can_slice(&dir.path().join("missing")));
