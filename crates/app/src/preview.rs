@@ -193,12 +193,12 @@ impl Preview {
         }
     }
 
-    /// Шари прочитано з файлу `gcode`.
     /// G-code, з якого прочитано шари.
     pub(crate) fn source_path(&self) -> Option<&std::path::Path> {
         self.source.as_ref().map(|(path, _)| path.as_path())
     }
 
+    /// Шари прочитано з файлу `gcode`.
     pub(crate) fn is_from(&self, gcode: &std::path::Path) -> bool {
         self.source.as_ref().is_some_and(|(path, _)| path == gcode)
     }
