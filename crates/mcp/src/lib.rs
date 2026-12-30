@@ -20,6 +20,7 @@ mod status;
 pub mod oauth;
 pub mod relay;
 pub mod remote;
+pub mod part_ids;
 pub mod plate_fit;
 pub mod render;
 

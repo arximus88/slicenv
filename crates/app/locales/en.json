@@ -3323,5 +3323,11 @@
   "Показати модель": "Show the model",
   "Перший шар ще не почався": "The first layer has not started yet",
   "Шар {layer} з {total} · місце в шарі приблизне": "Layer {layer} of {total} · position in the layer is approximate",
-  "Номер шару повідомляє принтер. Місце всередині шару Slicenv обчислює за часом із G-code, тому воно приблизне. Рамка показує розмір готової моделі.": "The printer reports the layer number. Slicenv calculates the position within the layer from the G-code timing, so it is approximate. The frame shows the size of the finished model."
+  "Номер шару повідомляє принтер. Місце всередині шару Slicenv обчислює за часом із G-code, тому воно приблизне. Рамка показує розмір готової моделі.": "The printer reports the layer number. Slicenv calculates the position within the layer from the G-code timing, so it is approximate. The frame shows the size of the finished model.",
+  "розмір картинки {size}": "image size {size}",
+  "розмір карти номерів": "part number map size",
+  "номер {id} не вміщується в колір": "number {id} does not fit into a colour",
+  "розмір картинки": "image size",
+  "незвичний формат картинки": "unexpected image format",
+  "номери деталей не з цього проєкту": "part numbers do not belong to this project"
 }

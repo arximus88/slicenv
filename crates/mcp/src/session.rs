@@ -2506,6 +2506,7 @@ impl SliceJob {
         )
         .map_err(|err| crate::plate_fit::explain_error(err, &self.project, self.plate, volume))?;
         crate::plate_fit::add_warnings(&mut out, &self.project, self.plate, volume);
+        crate::part_ids::attach(&out, &self.project, self.plate, volume);
         Ok(slice_value(self.plate, self.engine.kind, &self.selection, &out))
     }
 }

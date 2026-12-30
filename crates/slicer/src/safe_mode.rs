@@ -432,6 +432,7 @@ pub struct PlateAssets {
     pub small: Option<Vec<u8>>,
     pub no_light: Option<Vec<u8>>,
     pub top: Option<Vec<u8>>,
+    /// Лише з кольорами-номерами ([`crate::object_ids::pick_png`]): інші кольори принтер прочитав би як номери.
     pub pick: Option<Vec<u8>>,
     /// `plate_N.json` (рамка об’єктів, тип столу, кольори) — як пише Bambu Studio.
     pub json: Option<Vec<u8>>,
@@ -536,7 +537,9 @@ fn slice_info_xml(
         "support_used",
         if truthy(settings, "enable_support") { "true" } else { "false" },
     );
-    meta_line("label_object_enabled", "true");
+    // Без списку принтер не знає, що саме пропускати, тож і обіцяти пропуск не можна. Чиї номери
+    // в G-code, видно лише з геометрії проєкту — [`with_objects`].
+    meta_line("label_object_enabled", "false");
     meta_line("filament_maps", &vec!["1"; slots].join(" "));
     for slot in 0..slots {
         let used_g = summary.filament_g.get(slot).copied().unwrap_or(if slots == 1 {
@@ -579,15 +582,38 @@ fn slice_info_xml(
     x
 }
 
+/// `slice_info.config` пакета Slicenv зі списком деталей, які принтер може пропустити.
+pub(crate) fn with_objects(info: &str, objects: &std::collections::BTreeMap<u32, String>) -> String {
+    let mut out = String::new();
+    for line in info.lines().filter(|l| !l.trim_start().starts_with("<object ")) {
+        if line.contains("key=\"label_object_enabled\"") {
+            out += "    <metadata key=\"label_object_enabled\" value=\"true\"/>\n";
+            continue;
+        }
+        out += line;
+        out.push('\n');
+        if line.contains("key=\"filament_maps\"") {
+            for (id, name) in objects {
+                let name = name.replace(['\n', '\r', '\t'], " ");
+                out += &format!("    <object identify_id=\"{id}\" name=\"{}\" skipped=\"false\" />\n", xml_escape(&name));
+            }
+        }
+    }
+    out
+}
+
 /// `model_settings.config`: пластина з посиланнями на G-code і мініатюри.
-fn model_settings_xml(plate: u32, with_thumbnails: bool) -> String {
+fn model_settings_xml(plate: u32, with_thumbnails: bool, with_pick: bool) -> String {
     let mut x = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n  <plate>\n    <metadata key=\"plater_id\" value=\"{plate}\"/>\n    <metadata key=\"plater_name\" value=\"\"/>\n    <metadata key=\"locked\" value=\"false\"/>\n    <metadata key=\"filament_map_mode\" value=\"Auto For Flush\"/>\n    <metadata key=\"filament_maps\" value=\"1\"/>\n    <metadata key=\"gcode_file\" value=\"Metadata/plate_{plate}.gcode\"/>\n"
     );
     if with_thumbnails {
         x += &format!(
-            "    <metadata key=\"thumbnail_file\" value=\"Metadata/plate_{plate}.png\"/>\n    <metadata key=\"thumbnail_no_light_file\" value=\"Metadata/plate_no_light_{plate}.png\"/>\n    <metadata key=\"top_file\" value=\"Metadata/top_{plate}.png\"/>\n    <metadata key=\"pick_file\" value=\"Metadata/pick_{plate}.png\"/>\n"
+            "    <metadata key=\"thumbnail_file\" value=\"Metadata/plate_{plate}.png\"/>\n    <metadata key=\"thumbnail_no_light_file\" value=\"Metadata/plate_no_light_{plate}.png\"/>\n    <metadata key=\"top_file\" value=\"Metadata/top_{plate}.png\"/>\n"
         );
+    }
+    if with_pick {
+        x += &format!("    <metadata key=\"pick_file\" value=\"Metadata/pick_{plate}.png\"/>\n");
     }
     x += "  </plate>\n</config>\n";
     x
@@ -660,7 +686,7 @@ pub(crate) fn package_gcode(
     put(
         &mut zip,
         "Metadata/model_settings.config",
-        model_settings_xml(plate, false).as_bytes(),
+        model_settings_xml(plate, false, false).as_bytes(),
     )?;
     put(
         &mut zip,
@@ -707,7 +733,8 @@ pub fn attach_plate_assets(archive: &Path, plate: u32, assets: &PlateAssets) -> 
     for i in 0..source.len() {
         let entry = source.by_index_raw(i)?;
         let name = entry.name()?.into_owned();
-        if replaced.contains(&name) || files.iter().any(|(n, _)| *n == name) {
+        // Картинка номерів без нової — від попередніх мініатюр: посилання на неї вже не буде.
+        if replaced.contains(&name) || name == format!("Metadata/pick_{plate}.png") || files.iter().any(|(n, _)| *n == name) {
             continue;
         }
         zip.raw_copy_file(entry)?;
@@ -721,7 +748,7 @@ pub fn attach_plate_assets(archive: &Path, plate: u32, assets: &PlateAssets) -> 
     zip.start_file("3D/3dmodel.model", options)?;
     zip.write_all(model_xml(plate, with_thumbnails).as_bytes())?;
     zip.start_file("Metadata/model_settings.config", options)?;
-    zip.write_all(model_settings_xml(plate, with_thumbnails).as_bytes())?;
+    zip.write_all(model_settings_xml(plate, with_thumbnails, assets.pick.is_some()).as_bytes())?;
     zip.finish()?;
     drop(source);
     fs::rename(&tmp, archive)?;
@@ -1001,6 +1028,15 @@ mod tests {
         package_gcode(&gcode, &output, 2, &summary, &settings, &PackageMeta::default()).unwrap();
         let (time, weight, _) = crate::cli::read_slice_info(&output, 2).unwrap();
         assert_eq!((time, weight), (Some(60.0), Some(1.5)));
+        // Списку деталей немає — і пропуску файл не обіцяє.
+        let info = entry(&output, "Metadata/slice_info.config");
+        assert!(info.contains(r#"key="label_object_enabled" value="false""#) && !info.contains("<object"), "{info}");
+        let listed = with_objects(&info, &[(4, "Куб\n& Ко".to_owned()), (9, "Б".to_owned())].into());
+        assert!(listed.contains(r#"key="label_object_enabled" value="true""#), "{listed}");
+        assert!(listed.contains(r#"<object identify_id="4" name="Куб &amp; Ко" skipped="false" />"#), "{listed}");
+        // Повторний запис список замінює.
+        let listed = with_objects(&listed, &[(9, "Б".to_owned())].into());
+        assert_eq!(listed.matches("<object ").count(), 1, "{listed}");
         let mut archive = zip::ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
         let mut md5 = String::new();
         archive
@@ -1093,6 +1129,11 @@ mod tests {
         assert!(settings_xml.contains(r#"key="thumbnail_file" value="Metadata/plate_1.png""#));
         assert!(settings_xml.contains(r#"key="pick_file" value="Metadata/pick_1.png""#));
         assert!(entry(&output, "_rels/.rels").contains("cover-thumbnail-middle"));
+        // Без картинки номерів немає й посилання на неї, а стара не лишається.
+        attach_plate_assets(&output, 1, &PlateAssets { pick: None, ..assets.clone() }).unwrap();
+        assert!(!entry(&output, "Metadata/model_settings.config").contains("pick"));
+        let zip = zip::ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
+        assert!(!zip.file_names().any(|n| n.unwrap().contains("pick")));
         // Архів рушія не переписується.
         let foreign = dir.path().join("engine.gcode.3mf");
         let mut zip = zip::ZipWriter::new(fs::File::create(&foreign).unwrap());

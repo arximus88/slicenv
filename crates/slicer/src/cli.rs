@@ -634,6 +634,24 @@ pub fn slice_with_engine_cancellable(
             }
         }
     };
+    let request = if is_stl(&request.input) {
+        request
+    } else {
+        let selection = &request.selection;
+        let mut profiles = project_settings.clone();
+        profiles.insert("printer_settings_id".into(), json!(selection.machine));
+        profiles.insert("print_settings_id".into(), json!(selection.process));
+        profiles.insert("filament_settings_id".into(), json!([selection.filament]));
+        let version = crate::version_number(&info.version);
+        match crate::copy_settings::with_studio_mark(&request.input, &work.join("input-copies"), version, &profiles) {
+            Ok(Some(input)) => SliceRequest { input, ..request },
+            Ok(None) => request,
+            Err(e) => {
+                eprintln!("[slice] налаштування копій: {e:#}");
+                request
+            }
+        }
+    };
     drop(rewrite_span);
     let selection = &request.selection;
     let write_span = paths::profile::Span::new("slice::write_configs");
