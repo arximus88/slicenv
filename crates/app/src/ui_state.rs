@@ -38,6 +38,7 @@ impl Workspace {
         let mut state = json!({
             "page": match self.page { Page::Prepare => "prepare", Page::Preview => "preview", _ => "other" },
             "language": self.preferences.language,
+            "shown_language": crate::i18n::language(),
             "process_dirty": self.process_editor.as_ref().is_some_and(|e| e.is_dirty()),
             "preferences_light": crate::theme::is_light(),
             "preferences_theme": self.preferences.theme,

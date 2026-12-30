@@ -1052,11 +1052,7 @@ fn slice_stage_name(stage: &str, engine: Option<&str>) -> String {
         .iter()
         .find(|(en, _)| trimmed.eq_ignore_ascii_case(en) || trimmed.starts_with(en))
         .map(|(_, uk)| crate::i18n::tr(uk).to_string())
-        .or_else(|| {
-            (crate::i18n::locale() == settings::Locale::Uk)
-                .then(|| crate::engines::engine_catalog(engine?)?.get(trimmed).map(str::to_owned))
-                .flatten()
-        })
+        .or_else(|| crate::engines::engine_text(engine?, trimmed))
         .unwrap_or_else(|| trimmed.to_owned())
 }
 

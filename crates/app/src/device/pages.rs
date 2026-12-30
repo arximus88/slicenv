@@ -867,7 +867,7 @@ fn jog_section(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::Div {
                 .text_xs()
                 .text_color(z.text_placeholder)
                 .child(ui::lead_icon(IconName::Info, z.text_placeholder, true))
-                .child(div().flex_1().child(reason))
+                .child(div().flex_1().min_w_0().whitespace_normal().child(reason))
         }))
 }
 

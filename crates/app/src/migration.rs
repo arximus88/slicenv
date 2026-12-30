@@ -194,14 +194,7 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// Українська форма числа: 1 — `one`, 2–4 — `few`, решта — `many`.
-pub(crate) fn plural<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
-    match (n % 10, n % 100) {
-        (1, r) if r != 11 => one,
-        (2..=4, r) if !(12..=14).contains(&r) => few,
-        _ => many,
-    }
-}
+pub(crate) use crate::i18n::plural;
 
 /// Значення для людини: назва варіанта зі схеми, якщо вона є.
 fn display_value(schema: &settings::Schema, key: &str, value: &Value) -> String {

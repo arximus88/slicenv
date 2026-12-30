@@ -36,6 +36,7 @@ quick-xml = "0.43"
 serde_json = { version = "1", features = ["preserve_order"] }
 stl_io = "0.11"
 wgpu = "31.0.1"
+flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 viewer = { path = "crates/viewer" }
 slicer = { path = "crates/slicer" }

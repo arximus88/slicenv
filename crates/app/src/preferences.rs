@@ -695,11 +695,15 @@ impl Workspace {
         let mut body = div().flex().flex_col().px(px(20.)).pt(px(4.)).pb(px(8.)).text_sm();
         match section {
             Section::General => {
+                crate::i18n::find_chinese_font(cx);
                 let languages = crate::i18n::languages();
+                let shown = crate::i18n::language();
+                // Мов більше, ніж уміщається праворуч від підпису, тож вони рядком нижче.
                 let mut look = vec![
-                    row("Мова", Some("Застосовується до інтерфейсу й назв параметрів, якщо рушій має переклад."),
-                    div().flex().flex_wrap().gap(px(4.)).children(languages.into_iter().enumerate().map(|(i,(code,name))|{
-                        ui::ghost_button(("preferences-language",i),None,name).toggled(self.preferences.language==code)
+                    div().flex().flex_col().pb(px(5.))
+                    .child(row("Мова", Some("Застосовується до інтерфейсу й назв параметрів, якщо рушій має переклад."), div()))
+                    .child(div().flex().flex_wrap().gap(px(4.)).children(languages.into_iter().enumerate().map(|(i,(code,name))|{
+                        ui::ghost_button(("preferences-language",i),None,name).toggled(shown==code)
                             .on_click(cx.listener(move|this,_,window,cx|{
                                 if let Err(e)=crate::i18n::set_language(&code) {this.toast(ToastKind::Error,e.to_string(),cx);return;}
                                 this.preferences.language=code.clone();
@@ -710,7 +714,8 @@ impl Workspace {
                                 if let Some(e)=&mut this.filament_editor {e.clear_controls();}
                                 this.update_preferences(window,cx);
                             }))
-                    }))).into_any_element(),
+                    })))
+                    .children(crate::i18n::chinese_font_missing().then(|| hint(crate::i18n::CHINESE_FONT_HINT).pt(px(4.)))).into_any_element(),
                     row("Тема", None,
                         div().flex().gap(px(4.)).children(theme_choices().into_iter().enumerate().map(|(i,(choice,label))|{
                             ui::ghost_button(("preferences-theme",i),None,label).toggled(shown_theme(self.preferences.theme, theme::omarchy_detected())==choice)

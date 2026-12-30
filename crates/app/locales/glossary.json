@@ -1,0 +1,764 @@
+{
+  "_about": "Терміни 3D-друку для перекладачів. `orca` — msgid у перекладах OrcaSlicer / Bambu Studio, звідки взято слова; `differs` — мови, де слово свідомо інше: коротша форма, іменник замість дієслова чи одна назва на одну річ.",
+  "terms": [
+    {
+      "uk": "Шар",
+      "en": "layer",
+      "de": "Schicht",
+      "es": "Capa",
+      "fr": "Couche",
+      "pt-BR": "Camada",
+      "zh-CN": "层",
+      "orca": "Layer"
+    },
+    {
+      "uk": "Висота шару",
+      "en": "layer height",
+      "de": "Schichthöhe",
+      "es": "Altura de capa",
+      "fr": "Hauteur de couche",
+      "pt-BR": "Altura da camada",
+      "zh-CN": "层高",
+      "orca": "Layer height",
+      "differs": [
+        "es"
+      ]
+    },
+    {
+      "uk": "Перший шар",
+      "en": "first layer",
+      "de": "Erste Schicht",
+      "es": "Primera capa",
+      "fr": "Première couche",
+      "pt-BR": "Primeira camada",
+      "zh-CN": "首层",
+      "orca": "First layer",
+      "differs": [
+        "es",
+        "fr"
+      ]
+    },
+    {
+      "uk": "Периметр",
+      "en": "wall",
+      "de": "Wand",
+      "es": "Perímetro",
+      "fr": "Paroi",
+      "pt-BR": "Parede",
+      "zh-CN": "墙",
+      "note": "Одна лінія контуру деталі."
+    },
+    {
+      "uk": "Кількість периметрів",
+      "en": "wall loops",
+      "de": "Anzahl der Wände",
+      "es": "Número de perímetros",
+      "fr": "Nombre de parois",
+      "pt-BR": "Número de paredes",
+      "zh-CN": "墙层数",
+      "orca": "Wall loops",
+      "differs": [
+        "de",
+        "es",
+        "pt-BR"
+      ]
+    },
+    {
+      "uk": "Зовнішній периметр",
+      "en": "outer wall",
+      "de": "Außenwand",
+      "es": "Perímetro externo",
+      "fr": "Paroi extérieure",
+      "pt-BR": "Parede externa",
+      "zh-CN": "外墙",
+      "orca": "Outer wall"
+    },
+    {
+      "uk": "Внутрішній периметр",
+      "en": "inner wall",
+      "de": "Innere Wand",
+      "es": "Perímetro interno",
+      "fr": "Paroi intérieure",
+      "pt-BR": "Parede interna",
+      "zh-CN": "内墙",
+      "orca": "Inner wall"
+    },
+    {
+      "uk": "Заповнення",
+      "en": "infill",
+      "de": "Füllung",
+      "es": "Relleno",
+      "fr": "Remplissage",
+      "pt-BR": "Preenchimento",
+      "zh-CN": "填充",
+      "orca": "Infill"
+    },
+    {
+      "uk": "Щільність заповнення",
+      "en": "infill density",
+      "de": "Fülldichte",
+      "es": "Densidad de relleno",
+      "fr": "Densité de remplissage",
+      "pt-BR": "Densidade do preenchimento",
+      "zh-CN": "填充密度",
+      "orca": "Sparse infill density",
+      "differs": [
+        "es",
+        "pt-BR",
+        "zh-CN"
+      ]
+    },
+    {
+      "uk": "Верхня поверхня",
+      "en": "top surface",
+      "de": "Oberseite",
+      "es": "Superficie superior",
+      "fr": "Surface supérieure",
+      "pt-BR": "Superfície superior",
+      "zh-CN": "顶面",
+      "orca": "Top surface",
+      "differs": [
+        "de",
+        "es"
+      ]
+    },
+    {
+      "uk": "Нижня поверхня",
+      "en": "bottom surface",
+      "de": "Unterseite",
+      "es": "Superficie inferior",
+      "fr": "Surface inférieure",
+      "pt-BR": "Superfície inferior",
+      "zh-CN": "底面",
+      "orca": "Bottom surface",
+      "differs": [
+        "de",
+        "es"
+      ]
+    },
+    {
+      "uk": "Підтримки",
+      "en": "supports",
+      "de": "Stützen",
+      "es": "Soportes",
+      "fr": "Supports",
+      "pt-BR": "Suportes",
+      "zh-CN": "支撑",
+      "orca": "Support",
+      "differs": [
+        "pt-BR"
+      ]
+    },
+    {
+      "uk": "Шар контакту підтримки",
+      "en": "support interface",
+      "de": "Stützstruktur-Schnittstelle",
+      "es": "Interfaz de soporte",
+      "fr": "Interface de support",
+      "pt-BR": "Interface de suporte",
+      "zh-CN": "支撑面",
+      "orca": "Support interface"
+    },
+    {
+      "uk": "Спідниця",
+      "en": "skirt",
+      "de": "Umrandung",
+      "es": "Falda",
+      "fr": "Jupe",
+      "pt-BR": "Saia",
+      "zh-CN": "裙边",
+      "orca": "Skirt",
+      "note": "Лінія навколо деталі, яка її не торкається. Не плутати з каймою."
+    },
+    {
+      "uk": "Кайма",
+      "en": "brim",
+      "de": "Rand",
+      "es": "Borde",
+      "fr": "Bordure",
+      "pt-BR": "Borda",
+      "zh-CN": "Brim",
+      "orca": "Brim",
+      "differs": [
+        "es"
+      ],
+      "note": "zh-CN лишає Brim, як OrcaSlicer."
+    },
+    {
+      "uk": "Підкладка",
+      "en": "raft",
+      "de": "Raft",
+      "es": "Balsa",
+      "fr": "Radeau",
+      "pt-BR": "Jangada",
+      "zh-CN": "筏层",
+      "orca": "Raft",
+      "differs": [
+        "de",
+        "es"
+      ]
+    },
+    {
+      "uk": "Очисна вежа",
+      "en": "prime tower",
+      "de": "Reinigungsturm",
+      "es": "Torre de purga",
+      "fr": "Tour d’amorçage",
+      "pt-BR": "Torre de purga",
+      "zh-CN": "擦拭塔",
+      "orca": "Prime tower"
+    },
+    {
+      "uk": "Шов",
+      "en": "seam",
+      "de": "Naht",
+      "es": "Costura",
+      "fr": "Couture",
+      "pt-BR": "Costura",
+      "zh-CN": "接缝",
+      "orca": "Seam"
+    },
+    {
+      "uk": "Відкат",
+      "en": "retraction",
+      "de": "Rückzug",
+      "es": "Retracción",
+      "fr": "Rétraction",
+      "pt-BR": "Retração",
+      "zh-CN": "回抽",
+      "orca": "Retraction"
+    },
+    {
+      "uk": "Підйом по Z",
+      "en": "Z-hop",
+      "de": "Z-Hop",
+      "es": "Salto en Z",
+      "fr": "Saut en Z",
+      "pt-BR": "Z-Hop",
+      "zh-CN": "Z轴抬升",
+      "orca": "Z-Hop"
+    },
+    {
+      "uk": "Нависання",
+      "en": "overhang",
+      "de": "Überhang",
+      "es": "Voladizo",
+      "fr": "Surplomb",
+      "pt-BR": "Saliência",
+      "zh-CN": "悬垂",
+      "orca": "Overhang"
+    },
+    {
+      "uk": "Міст",
+      "en": "bridge",
+      "de": "Brücke",
+      "es": "Puente",
+      "fr": "Pont",
+      "pt-BR": "Ponte",
+      "zh-CN": "桥接",
+      "orca": "Bridge"
+    },
+    {
+      "uk": "Згладжування",
+      "en": "ironing",
+      "de": "Glätten",
+      "es": "Alisado",
+      "fr": "Lissage",
+      "pt-BR": "Alisamento",
+      "zh-CN": "熨烫",
+      "orca": "Ironing"
+    },
+    {
+      "uk": "Нечітка поверхня",
+      "en": "fuzzy skin",
+      "de": "Fuzzy skin",
+      "es": "Piel rugosa",
+      "fr": "Surface irrégulière",
+      "pt-BR": "Textura difusa",
+      "zh-CN": "绒毛表面",
+      "orca": "Fuzzy skin"
+    },
+    {
+      "uk": "Режим вази",
+      "en": "spiral vase",
+      "de": "Vasenmodus",
+      "es": "Vaso en espiral",
+      "fr": "Vase spirale",
+      "pt-BR": "Vaso espiral",
+      "zh-CN": "旋转花瓶",
+      "orca": "Spiral vase"
+    },
+    {
+      "uk": "Сопло",
+      "en": "nozzle",
+      "de": "Düse",
+      "es": "Boquilla",
+      "fr": "Buse",
+      "pt-BR": "Bico",
+      "zh-CN": "喷嘴",
+      "orca": "Nozzle"
+    },
+    {
+      "uk": "Хотенд",
+      "en": "hotend",
+      "de": "Hotend",
+      "es": "Hotend",
+      "fr": "Hotend",
+      "pt-BR": "Hotend",
+      "zh-CN": "热端",
+      "orca": "Hotend"
+    },
+    {
+      "uk": "Екструдер",
+      "en": "extruder",
+      "de": "Extruder",
+      "es": "Extrusor",
+      "fr": "Extrudeur",
+      "pt-BR": "Extrusora",
+      "zh-CN": "挤出机",
+      "orca": "Extruder"
+    },
+    {
+      "uk": "Стіл",
+      "en": "bed",
+      "de": "Druckbett",
+      "es": "Cama",
+      "fr": "Plateau",
+      "pt-BR": "Mesa",
+      "zh-CN": "热床",
+      "orca": "Bed",
+      "note": "Нагрівний стіл принтера, а не пластина проєкту."
+    },
+    {
+      "uk": "Тип столу",
+      "en": "bed type",
+      "de": "Druckbetttyp",
+      "es": "Tipo de cama",
+      "fr": "Type de plateau",
+      "pt-BR": "Tipo de mesa",
+      "zh-CN": "热床类型",
+      "orca": "Bed type",
+      "differs": [
+        "fr",
+        "pt-BR"
+      ]
+    },
+    {
+      "uk": "Пластина",
+      "en": "plate",
+      "de": "Platte",
+      "es": "Placa",
+      "fr": "Plaque",
+      "pt-BR": "Placa",
+      "zh-CN": "盘",
+      "orca": "Plate",
+      "differs": [
+        "es"
+      ],
+      "note": "Аркуш проєкту, на якому стоять моделі. Іспанською OrcaSlicer каже «cama» і про стіл, і про пластину; ми розрізняємо."
+    },
+    {
+      "uk": "Філамент",
+      "en": "filament",
+      "de": "Filament",
+      "es": "Filamento",
+      "fr": "Filament",
+      "pt-BR": "Filamento",
+      "zh-CN": "耗材丝",
+      "orca": "Filament"
+    },
+    {
+      "uk": "Котушка",
+      "en": "spool",
+      "de": "Spule",
+      "es": "Bobina",
+      "fr": "Bobine",
+      "pt-BR": "Carretel",
+      "zh-CN": "料盘"
+    },
+    {
+      "uk": "AMS",
+      "en": "AMS",
+      "de": "AMS",
+      "es": "AMS",
+      "fr": "AMS",
+      "pt-BR": "AMS",
+      "zh-CN": "AMS",
+      "orca": "AMS",
+      "note": "Назва системи Bambu Lab, не перекладається."
+    },
+    {
+      "uk": "Нарізати",
+      "en": "slice",
+      "de": "Slicen",
+      "es": "Laminar",
+      "fr": "Découper",
+      "pt-BR": "Fatiar",
+      "zh-CN": "切片",
+      "orca": "Slice"
+    },
+    {
+      "uk": "Нарізка",
+      "en": "slicing",
+      "de": "Slicen",
+      "es": "Laminado",
+      "fr": "Découpe",
+      "pt-BR": "Fatiamento",
+      "zh-CN": "切片",
+      "orca": "Slicing",
+      "differs": [
+        "es",
+        "pt-BR",
+        "zh-CN"
+      ],
+      "note": "Іменник: процес."
+    },
+    {
+      "uk": "Рушій",
+      "en": "engine",
+      "de": "Engine",
+      "es": "Motor",
+      "fr": "Moteur",
+      "pt-BR": "Motor",
+      "zh-CN": "引擎",
+      "note": "OrcaSlicer чи Bambu Studio, яким Slicenv нарізає."
+    },
+    {
+      "uk": "Підготовка",
+      "en": "Prepare",
+      "de": "Vorbereiten",
+      "es": "Preparar",
+      "fr": "Préparer",
+      "pt-BR": "Preparar",
+      "zh-CN": "准备",
+      "orca": "Prepare",
+      "note": "Назва сторінки."
+    },
+    {
+      "uk": "Перегляд",
+      "en": "Preview",
+      "de": "Vorschau",
+      "es": "Vista previa",
+      "fr": "Aperçu",
+      "pt-BR": "Pré-visualização",
+      "zh-CN": "预览",
+      "orca": "Preview",
+      "differs": [
+        "es",
+        "pt-BR"
+      ],
+      "note": "Назва сторінки."
+    },
+    {
+      "uk": "Пристрій",
+      "en": "Device",
+      "de": "Gerät",
+      "es": "Dispositivo",
+      "fr": "Appareil",
+      "pt-BR": "Dispositivo",
+      "zh-CN": "设备",
+      "orca": "Device",
+      "note": "Назва сторінки."
+    },
+    {
+      "uk": "Друкувати",
+      "en": "print",
+      "de": "Drucken",
+      "es": "Imprimir",
+      "fr": "Imprimer",
+      "pt-BR": "Imprimir",
+      "zh-CN": "打印"
+    },
+    {
+      "uk": "Принтер",
+      "en": "printer",
+      "de": "Drucker",
+      "es": "Impresora",
+      "fr": "Imprimante",
+      "pt-BR": "Impressora",
+      "zh-CN": "打印机",
+      "orca": "Printer"
+    },
+    {
+      "uk": "Процес",
+      "en": "process",
+      "de": "Prozess",
+      "es": "Proceso",
+      "fr": "Processus",
+      "pt-BR": "Processo",
+      "zh-CN": "工艺",
+      "orca": "Process",
+      "differs": [
+        "fr"
+      ],
+      "note": "Профіль друку: висота шару, швидкості тощо."
+    },
+    {
+      "uk": "Профіль",
+      "en": "profile",
+      "de": "Profil",
+      "es": "Perfil",
+      "fr": "Profil",
+      "pt-BR": "Perfil",
+      "zh-CN": "配置",
+      "note": "Незмінний, з рушія."
+    },
+    {
+      "uk": "Пресет",
+      "en": "preset",
+      "de": "Voreinstellung",
+      "es": "Preajuste",
+      "fr": "Préréglage",
+      "pt-BR": "Predefinição",
+      "zh-CN": "预设",
+      "orca": "Preset",
+      "differs": [
+        "de",
+        "es"
+      ],
+      "note": "Набір, який людина зберегла й редагує."
+    },
+    {
+      "uk": "Проєкт",
+      "en": "project",
+      "de": "Projekt",
+      "es": "Proyecto",
+      "fr": "Projet",
+      "pt-BR": "Projeto",
+      "zh-CN": "项目",
+      "orca": "Project"
+    },
+    {
+      "uk": "Об’єкт",
+      "en": "object",
+      "de": "Objekt",
+      "es": "Objeto",
+      "fr": "Objet",
+      "pt-BR": "Objeto",
+      "zh-CN": "对象",
+      "orca": "Object"
+    },
+    {
+      "uk": "Деталь",
+      "en": "part",
+      "de": "Teil",
+      "es": "Pieza",
+      "fr": "Pièce",
+      "pt-BR": "Peça",
+      "zh-CN": "零件",
+      "orca": "Part"
+    },
+    {
+      "uk": "Модифікатор",
+      "en": "modifier",
+      "de": "Modifizierer",
+      "es": "Modificador",
+      "fr": "Modificateur",
+      "pt-BR": "Modificador",
+      "zh-CN": "修改器",
+      "orca": "Modifier"
+    },
+    {
+      "uk": "Холостий хід",
+      "en": "travel",
+      "de": "Leerfahrt",
+      "es": "Desplazamiento",
+      "fr": "Déplacement",
+      "pt-BR": "Deslocamento",
+      "zh-CN": "空驶",
+      "orca": "Travel",
+      "differs": [
+        "de",
+        "es"
+      ]
+    },
+    {
+      "uk": "Ширина лінії",
+      "en": "line width",
+      "de": "Linienbreite",
+      "es": "Ancho de línea",
+      "fr": "Largeur de ligne",
+      "pt-BR": "Largura da linha",
+      "zh-CN": "线宽",
+      "orca": "Line width",
+      "differs": [
+        "de",
+        "es"
+      ]
+    },
+    {
+      "uk": "Коефіцієнт потоку",
+      "en": "flow ratio",
+      "de": "Flussfaktor",
+      "es": "Factor de flujo",
+      "fr": "Rapport de débit",
+      "pt-BR": "Taxa de fluxo",
+      "zh-CN": "流量比例",
+      "orca": "Flow ratio",
+      "differs": [
+        "de"
+      ]
+    },
+    {
+      "uk": "Продувка",
+      "en": "flush",
+      "de": "Spülen",
+      "es": "Purga",
+      "fr": "Purge",
+      "pt-BR": "Purga",
+      "zh-CN": "冲刷",
+      "note": "Вичавлювання старого кольору під час заміни філаменту."
+    },
+    {
+      "uk": "Таймлапс",
+      "en": "timelapse",
+      "de": "Zeitraffer",
+      "es": "Timelapse",
+      "fr": "Timelapse",
+      "pt-BR": "Timelapse",
+      "zh-CN": "延时摄影",
+      "orca": "Timelapse"
+    },
+    {
+      "uk": "Камера принтера",
+      "en": "chamber",
+      "de": "Kammer",
+      "es": "Cámara",
+      "fr": "Caisson",
+      "pt-BR": "Câmara",
+      "zh-CN": "腔体",
+      "orca": "Chamber",
+      "differs": [
+        "es"
+      ],
+      "note": "Закритий об’єм принтера, не відеокамера."
+    },
+    {
+      "uk": "Відеокамера",
+      "en": "camera",
+      "de": "Kamera",
+      "es": "Cámara",
+      "fr": "Caméra",
+      "pt-BR": "Câmera",
+      "zh-CN": "相机",
+      "orca": "Camera"
+    },
+    {
+      "uk": "Охолодження",
+      "en": "cooling",
+      "de": "Kühlung",
+      "es": "Refrigeración",
+      "fr": "Refroidissement",
+      "pt-BR": "Resfriamento",
+      "zh-CN": "冷却",
+      "orca": "Cooling"
+    },
+    {
+      "uk": "Вентилятор",
+      "en": "fan",
+      "de": "Lüfter",
+      "es": "Ventilador",
+      "fr": "Ventilateur",
+      "pt-BR": "Ventoinha",
+      "zh-CN": "风扇",
+      "orca": "Fan"
+    },
+    {
+      "uk": "Прискорення",
+      "en": "acceleration",
+      "de": "Beschleunigung",
+      "es": "Aceleración",
+      "fr": "Accélération",
+      "pt-BR": "Aceleração",
+      "zh-CN": "加速度",
+      "orca": "Acceleration"
+    },
+    {
+      "uk": "Калібрування",
+      "en": "calibration",
+      "de": "Kalibrierung",
+      "es": "Calibración",
+      "fr": "Calibration",
+      "pt-BR": "Calibração",
+      "zh-CN": "校准",
+      "orca": "Calibration"
+    },
+    {
+      "uk": "Автоорієнтація",
+      "en": "auto-orient",
+      "de": "Automatisch ausrichten",
+      "es": "Orientación automática",
+      "fr": "Orientation automatique",
+      "pt-BR": "Orientação automática",
+      "zh-CN": "自动朝向",
+      "orca": "Auto orient",
+      "differs": [
+        "de",
+        "es"
+      ]
+    },
+    {
+      "uk": "Хоумінг",
+      "en": "homing",
+      "de": "Referenzfahrt",
+      "es": "Ir al origen",
+      "fr": "Retour à l’origine",
+      "pt-BR": "Retorno à origem",
+      "zh-CN": "回中",
+      "orca": "Homing",
+      "differs": [
+        "es",
+        "fr",
+        "pt-BR"
+      ]
+    },
+    {
+      "uk": "Сушіння",
+      "en": "drying",
+      "de": "Trocknen",
+      "es": "Secado",
+      "fr": "Séchage",
+      "pt-BR": "Secagem",
+      "zh-CN": "烘干",
+      "orca": "Drying",
+      "differs": [
+        "pt-BR"
+      ]
+    },
+    {
+      "uk": "Вологість",
+      "en": "humidity",
+      "de": "Luftfeuchtigkeit",
+      "es": "Humedad",
+      "fr": "Humidité",
+      "pt-BR": "Umidade",
+      "zh-CN": "湿度",
+      "orca": "Humidity"
+    },
+    {
+      "uk": "Сітка",
+      "en": "mesh",
+      "de": "Netz",
+      "es": "Malla",
+      "fr": "Maillage",
+      "pt-BR": "Malha",
+      "zh-CN": "网格",
+      "orca": "Mesh"
+    },
+    {
+      "uk": "G-code",
+      "en": "G-code",
+      "de": "G-code",
+      "es": "G-code",
+      "fr": "G-code",
+      "pt-BR": "G-code",
+      "zh-CN": "G-code",
+      "orca": "G-code",
+      "differs": [
+        "de",
+        "es"
+      ],
+      "note": "Не перекладається; німецькою теж G-code."
+    }
+  ]
+}

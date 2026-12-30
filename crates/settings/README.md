@@ -87,7 +87,8 @@ for page in preset.pages() {
 ```
 
 `OptionDef::{label, full_label, tooltip, sidetext, category, enum_label,
-enum_labels}` and `Page::title` / `Group::title` accept `Locale::{En, Uk}`.
+enum_labels}` and `Page::title` / `Group::title` accept a `Locale`; languages other than En and Uk come from
+[`Words`](src/words.rs), see [docs/LANGUAGES.md](../../docs/LANGUAGES.md#setting-names-and-help).
 An absent/empty translation falls back to the corresponding English string;
 `enum_label` returns `None` for an invalid index. Original public string fields
 remain English. `uk`, `title_uk`, and `LocalizedOption` expose translated data.

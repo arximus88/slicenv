@@ -11,3 +11,7 @@ The cloud control and cover validation templates are included as source keys, wi
 ## Limits
 
 This is a source-key presence check, not proof that every string shown by the application is localized. It does not inspect generated text, non-Rust assets, dynamically composed labels, or the `perf` crate. English source strings need no separate entry. Keep this document aligned with the checker scope when adding translation sources.
+
+## Other languages
+
+German, Spanish, French, Brazilian Portuguese and Simplified Chinese have their own catalogs with the same keys as `en.json`. `python3 -I tools/translate/translate.py status` prints how much of each is translated, for the interface and for setting names; `check` also verifies keys, their order and placeholders. A missing string is shown in English, see [LANGUAGES.md](LANGUAGES.md).
