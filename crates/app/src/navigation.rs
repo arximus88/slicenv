@@ -18,7 +18,10 @@ pub(crate) const HEIGHT: f32 = SIZE + 22.;
 /// Наскільки куб у нарізаному «Перегляді» нижче за місце під панеллю режимів: під рядком шару.
 pub(crate) const PREVIEW_DROP: f32 = 36.;
 const CENTER: Vec2 = Vec2::new(66., 60.);
-const SCALE: f32 = 25.;
+const SCALE: f32 = 31.;
+/// Зрізи куба: грань тягнеться до `WIDE` уздовж осей, а сторона її зрізаного кута починається з `NARROW`.
+const WIDE: f32 = 0.68;
+const NARROW: f32 = 0.46;
 #[derive(Default)]
 pub struct Navigation {
     bounds: Option<Bounds<Pixels>>,
@@ -102,10 +105,12 @@ fn between(from: &viewer::Camera, to: &viewer::Camera, t: f32) -> viewer::Camera
         orthographic: to.orthographic,
     }
 }
+/// Площина куба зі зрізаними ребрами й кутами: 6 граней, 12 ребер і 8 кутів, кожна — свій напрямок.
 struct Face {
     normal: Vec3,
-    points: [Vec2; 4],
+    points: Vec<Vec2>,
     center: Vec2,
+    /// Порожній на ребрах і кутах.
     label: &'static str,
     id: usize,
 }
@@ -122,65 +127,64 @@ fn project(p: Vec3, camera: &viewer::Camera) -> Vec2 {
 fn faces(camera: &viewer::Camera) -> Vec<Face> {
     let (_, _, dir) = basis(camera);
     let mut faces = Vec::new();
-    for (id, (normal, u, v, label)) in [
-        (Vec3::X, Vec3::Y, Vec3::Z, "Право"),
-        (-Vec3::X, -Vec3::Y, Vec3::Z, "Ліво"),
-        (Vec3::Y, -Vec3::X, Vec3::Z, "Зад"),
-        (-Vec3::Y, Vec3::X, Vec3::Z, "Перед"),
-        (Vec3::Z, Vec3::X, Vec3::Y, "Верх"),
-        (-Vec3::Z, Vec3::X, -Vec3::Y, "Низ"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if normal.dot(dir) <= 0.0001 {
+    for id in 0..27 {
+        let side = Vec3::new((id % 3) as f32, (id / 3 % 3) as f32, (id / 9) as f32) - Vec3::ONE;
+        if side.dot(dir) <= 0.0001 {
             continue;
         }
-        let corners = [
-            normal - u - v,
-            normal + u - v,
-            normal + u + v,
-            normal - u + v,
-        ];
+        let label = match side.to_array().map(|v| v as i32) {
+            [1, 0, 0] => "Право",
+            [-1, 0, 0] => "Ліво",
+            [0, 1, 0] => "Зад",
+            [0, -1, 0] => "Перед",
+            [0, 0, 1] => "Верх",
+            [0, 0, -1] => "Низ",
+            _ => "",
+        };
+        let corners = outline(side);
         faces.push(Face {
-            normal,
-            points: corners.map(|p| project(p, camera)),
-            center: project(normal, camera),
+            normal: side.normalize(),
+            center: project(corners.iter().sum::<Vec3>() / corners.len() as f32, camera),
+            points: corners.into_iter().map(|p| project(p, camera)).collect(),
             label,
             id,
         });
     }
     faces
 }
-fn inside(p: Vec2, polygon: &[Vec2; 4]) -> bool {
+/// Вершини площини `side` по колу. Усі вершини куба — перестановки (±1, ±`WIDE`, ±`NARROW`); площині
+/// належать найдальші в її напрямку.
+fn outline(side: Vec3) -> Vec<Vec3> {
+    let mut all = Vec::with_capacity(48);
+    for [x, y, z] in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let size = [1., WIDE, NARROW];
+        for signs in 0..8 {
+            let sign = |bit: u32| if signs >> bit & 1 == 0 { 1. } else { -1. };
+            all.push(Vec3::new(size[x] * sign(0), size[y] * sign(1), size[z] * sign(2)));
+        }
+    }
+    let far = all.iter().map(|p| p.dot(side)).fold(f32::NEG_INFINITY, f32::max);
+    all.retain(|p| p.dot(side) > far - 0.001);
+    let center = all.iter().sum::<Vec3>() / all.len() as f32;
+    let u = (all[0] - center).normalize();
+    let v = side.normalize().cross(u);
+    let angle = |p: &Vec3| (*p - center).dot(v).atan2((*p - center).dot(u));
+    all.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+    all
+}
+fn inside(p: Vec2, polygon: &[Vec2]) -> bool {
     let mut positive = false;
     let mut negative = false;
-    for i in 0..4 {
-        let d = (polygon[(i + 1) % 4] - polygon[i]).perp_dot(p - polygon[i]);
+    for i in 0..polygon.len() {
+        let d = (polygon[(i + 1) % polygon.len()] - polygon[i]).perp_dot(p - polygon[i]);
         positive |= d > 0.001;
         negative |= d < -0.001;
     }
     !(positive && negative)
 }
+/// Площина під курсором і напрямок, у який вона поверне камеру.
 fn hit(p: Vec2, camera: &viewer::Camera) -> Option<(usize, Vec3)> {
-    let (right, up, dir) = basis(camera);
-    for face in faces(camera) {
-        if !inside(p, &face.points) {
-            continue;
-        }
-        let xy = (p - CENTER) / SCALE;
-        let base = right * xy.x - up * xy.y;
-        let t = (1. - face.normal.dot(base)) / face.normal.dot(dir);
-        let local = base + dir * t;
-        let mut snap = face.normal;
-        for axis in 0..3 {
-            if face.normal[axis] == 0. && local[axis].abs() > 0.65 {
-                snap[axis] = local[axis].signum();
-            }
-        }
-        return Some((face.id, snap.normalize()));
-    }
-    None
+    faces(camera).into_iter().find(|face| inside(p, &face.points)).map(|face| (face.id, face.normal))
 }
 fn polygon(
     window: &mut Window,
@@ -550,7 +554,8 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                                 .iter()
                                 .copied()
                                 .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max);
-                            if (max.x - min.x) > 31.
+                            if !face.label.is_empty()
+                                && (max.x - min.x) > 26.
                                 && (max.y - min.y) > 15.
                                 && face.normal.dot(basis(&this.camera).2) > 0.25
                             {
@@ -561,7 +566,8 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                                     face.center,
                                     face.label,
                                     palette.text,
-                                    10.,
+                                    // Грань навскоси вужча: дрібніший підпис у неї ще вміщається.
+                                    if max.x - min.x > 34. { 10. } else { 8.5 },
                                 );
                             }
                         }
@@ -694,6 +700,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_face_edge_and_corner_is_its_own_target() {
+        let count = |n| (0..27).filter(|id| {
+            let side = Vec3::new((id % 3) as f32, (id / 3 % 3) as f32, (id / 9) as f32) - Vec3::ONE;
+            side != Vec3::ZERO && outline(side).len() == n
+        }).count();
+        // Грань — восьмикутник, ребро — прямокутник, кут — шестикутник.
+        assert_eq!((count(8), count(4), count(6)), (6, 12, 8));
+        // З кута видно три грані, ребра між ними й сам кут, і кожна площина — окрема ціль.
+        let camera = viewer::Camera { yaw: -0.8, pitch: 0.6, ..Default::default() };
+        let seen = faces(&camera);
+        assert!(seen.len() >= 13, "{}", seen.len());
+        for face in &seen {
+            if face.normal.dot(basis(&camera).2) > 0.1 {
+                assert_eq!(hit(face.center, &camera), Some((face.id, face.normal)));
+            }
+        }
+    }
+
+    #[test]
     fn pivot_is_the_seen_surface_then_the_bed_then_home() {
         let home = Vec3::new(128., 128., 0.);
         let beds = [(Vec2::ZERO, Vec2::splat(256.)), (Vec2::new(307., 0.), Vec2::new(563., 256.))];
@@ -755,7 +780,7 @@ mod tests {
                 .abs_diff_eq(Vec3::new(1., -1., 0.).normalize(), 0.001)
         );
         assert!(
-            hit(CENTER + Vec2::new(SCALE * 0.9, -SCALE * 0.9), &camera)
+            hit(CENTER + Vec2::new(SCALE * 0.75, -SCALE * 0.75), &camera)
                 .unwrap()
                 .1
                 .abs_diff_eq(Vec3::new(1., -1., 1.).normalize(), 0.001)
