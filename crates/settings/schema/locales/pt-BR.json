@@ -1,5 +1,567 @@
 {
-  "options": {},
-  "plain": {},
+  "options": {
+    "adaptive_layer_height": {
+      "label": "Altura de camada adaptativa"
+    },
+    "bottom_surface_pattern": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Linha monotônica global"
+      ]
+    },
+    "conformal_hub_radius": {
+      "label": "Raio da região central",
+      "tooltip": "Raio da região central que usa preenchimento retilíneo comum; fora desse círculo, o preenchimento permanece radial. 0 escolhe o raio automaticamente. Um valor positivo é em milímetros."
+    },
+    "conformal_infill": {
+      "label": "Preenchimento conformal",
+      "tooltip": "Faz o preenchimento esparso acompanhar o contorno de cada camada em vez de usar um único conjunto de linhas paralelas. Em formas alongadas ou curvas, as linhas irradiam de um centro. Aplica-se a Zigue-Zague, Zague Cruzado, Retilíneo, Retilíneo alinhado e à textura do Zague Travado."
+    },
+    "conformal_link_flip_layers": {
+      "label": "Camadas reversas",
+      "full_label": "Camadas reversas do preenchimento conformal",
+      "tooltip": "Número de camadas consecutivas que invertem o zigue-zague (começam pela borda oposta). 0 desativa a inversão. 1 direta e 1 reversa alternam a cada camada."
+    },
+    "conformal_link_keep_layers": {
+      "label": "Camadas diretas",
+      "full_label": "Camadas diretas do preenchimento conformal",
+      "tooltip": "Número de camadas consecutivas que mantêm o zigue-zague direto. Junto com Camadas reversas, repete o ciclo: N diretas, depois M reversas. 0 inverte desde a primeira camada."
+    },
+    "conformal_pole": {
+      "label": "Centro radial",
+      "tooltip": "De onde vem o centro radial. Cada camada escolhe um centro naquela fatia. Eixo ajusta uma linha 3D por esses centros. Curva suave ajusta uma curva para que o centro não salte entre camadas.",
+      "enum_labels": [
+        "Cada camada",
+        "",
+        "Curva suave"
+      ]
+    },
+    "conformal_ray_count": {
+      "label": "Número de linhas radiais",
+      "tooltip": "Quantas linhas radiais ao redor do centro. 0 usa a quantidade da densidade do preenchimento esparso. Um valor positivo define o número de linhas radiais, arredondado para cima para um número par de no mínimo 4."
+    },
+    "conformal_stagger": {
+      "label": "Alternância de camadas",
+      "tooltip": "Como camadas vizinhas são deslocadas. Desligado empilha o mesmo padrão. Alternar mantém as mesmas direções de linha, mas conecta cada linha à vizinha do lado oposto, melhorando a adesão entre camadas.",
+      "enum_labels": [
+        "",
+        "Alternar"
+      ]
+    },
+    "counter_coef_1": {
+      "tooltip": "counter_coef_1"
+    },
+    "counter_coef_2": {
+      "tooltip": "counter_coef_2"
+    },
+    "counter_coef_3": {
+      "tooltip": "counter_coef_3"
+    },
+    "counter_limit_max": {
+      "tooltip": "counter_limit_max"
+    },
+    "counter_limit_min": {
+      "tooltip": "counter_limit_min"
+    },
+    "default_nozzle_volume_type": {
+      "tooltip": "Tipo padrão de volume de bico para as extrusoras desta impressora",
+      "label": "Tipo padrão de volume do bico"
+    },
+    "diameter_limit": {
+      "tooltip": "diameter_limit"
+    },
+    "draft_shield": {
+      "enum_labels": [
+        "",
+        "Limitado"
+      ]
+    },
+    "enable_filament_dynamic_map": {
+      "tooltip": "Suportar mapeamento de filamento para bico diferente"
+    },
+    "extruder_ams_count": {
+      "label": "Quantidade de AMS por extrusora",
+      "tooltip": "Quantidade de unidades AMS por extrusora"
+    },
+    "extruder_clearance_radius": {
+      "label": "Raio de folga da extrusora"
+    },
+    "extruder_height_gap": {
+      "label": "Folga de altura da extrusora"
+    },
+    "extruder_nozzle_count": {
+      "label": "Quantidade de bicos da extrusora",
+      "tooltip": "Quantidade de bicos da extrusora"
+    },
+    "extruder_nozzle_volume_type": {
+      "label": "Tipo de volume de bico da extrusora",
+      "tooltip": "Tipo de volume de bico da extrusora"
+    },
+    "extruder_type": {
+      "tooltip": "Esta configuração é usada apenas como valor inicial para a calibração manual de avanço de pressão (PA). Extrusoras Bowden geralmente têm valores maiores de PA. Esta configuração não afeta o fatiamento normal"
+    },
+    "extruder_variant_list": {
+      "label": "Lista de variantes da extrusora",
+      "tooltip": "Lista de variantes da extrusora"
+    },
+    "filament_extruder_variant": {
+      "label": "Variante da extrusora do filamento",
+      "tooltip": "Variante da extrusora do filamento"
+    },
+    "filament_long_retractions_when_ec": {
+      "label": "Retração longa na troca de extrusora"
+    },
+    "filament_map_2": {
+      "label": "Mapa de filamento plus para múltiplos bicos",
+      "tooltip": "Mapeia o filamento para o índice identificado pela extrusora e por nozzle_volume_type"
+    },
+    "filament_map_mode": {
+      "tooltip": "Modo de mapeamento de filamento usado como parâmetro da placa"
+    },
+    "filament_retraction_distances_when_ec": {
+      "label": "Distância de retração na troca de extrusora"
+    },
+    "filament_scarf_gap": {
+      "sidetext": "mm/%"
+    },
+    "filament_scarf_height": {
+      "tooltip": "Este valor pode ser especificado em milímetros ou como porcentagem da altura da camada atual.",
+      "sidetext": "mm/%"
+    },
+    "filament_self_index": {
+      "label": "Índice próprio do filamento",
+      "tooltip": "Índice próprio do filamento"
+    },
+    "gcode_flavor": {
+      "enum_labels": [
+        "Marlin (legado)",
+        "",
+        "RepRapFirmware",
+        "Repetier",
+        "Marlin 2"
+      ]
+    },
+    "has_filament_switcher": {
+      "tooltip": "Se há um seletor de filamento conectado à impressora"
+    },
+    "head_wrap_detect_zone": {
+      "label": "Zona de detecção de acúmulo no bico"
+    },
+    "hole_coef_1": {
+      "tooltip": "hole_coef_1"
+    },
+    "hole_coef_2": {
+      "tooltip": "hole_coef_2"
+    },
+    "hole_coef_3": {
+      "tooltip": "hole_coef_3"
+    },
+    "hole_limit_max": {
+      "tooltip": "hole_limit_max"
+    },
+    "hole_limit_min": {
+      "tooltip": "hole_limit_min"
+    },
+    "host_type": {
+      "enum_labels": [
+        "PrusaLink",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "Repetier",
+        "",
+        "",
+        "CrealityPrint",
+        "Obico",
+        "Flashforge",
+        "SimplyPrint",
+        "Elegoo Link",
+        "3DPrinterOS",
+        "Moonraker (Klipper)"
+      ]
+    },
+    "inherits": {
+      "tooltip": "Nome do perfil pai"
+    },
+    "internal_solid_infill_pattern": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Linha monotônica global"
+      ]
+    },
+    "layer_time_smoothing": {
+      "label": "Suavização do tempo de camada"
+    },
+    "layer_time_smoothing_threshold": {
+      "label": "Limite de suavização do tempo de camada"
+    },
+    "machine_max_speed_e": {
+      "tooltip": "Velocidade máxima do eixo E"
+    },
+    "machine_max_speed_x": {
+      "tooltip": "Velocidade máxima do eixo X"
+    },
+    "machine_max_speed_y": {
+      "tooltip": "Velocidade máxima do eixo Y"
+    },
+    "machine_max_speed_z": {
+      "tooltip": "Velocidade máxima do eixo Z"
+    },
+    "master_extruder_id": {
+      "label": "ID da extrusora principal",
+      "tooltip": "ID da extrusora padrão para carregar o filamento"
+    },
+    "modifier_ignore_infill": {
+      "label": "Ignorar configurações de preenchimento",
+      "full_label": "Ignorar configurações de preenchimento no modificador",
+      "tooltip": "Não aplica as configurações de preenchimento deste modificador (padrão, densidade, preenchimento conformal e opções relacionadas). Paredes e outras substituições continuam valendo. O preenchimento é herdado da região pai."
+    },
+    "nozzle_volume_type": {
+      "tooltip": "Tipo de volume do bico"
+    },
+    "periodic_modifier": {
+      "label": "Modificador periódico",
+      "tooltip": "Aplica este modificador em um ciclo repetitivo de camadas. Nas camadas puladas ele é ignorado, como se não estivesse lá."
+    },
+    "periodic_modifier_apply_layers": {
+      "label": "Aplicar por",
+      "full_label": "Camadas de aplicação do modificador periódico",
+      "tooltip": "Número de camadas consecutivas em cada ciclo nas quais este modificador é totalmente aplicado. O ciclo começa na camada 0: primeiro Aplicar por, depois Pular por."
+    },
+    "periodic_modifier_skip_layers": {
+      "label": "Pular por",
+      "full_label": "Camadas puladas do modificador periódico",
+      "tooltip": "Número de camadas consecutivas nas quais este modificador não é aplicado. 0 significa que o modificador é aplicado em todas as camadas."
+    },
+    "physical_extruder_map": {
+      "label": "Mapear extrusora lógica para extrusora física",
+      "tooltip": "Mapear extrusora lógica para extrusora física"
+    },
+    "print_extruder_id": {
+      "label": "ID da extrusora de impressão",
+      "tooltip": "ID da extrusora de impressão"
+    },
+    "print_extruder_variant": {
+      "label": "Variante da extrusora de impressão",
+      "tooltip": "Variante da extrusora de impressão"
+    },
+    "printer_extruder_id": {
+      "label": "ID da extrusora da impressora",
+      "tooltip": "ID da extrusora da impressora"
+    },
+    "printer_extruder_variant": {
+      "label": "Variante da extrusora da impressora",
+      "tooltip": "Variante da extrusora da impressora"
+    },
+    "printer_model": {
+      "tooltip": "Tipo da impressora"
+    },
+    "seam_slope_gap": {
+      "sidetext": "mm/%"
+    },
+    "seam_slope_start_height": {
+      "tooltip": "Este valor pode ser especificado em milímetros ou como porcentagem da altura da camada atual.",
+      "sidetext": "mm/%"
+    },
+    "sparse_infill_anchor": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "sparse_infill_anchor_max": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "sub_top_surface_pattern": {
+      "tooltip": "Padrão de linha da camada sólida que sustenta uma superfície superior visível. Suas linhas podem transparecer e marcar o topo, por isso um padrão monotônico dá o resultado mais liso. Toda a área sólida alcançada por uma superfície superior usa este padrão, não apenas a parte diretamente abaixo dela.",
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Linha monotônica global"
+      ]
+    },
+    "top_surface_pattern": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "Linha monotônica global"
+      ]
+    },
+    "wall_infill_order": {
+      "label": "Ordem de paredes e preenchimento"
+    },
+    "extruder_nozzle_stats": {
+      "label": "Estatísticas de bicos da extrusora",
+      "tooltip": "Quantidade física de bicos por extrusora, indexada por tipo de volume do bico."
+    },
+    "high_precision_gcode": {
+      "label": "G-code de alta precisão (experimental)",
+      "tooltip": "Grava X, Y, Z, I e J com 4 casas decimais em vez de 3, e E com 6 em vez de 5, para reduzir erros de arredondamento no G-code. Com distâncias E relativas, o erro de arredondamento de cada movimento também é compensado no movimento seguinte. Suportes são removidos após a impressão, então mantêm a precisão padrão. Isso pode ajudar a estabilizar a extrusão com bicos pequenos (ex.: 0,2 mm) e camadas finas (ex.: 0,08 mm ou menos), onde cada movimento extruda tão pouco material que os erros de arredondamento pesam mais. O efeito depende muito de quão bem o restante das configurações está ajustado e pode ser difícil de notar sem um perfil bem calibrado. O arquivo G-code fica cerca de 10% maior, o que pode deixar mais lentas impressoras que interpretam G-code devagar."
+    },
+    "infill_anchor": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "infill_anchor_max": {
+      "enum_labels": [
+        "",
+        "1 mm",
+        "2 mm",
+        "5 mm",
+        "10 mm"
+      ]
+    },
+    "thumbnails_format": {
+      "enum_labels": [
+        "",
+        "",
+        "",
+        "",
+        "ColPic"
+      ]
+    }
+  },
+  "plain": {
+    "alternate_extra_wall": {
+      "effect": "Resistência: as camadas se unem melhor com pouco tempo extra."
+    },
+    "bottom_color_penetration_layers": {
+      "effect": "Profundidade da cor: quantas camadas para cima a pintura sobe a partir da base."
+    },
+    "bottom_shell_layers": {
+      "effect": "Resistência e vedação da base: mais camadas deixam mais forte, mas mais lento."
+    },
+    "bottom_shell_thickness": {
+      "effect": "Resistência da base: o motor adiciona camadas quando há poucas para atingir esta espessura."
+    },
+    "bottom_surface_pattern": {
+      "effect": "Aparência da face inferior. A resistência quase não muda."
+    },
+    "bridge_speed": {
+      "effect": "Qualidade das pontes: quão uniformemente o plástico atravessa o vão."
+    },
+    "brim_type": {
+      "effect": "Adesão à mesa: uma aba fina ao redor da peça que você destaca depois."
+    },
+    "brim_width": {
+      "effect": "Adesão à mesa: uma borda mais larga segura melhor, mas dá mais trabalho para remover."
+    },
+    "cool_plate_temp": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "cool_plate_temp_initial_layer": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "default_acceleration": {
+      "effect": "Tempo e qualidade: mais alto é mais rápido, mas pode deixar ondulações nos cantos."
+    },
+    "enable_prime_tower": {
+      "effect": "Cores limpas: uma torre que limpa o bico após a troca de filamento. Aumenta o tempo e o plástico."
+    },
+    "enable_support": {
+      "effect": "Permite imprimir partes suspensas no ar. Aumenta o tempo, o plástico e deixa marcas após a remoção."
+    },
+    "eng_plate_temp": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "eng_plate_temp_initial_layer": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "filament_flow_ratio": {
+      "effect": "Precisão e aparência: pouco demais deixa falhas; demais deixa excessos."
+    },
+    "filament_max_volumetric_speed": {
+      "effect": "A velocidade máxima em que este plástico pode ser impresso. Alto demais deixa as paredes fracas e falhadas."
+    },
+    "filament_retraction_length": {
+      "effect": "Fios (stringing): mais retração limpa melhor; demais pode entupir o bico."
+    },
+    "filament_z_hop": {
+      "effect": "Evita que o bico bata na peça: ele sobe antes de se mover. Pode aumentar fios."
+    },
+    "fill_multiline": {
+      "effect": "Resistência: cada linha de preenchimento é impressa várias vezes lado a lado."
+    },
+    "flush_into_infill": {
+      "effect": "Economiza plástico: a sobra de cor vai para dentro da peça em vez de virar descarte."
+    },
+    "flush_into_objects": {
+      "effect": "Economiza plástico, mas este objeto sai com cores misturadas: as sobras vão para ele."
+    },
+    "flush_into_support": {
+      "effect": "Economiza plástico: a sobra de cor vai para os suportes em vez de virar descarte."
+    },
+    "fuzzy_skin": {
+      "effect": "Aparência e tato: as paredes ficam ásperas. As dimensões ficam menos exatas e a impressão demora mais."
+    },
+    "hot_plate_temp": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "hot_plate_temp_initial_layer": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "infill_direction": {
+      "effect": "Resistência por direção: o ângulo em que as linhas de preenchimento correm."
+    },
+    "infill_wall_overlap": {
+      "effect": "Resistência: quanto o preenchimento entra na parede. Pouco demais descola; demais marca o lado de fora."
+    },
+    "initial_layer_print_height": {
+      "effect": "Adesão à mesa: uma primeira camada mais espessa perdoa mesas irregulares; mais fina deixa a base mais lisa."
+    },
+    "initial_layer_speed": {
+      "effect": "Adesão à mesa: mais devagar é mais seguro."
+    },
+    "inner_wall_speed": {
+      "effect": "Tempo: estas paredes ficam escondidas, então podem ser impressas mais rápido."
+    },
+    "internal_solid_infill_pattern": {
+      "effect": "Resistência e acabamento das camadas sólidas internas. Não ficam visíveis por fora."
+    },
+    "internal_solid_infill_speed": {
+      "effect": "Tempo: estas camadas ficam por dentro e não afetam a aparência."
+    },
+    "ironing_type": {
+      "effect": "Aparência: o bico passa novamente sobre o topo para deixá-lo liso. A impressão demora mais."
+    },
+    "layer_height": {
+      "effect": "Tempo e qualidade: camadas mais finas suavizam inclinações, mas demoram mais; mais grossas são mais rápidas e ásperas."
+    },
+    "line_width": {
+      "effect": "Resistência e detalhes: linhas mais largas são mais fortes; mais estreitas mostram detalhes mais finos."
+    },
+    "nozzle_temperature": {
+      "effect": "Resistência e limpeza: mais quente une melhor as camadas, mas gera mais fios; mais frio faz o oposto."
+    },
+    "nozzle_temperature_initial_layer": {
+      "effect": "Adesão da primeira camada: um pouco mais quente é mais seguro."
+    },
+    "only_one_wall_first_layer": {
+      "effect": "Aparência da base: uma única parede mostra mais o padrão da primeira camada."
+    },
+    "only_one_wall_top": {
+      "effect": "Aparência do topo: uma única parede mostra mais o padrão da superfície superior."
+    },
+    "outer_wall_acceleration": {
+      "effect": "Qualidade: mais baixo dá cantos mais limpos na superfície visível."
+    },
+    "outer_wall_speed": {
+      "effect": "Qualidade e tempo: mais devagar dá uma superfície visível mais limpa; mais rápido encurta o tempo, mas pode deixar ondulações."
+    },
+    "print_sequence": {
+      "effect": "Ordem: todas as peças juntas camada por camada, ou uma após a outra. A segunda gera menos fios, mas exige espaço entre as peças."
+    },
+    "raft_layers": {
+      "effect": "Adesão à mesa: uma base extra sob a peça. Mais lento, usa mais plástico e deixa o fundo mais áspero."
+    },
+    "reduce_crossing_wall": {
+      "effect": "Superfícies limpas: o bico contorna as paredes, reduzindo fios. A impressão demora um pouco mais."
+    },
+    "seam_position": {
+      "effect": "Aparência: onde corre a linha visível deixada pelo início de cada camada na parede."
+    },
+    "skirt_loops": {
+      "effect": "Início limpo: linhas ao redor da peça que preparam o fluxo do bico."
+    },
+    "slow_down_for_layer_cooling": {
+      "effect": "Qualidade de peças pequenas: cada camada tem tempo para resfriar, mas a impressão demora mais."
+    },
+    "sparse_infill_density": {
+      "effect": "Resistência, peso e tempo: mais denso é mais forte, porém mais pesado e lento. 10–20% bastam para peças comuns; acima de 50% raramente é necessário."
+    },
+    "sparse_infill_pattern": {
+      "effect": "Resistência e tempo: padrões em grade e 3D suportam cargas de todos os lados; linhas simples são mais rápidas."
+    },
+    "sparse_infill_speed": {
+      "effect": "Tempo: o preenchimento fica escondido, então é o lugar mais seguro para acelerar."
+    },
+    "spiral_mode": {
+      "effect": "Para vasos: uma única parede contínua sem costura, preenchimento nem topo. Lisa, porém pouco resistente."
+    },
+    "supertack_plate_temp": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "supertack_plate_temp_initial_layer": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "support_on_build_plate_only": {
+      "effect": "Marcas na peça: os suportes crescem apenas da mesa, nunca a partir do próprio modelo."
+    },
+    "support_threshold_angle": {
+      "effect": "Quantidade de suporte: um ângulo menor gera menos suporte, mas saliências podem ceder."
+    },
+    "support_top_z_distance": {
+      "effect": "Remoção e aparência: uma folga maior solta mais fácil; menor deixa a superfície mais lisa."
+    },
+    "support_type": {
+      "effect": "Remoção e plástico: suportes em árvore soltam mais fácil e gastam menos; os normais sustentam melhor áreas planas."
+    },
+    "textured_plate_temp": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "textured_plate_temp_initial_layer": {
+      "effect": "Adesão à mesa: uma mesa mais quente segura melhor, mas quente demais prejudica a base."
+    },
+    "timelapse_type": {
+      "effect": "Apenas vídeo: como a cabeça se move para os quadros do timelapse. Pode aumentar o tempo."
+    },
+    "top_color_penetration_layers": {
+      "effect": "Profundidade da cor: quantas camadas para baixo a pintura desce a partir do topo."
+    },
+    "top_one_wall_type": {
+      "effect": "Aparência do topo: uma única parede deixa mais espaço para o padrão. A resistência quase não muda."
+    },
+    "top_shell_layers": {
+      "effect": "Topo fechado e resistência: com poucas camadas o preenchimento transparece."
+    },
+    "top_shell_thickness": {
+      "effect": "Topo fechado: o motor adiciona camadas quando há poucas para atingir esta espessura."
+    },
+    "top_surface_pattern": {
+      "effect": "Aparência da superfície superior. A resistência quase não muda."
+    },
+    "top_surface_speed": {
+      "effect": "Aparência do topo e tempo: mais devagar fica mais liso."
+    },
+    "travel_speed": {
+      "effect": "Tempo: quão rápido a cabeça se move sem imprimir. Rápido demais pode derrubar peças finas."
+    },
+    "wall_generator": {
+      "effect": "Qualidade de peças finas: Arachne imprime melhor paredes estreitas e letras; Clássico é mais previsível."
+    },
+    "wall_loops": {
+      "effect": "Resistência: mais paredes deixam a peça mais forte, mas usam mais plástico e tempo. Isso pesa mais do que a densidade do preenchimento."
+    },
+    "wall_sequence": {
+      "effect": "Precisão e saliências: parede externa primeiro dá dimensões mais exatas; parede interna primeiro dá saliências mais limpas."
+    }
+  },
   "titles": {}
 }
