@@ -67,7 +67,7 @@
         doCheck = false;
 
         nativeBuildInputs = with pkgs; [ pkg-config cmake clang librsvg python3 ];
-        buildInputs = (runtimeLibs pkgs) ++ (with pkgs; [ openssl zstd ]) ++ [ (manifold4 pkgs) ];
+        buildInputs = (runtimeLibs pkgs) ++ (with pkgs; [ zstd ]) ++ [ (manifold4 pkgs) ];
 
         # manifold3d-sys інакше клонує manifold з GitHub у build.rs — у пісочниці Nix
         # мережі немає. Потрібна manifold з C-біндінгами (manifoldc) версії 4.0.

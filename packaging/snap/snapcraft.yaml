@@ -59,7 +59,6 @@ parts:
       - cmake
       - clang
       - git
-      - libssl-dev
       - libzstd-dev
       - libfontconfig-dev
       - libfreetype-dev

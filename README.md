@@ -109,7 +109,7 @@ You need:
 - System libraries on Linux:
   - **Debian/Ubuntu:**
     ```sh
-    sudo apt-get install pkg-config cmake clang libssl-dev libzstd-dev libfontconfig-dev \
+    sudo apt-get install pkg-config cmake clang libzstd-dev libfontconfig-dev \
       libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
     ```
   - **Arch:**

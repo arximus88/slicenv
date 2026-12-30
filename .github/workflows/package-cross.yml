@@ -34,7 +34,7 @@ jobs:
     # Зазвичай ~25 хв; без межі завислий крок тримає job 6 год.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Не нижче 1.99.1: gpui-pre-macos 0.3.10 викликає Option::map_or_default, нестабільний
       # у 1.97 (перевірено cargo +1.97.1 check --target aarch64-apple-darwin). Тепер — як у ci.yml.
       - uses: dtolnay/rust-toolchain@1.101.0
@@ -71,7 +71,7 @@ jobs:
           file dist/macos/Slicenv.app/Contents/MacOS/*
           ls -la dist/macos/Slicenv.app/Contents/Resources
           HOME=$(mktemp -d) dist/macos/Slicenv.app/Contents/MacOS/slicenv --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: slicenv-macos-${{ matrix.target }}
           if-no-files-found: error
@@ -94,7 +94,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.101.0
       - uses: Swatinem/rust-cache@v2
         with:
@@ -129,7 +129,7 @@ jobs:
           Get-ChildItem dist\*.zip | ForEach-Object {
             [IO.Compression.ZipFile]::OpenRead($_.FullName).Entries | Select-Object FullName, Length
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: slicenv-windows-x86_64
           if-no-files-found: error

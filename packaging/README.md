@@ -224,9 +224,8 @@ snapcraft і LXD/Multipass.
 ## Nix
 
 `flake.nix` (корінь репозиторію): `packages.unwrapped` — `rustPlatform.buildRustPackage`
-з `cargoLock`, Manifold 4.0 через `MANIFOLD3D_LIB_DIR` (у nixpkgs
-поки 3.5.x, тож `flake.nix` перевизначає версію; у пісочниці Nix немає
-мережі для build.rs), RUNPATH доповнено dlopen-бібліотеками (wayland, vulkan-loader,
+з `cargoLock`, Manifold 4.0 через `MANIFOLD3D_LIB_DIR`, бо в пісочниці Nix немає мережі для
+build.rs (у nixpkgs поки 3.5.x, тож `flake.nix` перевизначає версію), RUNPATH доповнено dlopen-бібліотеками (wayland, vulkan-loader,
 libxkbcommon). `packages.default` — `buildFHSEnv`: рушії-AppImage й закритий плагін Bambu
 очікують FHS (`/lib64/ld-linux-x86-64.so.2`, бібліотеки в `/usr/lib`), тож вони
 запускаються в FHS-оточенні з GTK/WebKit/OpenSSL/zlib. Альтернатива на NixOS —
