@@ -1,0 +1,407 @@
+{
+  "options": {
+    "accel_to_decel_enable": {
+      "tooltip": "自动调整 Klipper 的 max_accel_to_decel"
+    },
+    "accel_to_decel_factor": {
+      "tooltip": "将 Klipper 的 max_accel_to_decel 调整为加速度的此百分比"
+    },
+    "adaptive_layer_height": {
+      "label": "自适应层高"
+    },
+    "circle_compensation_speed": {
+      "label": "圆孔补偿速度",
+      "tooltip": "圆孔补偿速度"
+    },
+    "counter_coef_1": {
+      "label": "轮廓系数 1",
+      "tooltip": "轮廓系数 1"
+    },
+    "counter_coef_2": {
+      "label": "轮廓系数 2",
+      "tooltip": "轮廓系数 2"
+    },
+    "counter_coef_3": {
+      "label": "轮廓系数 3",
+      "tooltip": "轮廓系数 3"
+    },
+    "counter_limit_max": {
+      "label": "轮廓上限",
+      "tooltip": "轮廓上限"
+    },
+    "counter_limit_min": {
+      "label": "轮廓下限",
+      "tooltip": "轮廓下限"
+    },
+    "default_nozzle_volume_type": {
+      "tooltip": "此打印机中挤出机的默认喷嘴流量类型",
+      "label": "默认喷嘴流量类型"
+    },
+    "diameter_limit": {
+      "tooltip": "直径限制"
+    },
+    "enable_filament_dynamic_map": {
+      "tooltip": "支持将耗材丝映射到不同喷嘴"
+    },
+    "extruder_ams_count": {
+      "label": "挤出机 AMS 数量",
+      "tooltip": "每个挤出机连接的 AMS 数量"
+    },
+    "extruder_clearance_radius": {
+      "label": "挤出机避让半径"
+    },
+    "extruder_height_gap": {
+      "label": "挤出机高度间隙"
+    },
+    "extruder_nozzle_count": {
+      "label": "挤出机喷嘴数量",
+      "tooltip": "挤出机喷嘴数量"
+    },
+    "extruder_nozzle_volume_type": {
+      "label": "挤出机喷嘴流量类型",
+      "tooltip": "挤出机喷嘴流量类型"
+    },
+    "extruder_type": {
+      "tooltip": "此设置仅用于手动校准压力提前量时的初始值。远程挤出机通常需要更大的 PA 值。此设置不影响正常切片"
+    },
+    "extruder_variant_list": {
+      "label": "挤出机变体列表",
+      "tooltip": "挤出机变体列表"
+    },
+    "filament_extruder_variant": {
+      "label": "耗材丝的挤出机变体",
+      "tooltip": "耗材丝的挤出机变体"
+    },
+    "filament_long_retractions_when_ec": {
+      "label": "切换挤出机时执行长回抽"
+    },
+    "filament_map_2": {
+      "label": "多喷嘴增强耗材丝映射",
+      "tooltip": "将耗材丝映射到由挤出机和 nozzle_volume_type 标识的索引"
+    },
+    "filament_map_mode": {
+      "tooltip": "用作盘参数的耗材丝映射模式"
+    },
+    "filament_retraction_distances_when_ec": {
+      "label": "切换挤出机时的回抽距离"
+    },
+    "filament_self_index": {
+      "label": "耗材丝自身索引",
+      "tooltip": "耗材丝自身索引"
+    },
+    "has_filament_switcher": {
+      "tooltip": "打印机是否连接了耗材丝切换器"
+    },
+    "head_wrap_detect_zone": {
+      "label": "裹头检测区域"
+    },
+    "hole_coef_1": {
+      "label": "孔洞系数 1",
+      "tooltip": "孔洞系数 1"
+    },
+    "hole_coef_2": {
+      "label": "孔洞系数 2",
+      "tooltip": "孔洞系数 2"
+    },
+    "hole_coef_3": {
+      "label": "孔洞系数 3",
+      "tooltip": "孔洞系数 3"
+    },
+    "hole_limit_max": {
+      "label": "孔洞上限",
+      "tooltip": "孔洞上限"
+    },
+    "hole_limit_min": {
+      "label": "孔洞下限",
+      "tooltip": "孔洞下限"
+    },
+    "inherits": {
+      "tooltip": "父级配置名称"
+    },
+    "layer_time_smoothing": {
+      "label": "层时间平滑"
+    },
+    "layer_time_smoothing_threshold": {
+      "label": "层时间平滑阈值"
+    },
+    "machine_max_speed_e": {
+      "tooltip": "E 轴最大速度"
+    },
+    "machine_max_speed_x": {
+      "tooltip": "X 轴最大速度"
+    },
+    "machine_max_speed_y": {
+      "tooltip": "Y 轴最大速度"
+    },
+    "machine_max_speed_z": {
+      "tooltip": "Z 轴最大速度"
+    },
+    "master_extruder_id": {
+      "label": "主挤出机 ID",
+      "tooltip": "默认放置耗材丝的挤出机 ID"
+    },
+    "nozzle_volume_type": {
+      "tooltip": "喷嘴流量类型"
+    },
+    "physical_extruder_map": {
+      "label": "将逻辑挤出机映射到物理挤出机",
+      "tooltip": "将逻辑挤出机映射到物理挤出机"
+    },
+    "print_extruder_id": {
+      "label": "打印挤出机 ID",
+      "tooltip": "打印挤出机 ID"
+    },
+    "print_extruder_variant": {
+      "label": "打印的挤出机变体",
+      "tooltip": "打印的挤出机变体"
+    },
+    "printer_extruder_id": {
+      "label": "打印机挤出机 ID",
+      "tooltip": "打印机挤出机 ID"
+    },
+    "printer_extruder_variant": {
+      "label": "打印机的挤出机变体",
+      "tooltip": "打印机的挤出机变体"
+    },
+    "printer_model": {
+      "tooltip": "打印机型号"
+    },
+    "process_notes": {
+      "label": "工艺备注"
+    },
+    "wall_infill_order": {
+      "label": "墙与填充顺序"
+    },
+    "extruder_nozzle_stats": {
+      "label": "挤出机喷嘴统计",
+      "tooltip": "每个挤出机按喷嘴流量类型分类的物理喷嘴数量。"
+    }
+  },
+  "plain": {
+    "alternate_extra_wall": {
+      "effect": "强度：仅增加很少的时间，即可让各层结合更牢固。"
+    },
+    "bottom_color_penetration_layers": {
+      "effect": "颜色渗透深度：涂色从底部向上延伸的层数。"
+    },
+    "bottom_shell_layers": {
+      "effect": "底部强度与密封性：层数越多越结实，但耗时更长。"
+    },
+    "bottom_shell_thickness": {
+      "effect": "底部强度：当层数不足以达到此厚度时，引擎会自动增加底层数。"
+    },
+    "bottom_surface_pattern": {
+      "effect": "底面外观。对强度几乎没有影响。"
+    },
+    "bridge_speed": {
+      "effect": "桥接质量：耗材丝跨越悬空区域时的平整程度。"
+    },
+    "brim_type": {
+      "effect": "热床附着力：围绕零件边缘打印一圈薄边，打印后掰除即可。"
+    },
+    "brim_width": {
+      "effect": "热床附着力：更宽的 Brim 附着更牢，但清理更耗时。"
+    },
+    "cool_plate_temp": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "cool_plate_temp_initial_layer": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "default_acceleration": {
+      "effect": "时间与质量：数值越高打印越快，但拐角处可能出现振纹。"
+    },
+    "enable_prime_tower": {
+      "effect": "色彩纯净度：换料后用于清洁喷嘴的塔结构，会增加时间和耗材丝消耗。"
+    },
+    "enable_support": {
+      "effect": "决定悬空部分能否正常打印。会增加时间、耗材丝用量，并在拆除后留下痕迹。"
+    },
+    "eng_plate_temp": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "eng_plate_temp_initial_layer": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "filament_flow_ratio": {
+      "effect": "精度与外观：过小会留下缝隙，过大会产生堆料。"
+    },
+    "filament_max_volumetric_speed": {
+      "effect": "该耗材丝允许的最高打印速率。设得过高会导致墙体脆弱且有缝隙。"
+    },
+    "filament_retraction_length": {
+      "effect": "拉丝控制：回抽越长越干净，但过长容易堵塞喷嘴。"
+    },
+    "filament_z_hop": {
+      "effect": "防止喷嘴撞击零件：移动前先抬升喷嘴，但可能增加拉丝。"
+    },
+    "fill_multiline": {
+      "effect": "强度：每条填充线并排打印多次。"
+    },
+    "flush_into_infill": {
+      "effect": "节省耗材丝：将换色残留冲刷到零件内部，而非直接浪费。"
+    },
+    "flush_into_objects": {
+      "effect": "节省耗材丝，但该对象会呈现混色：换色残留会冲刷进此对象。"
+    },
+    "flush_into_support": {
+      "effect": "节省耗材丝：将换色残留冲刷到支撑结构中，而非直接浪费。"
+    },
+    "fuzzy_skin": {
+      "effect": "外观与手感：使墙面呈粗糙质感。尺寸精度会降低，打印时间更长。"
+    },
+    "hot_plate_temp": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "hot_plate_temp_initial_layer": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "infill_direction": {
+      "effect": "方向强度：填充线的铺设角度。"
+    },
+    "infill_wall_overlap": {
+      "effect": "强度：填充伸入墙体的深度。过小则填充会与墙分离，过大则会在外表面显出痕迹。"
+    },
+    "initial_layer_print_height": {
+      "effect": "热床附着力：较厚的首层对不平热床宽容度更高，较薄的首层底面更光滑。"
+    },
+    "initial_layer_speed": {
+      "effect": "热床附着力：速度越慢越稳妥。"
+    },
+    "inner_wall_speed": {
+      "effect": "时间：内墙不可见，因此可以更快打印。"
+    },
+    "internal_solid_infill_pattern": {
+      "effect": "内部实心层的强度与整洁度。外部不可见。"
+    },
+    "internal_solid_infill_speed": {
+      "effect": "时间：这些实心层位于内部，不影响外观。"
+    },
+    "ironing_type": {
+      "effect": "外观：喷嘴再次扫过顶面使其光滑平整，会增加打印时间。"
+    },
+    "layer_height": {
+      "effect": "时间与质量：层高越小斜面越光滑但耗时越长；层高越大越快但较粗糙。"
+    },
+    "line_width": {
+      "effect": "强度与细节：线宽越宽越结实，越窄越能表现精细细节。"
+    },
+    "nozzle_temperature": {
+      "effect": "强度与整洁度：温度越高层间结合越好但更易拉丝；温度越低则相反。"
+    },
+    "nozzle_temperature_initial_layer": {
+      "effect": "首层附着力：温度略高会更稳妥。"
+    },
+    "only_one_wall_first_layer": {
+      "effect": "底面外观：单层墙能让首层图案露出更多。"
+    },
+    "only_one_wall_top": {
+      "effect": "顶面外观：单层墙能让顶面图案露出更多。"
+    },
+    "outer_wall_acceleration": {
+      "effect": "质量：数值越低，可见表面的拐角越干净。"
+    },
+    "outer_wall_speed": {
+      "effect": "质量与时间：较慢可获得更干净的可见表面；较快可缩短时间，但可能出现振纹。"
+    },
+    "print_sequence": {
+      "effect": "顺序：所有零件逐层一起打印，或逐个依次打印。后者拉丝更少，但零件间需要留出间距。"
+    },
+    "raft_layers": {
+      "effect": "热床附着力：在零件下方垫一层额外底座。打印更慢、耗材丝更多，且底面较粗糙。"
+    },
+    "reduce_crossing_wall": {
+      "effect": "表面整洁度：喷嘴绕开墙体移动以减少拉丝，打印时间会略微增加。"
+    },
+    "seam_position": {
+      "effect": "外观：每层起始点在墙面留下的可见接缝的位置。"
+    },
+    "skirt_loops": {
+      "effect": "顺利起印：围绕零件打印几圈线条，使喷嘴出料稳定。"
+    },
+    "slow_down_for_layer_cooling": {
+      "effect": "小零件质量：让每层有足够时间冷却，但打印时间会更长。"
+    },
+    "sparse_infill_density": {
+      "effect": "强度、重量与时间：越密越结实，但也更重更慢。日常零件 10–20% 即可，超过 50% 很少需要。"
+    },
+    "sparse_infill_pattern": {
+      "effect": "强度与时间：网格类及 3D 图案能承受各方向受力，直线类图案打印更快。"
+    },
+    "sparse_infill_speed": {
+      "effect": "时间：填充位于内部不可见，是最适合提速的部分。"
+    },
+    "spiral_mode": {
+      "effect": "适用于花瓶：单层连续墙体，无接缝、无填充、无顶面。表面光滑但强度较低。"
+    },
+    "supertack_plate_temp": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "supertack_plate_temp_initial_layer": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "support_on_build_plate_only": {
+      "effect": "零件表面痕迹：支撑仅从热床生长，不直接长在模型表面。"
+    },
+    "support_threshold_angle": {
+      "effect": "支撑用量：角度越小支撑越少，但悬垂部分可能下垂。"
+    },
+    "support_top_z_distance": {
+      "effect": "拆除难度与外观：间隙越大越好拆，间隙越小表面越光滑。"
+    },
+    "support_type": {
+      "effect": "拆除难度与耗材丝：树状支撑更易拆除且省料，普通支撑对大面积平面支撑更稳。"
+    },
+    "textured_plate_temp": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "textured_plate_temp_initial_layer": {
+      "effect": "热床附着力：热床温度更高附着更牢，过高则会损伤底面。"
+    },
+    "timelapse_type": {
+      "effect": "仅影响视频：决定延时摄影拍摄帧时工具头的移动方式，可能会增加打印时间。"
+    },
+    "top_color_penetration_layers": {
+      "effect": "颜色渗透深度：涂色从顶部向下延伸的层数。"
+    },
+    "top_one_wall_type": {
+      "effect": "顶面外观：单层墙为顶面图案留出更多空间，对强度几乎无影响。"
+    },
+    "top_shell_layers": {
+      "effect": "顶面封闭与强度：层数过少会导致下方填充透出。"
+    },
+    "top_shell_thickness": {
+      "effect": "顶面封闭：当层数不足以达到此厚度时，引擎会自动增加顶层数。"
+    },
+    "top_surface_pattern": {
+      "effect": "顶面外观。对强度几乎没有影响。"
+    },
+    "top_surface_speed": {
+      "effect": "顶面外观与时间：速度越慢表面越光滑。"
+    },
+    "travel_speed": {
+      "effect": "时间：工具头不挤出时的移动速度。过快可能会撞倒细高零件。"
+    },
+    "wall_generator": {
+      "effect": "薄壁零件质量：Arachne 更擅长打印窄墙和文字，经典模式表现更可预测。"
+    },
+    "wall_loops": {
+      "effect": "强度：增加墙层数能显著提升零件强度，但会增加耗材丝和时间。它比填充密度更关键。"
+    },
+    "wall_sequence": {
+      "effect": "精度与悬垂：外墙优先尺寸更精准，内墙优先悬垂效果更干净。"
+    }
+  },
+  "titles": {
+    "Limited": "有限高度",
+    "Marlin(legacy)": "Marlin（旧版）",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
+}

@@ -214,6 +214,7 @@ fn main() {
             cx.set_app_identity(APP_ID, "Slicenv");
             gpui_component::init(cx);
             theme::apply(cx);
+            i18n::check_chinese_font(cx);
             let prefs = preferences::Preferences::load().unwrap_or_default();
             theme::refresh(prefs.theme, prefs.omarchy_font, cx);
             cx.bind_keys(key_bindings());

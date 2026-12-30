@@ -409,22 +409,6 @@ fn progress_percent(text: &str) -> Option<u8> {
     })
 }
 
-/// Імена, під якими Bambu Studio встановлюється в різних дистрибутивах.
-#[cfg(not(windows))]
-const BINARIES: &[&str] = &["bambu-studio", "bambustudio", "BambuStudio"];
-#[cfg(windows)]
-const BINARIES: &[&str] = &["bambu-studio.exe", "BambuStudio.exe"];
-
-pub fn find_bambu_studio() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("BAMBU_STUDIO") {
-        return Some(PathBuf::from(path));
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .flat_map(|dir| BINARIES.iter().map(move |b| dir.join(b)))
-        .find(|p| p.is_file())
-}
-
 #[derive(Clone, Debug)]
 pub struct SliceRequest {
     pub input: PathBuf,
@@ -501,11 +485,6 @@ impl std::fmt::Display for SliceWarning {
 const CLI_GCODE_PATH_CONFLICTS: i32 = 155;
 
 /// Нарізає одну пластину. Блокує потік на час роботи слайсера (секунди — хвилини).
-pub fn slice(store: &PresetStore, request: &SliceRequest) -> Result<SliceOutput> {
-    let engine = Engine::discover(EngineKind::Bambu)?;
-    slice_with_engine(&engine, store, request)
-}
-
 pub fn slice_with_engine(
     engine: &Engine,
     store: &PresetStore,
@@ -1595,6 +1574,12 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
             fs::read_to_string(capture).unwrap(),
             "--debug\n4\n--load-settings\nmachine.json;process.json\n--load-filaments\nfilament.json\n--load-defaultfila\n--orient\n0\n--arrange\n1\n--slice\n3\n--outputdir\n.\n--export-3mf\npart-plate3.gcode.3mf\npart.stl\n"
         );
+        // Окремий STL рушій ставить на стіл сам, а в проєкті деталі лишаються там, де їх поставила людина.
+        for (input, arrange) in [("part.stl", "1"), ("part.3mf", "0"), ("part.3MF", "0")] {
+            let args = command_args(&request(input), &["filament.json".into()], None, |_| true);
+            let at = args.iter().position(|a| a == "--arrange").unwrap();
+            assert_eq!(args[at + 1], arrange, "{input}");
+        }
     }
 
     #[test]

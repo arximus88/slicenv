@@ -658,23 +658,24 @@ impl Workspace {
         project.note = self.chat_note();
         let result = project.save_3mf(&target);
         let saved = result.is_ok();
-        match &result {
-            Ok(()) => {
-                self.model_name = target
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-                    .into();
-                self.project = Some(project);
-                self.path = Some(target.clone());
-                self.save_target = Some(target.clone());
-                self.edited = false;
-                self.untitled = false;
-                self.drop_draft();
-                self.file_replaced(self.project_epoch, &target);
-            }
-            Err(_) => self.save_target = None,
+        let marks = crate::save_flow::SaveMarks {
+            edited: self.edited,
+            untitled: self.untitled,
+            save_target: self.save_target.take(),
+        };
+        let marks = marks.after_save(saved, &target);
+        (self.edited, self.untitled, self.save_target) = (marks.edited, marks.untitled, marks.save_target);
+        if saved {
+            self.model_name = target
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+                .into();
+            self.project = Some(project);
+            self.path = Some(target.clone());
+            self.drop_draft();
+            self.file_replaced(self.project_epoch, &target);
         }
         self.report_saved(&target, result, cx);
         saved
@@ -729,20 +730,14 @@ impl Workspace {
                 return;
             };
             let file = target.clone();
-            let result = if crate::save_flow::same_file(&path, &target) {
-                Err(anyhow::anyhow!(
-                    "це файл відкритого проєкту: інші пластини було б втрачено"
-                ))
-            } else {
-                cx.background_executor()
-                    .spawn(async move {
-                        let mut plate = project.extract_plate(number)?;
-                        plate.note =
-                            crate::chat_changes::note(&changes, &plate, state.selection, state.overrides, store.as_deref());
-                        plate.save_3mf(&file)
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::save_flow::save_plate(&project, number, &path, &file, |plate| {
+                        crate::chat_changes::note(&changes, plate, state.selection, state.overrides, store.as_deref())
                     })
-                    .await
-            };
+                })
+                .await;
             this.update(cx, |this, cx| match result {
                 Ok(()) => this.toast(
                     ToastKind::Success,

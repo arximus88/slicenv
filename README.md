@@ -31,10 +31,11 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - The built-in engine manager downloads official releases from GitHub, checks their SHA-256 and keeps several versions side by side.
   - If an engine crashes on a project, Slicenv retries in a compatibility mode and offers another engine.
   - Settings can be migrated between engines.
+  - The `main` branch also has a third, experimental engine: [Slicenv's own](docs/OWN-ENGINE.md) (in Ukrainian). You turn it on yourself; it slices with one filament and takes its profiles from an installed OrcaSlicer.
 - **Profiles**
   - Printer, process and filament presets come from the engine's own profiles.
   - Edit them: filament overrides, multi-line G-code, illustrated help for each setting.
-  - The interface is in English and Ukrainian, switchable live. Setting labels come from the engine's own translations, with Slicenv's texts where the engine has none.
+  - The interface is in English and Ukrainian, switchable live. The `main` branch adds German, Spanish, French, Brazilian Portuguese and Simplified Chinese; these are machine translations, and corrections are welcome. Setting labels come from the engine's own translations, with Slicenv's texts where the engine has none.
 - **Preview**
   - Layers and toolpaths, layer and move sliders, colour schemes (line type, speed, acceleration, flow, fan, temperature and more), time and filament estimates.
   - **Photo mode** renders the sliced plate as the finished print. The material comes from your filament profile (Matte, Silk, PETG, Marble, CF and more), with studio lighting and visible layer lines. You can save a PNG up to 3840 px ([docs/PHOTO-MODE.md](docs/PHOTO-MODE.md)).
@@ -73,7 +74,7 @@ Bambu Lab's network plugin accepts cloud print jobs only from software signed by
 On Linux, where there is no Bambu Connect, you can choose the third-party open plugin Open Bamboo Networking (persano build) yourself. It prints without Developer Mode, but it contains a key extracted from Bambu's software, so use it at your own risk. Slicenv does not ship it: it either copies the copy you already installed in OrcaSlicer or downloads the persano release from GitHub with your consent ([docs/OPEN-PLUGIN.md](docs/OPEN-PLUGIN.md)).
 
 **Do I need OrcaSlicer or Bambu Studio installed?**
-Yes, one of them does the slicing. If neither is installed, the first-run wizard can download an official build for you.
+Yes, one of them does the slicing, and the experimental Slicenv engine needs OrcaSlicer's profiles. If neither is installed, the first-run wizard can download an official build for you.
 
 **Does Slicenv include the engines or the Bambu plugin?**
 No. The engines (both AGPL-3.0) and the optional closed-source Bambu plugin are downloaded only when you ask for them.

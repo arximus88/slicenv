@@ -48,6 +48,8 @@ When the window is closed and background mode is on, the same windowless `Sessio
 * HTTP and editing are off by default. In the GUI `open_project` also needs edit permission,
   because it replaces the open project; headless, it is the initial load of the server's own copy.
 * **Read-only by default.** Without `--allow-edit` the editing tools are absent from `tools/list`, and `Session` rejects them even when called directly.
+* Before printing and exporting, the app shows which settings the agent changed and what they were before ([RELAY.md](RELAY.md#що-змінив-чат), Ukrainian). The records
+  are also kept in the saved 3MF; `slicenv-mcp` writes them too.
 * There are no printer control tools. `printer_status` is read-only (Bambu Studio session → one telemetry snapshot;
   `allow_control` stays `false`). Without a saved session it returns a clear error.
 * `open_project` accepts only `.3mf`/`.stl`, `gcode_stats` only `.gcode`/`.3mf`, `save_project` only `.3mf` and only an explicit path
@@ -59,9 +61,9 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `open_project` | `path` (`.3mf`/`.stl`) | same as `project_summary`; resets undo |
+| `open_project` | `path` (`.3mf`/`.stl`) | same as `project_summary`; resets undo. `slicenv-mcp` **silently drops unsaved changes** of the open project: call `save_project` first |
 | `new_project` ✎ | — | an empty project with one plate, same data as `project_summary`. The app opens it in a new tab (an empty untitled one is reused); `slicenv-mcp` replaces the open project and refuses if it has unsaved changes |
-| `project_summary` | — | plates, objects (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — the STL / OBJ / 3MF files the parts were added from), profiles in the file (`profiles`) and selected ones (`selected_profiles`), height ranges (`layer_ranges`), `unsaved_changes`, `can_undo/can_redo`, `settings_check` — remarks on the 3MF config settings (`severity`, `rule`, `key`, `message`, `fix`; same as the Remarks block in the Print dock) |
+| `project_summary` | — | plates, objects (`position`, `rotation_deg`, `scale`, `bounds_min/max`, `size_mm`, `triangles`, `source_files` — the STL / OBJ / 3MF files the parts were added from), profiles in the file (`profiles`) and selected ones (`selected_profiles`), height ranges (`layer_ranges`), `unsaved_changes`, `can_undo/can_redo`, `settings_check` — remarks on the 3MF config settings (`severity`, `rule`, `key`, `message`, `fix`; same as the Remarks block in the Print dock); in the app only, `slicing` (as "All plates" in Preview): time (`time_s`) and weight (`filament_g`) of every sliced plate, totals of `time_s` and of filament per slot (`tools`: `slot`, `m`, `g`, `cost`), `unsliced` — plates without a current slice, `filament_pending` — the filament is still being computed |
 | `list_profiles` | `kind`: `machine`\|`process`\|`filament`; `machine?`; `contains?` | `names` of compatible profiles (by default for the selected printer, else the project's) |
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | the fully resolved profile (`inherits` expanded); filter by keys |
 | `explain_setting` | `key` | label, description (en/uk), type, limits, default, enum, `documentation_url`; similar keys for a typo |
@@ -312,6 +314,11 @@ engine. The person's page does not switch: a notification with a View button app
 
 "The same" is decided by a stamp of the inputs (`SliceStamp`: document, engine, settings change counter, plate contents) taken
 at the start and at the end. When in doubt the window does not take the result: an extra slice beats printing the wrong G-code.
+
+With the window closed ([background mode](RELAY.md#робота-у-фоні), Ukrainian) the rules are the same: with the selected profiles
+the background slices from the same inputs (`ChatSlice::plan`), keeps the slice together with the project state, and the window,
+once opened, shows the plate as sliced if the engine, project, profiles and edits have not changed. `render_layers` works in both
+modes, also after the window is closed.
 
 ### `slice_plate` progress and cancellation
 

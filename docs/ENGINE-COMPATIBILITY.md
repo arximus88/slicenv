@@ -37,27 +37,12 @@ Both schemas are extracted using the standard-library tool `crates/settings/tool
 - Bambu Studio: `python3 crates/settings/tools/generate.py <BambuStudio-src> --source bambu --output crates/settings/schema`
 - OrcaSlicer: `python3 crates/settings/tools/generate.py <OrcaSlicer-src> --source orca --output crates/settings/schema-orca`
 
-### Summary Counts
-
-| Metric | Bambu Studio (`schema`) | OrcaSlicer (`schema-orca`) | Delta / Notes |
-|---|---|---|---|
-| **Total Options** | **702** | **881** | +179 net options in Orca |
-| Primary (`PrintConfigDef`) | 682 | 881 | Orca has no legacy compatibility file |
-| Legacy Compatibility | 20 | 0 | Kept for Bambu A1 installed presets |
-| **Object Scope** | 111 | 132 | Overrides object settings |
-| **Region Scope** | 147 | 175 | Overrides part/modifier settings |
-| **Global Scope** | 444 | 574 | Print/process/machine level |
-| **FFF Pages** | 16 (Process: 5, Filament: 6, Machine: 5) | 19 (Process: 6, Filament: 7, Machine: 6) | Orca adds Multimaterial pages |
-| **Referenced Layout Keys** | 529 | 650 | +121 UI layout options |
-| **Missing Layout Keys** | 2 (`max_volumetric_extrusion_rate_slope_negative`, `..._positive`) | 2 (`extruders_count`, `imex_pre_slice_warnings`) | Documented unmapped layout items |
-| **Unparsed Expressions** | 0 | 0 | Strict AST / grammar validation |
+The counts (options, scopes, pages, layout keys) are kept in [`crates/settings/README.md`](../crates/settings/README.md) and checked by the tests of the `settings` crate. Orca has about 180 options more than Bambu and extra Multimaterial pages.
 
 ### Option Comparison (`compare_catalogs.py`)
 
-Running `python3 crates/settings/tools/compare_catalogs.py crates/settings/schema crates/settings/schema-orca`:
-- **Added in Orca (Orca-only)**: **303** options
-- **Removed from Orca (Bambu-only)**: **124** options
-- **Changed options**: **523** options (shared options with differences in default value, bounds, or enum values)
+Running `python3 -I crates/settings/tools/compare_catalogs.py crates/settings/schema crates/settings/schema-orca`:
+the report lists options only one engine has and shared options whose default value, bounds or enum values differ (about 530).
 
 #### Key Orca-Specific Options (Absent in Bambu)
 - **Print Geometry & Overhangs**:
@@ -158,7 +143,3 @@ Verification covers:
 4. **Executable vs Schema Versioning**:
    - The UI and settings validator must not expose unreleased 2.5-dev settings when targeting the installed 2.4.2 OrcaSlicer binary without an engine capability check.
 
-
-## 6. Implemented runtime integration
-
-The source schema counts above are not the runtime UI key counts and do not certify enum/value compatibility.

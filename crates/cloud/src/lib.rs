@@ -32,7 +32,7 @@ pub use control::{
 pub use cover::download_cover;
 pub use modules::{ModuleVersion, module_versions};
 pub use plugin::{InstallProgress, InstalledPlugin, PluginOrigin, PluginState};
-pub use session::{default_plugin_path, default_studio_config_dir};
+pub use session::default_studio_config_dir;
 pub use status::{
     AmsStatus, AmsUnit, Fans, HmsItem, Light, NewVersion, PrinterStatus, SdCard, Tray, UpgradeState,
     merge as merge_status,
@@ -182,7 +182,6 @@ struct CallbackState {
 }
 
 // Плагін викликає на власних потоках; жодного доступу до Client тут немає.
-#[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn callback(
     user: *mut c_void,
     kind: i32,
@@ -848,7 +847,7 @@ impl Drop for Client {
 
 /// Архіви створює слайсер: filename — sliced .gcode.3mf, config_filename — його config 3MF.
 /// ams_mapping та інші mapping-поля — JSON-рядки у форматі Bambu; bed_type — gcode-ім'я,
-/// наприклад textured_plate, hot_plate, cool_plate або engineering_plate.
+/// наприклад textured_plate, hot_plate, cool_plate або eng_plate.
 #[derive(Clone)]
 pub struct PrintRequest {
     pub dev_id: DeviceId,

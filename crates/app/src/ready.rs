@@ -511,13 +511,13 @@ impl Workspace {
                 let (text, detail) = self.problem_text(problem);
                 let button = match problem {
                     Problem::TooBig { key, percent } => {
-                        let percent = mcp::plate_fit::percent_text(percent);
+                        let percent = crate::i18n::decimal(&mcp::plate_fit::percent_text(percent));
                         Button::new(
                             IconName::Scaling,
                             crate::tr_format!("Зменшити до {percent} %", percent = percent),
                             act(move |ws, window, cx| ws.shrink_to_bed(key, window, cx)),
                         )
-                        .short(format!("{percent} %"))
+                        .short(crate::i18n::percent(percent))
                     }
                     Problem::Unstable { key, why: Instability::Narrow, .. } if self.takes_process_brim(key) => {
                         Button::new(IconName::SquareDashed, tr("Додати кайму"), act(|ws, window, cx| ws.add_auto_brim(window, cx)))

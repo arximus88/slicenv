@@ -10,8 +10,8 @@
 //!
 //! Рушій — керований Slicenv (`~/.local/share/slicenv/engines/orca/*/AppRun`, лише
 //! запуск), `/usr/bin/orca-slicer` або `SLICENV_REGRESSION_ENGINES="orca=/шлях/AppRun"`.
-//! Немає Orca або його профілів — тест друкує «пропущено» і проходить: це не
-//! підтвердження. Усі процеси — з тимчасовим HOME/XDG_*, конфіги лише там.
+//! Запуск — `-- --ignored`; без Orca або його профілів (JSON чи кеш
+//! `.opc`) тест падає. Усі процеси — з тимчасовим HOME/XDG_*, конфіги лише там.
 #![cfg(target_os = "linux")]
 
 use slicer::{Engine, EngineKind, Kind, PresetStore, Selection, SliceRequest};
@@ -53,12 +53,18 @@ fn json_tree(root: &Path) -> bool {
 }
 
 /// JSON-каталог профілів цієї збірки OrcaSlicer: `resources/profiles` поруч з бінарником
-/// (керовані рушії Slicenv), інакше — розпакування AppImage у тимчасову теку.
-fn profiles(engine: &Engine, scratch: &Path) -> Option<PathBuf> {
+/// (керовані рушії Slicenv) або його кеш `.opc` (OrcaSlicer ≥ 2.5), інакше — розпакування AppImage
+/// у тимчасову теку.
+fn profiles(engine: &Engine, version: &str, scratch: &Path) -> Option<PathBuf> {
     let dir = fs::canonicalize(&engine.path).ok()?.parent()?.to_owned();
     let packaged = dir.join("resources/profiles");
     if json_tree(&packaged) {
         return Some(packaged);
+    }
+    if packaged.join("BBL.opc").is_file() {
+        let vendors = ["BBL", "Custom", "OrcaFilamentLibrary"];
+        slicer::opc::import_catalog(&packaged, &scratch.join("library"), "orca", version, &vendors).expect("профілі з .opc");
+        return Some(scratch.join("library/orca").join(version));
     }
     let out = scratch.join("appimage");
     fs::create_dir_all(&out).ok()?;
@@ -110,12 +116,10 @@ fn config_block(gcode: &str) -> std::collections::BTreeMap<String, String> {
 }
 
 #[test]
+#[ignore = "потрібен справжній OrcaSlicer: SLICENV_REGRESSION_ENGINES або керований; див. заголовок модуля"]
 fn custom_printer_slices_on_a_real_orca() {
     let real_home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let Some(engine) = orca_engine(&real_home) else {
-        eprintln!("пропущено: немає OrcaSlicer");
-        return;
-    };
+    let engine = orca_engine(&real_home).expect("немає OrcaSlicer");
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path().join("home");
     let runtime = scratch.path().join("run");
@@ -132,15 +136,9 @@ fn custom_printer_slices_on_a_real_orca() {
         std::env::remove_var("SLICENV_PROFILE_ROOT");
         std::env::remove_var("SLICENV_REGRESSION_PROFILES");
     }
-    let Ok(info) = engine.probe() else {
-        eprintln!("OrcaSlicer не відповідає на --help, пропущено");
-        return;
-    };
+    let info = engine.probe().expect("OrcaSlicer відповідає на --help");
     let version = PresetStore::engine_version(&engine);
-    let Some(root) = profiles(&engine, scratch.path()) else {
-        eprintln!("OrcaSlicer {version}: немає JSON-профілів, пропущено");
-        return;
-    };
+    let root = profiles(&engine, &version, scratch.path()).unwrap_or_else(|| panic!("OrcaSlicer {version}: немає профілів"));
     unsafe { std::env::set_var("ORCA_PROFILE_ROOT", &root) };
     let store = PresetStore::open_for_engine(&engine).unwrap();
     assert_eq!(store.engine_kind(), Some(EngineKind::Orca));

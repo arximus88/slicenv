@@ -2,8 +2,8 @@
 //! на своїх місцях, температури ті самі, пластику й часу приблизно стільки ж, а чого рушій не
 //! вміє — сказано до нарізки.
 //!
-//! `SLICENV_OWN_ENGINE=<slicenv-engine>` і `SLICENV_REGRESSION_ENGINES="orca=/шлях/AppRun"`; без
-//! них тест друкує «пропущено».
+//! `SLICENV_OWN_ENGINE=<slicenv-engine>` і `SLICENV_REGRESSION_ENGINES="orca=/шлях/AppRun"`; запуск —
+//! `-- --ignored`.
 use std::path::Path;
 
 use project::{Primitive, Project};
@@ -85,13 +85,12 @@ fn near(a: f64, b: f64, share: f64) -> bool {
 }
 
 #[test]
+#[ignore = "потрібні SLICENV_OWN_ENGINE і OrcaSlicer у SLICENV_REGRESSION_ENGINES; див. заголовок модуля"]
 fn the_own_engine_prints_what_orca_would() {
     let engines = std::env::var("SLICENV_REGRESSION_ENGINES").unwrap_or_default();
     let orca = engines.split(';').find_map(|item| item.strip_prefix("orca="));
-    let (Ok(own), Some(orca)) = (std::env::var("SLICENV_OWN_ENGINE"), orca) else {
-        eprintln!("пропущено: немає SLICENV_OWN_ENGINE або OrcaSlicer у SLICENV_REGRESSION_ENGINES");
-        return;
-    };
+    let orca = orca.expect("немає OrcaSlicer у SLICENV_REGRESSION_ENGINES");
+    let own = std::env::var("SLICENV_OWN_ENGINE").expect("немає SLICENV_OWN_ENGINE");
     let own = Engine { kind: EngineKind::Slicenv, path: own.into() };
     let orca = Engine { kind: EngineKind::Orca, path: orca.into() };
     assert!(slicer::own_engine::can_slice(&own.path), "рушій не вміє нарізати");
@@ -153,18 +152,32 @@ fn the_own_engine_prints_what_orca_would() {
         assert!(gcode(&mine.gcode_3mf, plate).contains("; CONFIG_BLOCK_START"));
     }
 
-    // Дві деталі можна пропускати окремо, і номери — від тих самих копій; на пластині з однією міток
-    // немає. Рушій 0.5.1 не віднімає зсуву сопла (`extruder_offset`, 2 мм у P1 і X1), тож номерів там
-    // не зіставити й пропуску не буде: краще так, ніж пропустити не ту деталь.
+    // Дві деталі можна пропускати окремо, і номери — від тих самих копій; на пластині з однією міток немає.
     let (lo, hi) = ([0.0; 2], [256.0; 2]);
-    for machine in [A1, "Bambu Lab P1S 0.4 nozzle"] {
-        let selection = store.defaults_for_machine(machine).unwrap();
-        for (plate, count) in [(1, 0), (2, if machine == A1 { 2 } else { 0 })] {
-            let request = SliceRequest { input: input.clone(), plate, allow_newer_file: false, selection: selection.clone(), overrides: Overrides::default() };
-            let out = slicer::slice_with_engine(&own, &store, &request).unwrap();
-            let found = mcp::part_ids::find(&out.gcode_3mf, &project, plate, lo, hi).unwrap();
-            assert_eq!(found.map_or(0, |(ids, _)| ids.len()), count, "{machine}, пластина {plate}");
-            assert_eq!(gcode(&out.gcode_3mf, plate).contains("\nM624 "), plate == 2);
+    for (plate, count) in [(1, 0), (2, 2)] {
+        let out = slice(&own, plate);
+        let found = mcp::part_ids::find(&out.gcode_3mf, &project, plate, lo, hi).unwrap();
+        assert_eq!(found.map_or(0, |(ids, _)| ids.len()), count, "пластина {plate}");
+    }
+    // P1S: сопло зсунуте на 2 мм. Рушій, який цього не знає, нарізати там не може.
+    let p1s = store.defaults_for_machine("Bambu Lab P1S 0.4 nozzle").unwrap();
+    let limits = slicer::own_engine::review(&own, &store, &p1s, &Overrides::default(), &project, 1, &Default::default()).unwrap();
+    let old = ["0.5.0", "0.5.1"].contains(&own.probe().unwrap().version.as_str());
+    assert_eq!(limits.iter().any(|l| l.stops && l.text.contains("зі зсувом")), old, "{limits:?}");
+    if !old {
+        for name in ["Bambu Lab P1S 0.4 nozzle", "Bambu Lab X1 Carbon 0.4 nozzle"] {
+            let selection = store.defaults_for_machine(name).unwrap();
+            let slice = |engine: &Engine| {
+                let request = SliceRequest { input: input.clone(), plate: 2, allow_newer_file: false, selection: selection.clone(), overrides: Overrides::default() };
+                slicer::slice_with_engine(engine, &store, &request).unwrap()
+            };
+            let (mine, theirs) = (slice(&own), slice(&orca));
+            let (a, b) = (printed(&gcode(&mine.gcode_3mf, 2)), printed(&gcode(&theirs.gcode_3mf, 2)));
+            for axis in 0..2 {
+                assert!((a.lo[axis] - b.lo[axis]).abs() < 0.1 && (a.hi[axis] - b.hi[axis]).abs() < 0.1, "{name}: {a:?} {b:?}");
+            }
+            let found = mcp::part_ids::find(&mine.gcode_3mf, &project, 2, lo, hi).unwrap();
+            assert_eq!(found.map_or(0, |(ids, _)| ids.len()), 2, "{name}: номери деталей");
         }
     }
 

@@ -382,6 +382,20 @@ mod tests {
     }
 
     #[test]
+    fn the_cloud_never_prints_to_a_printer_outside_the_account() {
+        let base = inputs(Lan::Absent, Cloud::NotInAccount, true);
+        assert_eq!(blocker(&base, Route::Cloud), Some(Blocker::CloudNotInAccount));
+        // Сама хмара тоді не маршрут: найближче — додати принтер у мережі.
+        let p = plan(base);
+        assert_eq!((p.route, p.blocker), (Some(Route::Lan), Some(Blocker::LanAddManual)));
+        assert_eq!(plan(Inputs { lan: Lan::Saved { up: true }, ..base }).route, Some(Route::Lan));
+        // Вибрана свідомо — лишається, але друкувати не дає.
+        let p = plan(Inputs { lan: Lan::Saved { up: true }, chosen: Some(Route::Cloud), ..base });
+        assert_eq!((p.route, p.blocker), (Some(Route::Cloud), Some(Blocker::CloudNotInAccount)));
+        assert!(!p.ready() && !p.print_options);
+    }
+
+    #[test]
     fn closed_plugin_never_offers_cloud_by_default() {
         for os in [Os::Windows, Os::Mac, Os::Linux] {
             for connect_installed in [true, false] {

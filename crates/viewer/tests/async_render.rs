@@ -141,13 +141,7 @@ fn async_readback_resize_cutaway_and_device_loss() {
 /// поверх траєкторій (знахідка P1 рев’ю 2026-11-04).
 #[test]
 fn single_mesh_mode_hides_prepare_scene_items() {
-    let mut renderer = match Renderer::new() {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping GPU test: {error:#}");
-            return;
-        }
-    };
+    let Some(mut renderer) = viewer::test_renderer("single_mesh_mode_hides_prepare_scene_items") else { return };
     let cube = Mesh::calibration_cube();
     let (lo, hi) = cube.bounds().unwrap();
     let mut camera = Camera::default();

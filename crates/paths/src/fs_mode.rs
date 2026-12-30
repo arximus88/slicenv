@@ -54,17 +54,6 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// `fchmod` відкритого файлу; на Windows — no-op.
-#[allow(unused_variables)]
-pub fn set_file_mode(file: &fs::File, mode: u32) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(fs::Permissions::from_mode(mode))?;
-    }
-    Ok(())
-}
-
 /// Біти режиму (`& 0o7777`); `None` на Windows.
 #[allow(unused_variables)]
 pub fn mode(metadata: &fs::Metadata) -> Option<u32> {

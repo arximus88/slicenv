@@ -60,8 +60,24 @@ impl OpenPluginUi {
 
     /// Новіший за встановлений реліз, якщо GitHub уже відповів.
     fn newer(&self) -> Option<&cloud::obn::Release> {
-        let installed = cloud::obn::choice()?.release?;
-        self.release.as_ref()?.as_ref().ok().filter(|r| cloud::obn::is_newer(&r.version, &installed))
+        self.newer_than(&cloud::obn::choice()?.release?)
+    }
+
+    fn newer_than(&self, installed: &str) -> Option<&cloud::obn::Release> {
+        self.release.as_ref()?.as_ref().ok().filter(|r| cloud::obn::is_newer(&r.version, installed))
+    }
+
+    /// Чужий код ставиться лише зі згодою людини й по одному разу.
+    fn may_install(&self) -> bool {
+        self.accepted && !self.busy
+    }
+
+    /// Плагін міг змінитися: застарілість треба прочитати з диска заново.
+    fn settled(&mut self, error: Option<SharedString>) {
+        self.busy = false;
+        self.progress = None;
+        self.outdated = None;
+        self.error = error;
     }
 }
 
@@ -162,12 +178,9 @@ impl Workspace {
 
     /// Після будь-якої зміни: хмара підключається знову з новим плагіном.
     fn obn_changed(&mut self, result: Result<String, String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_plugin.busy = false;
-        self.open_plugin.progress = None;
-        self.open_plugin.outdated = None;
+        self.open_plugin.settled(result.as_ref().err().map(|e| e.clone().into()));
         match result {
             Ok(message) => {
-                self.open_plugin.error = None;
                 self.cloud.send(crate::device::CloudCmd::Reconnect);
                 if self.wizard.is_some() {
                     self.wizard_check_cloud(window, cx);
@@ -177,9 +190,8 @@ impl Workspace {
             Err(e) => {
                 // Вікно плагіна може бути закрите: оновлюють і зі сторінки «Пристрій».
                 if self.modal.is_none() {
-                    self.toast(ToastKind::Error, e.clone(), cx);
+                    self.toast(ToastKind::Error, e, cx);
                 }
-                self.open_plugin.error = Some(e.into());
             }
         }
         cx.notify();
@@ -189,7 +201,7 @@ impl Workspace {
         let Some(found) = self.open_plugin.found.as_ref().and_then(|f| f.get(index)).cloned() else {
             return;
         };
-        if !self.open_plugin.accepted || self.open_plugin.busy {
+        if !self.open_plugin.may_install() {
             return;
         }
         self.open_plugin.busy = true;
@@ -212,7 +224,7 @@ impl Workspace {
         let Some(Ok(release)) = self.open_plugin.release.clone() else {
             return;
         };
-        if !self.open_plugin.accepted || self.open_plugin.busy {
+        if !self.open_plugin.may_install() {
             return;
         }
         self.open_plugin.busy = true;
@@ -765,5 +777,52 @@ pub fn local_print(
         }
         Some(line) if line.starts_with("error ") => Err(line[6..].to_owned()),
         _ => Err(tr("Відкритий плагін не надіслав друк")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_installed_without_consent_or_twice() {
+        let ui = |accepted, busy| OpenPluginUi { accepted, busy, ..Default::default() };
+        assert!(!OpenPluginUi::default().may_install());
+        assert!(!ui(false, false).may_install() && !ui(true, true).may_install());
+        assert!(ui(true, false).may_install());
+    }
+
+    #[test]
+    fn an_update_is_never_an_older_or_the_same_version() {
+        let release = |version: &str| cloud::obn::Release {
+            tag: format!("v{version}"),
+            version: version.into(),
+            url: String::new(),
+            size: 1,
+            sha256: String::new(),
+            page: String::new(),
+        };
+        let offered = |version: &str| {
+            let ui = OpenPluginUi { release: Some(Ok(release(version))), ..Default::default() };
+            ui.newer_than("0.2.48").map(|r| r.version.clone())
+        };
+        assert_eq!(offered("0.2.49").as_deref(), Some("0.2.49"));
+        assert_eq!(offered("0.2.100").as_deref(), Some("0.2.100"), "порівнюються числа, а не рядки");
+        for version in ["0.2.48", "0.2.47", "0.1.99", "nightly"] {
+            assert_eq!(offered(version), None, "{version}");
+        }
+        let failed = OpenPluginUi { release: Some(Err("x".into())), ..Default::default() };
+        assert!(failed.newer_than("0.2.48").is_none() && OpenPluginUi::default().newer_than("0.2.48").is_none());
+    }
+
+    #[test]
+    fn a_finished_change_reads_the_plugin_version_again() {
+        let running = || OpenPluginUi { busy: true, progress: Some(0.5), outdated: Some(Some("0.2.1".into())), error: Some("old".into()), ..Default::default() };
+        for error in [None, Some(SharedString::from("x"))] {
+            let mut ui = running();
+            ui.settled(error.clone());
+            assert!(!ui.busy && ui.progress.is_none() && ui.outdated.is_none());
+            assert_eq!(ui.error, error);
+        }
     }
 }

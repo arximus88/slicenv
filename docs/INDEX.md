@@ -10,7 +10,7 @@
 | [READY-STRIP.md](READY-STRIP.md) | Смуга «Готово до друку»: порядок перешкод, ширини, куди переїхали прибрані кнопки |
 | [BENCHMARK.md](BENCHMARK.md) | Порівняння ресурсів із Bambu Studio й OrcaSlicer, як відтворити |
 | [PORTING.md](PORTING.md) | macOS і Windows: каталоги, матриця можливостей, що перевірено |
-| [UPSTREAM.md](UPSTREAM.md) | Версії Bambu Studio / Orca і оновлення |
+| [UPSTREAM.md](UPSTREAM.md) | Порядок оновлення каталогу параметрів під нову версію Bambu Studio / Orca |
 | [UI-PERFORMANCE.md](UI-PERFORMANCE.md) | Профілювання інтерфейсу (`SLICENV_PROFILE=1`) |
 | [research/v020-perf.md](research/v020-perf.md) | Швидкість 0.2.0: що ввійшло, числа й умови, що відхилено |
 | [research/v020-code.md](research/v020-code.md) | Огляд коду перед 0.2.0: повтори, баги; нагорі — що зроблено, а що ні |
@@ -18,8 +18,8 @@
 | [PHOTO-MODE.md](PHOTO-MODE.md) | Preview «Фото»: PBR-валики, матеріали філаменту, студійне світло, етапи 2–3 |
 | [MATERIALS-RESEARCH.md](MATERIALS-RESEARCH.md) | Як виглядають філаменти на фото: числа за сімействами, джерела, чого бракує |
 | [WINDOW-FRAME.md](WINDOW-FRAME.md) | Рамка вікна, клієнтські декорації |
-| [IDEAS.md](IDEAS.md) | Ідеї на майбутнє (не реалізовано) |
-| [PLAN-0.3.0.md](PLAN-0.3.0.md) | План 0.3.0: склад, порядок, проби на принтері |
+| [IDEAS.md](IDEAS.md) | Ідеї на майбутнє; зроблене позначено ✅ |
+| [PLAN-0.3.0.md](PLAN-0.3.0.md) | План 0.3.0: склад, стан кожного пункту, чого не порушувати, проби на принтері |
 | [../packaging/README.md](../packaging/README.md) | Пакування для Linux, Windows, macOS |
 | [PUBLISHING.md](PUBLISHING.md) | Публікація у Flathub і AUR, перший реліз, оновлення версій |
 | [research/release-0-2-0-prep.md](research/release-0-2-0-prep.md) | Випуск 0.2.0: порядок для людини, що має оновити сайт |
@@ -81,10 +81,21 @@
 | [research/v020-ux.md](research/v020-ux.md) | UX перед 0.2.0: 50 знахідок; нагорі — що зроблено, а що ні |
 | [research/v020-final-qa.md](research/v020-final-qa.md) | Фінальна перевірка 0.2.0: новачок «було / стало», 12 знахідок з кроками й вагою |
 | [research/preview-sliders.md](research/preview-sliders.md) | Смуги шарів і ходів: що показують інші програми, три макети; у 0.3.0 їх поєднано |
-| [LANGUAGES.md](LANGUAGES.md) | Мови інтерфейсу |
-| [TRANSLATION-COVERAGE.md](TRANSLATION-COVERAGE.md) | Покриття англійського перекладу |
+| [LANGUAGES.md](LANGUAGES.md) | Мови інтерфейсу, переклад партіями, шрифт для китайської |
+| [TRANSLATION-COVERAGE.md](TRANSLATION-COVERAGE.md) | Покриття перекладів |
 | [SETTING-HELP.md](SETTING-HELP.md) | Довідка параметрів |
-| [ILLUSTRATED-HELP.md](ILLUSTRATED-HELP.md) | Ілюстровані підказки й іконки шаблонів |
+| [ILLUSTRATED-HELP.md](ILLUSTRATED-HELP.md) | Ілюстровані підказки й іконки шаблонів: перший проєкт рішення, у кінці — що зроблено |
+
+## Архів досліджень
+
+| Документ | Про що |
+|---|---|
+| [research/skip-objects.md](research/skip-objects.md) | Пропуск об’єктів під час друку: протокол, план, що перевірити на принтері |
+| [research/custom-panels.md](research/custom-panels.md) | Панелі під себе: три рівні налаштування, рекомендація |
+| [research/orca-cloud-2-5.md](research/orca-cloud-2-5.md) | Orca Cloud, набори профілів, неплощинний друк: що брати, а що ні |
+| [research/rtsps-cameras.md](research/rtsps-cameras.md) | Камери X1 / P2S / H2D: RTSPS і H.264 |
+| [research/empty-compatible-printers.md](research/empty-compatible-printers.md) | Філаменти для власного принтера: порожній `compatible_printers` |
+| [research/engine-compare.md](research/engine-compare.md) | Порівняння рушіїв: метрики, вирівнювання налаштувань, фільтр шуму |
 
 ## Походження ресурсів
 

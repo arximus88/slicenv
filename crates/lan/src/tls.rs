@@ -496,6 +496,8 @@ mod tests {
     const ROGUE_LEAF: &[u8] = include_bytes!("../tests/fixtures/rogue_leaf.pem");
     const INT: &[u8] = include_bytes!("../tests/fixtures/int.pem");
     const INT_LEAF: &[u8] = include_bytes!("../tests/fixtures/int_leaf.pem");
+    const FORGED: &[u8] = include_bytes!("../tests/fixtures/forged_leaf.pem");
+    const FORGED_INT: &[u8] = include_bytes!("../tests/fixtures/forged_int_leaf.pem");
     /// 2030-01-01: усередині терміну дії фікстур.
     const NOW: i64 = 1_893_456_000;
 
@@ -595,11 +597,19 @@ mod tests {
             check("TESTSERIAL0002", CA, INT_LEAF, &[], NOW),
             Err(TlsProblem::UnknownIssuer)
         );
-        // Лист, а не CA, у ролі проміжного — відмова.
+        // Сторонній сертифікат у ланцюжку нічого не додає.
         assert_eq!(
             check("TESTSERIAL0002", CA, INT_LEAF, &[LEAF], NOW),
             Err(TlsProblem::UnknownIssuer)
         );
+    }
+
+    /// Власник ключа одного принтера не може видати себе за інший: підписи в ланцюжку справжні й
+    /// ведуть до довіреного CA, а сертифікат принтера — не CA.
+    #[test]
+    fn a_printer_certificate_cannot_sign_another_printer() {
+        assert_eq!(check("TESTSERIAL0009", CA, FORGED, &[LEAF], NOW), Err(TlsProblem::NotCa));
+        assert_eq!(check("TESTSERIAL0009", CA, FORGED_INT, &[INT_LEAF, INT], NOW), Err(TlsProblem::NotCa));
     }
 
     #[test]

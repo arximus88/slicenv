@@ -56,22 +56,40 @@ pub struct PrinterInfo {
 }
 
 /// `print_stats.state`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrintState {
-    #[default]
     Standby,
     Printing,
     Paused,
     Complete,
     Cancelled,
     Error,
+    /// Стан, якого Slicenv не знає; порожній рядок — принтер стану не повідомив.
     Other(String),
+}
+
+/// Доки принтер нічого не сказав, стан невідомий, а не «вільний».
+impl Default for PrintState {
+    fn default() -> Self {
+        Self::Other(String::new())
+    }
+}
+
+/// Чи вільний принтер за всім знімком, а не лише за `print_stats.state`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    /// Стан відомий, і завдання немає.
+    Idle,
+    /// Друк або пауза.
+    Busy,
+    /// Стану немає, він незнайомий або знімок суперечить сам собі.
+    Unknown,
 }
 
 impl PrintState {
     pub fn parse(text: &str) -> Self {
         match text {
-            "standby" | "" => Self::Standby,
+            "standby" => Self::Standby,
             "printing" => Self::Printing,
             "paused" => Self::Paused,
             "complete" => Self::Complete,
@@ -96,6 +114,8 @@ pub struct Heater {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JobStatus {
     pub state: PrintState,
+    /// `virtual_sdcard.is_active`: Klipper зараз виконує файл.
+    pub sd_active: Option<bool>,
     pub filename: String,
     pub message: String,
     /// 0.0–1.0: `virtual_sdcard.progress`, інакше `display_status.progress`.
@@ -116,6 +136,16 @@ pub struct JobStatus {
 }
 
 impl JobStatus {
+    pub fn activity(&self) -> Activity {
+        match self.state {
+            PrintState::Printing | PrintState::Paused => Activity::Busy,
+            PrintState::Other(_) => Activity::Unknown,
+            // Файл виконується, а стан каже, що друку немає: вірити не можна жодному.
+            _ if self.sd_active == Some(true) => Activity::Unknown,
+            PrintState::Standby | PrintState::Complete | PrintState::Cancelled | PrintState::Error => Activity::Idle,
+        }
+    }
+
     /// Вісь у домашній позиції (`homed_axes`).
     pub fn homed(&self, axis: crate::command::Axis) -> bool {
         self.homed_axes
@@ -243,6 +273,7 @@ pub fn job_status(v: &Value) -> Result<JobStatus> {
                 .and_then(Value::as_str)
                 .unwrap_or(""),
         ),
+        sd_active: sd.and_then(|o| o.get("is_active")).and_then(Value::as_bool),
         filename: ps.map(|o| str_of(o, "filename")).unwrap_or_default(),
         message: ps.map(|o| str_of(o, "message")).unwrap_or_default(),
         progress,
@@ -357,6 +388,26 @@ mod tests {
         assert_eq!((s.position, s.part_fan), (None, None));
         assert!(!s.homed(crate::command::Axis::X));
         assert!(job_status(&json!({})).is_err());
+    }
+
+    /// «Вільний» — лише те, що принтер справді назвав вільним.
+    #[test]
+    fn only_a_known_and_consistent_state_is_idle() {
+        let activity = |status: Value| job_status(&json!({ "status": status })).unwrap().activity();
+        for state in ["standby", "complete", "cancelled", "error"] {
+            assert_eq!(activity(json!({"print_stats": {"state": state}})), Activity::Idle, "{state}");
+            let sd = |on: bool| json!({"print_stats": {"state": state}, "virtual_sdcard": {"is_active": on}});
+            assert_eq!(activity(sd(false)), Activity::Idle, "{state}");
+            assert_eq!(activity(sd(true)), Activity::Unknown, "{state}");
+        }
+        for state in ["printing", "paused"] {
+            assert_eq!(activity(json!({"print_stats": {"state": state}})), Activity::Busy, "{state}");
+        }
+        for stats in [json!({}), json!({"state": null}), json!({"state": ""}), json!({"state": "unexpected"})] {
+            assert_eq!(activity(json!({"print_stats": stats})), Activity::Unknown, "{stats}");
+        }
+        assert_eq!(activity(json!({})), Activity::Unknown);
+        assert_eq!(JobStatus::default().activity(), Activity::Unknown);
     }
 
     #[test]

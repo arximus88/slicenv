@@ -1,0 +1,461 @@
+{
+  "options": {
+    "adaptive_layer_height": {
+      "label": "Adaptive Schichthöhe"
+    },
+    "circle_compensation_speed": {
+      "tooltip": "Kreiskompensationsgeschwindigkeit"
+    },
+    "conformal_hub_radius": {
+      "label": "Radius des Mittelbereichs",
+      "tooltip": "Radius des Mittelbereichs, der gewöhnliche geradlinige Füllung verwendet; außerhalb dieses Kreises bleibt die Füllung radial. 0 wählt den Radius automatisch. Ein positiver Wert wird in Millimetern angegeben."
+    },
+    "conformal_infill": {
+      "label": "Konforme Füllung",
+      "tooltip": "Lässt die Füllung der Kontur jeder Schicht folgen, statt parallele Linien zu verwenden. Bei länglichen oder gekrümmten Formen strahlen die Linien von einem Zentrum aus. Gilt für Zig Zag, Cross Zag, Geradlinig, Ausgerichtet geradlinig und Locked-Zag-Haut."
+    },
+    "conformal_link_flip_layers": {
+      "label": "Umgekehrte Schichten",
+      "full_label": "Konforme umgekehrte Schichten",
+      "tooltip": "Anzahl aufeinanderfolgender Schichten, die den Zickzack umkehren (am gegenüberliegenden Rand beginnen). 0 deaktiviert die Umkehrung. Vorwärts 1 und Umgekehrt 1 kehrt jede zweite Schicht um."
+    },
+    "conformal_link_keep_layers": {
+      "label": "Vorwärtsschichten",
+      "full_label": "Konforme Vorwärtsschichten",
+      "tooltip": "Anzahl aufeinanderfolgender Schichten, die den Vorwärts-Zickzack beibehalten. Zusammen mit „Umgekehrte Schichten“ wiederholt sich das Muster: N vorwärts, dann M umgekehrt. 0 bedeutet Umkehrung ab der ersten Schicht."
+    },
+    "conformal_pole": {
+      "label": "Radiales Zentrum",
+      "tooltip": "Woher das radiale Zentrum stammt. „Jede Schicht“ wählt ein Zentrum auf dieser Schicht. „Achse“ legt eine 3D-Linie durch diese Zentren. „Glatte Kurve“ legt eine Kurve an, damit das Zentrum zwischen den Schichten nicht springt."
+    },
+    "conformal_ray_count": {
+      "label": "Anzahl radialer Linien",
+      "tooltip": "Anzahl der radialen Linien um das Zentrum. 0 nutzt die Anzahl aus der Fülldichte. Ein positiver Wert gibt die Anzahl der radialen Linien an, aufgerundet auf eine gerade Zahl von mindestens 4."
+    },
+    "conformal_stagger": {
+      "label": "Schichtversatz",
+      "tooltip": "Wie benachbarte Schichten versetzt werden. „Aus“ stapelt dasselbe Muster. „Abwechselnd“ behält die Linienrichtungen bei, verbindet jede Linie aber mit der benachbarten auf der gegenüberliegenden Seite, was die Schichthaftung verbessert."
+    },
+    "counter_coef_1": {
+      "tooltip": "Konturkoeffizient 1"
+    },
+    "counter_coef_2": {
+      "tooltip": "Konturkoeffizient 2"
+    },
+    "counter_coef_3": {
+      "tooltip": "Konturkoeffizient 3"
+    },
+    "counter_limit_max": {
+      "tooltip": "Maximaler Konturgrenzwert"
+    },
+    "counter_limit_min": {
+      "tooltip": "Minimaler Konturgrenzwert"
+    },
+    "default_nozzle_volume_type": {
+      "tooltip": "Standard-Düsenvolumentyp für Extruder dieses Druckers",
+      "label": "Standard-Düsenvolumentyp"
+    },
+    "diameter_limit": {
+      "tooltip": "Durchmessergrenzwert"
+    },
+    "enable_filament_dynamic_map": {
+      "tooltip": "Filamentzuordnung zu verschiedenen Düsen unterstützen"
+    },
+    "extruder_ams_count": {
+      "label": "AMS-Anzahl pro Extruder",
+      "tooltip": "Anzahl der AMS-Einheiten pro Extruder"
+    },
+    "extruder_clearance_radius": {
+      "label": "Extruder-Freiraumradius"
+    },
+    "extruder_height_gap": {
+      "label": "Extruder-Höhenabstand"
+    },
+    "extruder_nozzle_count": {
+      "label": "Düsenanzahl pro Extruder",
+      "tooltip": "Düsenanzahl pro Extruder"
+    },
+    "extruder_nozzle_volume_type": {
+      "label": "Extruder-Düsenvolumentyp",
+      "tooltip": "Extruder-Düsenvolumentyp"
+    },
+    "extruder_type": {
+      "tooltip": "Diese Einstellung dient nur als Startwert für die manuelle Kalibrierung von Pressure Advance. Bowden-Extruder haben meist höhere PA-Werte. Auf das normale Slicen hat sie keinen Einfluss."
+    },
+    "extruder_variant_list": {
+      "label": "Extruder-Variantenliste",
+      "tooltip": "Extruder-Variantenliste"
+    },
+    "filament_extruder_variant": {
+      "label": "Extruder-Variante des Filaments",
+      "tooltip": "Extruder-Variante des Filaments"
+    },
+    "filament_long_retractions_when_ec": {
+      "label": "Langer Rückzug beim Extruderwechsel"
+    },
+    "filament_map_2": {
+      "label": "Erweiterte Filamentzuordnung für Mehrfachdüsen",
+      "tooltip": "Filamentzuordnung zum Index, bestimmt durch Extruder und Düsenvolumentyp"
+    },
+    "filament_map_mode": {
+      "tooltip": "Filamentzuordnungsmodus als Plattenparameter"
+    },
+    "filament_retraction_distances_when_ec": {
+      "label": "Rückzugslänge beim Extruderwechsel"
+    },
+    "filament_scarf_gap": {
+      "sidetext": "mm/%"
+    },
+    "filament_scarf_height": {
+      "sidetext": "mm/%"
+    },
+    "filament_self_index": {
+      "label": "Eigener Filamentindex",
+      "tooltip": "Eigener Filamentindex"
+    },
+    "has_filament_switcher": {
+      "tooltip": "Ob ein Filamentwechsler am Drucker angeschlossen ist"
+    },
+    "head_wrap_detect_zone": {
+      "label": "Erkennungszone für Druckkopf-Umwicklung"
+    },
+    "hole_coef_1": {
+      "tooltip": "Lochkoeffizient 1"
+    },
+    "hole_coef_2": {
+      "tooltip": "Lochkoeffizient 2"
+    },
+    "hole_coef_3": {
+      "tooltip": "Lochkoeffizient 3"
+    },
+    "hole_limit_max": {
+      "tooltip": "Maximaler Lochgrenzwert"
+    },
+    "hole_limit_min": {
+      "tooltip": "Minimaler Lochgrenzwert"
+    },
+    "inherits": {
+      "tooltip": "Name des übergeordneten Profils"
+    },
+    "layer_time_smoothing": {
+      "label": "Glättung der Schichtzeit"
+    },
+    "layer_time_smoothing_threshold": {
+      "label": "Schwellenwert für Schichtzeit-Glättung"
+    },
+    "locked_skeleton_infill_pattern": {
+      "label": "Skelett-Füllmuster"
+    },
+    "locked_skin_infill_pattern": {
+      "label": "Haut-Füllmuster"
+    },
+    "machine_max_speed_e": {
+      "tooltip": "Maximale Geschwindigkeit der E-Achse"
+    },
+    "machine_max_speed_x": {
+      "tooltip": "Maximale Geschwindigkeit der X-Achse"
+    },
+    "machine_max_speed_y": {
+      "tooltip": "Maximale Geschwindigkeit der Y-Achse"
+    },
+    "machine_max_speed_z": {
+      "tooltip": "Maximale Geschwindigkeit der Z-Achse"
+    },
+    "master_extruder_id": {
+      "label": "Haupt-Extruder-ID",
+      "tooltip": "Standard-Extruder-ID zum Einsetzen des Filaments"
+    },
+    "modifier_ignore_infill": {
+      "label": "Fülleinstellungen ignorieren",
+      "full_label": "Modifizierer ignoriert Fülleinstellungen",
+      "tooltip": "Fülleinstellungen dieses Modifizierers nicht anwenden (Muster, Dichte, konforme Füllung und zugehörige Optionen). Wände und andere Überschreibungen gelten weiterhin. Die Füllung wird vom übergeordneten Bereich übernommen."
+    },
+    "nozzle_volume_type": {
+      "tooltip": "Düsenvolumentyp"
+    },
+    "periodic_modifier": {
+      "label": "Periodischer Modifizierer",
+      "tooltip": "Wendet diesen Modifizierer in einem wiederkehrenden Schichtzyklus an. Auf übersprungenen Schichten wird er ignoriert, als wäre er nicht vorhanden."
+    },
+    "periodic_modifier_apply_layers": {
+      "label": "Anwenden für",
+      "full_label": "Periodischer Modifizierer: Anwendungsschichten",
+      "tooltip": "Anzahl aufeinanderfolgender Schichten in jedem Zyklus, auf denen dieser Modifizierer vollständig angewendet wird. Der Zyklus beginnt bei Schicht 0: erst „Anwenden für“, dann „Überspringen für“."
+    },
+    "periodic_modifier_skip_layers": {
+      "label": "Überspringen für",
+      "full_label": "Periodischer Modifizierer: übersprungene Schichten",
+      "tooltip": "Anzahl aufeinanderfolgender Schichten, auf denen dieser Modifizierer nicht angewendet wird. 0 bedeutet, dass der Modifizierer auf jeder Schicht angewendet wird."
+    },
+    "physical_extruder_map": {
+      "label": "Logischen Extruder auf physischen Extruder abbilden",
+      "tooltip": "Logischen Extruder auf physischen Extruder abbilden"
+    },
+    "print_extruder_id": {
+      "label": "Druck-Extruder-ID",
+      "tooltip": "Druck-Extruder-ID"
+    },
+    "print_extruder_variant": {
+      "label": "Extruder-Variante des Drucks",
+      "tooltip": "Extruder-Variante des Drucks"
+    },
+    "printer_extruder_id": {
+      "label": "Drucker-Extruder-ID",
+      "tooltip": "Drucker-Extruder-ID"
+    },
+    "printer_extruder_variant": {
+      "label": "Extruder-Variante des Druckers",
+      "tooltip": "Extruder-Variante des Druckers"
+    },
+    "printer_model": {
+      "tooltip": "Druckertyp"
+    },
+    "seam_slope_gap": {
+      "sidetext": "mm/%"
+    },
+    "seam_slope_start_height": {
+      "sidetext": "mm/%"
+    },
+    "sub_top_surface_pattern": {
+      "tooltip": "Linienmuster der massiven Schicht, die eine sichtbare Oberseite trägt. Ihre Linien können durchdrücken und die Oberseite zeichnen, daher liefert ein monotones Muster das glatteste Ergebnis. Der gesamte massive Bereich, den eine Oberseite erreicht, nutzt dieses Muster, nicht nur der Bereich direkt darunter."
+    },
+    "wall_infill_order": {
+      "label": "Reihenfolge von Wand und Füllung"
+    },
+    "extruder_nozzle_stats": {
+      "label": "Extruder-Düsenstatistik",
+      "tooltip": "Anzahl physischer Düsen pro Extruder, aufgeschlüsselt nach Düsenvolumentyp."
+    }
+  },
+  "plain": {
+    "alternate_extra_wall": {
+      "effect": "Festigkeit: Schichten halten besser zusammen bei wenig zusätzlicher Druckzeit."
+    },
+    "bottom_color_penetration_layers": {
+      "effect": "Farbtiefe: wie viele Schichten die Farbe von unten nach oben reicht."
+    },
+    "bottom_shell_layers": {
+      "effect": "Festigkeit und Dichtheit des Bodens: mehr Schichten sind stabiler, aber langsamer."
+    },
+    "bottom_shell_thickness": {
+      "effect": "Festigkeit des Bodens: Die Engine fügt Schichten hinzu, wenn sie für diese Dicke nicht ausreichen."
+    },
+    "bottom_surface_pattern": {
+      "effect": "Aussehen der Unterseite. Die Festigkeit ändert sich kaum."
+    },
+    "bridge_speed": {
+      "effect": "Qualität von Brücken: wie gleichmäßig der Kunststoff eine Lücke überspannt."
+    },
+    "brim_type": {
+      "effect": "Druckbetthaftung: ein dünner Rand rund um das Teil, der nach dem Drucken abgebrochen wird."
+    },
+    "brim_width": {
+      "effect": "Druckbetthaftung: Ein breiterer Rand hält besser, lässt sich aber langsamer entfernen."
+    },
+    "cool_plate_temp": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "cool_plate_temp_initial_layer": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "default_acceleration": {
+      "effect": "Zeit und Qualität: höher ist schneller, kann aber Wellen an Ecken hinterlassen."
+    },
+    "enable_prime_tower": {
+      "effect": "Saubere Farben: ein Turm, der die Düse nach einem Filamentwechsel reinigt. Kostet Zeit und Kunststoff."
+    },
+    "enable_support": {
+      "effect": "Ob in der Luft hängende Teile gedruckt werden können. Kostet Zeit, Kunststoff und hinterlässt Spuren nach dem Entfernen."
+    },
+    "eng_plate_temp": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "eng_plate_temp_initial_layer": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "filament_flow_ratio": {
+      "effect": "Genauigkeit und Aussehen: zu wenig hinterlässt Lücken, zu viel bildet Knubbel."
+    },
+    "filament_max_volumetric_speed": {
+      "effect": "Wie schnell sich dieser Kunststoff maximal drucken lässt. Bei einem zu hohen Wert werden Wände schwach und lückenhaft."
+    },
+    "filament_retraction_length": {
+      "effect": "Fädenziehen: mehr Rückzug ist sauberer, zu viel verstopft die Düse."
+    },
+    "filament_z_hop": {
+      "effect": "Verhindert, dass die Düse das Teil streift: Sie hebt vor Bewegungen ab. Kann Fädenziehen verstärken."
+    },
+    "fill_multiline": {
+      "effect": "Festigkeit: Jede Fülllinie wird mehrfach nebeneinander gedruckt."
+    },
+    "flush_into_infill": {
+      "effect": "Spart Kunststoff: Farbreste landen im Inneren des Teils statt im Abfall."
+    },
+    "flush_into_objects": {
+      "effect": "Spart Kunststoff, aber dieses Objekt wird mehrfarbig: Farbreste landen darin."
+    },
+    "flush_into_support": {
+      "effect": "Spart Kunststoff: Farbreste landen in den Stützen statt im Abfall."
+    },
+    "fuzzy_skin": {
+      "effect": "Aussehen und Haptik: Wände werden rau. Maße sind weniger genau und der Druck dauert länger."
+    },
+    "hot_plate_temp": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "hot_plate_temp_initial_layer": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "infill_direction": {
+      "effect": "Festigkeit nach Richtung: der Winkel, in dem die Fülllinien verlaufen."
+    },
+    "infill_wall_overlap": {
+      "effect": "Festigkeit: wie weit die Füllung in die Wand greift. Zu wenig löst sich ab, zu viel drückt außen durch."
+    },
+    "initial_layer_print_height": {
+      "effect": "Druckbetthaftung: Eine dickere erste Schicht verzeiht ein unebenes Druckbett, eine dünnere ergibt eine glattere Unterseite."
+    },
+    "initial_layer_speed": {
+      "effect": "Druckbetthaftung: langsamer ist sicherer."
+    },
+    "inner_wall_speed": {
+      "effect": "Zeit: Diese Wände liegen innen und können schneller gedruckt werden."
+    },
+    "internal_solid_infill_pattern": {
+      "effect": "Festigkeit und Sauberkeit der massiven Schichten im Inneren. Von außen nicht sichtbar."
+    },
+    "internal_solid_infill_speed": {
+      "effect": "Zeit: Diese Schichten liegen innen und beeinflussen das Aussehen nicht."
+    },
+    "ironing_type": {
+      "effect": "Aussehen: Die Düse fährt noch einmal über die Oberseite, um sie zu glätten. Der Druck dauert länger."
+    },
+    "layer_height": {
+      "effect": "Zeit und Qualität: dünnere Schichten ergeben glattere Schrägen, dauern aber länger; dickere sind schneller und gröber."
+    },
+    "line_width": {
+      "effect": "Festigkeit und Details: breitere Linien sind stabiler, schmalere zeigen feinere Details."
+    },
+    "nozzle_temperature": {
+      "effect": "Festigkeit und Sauberkeit: heißer verbindet Schichten besser, zieht aber mehr Fäden; kühler wirkt umgekehrt."
+    },
+    "nozzle_temperature_initial_layer": {
+      "effect": "Haftung der ersten Schicht: etwas heißer ist sicherer."
+    },
+    "only_one_wall_first_layer": {
+      "effect": "Aussehen der Unterseite: Eine einzelne Wand lässt mehr vom Muster der ersten Schicht sichtbar."
+    },
+    "only_one_wall_top": {
+      "effect": "Aussehen der Oberseite: Eine einzelne Wand lässt mehr vom Oberseitenmuster sichtbar."
+    },
+    "outer_wall_acceleration": {
+      "effect": "Qualität: niedriger ergibt sauberere Ecken auf der sichtbaren Oberfläche."
+    },
+    "outer_wall_speed": {
+      "effect": "Qualität und Zeit: langsamer ergibt eine sauberere sichtbare Oberfläche, schneller verkürzt den Druck, kann aber Wellen hinterlassen."
+    },
+    "print_sequence": {
+      "effect": "Reihenfolge: alle Teile gemeinsam Schicht für Schicht oder nacheinander. Letzteres zieht weniger Fäden, braucht aber Platz zwischen den Teilen."
+    },
+    "raft_layers": {
+      "effect": "Druckbetthaftung: eine zusätzliche Basis unter dem Teil. Langsamer, mehr Kunststoff, rauere Unterseite."
+    },
+    "reduce_crossing_wall": {
+      "effect": "Saubere Oberflächen: Die Düse umfährt Wände, sodass weniger Fäden entstehen. Der Druck dauert etwas länger."
+    },
+    "seam_position": {
+      "effect": "Aussehen: wo die sichtbare Linie verläuft, an der jede Schicht entlang der Wand beginnt."
+    },
+    "skirt_loops": {
+      "effect": "Sauberer Start: Linien rund um das Teil, die die Düse vorbereiten."
+    },
+    "slow_down_for_layer_cooling": {
+      "effect": "Qualität kleiner Teile: Jede Schicht hat Zeit zum Abkühlen, aber der Druck dauert länger."
+    },
+    "sparse_infill_density": {
+      "effect": "Festigkeit, Gewicht und Zeit: dichter ist stabiler, aber schwerer und langsamer. 10–20 % reichen für Alltagsteile; über 50 % sind selten nötig."
+    },
+    "sparse_infill_pattern": {
+      "effect": "Festigkeit und Zeit: gitterartige und 3D-Muster tragen Lasten aus allen Richtungen, einfache Linien sind schneller."
+    },
+    "sparse_infill_speed": {
+      "effect": "Zeit: Die Füllung ist unsichtbar, daher lässt sich hier am sichersten beschleunigen."
+    },
+    "spiral_mode": {
+      "effect": "Für Vasen: eine einzige durchgehende Wand ohne Naht, Füllung oder Oberseite. Glatt, aber nicht stabil."
+    },
+    "supertack_plate_temp": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "supertack_plate_temp_initial_layer": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "support_on_build_plate_only": {
+      "effect": "Spuren am Teil: Stützen wachsen nur vom Druckbett, niemals vom Modell selbst."
+    },
+    "support_threshold_angle": {
+      "effect": "Menge der Stützen: Ein kleinerer Winkel bedeutet weniger Stützen, aber Überhänge können durchhängen."
+    },
+    "support_top_z_distance": {
+      "effect": "Entfernen und Aussehen: Ein größerer Abstand löst sich leichter, ein kleinerer ergibt eine glattere Oberfläche."
+    },
+    "support_type": {
+      "effect": "Entfernen und Kunststoff: Baumstützen lösen sich leichter und verbrauchen weniger, normale tragen flache Bereiche besser."
+    },
+    "textured_plate_temp": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "textured_plate_temp_initial_layer": {
+      "effect": "Druckbetthaftung: Ein wärmeres Druckbett hält besser, zu heiß verdirbt die Unterseite."
+    },
+    "timelapse_type": {
+      "effect": "Nur für Video: wie sich der Druckkopf für Zeitraffer-Aufnahmen bewegt. Kann Zeit kosten."
+    },
+    "top_color_penetration_layers": {
+      "effect": "Farbtiefe: wie viele Schichten die Farbe von oben nach unten reicht."
+    },
+    "top_one_wall_type": {
+      "effect": "Aussehen der Oberseite: Eine einzelne Wand lässt mehr Platz für das Muster. Die Festigkeit ändert sich kaum."
+    },
+    "top_shell_layers": {
+      "effect": "Geschlossene Oberseite und Festigkeit: bei zu wenigen Schichten scheint die Füllung durch."
+    },
+    "top_shell_thickness": {
+      "effect": "Geschlossene Oberseite: Die Engine fügt Schichten hinzu, wenn sie für diese Dicke nicht ausreichen."
+    },
+    "top_surface_pattern": {
+      "effect": "Aussehen der Oberseite. Die Festigkeit ändert sich kaum."
+    },
+    "top_surface_speed": {
+      "effect": "Aussehen der Oberseite und Zeit: langsamer ist glatter."
+    },
+    "travel_speed": {
+      "effect": "Zeit: wie schnell sich der Kopf ohne zu drucken bewegt. Zu schnell kann ein dünnes Teil umwerfen."
+    },
+    "wall_generator": {
+      "effect": "Qualität dünner Teile: Arachne druckt schmale Wände und Schrift besser, Classic ist vorhersehbarer."
+    },
+    "wall_loops": {
+      "effect": "Festigkeit: mehr Wände machen ein Teil stabiler, kosten aber mehr Kunststoff und Zeit. Das zählt mehr als die Fülldichte."
+    },
+    "wall_sequence": {
+      "effect": "Genauigkeit und Überhänge: Außenwand zuerst ergibt genauere Maße, innere Wand zuerst ergibt sauberere Überhänge."
+    }
+  },
+  "titles": {
+    "Global monotonic line": "Globale monotone Linie",
+    "Each layer": "Jede Schicht",
+    "Smooth curve": "Glatte Kurve",
+    "Alternate": "Abwechselnd",
+    "Limited": "Begrenzt",
+    "Marlin(legacy)": "Marlin (veraltet)",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
+}

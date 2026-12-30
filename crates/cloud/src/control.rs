@@ -243,12 +243,14 @@ impl Control {
             }
             Self::Nozzle(target) => {
                 let profile = known(ctx)?;
-                check_target(target, profile.nozzle_max, "сопла")?;
+                let max = profile.nozzle_max;
+                ensure!(target_fits(target, max), "Температура сопла: 0 (вимк.) або {MIN_TARGET}..={max} °C");
                 gcode(format!("M104 S{target}\n"))
             }
             Self::Bed(target) => {
                 let profile = known(ctx)?;
-                check_target(target, profile.bed_max, "столу")?;
+                let max = profile.bed_max;
+                ensure!(target_fits(target, max), "Температура столу: 0 (вимк.) або {MIN_TARGET}..={max} °C");
                 if ctx.caps.mqtt_bed {
                     json!({"print":{"command":"set_bed_temp","temp":target,"sequence_id":seq}})
                 } else {
@@ -316,12 +318,8 @@ fn known(ctx: &ControlContext) -> Result<Profile> {
         None => bail!("Модель принтера невідома: команда заблокована"),
     }
 }
-fn check_target(target: u16, max: u16, what: &str) -> Result<()> {
-    ensure!(
-        target == 0 || (MIN_TARGET..=max).contains(&target),
-        "Температура {what}: 0 (вимк.) або {MIN_TARGET}..={max} °C"
-    );
-    Ok(())
+fn target_fits(target: u16, max: u16) -> bool {
+    target == 0 || (MIN_TARGET..=max).contains(&target)
 }
 
 #[cfg(test)]

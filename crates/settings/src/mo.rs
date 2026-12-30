@@ -67,6 +67,10 @@ impl Catalog {
         }
     }
 
+    pub(crate) fn into_strings(self) -> HashMap<String, String> {
+        self.strings
+    }
+
     pub fn len(&self) -> usize {
         self.strings.len()
     }
@@ -93,6 +97,8 @@ pub fn engine_catalog(binary: &Path, lang: &str) -> Catalog {
         if let Some(parent) = dir.parent() {
             roots.push(parent.join("resources"));
             roots.push(parent.join("Resources"));
+            // Пакети дистрибутивів: `/usr/bin/orca-slicer` → `/usr/share/OrcaSlicer`.
+            roots.extend(["OrcaSlicer", "BambuStudio"].map(|app| parent.join("share").join(app)));
         }
     }
     let mut catalog = Catalog::default();
@@ -287,6 +293,25 @@ mod tests {
         let def = &orca.options["initial_layer_print_height"];
         assert_eq!(def.uk.label, bambu.options["initial_layer_print_height"].uk.label);
         assert_eq!(def.label(crate::Locale::En), "First layer height");
+    }
+
+    #[test]
+    fn engine_words_come_from_its_own_catalog_first() {
+        let root = std::env::temp_dir().join(format!("slicenv-words-{}", std::process::id()));
+        // Пакет дистрибутива: `/usr/bin/orca-slicer` і `/usr/share/OrcaSlicer`.
+        let i18n = root.join("share/OrcaSlicer/i18n/pt_BR");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(&i18n).unwrap();
+        std::fs::write(i18n.join("OrcaSlicer.mo"), mo(&[("Layer height", "Altura 100%%")])).unwrap();
+        let binary = root.join("bin/orca-slicer");
+        std::fs::write(&binary, "").unwrap();
+        let words = crate::Words::for_engine(&binary);
+        assert_eq!(words.get(crate::Locale::PtBr, "Layer height"), Some("Altura 100%"));
+        // Чого рушій не має — вшитий каталог.
+        assert_eq!(words.get(crate::Locale::PtBr, "Wall loops"), Some("Voltas da parede"));
+        assert_eq!(words.get(crate::Locale::De, "Layer height"), Some("Schichthöhe"));
+        assert_eq!(words.get(crate::Locale::Uk, "Layer height"), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// `SLICENV_TEST_ENGINE=<шлях до бінарника> SLICENV_TEST_KIND=orca|bambu cargo test -p settings

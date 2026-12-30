@@ -189,9 +189,7 @@ impl Journal {
         }
         let strict = record.verified
             && record.copy_intact()
-            && record.layers.is_some()
-            && layers(record, seen) == Some(true)
-            && seen.layers.is_some()
+            && matches!(layer_counts(record, seen), (Some(ours), Some(theirs)) if ours == theirs)
             && plate_agrees(record, seen)
             && match record.route {
                 Route::Lan => task.is_none_or(|t| t == "0"),
@@ -218,10 +216,15 @@ fn end(record: &mut Record) {
     let _ = record.save();
 }
 
+/// Кількість шарів у записі й на принтері; нуль нічого не каже, як і відсутня.
+fn layer_counts(record: &Record, seen: &Seen) -> (Option<u32>, Option<u32>) {
+    (record.layers.filter(|n| *n > 0), seen.layers.filter(|n| *n > 0))
+}
+
 /// `Some(true)` — кількість шарів не заперечує збігу. Bambu завжди її повідомляє, тож без неї
 /// висновку немає; Klipper — лише з `SET_PRINT_STATS_INFO`, зате там назва є шляхом файлу.
 fn layers(record: &Record, seen: &Seen) -> Option<bool> {
-    match (record.layers, seen.layers.filter(|n| *n > 0)) {
+    match layer_counts(record, seen) {
         (Some(ours), Some(theirs)) => Some(ours == theirs),
         _ => (record.route == Route::Klipper).then_some(true),
     }

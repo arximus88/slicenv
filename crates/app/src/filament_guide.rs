@@ -602,7 +602,7 @@ impl FilamentGuide {
         let fan = match f.fan {
             [0, 0] => tr("вимкнено"),
             [100, 100] => tr("увімкнено"),
-            [lo, hi] => format!("{lo}–{hi} %"),
+            [lo, hi] => format!("{lo}–{}", crate::i18n::percent(hi)),
         };
         let hours = range([f.drying[2], f.drying[3]], &tr("год"));
         let drying = format!(
@@ -668,7 +668,7 @@ impl FilamentGuide {
                     .child(row("AMS", tr(if f.ams { "сумісний" } else { "несумісний" })))
                     .child(row("Сушіння", drying))
                     .when(f.dry_box, |d| d.child(row("Зберігання", tr("друкувати з осушувачем"))))
-                    .children(f.water.map(|w| row("Вбирає води", format!("{} %", number(w)))))
+                    .children(f.water.map(|w| row("Вбирає води", crate::i18n::percent(w))))
                     .children(f.shore.clone().map(|s| row("Твердість (Шор)", s))),
             )
             .child(

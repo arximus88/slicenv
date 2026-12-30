@@ -1,0 +1,42 @@
+{
+  "orca_commit": "d28c71c485cf51949c5ed4f6ee59998b7f17566c",
+  "bambu_commit": "79df7ae309be398ed30c9f397c13c9911c2edc57",
+  "strings": 2316,
+  "languages": {
+    "de": {
+      "translated": 2180,
+      "sha256": {
+        "OrcaSlicer_de.po": "f5dafa98c3d57e6801e462089c1a5a2858aebb7f14c43a8ce3501fd48136269a",
+        "BambuStudio_de.po": "bca70b86e924581ac394ebc311f68e378ec812f705e7919447f57bb5bcd7dffe"
+      }
+    },
+    "es": {
+      "translated": 2177,
+      "sha256": {
+        "OrcaSlicer_es.po": "682052943bfbfa688d76959bed46e505fd347e5fcc3d5e1f9cc451b1d435903d",
+        "BambuStudio_es.po": "1ed46fd5de58f0d596c798a32fbbf68a865626b6da0757e81ff9d7144877a937"
+      }
+    },
+    "fr": {
+      "translated": 2181,
+      "sha256": {
+        "OrcaSlicer_fr.po": "d2c89e6ce3c2cc825a8b3f20319d83df520350849ca1d99cb1ea74941c6573c9",
+        "BambuStudio_fr.po": "e9286300e6fc30b677c5f8ed4550a74f070bafbfef73f55d41cd401829774d3e"
+      }
+    },
+    "pt-BR": {
+      "translated": 2180,
+      "sha256": {
+        "OrcaSlicer_pt_BR.po": "eb8a628e51db9c87e118d05e0a67f0cf5f1ef4f1d26e86540e9830363aaf0280",
+        "BambuStudio_pt_BR.po": "da23897e05a6a61a6b728184d96e262eb445d36c834ef2331b6a87b1cc62d241"
+      }
+    },
+    "zh-CN": {
+      "translated": 2201,
+      "sha256": {
+        "OrcaSlicer_zh_CN.po": "d2345bffba55268140b7abb91d4b618c13956d7c4338ef3b43d8b5d55d4abc39",
+        "BambuStudio_zh_CN.po": "a52bb35def4347d2bf7803b64358b0e432cce970e171e3cf96fd920c5f0b045a"
+      }
+    }
+  }
+}

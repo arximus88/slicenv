@@ -1,14 +1,12 @@
 //! Менеджер рушіїв: офіційні збірки Bambu Studio й OrcaSlicer з GitHub, кожна версія у
 //! власній теці `<дані Slicenv>/engines/<родина>/<версія>/` з `manifest.json`.
-//! Порт `crates/slicer/tools/manage_engines.py` на Rust, щоб працювати без Python і на
-//! Windows/macOS.
 //!
 //! - Linux: AppImage (unsquashfs або `--appimage-extract`), tar-архіви.
 //! - Windows: portable `.zip` (Orca `*_Windows_*_portable.zip`, Bambu `*_win-*.zip`) —
 //!   без інсталятора, прав адміністратора, реєстру й ярликів.
 //! - macOS: `.dmg` через `hdiutil` (лише в коді — **на справжньому Mac не перевірено**).
 //!
-//! Безпека як у Python-версії: лише офіційні репозиторії, обов’язковий SHA-256 з метаданих
+//! Безпека: лише офіційні репозиторії, обов’язковий SHA-256 з метаданих
 //! GitHub, жодних шляхів і посилань за межі теки версії, атомарна заміна через `.staging`,
 //! активний рушій у `engines.json` не змінюється.
 use std::{
@@ -76,7 +74,7 @@ pub(crate) enum Op {
     Remove { family: String, version: String },
 }
 
-/// Подія прогресу в тому самому форматі, що й NDJSON Python-менеджера.
+/// Подія прогресу: стадія, завантажені байти й відсоток.
 pub(crate) type Events<'a> = &'a mut dyn FnMut(Value);
 
 pub(crate) fn run(op: &Op, events: Events<'_>, cancel: &AtomicBool) -> Result<Value> {
@@ -215,7 +213,7 @@ pub(crate) fn asset_matches(os: Os, arch: Arch, name: &str) -> bool {
     }
 }
 
-/// stable / beta / nightly — як `classify_release_channel` у Python.
+/// stable / beta / nightly за тегом і назвою випуску.
 pub(crate) fn classify_channel(tag: &str, name: &str, prerelease: bool) -> &'static str {
     let text = format!("{tag} {name}").to_lowercase();
     if text.contains("nightly")

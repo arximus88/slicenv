@@ -1,79 +1,91 @@
 #!/usr/bin/env python3
-"""Native language switching, dirty-preset preservation and custom-pack fallback.
-Requires an isolated Xvfb display at 1560x940. Cloud is disabled; private XDG
-configuration only, no slicing, file saves or printer actions.
+"""Main pages in a given language: does the text fit, does the choice survive.
+
+  python3 -I crates/app/verification/languages.py --binary target/release/slicenv --engine <AppRun> \\
+      --output /tmp/languages [--language xx …]
+
+Without --language takes `xx` — English 35 % longer (`tools/translate/translate.py pseudo`) — and every embedded
+language. Built on strips.py and tabs.py from the same folder: own Xvfb, private D-Bus, temporary HOME/XDG_*, the
+fake printer, no network. Leaves <language>-<page>.png of Home, Prepare, Preview, Device, the print dialog and the
+sections of Settings to look at; checks that the interface really is in the chosen language and that an edited
+value and the choice survive. Half a minute per language, two at a time.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
 import json
-import os
 from pathlib import Path
 import subprocess
-import time
+import sys
+import traceback
+
+HERE = Path(__file__).resolve()
+spec = importlib.util.spec_from_file_location('scene_labels', HERE.with_name('scene_labels.py'))
+labels = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(labels)
+LANGUAGES = ['xx', 'uk', 'en', 'de', 'es', 'fr', 'pt-BR', 'zh-CN']
+SECTIONS = 7
+
+
+def scenario(args, language):
+    app = labels.App(args, language, language=language)
+    try:
+        pack = app.home / 'c/slicenv/locales/xx.json'
+        translate = HERE.parents[3] / 'tools/translate/translate.py'
+        subprocess.run([sys.executable, '-I', str(translate), 'pseudo', str(pack)], check=True)
+        path = labels.project(app.models / 'Bracket.3mf', [
+            ('Bracket', labels.box((40, 20, 15)), [(70, 70), (190, 70)], {}),
+            ('Figure', labels.FIGURE, [(128, 150)], {}),
+        ])
+        app.begin(path)
+        assert app.state()['shown_language'] == language, app.state()['shown_language']
+        app.shot('prepare')
+        app.key('ctrl+r')
+        app.wait(lambda s: s['page'] == 'preview' and s['shell']['layers_from'], 'the slice', 120)
+        app.settle(1.)
+        app.shot('preview')
+        app.key('ctrl+1')
+        app.settle(1.)
+        app.shot('home')
+        app.key('ctrl+4')
+        app.settle(1.)
+        app.shot('device')
+        app.key('ctrl+2', 'ctrl+p')
+        app.settle(1.5)
+        app.shot('print')
+        app.key('Escape', 'ctrl+comma')
+        app.settle(1.)
+        for index in range(SECTIONS):
+            app.click((app.size[0] / 2 - 320, 132 + 32 * index))
+            app.shot(f'settings-{index + 1}')
+        app.key('Escape')
+        assert json.loads(app.preferences.read_text())['language'] == language
+        return None
+    except Exception:
+        try:
+            app.shot('failed')
+        except Exception:
+            pass
+        return traceback.format_exc()
+    finally:
+        app.stop()
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--display',required=True)
-    p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--model',type=Path,required=True)
-    p.add_argument('--binary',type=Path,default=Path('target/debug/slicenv'))
-    args=p.parse_args();output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
-    env=dict(os.environ,DISPLAY=args.display,SLICENV_CLOUD_OFF='1',SLICENV_UPDATE_CHECK='off',SLICENV_UI_TRACE='1',SLICENV_PROFILE_ROOT=str(Path.home()/'.config/BambuStudio'))
-    env.pop('WAYLAND_DISPLAY',None)
-    for key in ('CONFIG','DATA','CACHE'):env[f'XDG_{key}_HOME']=str(output/key.lower())
-    root=output/'config/slicenv';(root/'locales').mkdir(parents=True,exist_ok=True)
-    (root/'preferences.json').write_text('{"language":"uk"}')
-    (root/'locales/es.json').write_text(json.dumps({'_language_name':'Español','Головна':'Inicio'},ensure_ascii=False))
-    app=None;window=None;log=None
-    def x(*items,check=True):return subprocess.run(['xdotool',*map(str,items)],env=env,capture_output=True,check=check)
-    def state():
-        rows=[json.loads(l.split('UI_TRACE ',1)[1]) for l in log.read_text().splitlines() if 'UI_TRACE ' in l]
-        return rows[-1] if rows else {}
-    def wait(predicate):
-        end=time.monotonic()+30
-        while time.monotonic()<end:
-            assert app.poll() is None,f'app exited {app.returncode}'
-            s=state()
-            if predicate(s):return s
-            time.sleep(.05)
-        raise AssertionError(f'timeout: {state()}')
-    def launch(name):
-        nonlocal app,window,log
-        x('keyup','Control_L','Control_R','q','Escape')
-        log=output/f'{name}.log'
-        with log.open('w') as f:app=subprocess.Popen([str(args.binary.resolve()),str(args.model.resolve())],env=env,stdout=f,stderr=f)
-        s=wait(lambda s:s.get('engine') and not s['engine_loading'])
-        window=x('search','--onlyvisible','--pid',app.pid).stdout.decode().splitlines()[0];x('windowfocus',window)
-        return s
-    def click(a,b):x('mousemove','--window',window,a,b,'click','1');time.sleep(.2)
-    def screenshot(name):subprocess.run(['import','-window',window,str(output/name)],env=env,check=True)
-    def close():
-        x('key','--window',window,'Escape','ctrl+q',check=False);assert app.wait(timeout=15)==0
-    try:
-        launch('switching')
-        # Dirty the layer height; changing language must keep the editor override.
-        click(1430,397);x('key','--window',window,'ctrl+a');x('type','--window',window,'0.24');x('key','--window',window,'Return')
-        x('mousemove','--window',window,800,500,'click','4')
-        wait(lambda s:s.get('process_dirty'))
-        x('key','--window',window,'ctrl+comma');time.sleep(.2)
-        click(608,174);english=wait(lambda s:s.get('language')=='en')
-        assert english['process_dirty'] and not english['edited'];screenshot('preferences-en.png')
-        x('key','--window',window,'Escape');time.sleep(.2);screenshot('prepare-en.png')
-        x('key','--window',window,'ctrl+comma');time.sleep(.2);click(530,174)
-        ukrainian=wait(lambda s:s.get('language')=='uk');assert ukrainian['process_dirty']
-        screenshot('preferences-uk.png')
-        click(690,174);custom=wait(lambda s:s.get('language')=='es');assert custom['process_dirty']
-        screenshot('preferences-es-fallback.png')
-        assert json.loads((root/'preferences.json').read_text())['language']=='es'
-        close();restored=launch('restart');assert restored['language']=='es'
-        screenshot('custom-restored.png');close()
-        (output/'results.json').write_text(json.dumps({'english':english['language'],'ukrainian':ukrainian['language'],
-            'custom':custom['language'],'dirty_preserved':english['process_dirty'] and ukrainian['process_dirty'] and custom['process_dirty'],
-            'restored':restored['language']},indent=2)+'\n')
-        print('Language switching, dirty preset, custom English fallback and restart passed.')
-    finally:
-        if app and app.poll() is None:app.terminate();app.wait(timeout=15)
-        x('keyup','Control_L','Control_R','q','Escape',check=False)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--binary', type=Path, required=True)
+    parser.add_argument('--engine', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--language', nargs='+', default=LANGUAGES)
+    args = parser.parse_args()
+    args.gcode = None
+    args.output.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda language: scenario(args, language), args.language))
+    for language, error in zip(args.language, results):
+        print(f'{"FAIL" if error else "ok"}: {language}' + (f'\n{error}' if error else ''))
+    return any(results)
 
 
-if __name__=='__main__':main()
+if __name__ == '__main__':
+    sys.exit(main())

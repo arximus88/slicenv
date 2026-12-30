@@ -268,7 +268,7 @@ impl Workspace {
             return Some(match percent {
                 Some(percent) => crate::tr_format!(
                     "Модель не вміщується на стіл. Найбільший можливий масштаб: {percent} %",
-                    percent = mcp::plate_fit::percent_text(*percent)
+                    percent = crate::i18n::decimal(&mcp::plate_fit::percent_text(*percent))
                 ),
                 None if report.excluded.contains(&key) => {
                     crate::i18n::tr("Стоїть у зоні, де принтер не друкує")
@@ -320,7 +320,7 @@ impl Workspace {
                 crate::tr_format!(
                     "«{name}» влізе, якщо зменшити до {percent} %.",
                     name = self.instance_name(key),
-                    percent = mcp::plate_fit::percent_text(percent)
+                    percent = crate::i18n::decimal(&mcp::plate_fit::percent_text(percent))
                 ),
             ),
             Problem::Outside { key, more: 0 } if self.is_excluded(key) => (
@@ -523,6 +523,30 @@ mod tests {
         assert_eq!(told(&report, &[]), Some(Problem::Unstable { key: key(2), why: Instability::Tips, more: 0 }));
         assert_eq!(told(&report, &[2]), Some(Problem::Unstable { key: key(1), why: Instability::Narrow, more: 1 }));
         assert_eq!(told(&report, &[1, 2, 3]), None);
+    }
+
+    /// Перевірка справді шукає перетин і нестійкі деталі, а не лише вміє про них сказати.
+    #[test]
+    fn a_report_finds_parts_that_overlap_or_fall() {
+        let grip = Grip { brim: Brim::None, ..NO_PROCESS };
+        let volume = BuildVolume { hi: [256.0; 2], height: Some(256.0), grip: Some(grip), ..Default::default() };
+        let problem = |project: &project::Project| {
+            PlateReport::of(project, 1, &volume, &mut Default::default()).problem(|_| false, |_| false)
+        };
+        let mut project = project::Project::default();
+        let plate = project.add_plate("").unwrap();
+        let add = |project: &mut project::Project, mesh, x| {
+            project.add_mesh_object("деталь", mesh, plate, [x, 128.0], [0.0; 2], [256.0; 2]).unwrap()
+        };
+        let one = add(&mut project, project::Primitive::Cube.mesh(), 60.0);
+        let two = add(&mut project, project::Primitive::Cube.mesh(), 180.0);
+        assert_eq!(problem(&project), None);
+        let mut overlapping = project.clone();
+        overlapping.instance_mut(two).unwrap().transform = overlapping.instance(one).unwrap().transform;
+        overlapping.translate(two, project::DVec3::new(3.0, 0.0, 0.0)).unwrap();
+        assert_eq!(problem(&overlapping), Some(Problem::Overlap { a: one, b: two, more: 0 }));
+        let pole = add(&mut project, project::IndexedMesh::cylinder(2.0, 200.0, 24), 120.0);
+        assert_eq!(problem(&project), Some(Problem::Unstable { key: pole, why: Instability::Narrow, more: 0 }));
     }
 
     #[test]

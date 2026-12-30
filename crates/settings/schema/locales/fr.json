@@ -1,0 +1,454 @@
+{
+  "options": {
+    "adaptive_layer_height": {
+      "label": "Hauteur de couche adaptative"
+    },
+    "conformal_hub_radius": {
+      "label": "Rayon de la zone centrale",
+      "tooltip": "Rayon de la zone centrale utilisant un remplissage rectiligne ordinaire ; hors de ce cercle, le remplissage reste radial. 0 choisit le rayon automatiquement. Une valeur positive est exprimée en millimètres."
+    },
+    "conformal_infill": {
+      "label": "Remplissage conforme",
+      "tooltip": "Fait suivre au remplissage clairsemé le contour de chaque couche au lieu d’utiliser un seul ensemble de lignes parallèles. Sur les formes allongées ou courbes, les lignes rayonnent depuis un centre. S’applique aux motifs Zig Zag, Zig Zag croisé, Rectiligne, Rectiligne aligné et Zig Zag verrouillé."
+    },
+    "conformal_link_flip_layers": {
+      "label": "Couches inversées",
+      "full_label": "Couches inversées conformes",
+      "tooltip": "Nombre de couches consécutives qui inversent le zigzag (en partant du bord opposé). 0 désactive l’inversion. 1 avant et 1 inversée alterne une couche sur deux."
+    },
+    "conformal_link_keep_layers": {
+      "label": "Couches avant",
+      "full_label": "Couches avant conformes",
+      "tooltip": "Nombre de couches consécutives qui conservent le zigzag avant. Associé à Couches inversées, le cycle se répète : N avant, puis M inversées. 0 inverse dès la première couche."
+    },
+    "conformal_pole": {
+      "label": "Centre radial",
+      "tooltip": "Origine du centre radial. Chaque couche choisit un centre sur cette coupe. Axe ajuste une droite 3D à travers ces centres. Courbe lisse ajuste une courbe afin que le centre ne saute pas d’une couche à l’autre."
+    },
+    "conformal_ray_count": {
+      "label": "Nombre de lignes radiales",
+      "tooltip": "Nombre de lignes radiales autour du centre. 0 utilise le nombre issu de la densité de remplissage clairsemé. Une valeur positive fixe le nombre de lignes radiales, arrondi au nombre pair supérieur d’au moins 4."
+    },
+    "conformal_stagger": {
+      "label": "Décalage des couches",
+      "tooltip": "Façon dont les couches voisines sont décalées. Désactivé empile la même disposition. Alterner conserve les mêmes directions de lignes mais relie chaque ligne à sa voisine du côté opposé, ce qui améliore l’adhérence entre couches."
+    },
+    "counter_coef_1": {
+      "tooltip": "Coefficient de contour 1"
+    },
+    "counter_coef_2": {
+      "label": "Coeff. contour 2",
+      "tooltip": "Coefficient de contour 2"
+    },
+    "counter_coef_3": {
+      "label": "Coeff. contour 3",
+      "tooltip": "Coefficient de contour 3"
+    },
+    "counter_limit_max": {
+      "tooltip": "Limite maximale de contour"
+    },
+    "counter_limit_min": {
+      "tooltip": "Limite minimale de contour"
+    },
+    "default_nozzle_volume_type": {
+      "tooltip": "Type de volume de buse par défaut pour les extrudeurs de cette imprimante",
+      "label": "Type de volume de buse par défaut"
+    },
+    "diameter_limit": {
+      "tooltip": "Limite de diamètre"
+    },
+    "enable_filament_dynamic_map": {
+      "tooltip": "Prendre en charge l’affectation de filaments à différentes buses"
+    },
+    "extruder_ams_count": {
+      "label": "Nombre d’AMS par extrudeur",
+      "tooltip": "Nombre d’AMS par extrudeur"
+    },
+    "extruder_clearance_radius": {
+      "label": "Rayon de dégagement de l’extrudeur"
+    },
+    "extruder_height_gap": {
+      "label": "Écart de hauteur de l’extrudeur"
+    },
+    "extruder_nozzle_count": {
+      "label": "Nombre de buses de l’extrudeur",
+      "tooltip": "Nombre de buses de l’extrudeur"
+    },
+    "extruder_nozzle_volume_type": {
+      "label": "Type de volume de buse de l’extrudeur",
+      "tooltip": "Type de volume de buse de l’extrudeur"
+    },
+    "extruder_type": {
+      "tooltip": "Ce réglage sert uniquement de valeur initiale pour la calibration manuelle de l’avance de pression. Un extrudeur Bowden a généralement une valeur plus élevée. Ce réglage n’influe pas sur la découpe normale"
+    },
+    "extruder_variant_list": {
+      "label": "Liste des variantes d’extrudeur",
+      "tooltip": "Liste des variantes d’extrudeur"
+    },
+    "filament_extruder_variant": {
+      "label": "Variante d’extrudeur du filament",
+      "tooltip": "Variante d’extrudeur du filament"
+    },
+    "filament_long_retractions_when_ec": {
+      "label": "Rétraction longue au changement d’extrudeur"
+    },
+    "filament_map_2": {
+      "label": "Affectation étendue de filaments multi-buses",
+      "tooltip": "Affectation du filament à l’indice identifié par l’extrudeur et nozzle_volume_type"
+    },
+    "filament_map_mode": {
+      "tooltip": "Mode d’affectation de filaments utilisé comme paramètre de plaque"
+    },
+    "filament_retraction_distances_when_ec": {
+      "label": "Distance de rétraction au changement d’extrudeur"
+    },
+    "filament_scarf_gap": {
+      "sidetext": "mm/%"
+    },
+    "filament_scarf_height": {
+      "sidetext": "mm/%"
+    },
+    "filament_self_index": {
+      "label": "Indice propre du filament",
+      "tooltip": "Indice propre du filament"
+    },
+    "has_filament_switcher": {
+      "tooltip": "Indique si un commutateur de filament est connecté à l’imprimante"
+    },
+    "head_wrap_detect_zone": {
+      "label": "Zone de détection d’enroulement de tête"
+    },
+    "hole_coef_1": {
+      "tooltip": "Coefficient de trou 1"
+    },
+    "hole_coef_2": {
+      "tooltip": "Coefficient de trou 2"
+    },
+    "hole_coef_3": {
+      "tooltip": "Coefficient de trou 3"
+    },
+    "hole_limit_max": {
+      "tooltip": "Limite maximale de trou"
+    },
+    "hole_limit_min": {
+      "tooltip": "Limite minimale de trou"
+    },
+    "inherits": {
+      "tooltip": "Nom du profil parent"
+    },
+    "layer_time_smoothing": {
+      "label": "Lissage de durée de couche"
+    },
+    "layer_time_smoothing_threshold": {
+      "label": "Seuil de lissage de durée de couche"
+    },
+    "machine_max_speed_e": {
+      "tooltip": "Vitesse maximale de l’axe E"
+    },
+    "machine_max_speed_x": {
+      "tooltip": "Vitesse maximale de l’axe X"
+    },
+    "machine_max_speed_y": {
+      "tooltip": "Vitesse maximale de l’axe Y"
+    },
+    "machine_max_speed_z": {
+      "tooltip": "Vitesse maximale de l’axe Z"
+    },
+    "master_extruder_id": {
+      "label": "ID d’extrudeur principal",
+      "tooltip": "ID d’extrudeur par défaut pour placer le filament"
+    },
+    "modifier_ignore_infill": {
+      "label": "Ignorer les réglages de remplissage",
+      "full_label": "Modificateur : ignorer les réglages de remplissage",
+      "tooltip": "Ne pas appliquer les réglages de remplissage de ce modificateur (motif, densité, remplissage conforme et options associées). Les parois et autres surcharges restent appliquées. Le remplissage est repris de la zone parente."
+    },
+    "nozzle_volume_type": {
+      "tooltip": "Type de volume de buse"
+    },
+    "periodic_modifier": {
+      "label": "Modificateur périodique",
+      "tooltip": "Appliquer ce modificateur selon un cycle de couches répétitif. Sur les couches ignorées, il est sans effet, comme s’il n’était pas présent."
+    },
+    "periodic_modifier_apply_layers": {
+      "label": "Appliquer pendant",
+      "full_label": "Couches d’application du modificateur périodique",
+      "tooltip": "Nombre de couches consécutives de chaque cycle sur lesquelles ce modificateur est entièrement appliqué. Le cycle commence à la couche 0 : d’abord Appliquer pendant, puis Ignorer pendant."
+    },
+    "periodic_modifier_skip_layers": {
+      "label": "Ignorer pendant",
+      "full_label": "Couches ignorées du modificateur périodique",
+      "tooltip": "Nombre de couches consécutives sur lesquelles ce modificateur n’est pas appliqué. 0 applique le modificateur sur toutes les couches."
+    },
+    "physical_extruder_map": {
+      "label": "Associer l’extrudeur logique à l’extrudeur physique",
+      "tooltip": "Associer l’extrudeur logique à l’extrudeur physique"
+    },
+    "print_extruder_id": {
+      "label": "ID d’extrudeur d’impression",
+      "tooltip": "ID d’extrudeur d’impression"
+    },
+    "print_extruder_variant": {
+      "label": "Variante d’extrudeur d’impression",
+      "tooltip": "Variante d’extrudeur d’impression"
+    },
+    "printer_extruder_id": {
+      "label": "ID d’extrudeur de l’imprimante",
+      "tooltip": "ID d’extrudeur de l’imprimante"
+    },
+    "printer_extruder_variant": {
+      "label": "Variante d’extrudeur de l’imprimante",
+      "tooltip": "Variante d’extrudeur de l’imprimante"
+    },
+    "printer_model": {
+      "tooltip": "Type d’imprimante"
+    },
+    "seam_slope_gap": {
+      "sidetext": "mm/%"
+    },
+    "seam_slope_start_height": {
+      "sidetext": "mm/%"
+    },
+    "sub_top_surface_pattern": {
+      "tooltip": "Motif de lignes de la couche pleine qui soutient une surface supérieure visible. Ses lignes peuvent transparaître et marquer le dessus ; un motif monotone donne le rendu le plus lisse. Toute la zone pleine atteinte par une surface supérieure utilise ce motif, pas seulement la partie directement dessous."
+    },
+    "wall_infill_order": {
+      "label": "Ordre parois et remplissage"
+    },
+    "extruder_nozzle_stats": {
+      "label": "Statistiques des buses de l’extrudeur",
+      "tooltip": "Nombre de buses physiques par extrudeur, classé par type de volume de buse."
+    }
+  },
+  "plain": {
+    "alternate_extra_wall": {
+      "effect": "Solidité : les couches tiennent mieux ensemble pour peu de temps supplémentaire."
+    },
+    "bottom_color_penetration_layers": {
+      "effect": "Profondeur de couleur : nombre de couches sur lesquelles la peinture remonte depuis le dessous."
+    },
+    "bottom_shell_layers": {
+      "effect": "Solidité et étanchéité du dessous : plus de couches renforcent la pièce mais ralentissent l’impression."
+    },
+    "bottom_shell_thickness": {
+      "effect": "Solidité du dessous : le moteur ajoute des couches s’il y en a trop peu pour cette épaisseur."
+    },
+    "bottom_surface_pattern": {
+      "effect": "Aspect du dessous. La solidité ne change presque pas."
+    },
+    "bridge_speed": {
+      "effect": "Qualité des ponts : régularité du plastique tendu au-dessus d’un vide."
+    },
+    "brim_type": {
+      "effect": "Adhérence au plateau : une fine bordure autour de la pièce que l’on détache ensuite."
+    },
+    "brim_width": {
+      "effect": "Adhérence au plateau : une bordure plus large tient mieux mais demande plus de travail à retirer."
+    },
+    "cool_plate_temp": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "cool_plate_temp_initial_layer": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "default_acceleration": {
+      "effect": "Durée et qualité : plus élevé est plus rapide, mais peut laisser des ondulations dans les angles."
+    },
+    "enable_prime_tower": {
+      "effect": "Couleurs nettes : une tour qui nettoie la buse après un changement de filament. Ajoute du temps et du plastique."
+    },
+    "enable_support": {
+      "effect": "Permet d’imprimer les parties en porte-à-faux. Ajoute du temps, du plastique et des traces après retrait."
+    },
+    "eng_plate_temp": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "eng_plate_temp_initial_layer": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "filament_flow_ratio": {
+      "effect": "Précision et aspect : trop faible laisse des vides, trop élevé crée des bourrelets."
+    },
+    "filament_max_volumetric_speed": {
+      "effect": "Débit maximal que ce plastique supporte. Trop élevé, les parois deviennent fragiles et trouées."
+    },
+    "filament_retraction_length": {
+      "effect": "Fils d’ange : plus de rétraction donne un rendu plus propre, trop risque de boucher la buse."
+    },
+    "filament_z_hop": {
+      "effect": "Évite que la buse ne heurte la pièce : elle se relève avant de se déplacer. Peut ajouter des fils."
+    },
+    "fill_multiline": {
+      "effect": "Solidité : chaque ligne de remplissage est imprimée plusieurs fois côte à côte."
+    },
+    "flush_into_infill": {
+      "effect": "Économise du plastique : la purge de couleur va à l’intérieur de la pièce plutôt qu’au rebut."
+    },
+    "flush_into_objects": {
+      "effect": "Économise du plastique, mais cet objet sort avec des couleurs mélangées : les purges y sont déposées."
+    },
+    "flush_into_support": {
+      "effect": "Économise du plastique : la purge de couleur va dans les supports plutôt qu’au rebut."
+    },
+    "fuzzy_skin": {
+      "effect": "Aspect et toucher : les parois deviennent rugueuses. Les cotes sont moins précises et l’impression est plus longue."
+    },
+    "hot_plate_temp": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "hot_plate_temp_initial_layer": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "infill_direction": {
+      "effect": "Solidité selon la direction : l’angle suivi par les lignes de remplissage."
+    },
+    "infill_wall_overlap": {
+      "effect": "Solidité : profondeur de pénétration du remplissage dans la paroi. Trop faible, il se décolle ; trop fort, il se voit à l’extérieur."
+    },
+    "initial_layer_print_height": {
+      "effect": "Adhérence au plateau : une première couche plus épaisse pardonne un plateau irrégulier, plus fine donne un dessous plus lisse."
+    },
+    "initial_layer_speed": {
+      "effect": "Adhérence au plateau : plus lent est plus sûr."
+    },
+    "inner_wall_speed": {
+      "effect": "Durée : ces parois sont cachées, elles peuvent donc s’imprimer plus vite."
+    },
+    "internal_solid_infill_pattern": {
+      "effect": "Solidité et propreté des couches pleines internes. Non visibles de l’extérieur."
+    },
+    "internal_solid_infill_speed": {
+      "effect": "Durée : ces couches sont internes et n’influent pas sur l’aspect."
+    },
+    "ironing_type": {
+      "effect": "Aspect : la buse repasse sur le dessus pour le lisser. L’impression est plus longue."
+    },
+    "layer_height": {
+      "effect": "Durée et qualité : des couches plus fines donnent des pentes plus lisses mais prennent plus de temps ; plus épaisses sont plus rapides et plus marquées."
+    },
+    "line_width": {
+      "effect": "Solidité et finesse : des lignes plus larges sont plus solides, plus étroites montrent des détails plus fins."
+    },
+    "nozzle_temperature": {
+      "effect": "Solidité et propreté : plus chaud soude mieux les couches mais fait plus de fils ; plus froid fait l’inverse."
+    },
+    "nozzle_temperature_initial_layer": {
+      "effect": "Adhérence de la première couche : légèrement plus chaud est plus sûr."
+    },
+    "only_one_wall_first_layer": {
+      "effect": "Aspect du dessous : une seule paroi laisse voir davantage le motif de la première couche."
+    },
+    "only_one_wall_top": {
+      "effect": "Aspect du dessus : une seule paroi laisse voir davantage le motif de la surface supérieure."
+    },
+    "outer_wall_acceleration": {
+      "effect": "Qualité : plus bas donne des angles plus nets sur la surface visible."
+    },
+    "outer_wall_speed": {
+      "effect": "Qualité et durée : plus lent donne une surface visible plus propre, plus rapide raccourcit l’impression mais peut laisser des ondulations."
+    },
+    "print_sequence": {
+      "effect": "Ordre : toutes les pièces ensemble couche par couche, ou l’une après l’autre. La seconde option fait moins de fils mais demande de l’espace entre les pièces."
+    },
+    "raft_layers": {
+      "effect": "Adhérence au plateau : une base supplémentaire sous la pièce. Plus lent, plus de plastique, dessous plus rugueux."
+    },
+    "reduce_crossing_wall": {
+      "effect": "Surfaces propres : la buse contourne les parois, ce qui réduit les fils. L’impression est légèrement plus longue."
+    },
+    "seam_position": {
+      "effect": "Aspect : endroit où court sur la paroi la ligne visible laissée par le début de chaque couche."
+    },
+    "skirt_loops": {
+      "effect": "Démarrage propre : des lignes autour de la pièce qui amorcent la buse."
+    },
+    "slow_down_for_layer_cooling": {
+      "effect": "Qualité des petites pièces : chaque couche a le temps de refroidir, mais l’impression est plus longue."
+    },
+    "sparse_infill_density": {
+      "effect": "Solidité, poids et durée : plus dense est plus solide mais plus lourd et plus lent. 10–20 % suffisent au quotidien ; plus de 50 % est rarement utile."
+    },
+    "sparse_infill_pattern": {
+      "effect": "Solidité et durée : les motifs en grille et 3D résistent dans toutes les directions, les lignes simples sont plus rapides."
+    },
+    "sparse_infill_speed": {
+      "effect": "Durée : le remplissage est caché, c’est donc l’endroit le plus sûr pour accélérer."
+    },
+    "spiral_mode": {
+      "effect": "Pour les vases : une seule paroi continue sans couture, remplissage ni dessus. Lisse mais peu solide."
+    },
+    "supertack_plate_temp": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "supertack_plate_temp_initial_layer": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "support_on_build_plate_only": {
+      "effect": "Traces sur la pièce : les supports partent uniquement du plateau, jamais du modèle lui-même."
+    },
+    "support_threshold_angle": {
+      "effect": "Quantité de supports : un angle plus faible réduit les supports, mais les surplombs peuvent s’affaisser."
+    },
+    "support_top_z_distance": {
+      "effect": "Retrait et aspect : un jeu plus grand se détache plus facilement, plus petit laisse une surface plus lisse."
+    },
+    "support_type": {
+      "effect": "Retrait et plastique : les supports arborescents se retirent plus facilement et consomment moins, les normaux soutiennent mieux les zones planes."
+    },
+    "textured_plate_temp": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "textured_plate_temp_initial_layer": {
+      "effect": "Adhérence au plateau : un plateau plus chaud tient mieux, trop chaud abîme le dessous."
+    },
+    "timelapse_type": {
+      "effect": "Vidéo uniquement : déplacement de la tête pour les images du timelapse. Peut ajouter du temps."
+    },
+    "top_color_penetration_layers": {
+      "effect": "Profondeur de couleur : nombre de couches sur lesquelles la peinture descend depuis le dessus."
+    },
+    "top_one_wall_type": {
+      "effect": "Aspect du dessus : une seule paroi laisse plus de place au motif. La solidité ne change presque pas."
+    },
+    "top_shell_layers": {
+      "effect": "Dessus fermé et solidité : avec trop peu de couches, le remplissage transparaît."
+    },
+    "top_shell_thickness": {
+      "effect": "Dessus fermé : le moteur ajoute des couches s’il y en a trop peu pour cette épaisseur."
+    },
+    "top_surface_pattern": {
+      "effect": "Aspect de la surface supérieure. La solidité ne change presque pas."
+    },
+    "top_surface_speed": {
+      "effect": "Aspect du dessus et durée : plus lent est plus lisse."
+    },
+    "travel_speed": {
+      "effect": "Durée : vitesse de la tête sans imprimer. Trop rapide peut faire tomber une pièce fine."
+    },
+    "wall_generator": {
+      "effect": "Qualité des pièces fines : Arachne imprime mieux les parois étroites et les textes, Classique est plus prévisible."
+    },
+    "wall_loops": {
+      "effect": "Solidité : plus de parois rendent la pièce plus solide mais consomment plus de plastique et de temps. Cela compte davantage que la densité de remplissage."
+    },
+    "wall_sequence": {
+      "effect": "Précision et surplombs : paroi extérieure d’abord donne des cotes plus justes, paroi intérieure d’abord donne des surplombs plus propres."
+    }
+  },
+  "titles": {
+    "Global monotonic line": "Ligne monotone globale",
+    "Each layer": "Chaque couche",
+    "Smooth curve": "Courbe lisse",
+    "Alternate": "Alterner",
+    "Limited": "Limité",
+    "Marlin(legacy)": "Marlin (ancien)",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
+}

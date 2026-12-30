@@ -2054,7 +2054,7 @@ impl Render for Workspace {
                 .map(|d| crate::theme::window_corners(d, window, true, true))
                 .text_color(z.text)
                 .text_sm()
-                .font_family(crate::theme::UI_FONT)
+                .font(crate::i18n::ui_font())
                 .child(self.title_bar(window, cx))
                 .child(
                     div()
@@ -2103,16 +2103,9 @@ pub(crate) fn attach_thumbnails(
     let images = viewer::plate_images(input, plate, color)
         .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину {plate}"))?;
     let (lo, hi) = images.bounds;
-    let bed = match bed_type {
-        "Cool Plate" => "cool_plate",
-        "Engineering Plate" => "engineering_plate",
-        "High Temp Plate" => "hot_plate",
-        "Supertack Plate" => "supertack_plate",
-        _ => "textured_plate",
-    };
     let json = serde_json::json!({
         "bbox_all": [lo.x, lo.y, hi.x, hi.y],
-        "bed_type": bed,
+        "bed_type": crate::device::bed_code(bed_type),
         "is_seq_print": false,
         "version": 2,
     });
@@ -2175,6 +2168,9 @@ mod package_tests {
     fn package_picture_carries_part_numbers() {
         use slicer::object_ids::{PICK_SIZE, read_pick};
         use std::io::{Read as _, Write as _};
+        if viewer::test_renderer("package_picture_carries_part_numbers").is_none() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let mut project = project::Project::default();
         project.add_plate("").unwrap();
@@ -2207,14 +2203,15 @@ mod package_tests {
             zip.finish().unwrap();
         };
         package(r#"<metadata key="label_object_enabled" value="true"/><object identify_id="1"/><object identify_id="8"/><object identify_id="40"/>"#);
-        if let Err(e) = super::attach_thumbnails(&input, &archive, 2, "") {
-            eprintln!("пропущено: немає GPU ({e:#})");
-            return;
-        }
+        super::attach_thumbnails(&input, &archive, 2, "Engineering Plate").unwrap();
         let pick = read_pick(&archive, 2).unwrap();
         let mut png = Vec::new();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
         zip.by_name("Metadata/top_2.png").unwrap().read_to_end(&mut png).unwrap();
+        // Тип столу в описі пластини — код рушіїв, а не власний.
+        let mut json = String::new();
+        zip.by_name("Metadata/plate_2.json").unwrap().read_to_string(&mut json).unwrap();
+        assert!(json.contains(r#""bed_type":"eng_plate""#), "{json}");
         let top = image::load_from_memory(&png).unwrap().to_rgba8();
         // Контури збігаються з точністю до згладженого краю.
         let differ = top.pixels().zip(&pick).filter(|(t, id)| (t.0[3] > 127) != (**id != 0)).count();

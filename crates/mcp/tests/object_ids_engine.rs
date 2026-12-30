@@ -2,7 +2,7 @@
 //! рушіях — і вказує на ту деталь, що стоїть на цьому місці в проєкті.
 //!
 //! Рушії — `SLICENV_REGRESSION_ENGINES="bambu=/шлях/AppRun;orca=/шлях/AppRun"`, інакше керовані
-//! Slicenv зі справжнього HOME (лише запуск). Немає рушія — тест друкує «пропущено». Картинку
+//! Slicenv зі справжнього HOME (лише запуск). Запуск — `-- --ignored`; без рушія тест падає. Картинку
 //! OrcaSlicer малює лише за наявності дисплея (Wayland чи X11), Bambu Studio — лише з `libOSMesa`;
 //! без неї картинку номерів додає Slicenv, і перевіряється вона.
 #![cfg(target_os = "linux")]
@@ -260,12 +260,9 @@ impl Bench<'_> {
 }
 
 #[test]
+#[ignore = "потрібен справжній рушій: SLICENV_REGRESSION_ENGINES або керований; див. заголовок модуля"]
 fn ids_agree_in_gcode_list_and_picture() {
     let engines = engines(&PathBuf::from(std::env::var_os("HOME").unwrap_or_default()));
-    if engines.is_empty() {
-        eprintln!("пропущено: немає рушія Bambu/Orca");
-        return;
-    }
     let scratch = tempfile::tempdir().unwrap();
     // Сокет Wayland лежить у справжньому XDG_RUNTIME_DIR; без нього OrcaSlicer не малює картинок.
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default();
@@ -368,5 +365,7 @@ fn ids_agree_in_gcode_list_and_picture() {
         fs::remove_file(&memory).unwrap();
         checked += 1;
     }
-    eprintln!("перевірено рушіїв: {checked}");
+    // Заданий рушій, якого не перевірено, — помилка, а не пропуск.
+    let explicit = std::env::var_os("SLICENV_REGRESSION_enginesINES").is_some();
+    assert!(checked > 0 && (!explicit || checked == engines.len()), "перевірено рушіїв: {checked} з {}", engines.len());
 }

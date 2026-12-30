@@ -2,20 +2,22 @@
 # Що й чому пропущено — docs/TESTING.md, розділ «CI».
 name: CI
 
-# На push у main не запускається: те саме (переклади, гігієна крейтів, clippy, тести) проганяє
-# локально `bash .claude/skills/verify/verify.sh` перед кожним комітом і злиттям, а хвилини Actions
-# рахуються в місячний ліміт акаунта (≈ 26 хв на запуск, ≈ 800 хв за листопад 2026).
-# Запуск: вручну (`gh workflow run ci.yml --ref <тег чи гілка>`) — раз перед релізом, як контроль
-# чистої збірки, — і на pull request.
+# Чиста збірка на чужій машині: те саме, що локально проганяє `bash .claude/skills/verify/verify.sh`,
+# без кешу й без GPU. Репозиторій публічний, тож хвилини стандартних раннерів Actions безплатні.
+# Запуск: на push у main, на pull request і вручну (`gh workflow run ci.yml --ref <тег чи гілка>`).
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Новий коміт скасовує попередній прогін лише в pull request. На main кожен push доходить до кінця: job
+# changes порівнює тільки свій push, і скасований прогін лишив би зміну воркера неперевіреною.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -43,11 +45,49 @@ env:
     -A clippy::suspicious_assignment_formatting
 
 jobs:
+  # Воркер потрібно перевіряти лише тоді, коли змінився він сам; вручну — завжди.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      relay: ${{ steps.relay.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: relay
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Без попереднього коміту (ручний запуск, нова гілка, переписана історія) — перевіряти.
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null && git diff --quiet "$BASE...HEAD" -- relay .github/workflows/ci.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  relay:
+    needs: changes
+    if: needs.changes.outputs.relay == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Типи
+        run: bun run check
+      - name: Тести (справжній workerd через wrangler dev)
+        run: bun test
+
   translations:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Ключі перекладу (en.json)
+      - name: Ключі перекладу (locales/*.json)
         run: python3 -I crates/app/tools/check_translations.py
 
   headless:
@@ -63,12 +103,7 @@ jobs:
         with:
           shared-key: headless
       - name: Без GPU-залежностей
-        run: |
-          for crate in paths project settings slicer gcode geometry mcp cloud lan moonraker prints; do
-            if cargo tree -p "$crate" -e normal --prefix none | grep -Eq '^(wgpu|gpui|gpui_[a-z_]+|gpui-component) '; then
-              echo "::error::$crate тягне wgpu/GPUI"; exit 1
-            fi
-          done
+        run: bash .claude/skills/verify/hygiene.sh
       - name: Збірка й тести
         run: >-
           cargo test --locked

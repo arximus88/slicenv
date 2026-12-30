@@ -153,6 +153,16 @@ pub enum PlateStatus {
     Failed,
 }
 
+/// Стан пластини за її останньою нарізкою: `sliced` — з чого різали, `now` — що є зараз.
+fn result_status(state: &SliceState, sliced: SliceStamp, now: SliceStamp) -> PlateStatus {
+    match (state, sliced == now) {
+        (SliceState::Done(_), true) => PlateStatus::Sliced,
+        (SliceState::Done(_), false) => PlateStatus::Stale,
+        (SliceState::Failed(..), true) => PlateStatus::Failed,
+        _ => PlateStatus::Unsliced,
+    }
+}
+
 /// Відбиток вмісту пластини: об’єкти на ній (трансформації, частини, налаштування, діапазони
 /// шарів) і її власні налаштування. Сітки — за ідентичністю `Arc` і розміром.
 fn plate_content(project: &project::Project, number: u32) -> u64 {
@@ -259,6 +269,14 @@ fn recoloured(
 }
 
 impl PlateSlicing {
+    fn stamp(&self, epoch: u64, engine: u64, content: u64, events: u64) -> SliceStamp {
+        SliceStamp { epoch, engine, settings: self.settings, content, events }
+    }
+
+    fn settings_changed(&mut self) {
+        self.settings = self.settings.wrapping_add(1);
+    }
+
     /// Скільки пластин мають готову мініатюру (`ui_state`).
     pub(crate) fn thumbs_ready(&self) -> usize {
         self.thumbs.values().filter(|(_, image)| image.is_some()).count()
@@ -282,13 +300,8 @@ impl Workspace {
     }
 
     pub(crate) fn slice_stamp(&self, number: u32) -> SliceStamp {
-        SliceStamp {
-            epoch: self.project_epoch,
-            engine: self.engine_revision,
-            settings: self.plate_slicing.settings,
-            content: self.plate_content_of(number),
-            events: self.plate_events_stamp(number),
-        }
+        let (content, events) = (self.plate_content_of(number), self.plate_events_stamp(number));
+        self.plate_slicing.stamp(self.project_epoch, self.engine_revision, content, events)
     }
 
     fn plate_result(&self, number: u32) -> Option<&PlateSlice> {
@@ -317,13 +330,7 @@ impl Workspace {
         let Some(result) = self.plate_result(number) else {
             return PlateStatus::Unsliced;
         };
-        let fresh = result.stamp == self.slice_stamp(number);
-        match (&result.state, fresh) {
-            (SliceState::Done(_), true) => PlateStatus::Sliced,
-            (SliceState::Done(_), false) => PlateStatus::Stale,
-            (SliceState::Failed(..), true) => PlateStatus::Failed,
-            _ => PlateStatus::Unsliced,
-        }
+        result_status(&result.state, result.stamp, self.slice_stamp(number))
     }
 
     /// Застаріла нарізка, яку ще не звіряли в нинішньому стані; показана пластина — першою.
@@ -555,7 +562,7 @@ impl Workspace {
 
     /// Змінився вхід нарізки, спільний для всіх пластин: усі нарізки застаріли.
     pub(crate) fn bump_slice_settings(&mut self) {
-        self.plate_slicing.settings = self.plate_slicing.settings.wrapping_add(1);
+        self.plate_slicing.settings_changed();
     }
 
     /// Змінилась геометрія показаної пластини.
@@ -1047,6 +1054,31 @@ fn column(ws: &Workspace, width: f32, tiles: Vec<Tile>) -> gpui::AnyElement {
 mod tests {
     use super::*;
 
+    /// Нарізка чинна, лише поки не змінилося жодне з того, від чого вона залежить.
+    #[test]
+    fn any_changed_input_makes_a_slice_stale() {
+        let done = SliceState::Done(slicer::SliceOutput {
+            gcode_3mf: "/cache/1.gcode.3mf".into(),
+            print_time: std::time::Duration::from_secs(1),
+            filament_grams: 1.,
+            layer_height: 0.2,
+            elapsed: std::time::Duration::ZERO,
+            warnings: Vec::new(),
+            compatibility_note: None,
+        });
+        let mut slicing = PlateSlicing::default();
+        let sliced = slicing.stamp(1, 2, 3, 4);
+        assert_eq!(result_status(&done, sliced, slicing.stamp(1, 2, 3, 4)), PlateStatus::Sliced);
+        for now in [slicing.stamp(9, 2, 3, 4), slicing.stamp(1, 9, 3, 4), slicing.stamp(1, 2, 9, 4), slicing.stamp(1, 2, 3, 9)] {
+            assert_eq!(result_status(&done, sliced, now), PlateStatus::Stale, "{now:?}");
+        }
+        // Правка профілю.
+        slicing.settings_changed();
+        let now = slicing.stamp(1, 2, 3, 4);
+        assert_eq!(result_status(&done, sliced, now), PlateStatus::Stale);
+        assert_eq!(result_status(&done, now, now), PlateStatus::Sliced);
+    }
+
     /// Застаріла нарізка знову чинна лише тоді, коли для теперішнього стану в кеші лежить
     /// саме її файл і стан за час звірки не змінився. Усе інше лишає позначку «є зміни».
     #[test]
@@ -1156,7 +1188,21 @@ mod tests {
     #[test]
     fn a_real_edit_always_makes_the_slice_stale() {
         type Edit = fn(&mut project::Project, project::InstanceRef);
-        let edits: [(&str, Edit); 7] = [
+        fn object(p: &mut project::Project, k: project::InstanceRef) -> &mut project::Object {
+            p.objects.iter_mut().find(|o| o.id == k.object).unwrap()
+        }
+        let edits: [(&str, Edit); 12] = [
+            ("діапазон висот", |p, k| {
+                let config = [("wall_loops".to_owned(), "5".into())].into_iter().collect();
+                let range = project::LayerRange { source_object_id: k.object, min_z: 1.0, max_z: 2.0, config, ..Default::default() };
+                p.replace_layer_ranges(k.object, vec![range]).unwrap();
+            }),
+            ("зсув частини", |p, k| object(p, k).volumes[0].transform.translation.x += 1.0),
+            ("тип частини", |p, k| object(p, k).volumes[0].kind = project::VolumeKind::Modifier),
+            ("налаштування частини", |p, k| {
+                object(p, k).volumes[0].config.insert("wall_loops".into(), "5".into());
+            }),
+            ("тип столу", |p, _| p.plates[1].bed_type = Some("Cool Plate".into())),
             ("рух", |p, k| p.translate(k, project::DVec3::new(1.0, 0.0, 0.0)).unwrap()),
             ("масштаб", |p, k| p.scale(k, project::DVec3::splat(0.5)).unwrap()),
             ("друк вимкнено", |p, k| p.set_printable(k, false).unwrap()),

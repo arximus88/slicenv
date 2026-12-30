@@ -1,12 +1,24 @@
 #!/usr/bin/env python3
-"""Check Ukrainian source keys in implementation Rust files."""
+"""Check Ukrainian source keys in implementation Rust files, and every translation catalog.
+
+  python3 -I crates/app/tools/check_translations.py [catalog.json …]
+
+Without arguments: every crates/app/locales/*.json. en.json is the reference and must be complete
+and free of dead keys. In the other catalogs a missing key falls back to English, so it only lowers
+the printed coverage; an unknown key, an empty value and other placeholders are errors everywhere.
+"""
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 CATALOG = ROOT / "crates/app/locales/en.json"
 APP = ROOT / "crates/app/src"
+# Interface texts kept outside of Rust code: the labels of the «Фото» presets.
+MATERIALS = ROOT / "crates/viewer/assets/photo-materials.toml"
+# Read by i18n::languages(), not a text of the interface.
+LANGUAGE_NAME = "_language_name"
 # Crates whose text never reaches the interface: perf prints benchmark tables to the console.
 SKIPPED_CRATES = {"perf"}
 # Every crate: errors of the headless crates are shown through tr_error()/tr_rendered(),
@@ -77,7 +89,8 @@ def literals(text: str) -> list[tuple[int, int, str]]:
             i += 1
     clean = "".join(code)
     tests = []
-    for match in re.finditer(r"#\s*\[\s*cfg\s*\((?:[^\]]*\W)?test\b[^\]]*\)\s*\]\s*mod\b", clean):
+    # Only a module that exists in tests alone: `cfg(not(test))` and `cfg(any(test, …))` ship.
+    for match in re.finditer(r"#\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\s*,[^\]]*\))\s*\)\s*\]\s*mod\b", clean):
         opening = clean.find("{", match.end())
         if opening < 0: continue
         depth, j = 1, opening + 1
@@ -90,31 +103,30 @@ def literals(text: str) -> list[tuple[int, int, str]]:
 
 
 # Ukrainian literal that becomes a UI string without tr(): `"…".into()`, `.to_string()`,
-# `.to_owned()`, `String::from("…")`, `SharedString::from("…")`, `.child("…")`. The key
-# exists, so the old check passed, yet the English UI showed Ukrainian text.
+# `.to_owned()`, `String::from("…")`, `SharedString::from("…")`, `.child("…")`, `format!("…")`.
+# The key exists, so the old check passed, yet the English UI showed Ukrainian text.
 BYPASS_AFTER = re.compile(r"\s*\.\s*(into|to_string|to_owned)\s*\(\s*\)")
-BYPASS_BEFORE = re.compile(r"(\.child|(?<![\w:])(String|SharedString)\s*::\s*from)\s*\(\s*$")
+BYPASS_BEFORE = re.compile(r"(\.child|(?<![\w:])(String|SharedString)\s*::\s*from|(?<!\w)format!)\s*\(\s*$")
 TRANSLATED_BEFORE = re.compile(r"(\btr|\btranslated|\btr_format!)\s*\(\s*$")
 # Messages of a panic: an invariant of the code, never shown as interface text.
 PANIC_BEFORE = re.compile(r"(\.expect|\bunreachable!|\bpanic!)\s*\(\s*$")
 # Source keys translated where they are shown, or texts that are not UI.
 BYPASS_ALLOWED = {
-    # CloudState::phase stores the Ukrainian source; every view shows tr(&phase).
-    "Підключення до Bambu Cloud…", "Підключено", "Хмару вимкнено (SLICENV_CLOUD_OFF)",
-    "Запуск…", "Хмара недоступна",
-    "Відкритий плагін: хмару вимкнено, друк — по локальній мережі",
     # packages.status — shown as tr(&status).
-    "Операцію не завершено",
     "Скасовано",
     # migration Config::label — shown as scope_label() = tr(label).
     "Проєкт",
-    # SliceJob label — shown as tr(&title).
-    "Нарізка…",
-    # ui::ghost_button / accent_button translate their label.
-    "Нарізати",
     # Error detail inside an anyhow! message and a log line.
     "unsquashfs недоступний", "тему не знайдено",
+    # Contexts of anyhow errors — shown through tr_error().
+    "невідома родина рушія «{family}»", "пошкоджений список рушіїв: {}", "не завантажено {}", "{} не JSON",
+    # Answer of an MCP tool, not the interface.
+    "у Slicenv уже йде нарізка пластини {other}: дочекайтеся її та повторіть slice_plate",
+    # The theme in log lines.
+    "системна, {label}", ", акцент {}", "«{}», фон {}, акцент {}",
 }
+# Log lines, test notices (`SKIP`) and a comment written into obn.conf.
+NOT_SHOWN = ("[cloud]", "[lan]", "[klipper]", "[slice]", "[presets]", "SKIP ", "# obn.conf")
 
 # The interface says «ви», never «ти»: singular imperatives, «ти» and its forms, and verbs in the second
 # person singular. Whole words only; «зміни», «заміни» and «постав» are also nouns, so INFORMAL_PHRASES
@@ -168,7 +180,7 @@ def ukrainian_texts() -> list[tuple[str, str]]:
 def bypasses(text: str, values: list[tuple[int, int, str]]) -> list[tuple[int, str]]:
     found = []
     for start, end, value in values:
-        if not CYRILLIC.search(value) or value in BYPASS_ALLOWED:
+        if not CYRILLIC.search(value) or value in BYPASS_ALLOWED or value.startswith(NOT_SHOWN):
             continue
         before = text[max(0, start - 80):start]
         if TRANSLATED_BEFORE.search(before):
@@ -178,32 +190,77 @@ def bypasses(text: str, values: list[tuple[int, int, str]]) -> list[tuple[int, s
     return found
 
 
-def main() -> int:
-    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+def fields(template: str) -> set[str] | None:
+    """Names of the `{…}` placeholders as `tokens()` of i18n.rs reads them: an empty name is numbered
+    in order of appearance, the format after «:» does not matter (Rust has already formatted the
+    value), `{{` and `}}` are text. `None` — unbalanced braces, i18n.rs drops such a translation."""
+    found: set[str] = set()
+    index = i = 0
+    while i < len(template):
+        if template.startswith(("{{", "}}"), i):
+            i += 2
+        elif template[i] == "}":
+            return None
+        elif template[i] == "{":
+            end = i + 1
+            while end < len(template) and template[end] not in "{}": end += 1
+            if end == len(template) or template[end] == "{": return None
+            name = template[i + 1:end].split(":")[0]
+            if not name:
+                name = str(index)
+                index += 1
+            found.add(name)
+            i = end + 1
+        else:
+            i += 1
+    return found
+
+
+def catalog_errors(catalog: dict, known: set[str], unknown: str) -> list[str]:
+    """What is wrong with a catalog of any language; `unknown` says what a key outside of `known` is."""
+    out = []
+    for key, value in catalog.items():
+        if key not in known and key != LANGUAGE_NAME:
+            out.append(f"{unknown}: {key}")
+        if not isinstance(value, str) or not value.strip():
+            out.append(f"empty translation: {key}")
+        # A source with unbalanced braces is not a template: i18n.rs shows the value as it is.
+        elif key != LANGUAGE_NAME and (source := fields(key)) is not None and (target := fields(value)) != source:
+            shown = "unbalanced braces" if target is None else ", ".join(sorted(target)) or "none"
+            out.append(f"placeholders differ ({', '.join(sorted(source)) or 'none'} → {shown}): {key}")
+    return out
+
+
+def used_texts(literal_values: set[str]) -> set[str]:
+    """Every text that can be a key: literals of the shipped code and the labels of the materials."""
+    labels = re.findall(r'^label\s*=\s*"([^"]*)"', MATERIALS.read_text(encoding="utf-8"), re.M)
+    return literal_values | set(labels)
+
+
+def main(paths: list[str]) -> int:
+    english = json.loads(CATALOG.read_text(encoding="utf-8"))
     missing: set[tuple[Path, str]] = set()
     untranslated: set[tuple[Path, str]] = set()
+    # i18n.rs is not in SOURCES (its tests and examples are not interface texts), but uses keys itself.
+    seen = {value for _, _, value in literals((APP / "i18n.rs").read_text(encoding="utf-8"))}
     for source in SOURCES:
         text = source.read_text(encoding="utf-8")
         values = literals(text)
+        seen.update(value for _, _, value in values)
         if source.is_relative_to(APP):
             for line, key in bypasses(text, values):
                 untranslated.add((source.relative_to(ROOT), f"{line}: {key}"))
         for start, _, key in values:
-            # These are logger payloads, test-fixture labels, or interpolation
-            # arguments; they are not displayed as independently translated text.
-            # `SKIP` is the notice of a GPU test without an adapter, `# obn.conf` a comment
-            # written into that file.
-            if key.startswith((
-                "[cloud]", "[lan]", "[klipper]", "[slice]", "[presets]", "SKIP ", "# obn.conf",
-            )) or key in {
-                "сопла", "столу", "Тестовий A1 (фіктивний)",
+            # Logger payloads and interpolation arguments are not displayed as
+            # independently translated text.
+            if key.startswith(NOT_SHOWN) or key in {
                 "Потік хмари завершився з помилкою під час закриття",
                 "не стартував потік хмари",
             }:
                 continue
             if PANIC_BEFORE.search(text[max(0, start - 80):start]):
                 continue
-            if CYRILLIC.search(key) and key not in catalog:
+            if CYRILLIC.search(key) and key not in english:
                 line = text.count("\n", 0, start) + 1
                 missing.add((source.relative_to(ROOT), f"{line}: {key}"))
     rude = [
@@ -222,11 +279,26 @@ def main() -> int:
         for source, entry in sorted(missing):
             print(f"{source}:{entry}")
         print(f"Missing {len(missing)} literal(s) from {CATALOG.relative_to(ROOT)}")
-    if missing or untranslated or rude:
+
+    catalogs = [Path(p).resolve() for p in paths] or sorted(CATALOG.parent.glob("*.json"))
+    broken = 0
+    for path in catalogs:
+        name = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+        if path == CATALOG:
+            catalog, errors = english, catalog_errors(english, used_texts(seen), "dead key, no code uses it")
+        else:
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+            errors = catalog_errors(catalog, set(english), "key is not in en.json")
+        for error in errors:
+            print(f"{name}: {error}")
+        broken += len(errors)
+        covered = sum(key in catalog for key in english)
+        print(f"{name}: {covered} of {len(english)} keys, {len(errors)} error(s)")
+    if missing or untranslated or rude or broken:
         return 1
     print(f"All scanned Cyrillic literals are present in {CATALOG.relative_to(ROOT)}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

@@ -64,6 +64,7 @@ fn settings(p: &mut Project, store: &PresetStore, machine: &str, process: &str, 
 }
 
 #[test]
+#[ignore = "потрібен справжній рушій: SLICENV_REGRESSION_ENGINES або керований; див. заголовок модуля"]
 fn files_of_real_engines_are_read_plate_by_plate() {
     let engines = engines(&PathBuf::from(std::env::var_os("HOME").unwrap_or_default()));
     let keep = std::env::var_os("SLICENV_READY_FILES").map(PathBuf::from);
@@ -149,5 +150,8 @@ fn files_of_real_engines_are_read_plate_by_plate() {
             scope.spawn(|| one(engine));
         }
     });
-    eprintln!("перевірено рушіїв: {}", checked.into_inner());
+    let checked = checked.into_inner();
+    // Заданий рушій, якого не перевірено, — помилка, а не пропуск.
+    let explicit = std::env::var_os("SLICENV_REGRESSION_enginesINES").is_some();
+    assert!(checked > 0 && (!explicit || checked == engines.len()), "перевірено рушіїв: {checked} з {}", engines.len());
 }

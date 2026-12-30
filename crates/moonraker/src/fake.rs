@@ -29,6 +29,8 @@ pub struct FakeState {
     pub klippy_state: String,
     pub state_message: String,
     pub print_state: String,
+    /// `virtual_sdcard.is_active`; `None` — як у справжнього принтера в цьому стані.
+    pub sd_active: Option<bool>,
     pub filename: String,
     /// Тривалість «друку» в секундах симуляції.
     pub job_secs: f64,
@@ -71,6 +73,7 @@ impl Default for FakeState {
             klippy_state: "ready".into(),
             state_message: "Printer is ready".into(),
             print_state: "standby".into(),
+            sd_active: None,
             filename: String::new(),
             job_secs: 600.0,
             print_duration: 0.0,
@@ -417,7 +420,7 @@ fn handle(stream: TcpStream, addr: SocketAddr, state: &Mutex<FakeState>) -> io::
                     "info": {"total_layer": if s.filename.is_empty() { Value::Null } else { json!(total_layer) },
                              "current_layer": if s.filename.is_empty() { Value::Null } else { json!((progress * total_layer as f64).ceil() as u32) }}
                 },
-                "virtual_sdcard": {"progress": progress, "is_active": s.print_state == "printing", "file_position": 0},
+                "virtual_sdcard": {"progress": progress, "is_active": s.sd_active.unwrap_or(s.print_state == "printing"), "file_position": 0},
                 "display_status": {"progress": progress, "message": Value::Null},
                 "extruder": {"temperature": (s.nozzle_temp * 10.0).round() / 10.0, "target": s.nozzle_target, "power": 0.3},
                 "heater_bed": {"temperature": (s.bed_temp * 10.0).round() / 10.0, "target": s.bed_target, "power": 0.2},

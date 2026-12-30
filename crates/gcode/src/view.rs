@@ -119,14 +119,16 @@ pub fn gradient(t: f32) -> [f32; 3] {
     ]
 }
 
-/// Кольори філаментів з конфігу G-code (`filament_colour = #RRGGBB;#…`), sRGB.
+/// Кольори філаментів з конфігу G-code (`filament_colour = #RRGGBB;#…`), sRGB. Номер слота —
+/// індекс, тож нечитабельний колір лишається на місці середнім кольором шкали, як і слот без
+/// кольору. Порожньо, якщо не читається жоден.
 pub fn filament_colors(toolpath: &Toolpath) -> Vec<[f32; 3]> {
-    toolpath
-        .stats
-        .config
-        .get("filament_colour")
-        .map(|v| v.split([';', ',']).filter_map(parse_hex).collect())
-        .unwrap_or_default()
+    let Some(text) = toolpath.stats.config.get("filament_colour") else { return Vec::new() };
+    let colours: Vec<_> = text.split([';', ',']).map(parse_hex).collect();
+    if colours.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    colours.into_iter().map(|c| c.unwrap_or(gradient(0.5))).collect()
 }
 
 /// Філамент слота з конфігу G-code: колір (`filament_colour`), тип (`filament_type`) і
@@ -369,6 +371,18 @@ mod tests {
         assert_eq!(slots[1].name, "Bambu PETG HF @BBL A1");
         assert!(filament_slots(&crate::parse("G1 X1 E1\n").unwrap()).is_empty());
         assert_eq!(slots[0].colour2, None);
+    }
+
+    #[test]
+    fn an_unreadable_colour_keeps_its_slot() {
+        let colours = |text: &str| {
+            let config = format!("; CONFIG_BLOCK_START\n; filament_colour = {text}\n; CONFIG_BLOCK_END\nG1 X1 E1\n");
+            filament_colors(&crate::parse(&config).unwrap())
+        };
+        let (red, blue) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        assert_eq!(colours("#FF0000FF;;#0000FF"), [red, gradient(0.5), blue]);
+        assert_eq!(colours("nil;#FF0000"), [gradient(0.5), red]);
+        assert!(colours("nil;nil").is_empty());
     }
 
     #[test]

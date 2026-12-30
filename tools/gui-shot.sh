@@ -13,7 +13,7 @@
 #   shot:<файл.png>         проміжний знімок
 # Змінні: SLICENV_BIN (типово target/release/slicenv), GUI_LANG (типово uk_UA.UTF-8),
 # GUI_SIZE (1600x1000), GUI_WAIT (с до першого кроку, типово 15), GUI_PREFS (файл preferences.json
-# для тимчасового HOME), GUI_OFFLINE=0 — без режиму офлайн; тоді запит про нову версію вимкнено, якщо
+# для тимчасового HOME), GUI_LOCALES (тека мовних пакетів <код>.json), GUI_OFFLINE=0 — без режиму офлайн; тоді запит про нову версію вимкнено, якщо
 # SLICENV_UPDATE_CHECK не вказує на файл із відповіддю.
 # Назва вікна пишеться в <вихід.png>.title — для перевірки `set_window_title`.
 set -euo pipefail
@@ -28,6 +28,7 @@ T=$(mktemp -d /tmp/slicenv-gui.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/r" "$T/c/slicenv" && chmod 700 "$T/r"
 [ -z "${GUI_PREFS:-}" ] || cp "$GUI_PREFS" "$T/c/slicenv/preferences.json"
+[ -z "${GUI_LOCALES:-}" ] || cp -r "$GUI_LOCALES" "$T/c/slicenv/locales"
 export SLICENV_UPDATE_CHECK=${SLICENV_UPDATE_CHECK:-off}
 STEPS="$T/steps"
 printf '%s\n' "$@" >"$STEPS"

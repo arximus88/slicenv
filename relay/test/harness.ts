@@ -25,9 +25,9 @@ export async function serve(port: number, vars: Record<string, string> = {}, kee
     process.kill(-child.pid, "SIGKILL");
     await child.exited;
   };
-  for (let i = 0; i < 100; i++) {
-    if (await fetch(`http://127.0.0.1:${port}`).then(() => true, () => false)) return { stop };
-    await Bun.sleep(200);
+  // На зайнятій машині workerd слухає порт раніше, ніж відповідає: запит без межі завис би.
+  for (const end = Date.now() + 50_000; Date.now() < end; await Bun.sleep(200)) {
+    if (await fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false)) return { stop };
   }
   await stop();
   throw new Error("wrangler dev не запустився");

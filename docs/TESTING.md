@@ -1,10 +1,14 @@
 # Тестування й бюджети продуктивності
 
-Як перевірити, що зміна нічого не зламала й не сповільнила. Збирати в окремий каталог
-цілей, щоб не заважати іншим збіркам: `export CARGO_TARGET_DIR=~/.cache/slicenv-target-ci`.
+Як перевірити, що зміна нічого не зламала й не сповільнила. Усе потрібне перед комітом — одна команда:
+`bash .claude/skills/verify/verify.sh` (переклади, гігієна крейтів, clippy, тести з тимчасовим HOME, воркер, якщо його
+змінено). Окремі тести теж запускати з тимчасовими `HOME` і `XDG_*`, як показано в [CLAUDE.md](../CLAUDE.md#перевірка).
+
+Збирати в окремий каталог цілей, щоб не заважати іншим збіркам: `export CARGO_TARGET_DIR=~/.cache/slicenv-target-ci`.
 
 | Що | Команда | Потрібно | Час |
 |---|---|---|---|
+| Усе перед комітом | `bash .claude/skills/verify/verify.sh` | — | холодна збірка — кілька хвилин |
 | Unit- та інтеграційні тести | `cargo test --workspace` | — (GPU-тести без адаптера пропускаються) | ~2 хв збірки, секунди прогону |
 | Те саме, GPU обов’язковий | `SLICENV_REQUIRE_GPU=1 cargo test --workspace` | wgpu-адаптер | |
 | Воркер claude.ai | `cd relay && bun install && bun run check && bun test` ([RELAY.md](RELAY.md)) | bun, node | ~60 с |
@@ -23,7 +27,8 @@
 `crates/viewer`), беруть рендерер через `viewer::test_renderer(name)`: без адаптера він
 друкує `SKIP <name>: немає wgpu-адаптера …` у stderr і тест проходить. Побачити пропуски:
 `cargo test -p viewer -- --nocapture 2>&1 | grep SKIP`. На машині, де GPU є обов’язково,
-`SLICENV_REQUIRE_GPU=1` робить пропуск провалом. Відтворити CI без GPU локально:
+`SLICENV_REQUIRE_GPU=1` робить пропуск провалом; `verify.sh` ставить його сам, якщо є `/dev/dri/renderD*`
+(дозволити пропуск — `SLICENV_REQUIRE_GPU=0`). Відтворити CI без GPU локально:
 `WGPU_BACKEND=metal cargo test --workspace` (на Linux такого бекенду немає → адаптера немає).
 
 Новий GPU-тест пиши так:
@@ -67,6 +72,10 @@ SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ig
 потік), не глобальний `paths::offline::set`: інакше паралельні тести побачать вимкнену мережу.
 `SLICENV_OFFLINE=1` вмикає режим для запуску застосунку без зміни налаштувань ([OFFLINE.md](OFFLINE.md)).
 
+Тести зі справжнім рушієм (`*_engine.rs`, `engine_presets.rs`, `custom_base.rs`, `compare_real.rs`,
+`condition_on_profiles.rs`) — `#[ignore]`: `verify` і CI їх не виконують, запуск — `-- --ignored`. Без рушія вони падають,
+а не проходять мовчки. Проганяти після змін у нарізці й перед релізом.
+
 `crates/slicer/tests/engine_presets.rs` (skill `real-engine-test`) ще й ріже власним
 принтером («Створити принтер»: дельта `inherits` + `from: User` з іншим столом і висотою) —
 `printer_settings_id`, `printable_area`, `printable_height` у CONFIG_BLOCK, G-code від бази.
@@ -97,7 +106,7 @@ OrcaSlicer малює `pick_N.png` лише з дисплеєм; без вікн
 рушіїв: назва об’єкта з чужого 3MF (Orca) і `filament_type` (обидва) потрапляють у виконувані рядки.
 
 `crates/mcp/tests/own_engine.rs` — нарізка власним рушієм поруч з OrcaSlicer: `SLICENV_OWN_ENGINE=<slicenv-engine>
-SLICENV_REGRESSION_ENGINES="orca=<AppRun>"`, без них — «пропущено». Дві пластини: межі, нагрів, пластик, час; відмови й
+SLICENV_REGRESSION_ENGINES="orca=<AppRun>"`. Дві пластини: межі, нагрів, пластик, час; відмови й
 попередження до нарізки. Що й чому порівнюється — [OWN-ENGINE.md](OWN-ENGINE.md).
 
 ## Бюджети без вікна: `perf`
@@ -278,8 +287,7 @@ PNG без вікна: `cargo run --release -p viewer --example gcode_preview --
 
 `crates/app/verification/*.py` — xdotool-сценарії на ізольованому Xvfb. Аргументи,
 фікстури й розмір вікна описано в docstring кожного (`python3 -I <script> --help`).
-Вони не входять у CI: потрібні реальні моделі (`angel_medium.3mf`), пакети рушіїв,
-мережа (`packages.py` завантажує Orca ~204 МБ) і фіксовані піксельні координати.
+Вони не входять у CI: потрібні справжні рушії або моделі й фіксовані піксельні координати.
 
 `project_bar.py` — панель режимів (`crates/app/src/project_bar.rs`) і смуга «Готово до друку»
 ([READY-STRIP.md](READY-STRIP.md)): перемикання Підготовка/Перегляд кліком і клавішами, відсутність панелі на «Головній» і
@@ -319,6 +327,11 @@ PNG без вікна: `cargo run --release -p viewer --example gcode_preview --
 | `SLICENV_FAKE_PRINT_ROUTE=<стан>[+abs]` | діалог «Надіслати на друк» фіктивного принтера в заданому стані маршрутів (`print_paths::demo`: `connect`, `lan`, `lan-offline`, `lan-found`, `cloud`, `cloud-setup`, `cloud-connecting`, `cloud-offline`, `open-plugin`, `none`, `none-download`); `+abs` — ще й попередження про матеріал. Головна кнопка лише закриває діалог, а в `cloud` — ще й показує «Хмарний друк недоступний» |
 | `SLICENV_FAKE_PREFLIGHT=1` | разом із `SLICENV_FAKE_PRINTER`: діалог друку з усіма порадами перед відправкою (`device/preflight.rs`) на вигаданих даних — сопло 0.6 проти 0.4, Cool Plate 65 °C проти вибраного Textured PEI, PETG проти котушки PLA; зайнятий принтер — зі стану фіктивного |
 | `SLICENV_WIZARD_DEMO=login\|session\|plugin` | стани форми входу в майстрі |
+| `SLICENV_NO_SYSTEM_THEME=1` | не стежити за темою системи (портал, Omarchy) |
+| `SLICENV_THEME_POLL_MS=<мс>` | як часто звіряти тему Omarchy, типово 2000 |
+| `SLICENV_CLOUD_ONLY=1` | діагностика без вікна: лише потік хмари, повідомлення — у stderr. **Звертається до Bambu Cloud**, запускає тільки людина |
+| `SLICENV_CAMERA_TEST=1` | разом із `SLICENV_CLOUD_ONLY`: через 15 с сам вмикає камеру **справжнього** принтера |
+| `SLICENV_CLOUD_PRINT=1` | відкриває в діалозі хмарний маршрут друку, який закритий плагін відхиляє з кодом −26. Лише для людини |
 | `SLICENV_SKIN=gnome\|zed` | форми й палітра незалежно від середовища: `gnome` — заголовок, вкладки й плаваючі панелі як у libadwaita з палітрою Adwaita (типово лише коли `XDG_CURRENT_DESKTOP` містить `GNOME`), `zed` — щільний вигляд Zed |
 
 ## Сповіщення про нову версію
@@ -426,15 +439,15 @@ CONFIG_BLOCK однаковий, шари, Z і філамент однаков�
 
 ## CI
 
-`.github/workflows/ci.yml` (ubuntu-latest, кеш `Swatinem/rust-cache`). **На push у `main` не
-запускається** — хвилини Actions рахуються в місячний ліміт акаунта (≈ 26 хв на запуск), а ті самі
-перевірки проганяє локально `bash .claude/skills/verify/verify.sh`. Запуск — вручну раз перед
-релізом (`gh workflow run ci.yml --ref <тег>`), як контроль чистої збірки, і на pull request.
+`.github/workflows/ci.yml` (ubuntu-latest, кеш `Swatinem/rust-cache`) запускається на push у `main`, на pull request і
+вручну (`gh workflow run ci.yml --ref <тег чи гілка>`). Репозиторій публічний, тож хвилини стандартних раннерів Actions
+безплатні. Ті самі перевірки проганяє локально `bash .claude/skills/verify/verify.sh`; CI додає чисту збірку на чужій машині.
 
 | Job | Кроки |
 |---|---|
-| `translations` | `check_translations.py` |
-| `headless` | `paths project settings slicer gcode geometry mcp cloud lan moonraker prints` не тягнуть `wgpu`/`gpui` (`cargo tree`), потім `cargo test` цих крейтів без GUI-бібліотек |
+| `translations` | `check_translations.py`: усі каталоги `crates/app/locales/*.json` |
+| `changes`, `relay` | воркер (`bun run check`, `bun test`) — лише коли змінено `relay/` чи сам `ci.yml`, вручну — завжди |
+| `headless` | `.claude/skills/verify/hygiene.sh`: крейти без GUI не тягнуть `wgpu`/`gpui`, а збій `cargo tree` — помилка; потім `cargo test` цих крейтів без GUI-бібліотек |
 | `workspace` | системні бібліотеки GPUI → `cargo clippy --workspace --all-targets -- -D warnings` з поіменним allow-списком → `cargo test --workspace` (GPU-тести — SKIP) → `cargo run --release -p perf -- --invariants-only` |
 
 Свідомо пропущено:
@@ -495,11 +508,11 @@ cargo run --release -p gcode --example rhythm -- plate_1.gcode   # скільк�
 ### Паузи на шарі
 
 `crates/project/src/layer_events.rs` — запис у `Metadata/custom_gcode_per_layer.xml`, `crates/app/src/layer_actions.rs` — дії
-кнопки «+» біля вибраного шару (також клавіша M, правий клік по смузі, клік по позначці), `crates/mcp/src/layer_events.rs` — звірка з готовим G-code, `crates/slicer/src/layer_events.rs` — позначка для Bambu Studio.
+кнопки «+» біля вибраного шару (також клавіша M, правий клік по смузі, клік по позначці), `crates/mcp/src/layer_events.rs` — звірка з готовим G-code, `crates/slicer/src/studio_mark.rs` — позначка Bambu Studio в копії для рушія (вона ж зберігає налаштування копій об’єкта).
 
 ```bash
 # Справжні рушії (близько 10 с на рушій): SLICENV_REGRESSION_ENGINES="bambu=<AppRun>;orca=<AppRun>"
-cargo test -p mcp --test layer_events_engine -- --nocapture
+cargo test -p mcp --test layer_events_engine -- --ignored --nocapture
 python3 -I crates/app/verification/layer_events.py --binary target/debug/slicenv --engine <Bambu AppRun> --orca <Orca AppRun> \
     --preview <тека з slicenv-engine і slicenv-preview> --output /tmp/events
 ```
@@ -577,7 +590,7 @@ python3 -I crates/app/verification/live_print.py --binary target/release/slicenv
 закриває його, тож нічого не надсилається:
 
 ```bash
-SLICENV_READY_FILES=/tmp/ready cargo test -p mcp --test ready_file_engine -- --nocapture
+SLICENV_READY_FILES=/tmp/ready cargo test -p mcp --test ready_file_engine -- --ignored --nocapture
 python3 -I crates/app/verification/ready_file.py --binary target/debug/slicenv --files /tmp/ready --output /tmp/ready-shots
 ```
 

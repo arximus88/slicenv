@@ -1052,11 +1052,7 @@ fn slice_stage_name(stage: &str, engine: Option<&str>) -> String {
         .iter()
         .find(|(en, _)| trimmed.eq_ignore_ascii_case(en) || trimmed.starts_with(en))
         .map(|(_, uk)| crate::i18n::tr(uk).to_string())
-        .or_else(|| {
-            (crate::i18n::locale() == settings::Locale::Uk)
-                .then(|| crate::engines::engine_catalog(engine?)?.get(trimmed).map(str::to_owned))
-                .flatten()
-        })
+        .or_else(|| crate::engines::engine_text(engine?, trimmed))
         .unwrap_or_else(|| trimmed.to_owned())
 }
 
@@ -1740,7 +1736,7 @@ fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
         rows.push(stat_row("Філамент моделі", model).into_any_element());
     }
     if let Some(p) = r.prepare {
-        rows.push(stat_row("Підготовка", short_time(p)).into_any_element());
+        rows.push(stat_row("Підготовка до друку", short_time(p)).into_any_element());
     }
     if let Some(t) = r.timelapse {
         // Принтер виконує ці рухи лише з увімкненим таймлапсом, а рушій завжди рахує їх у загальний час.
