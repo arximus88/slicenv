@@ -31,7 +31,6 @@ clippy не запускає.
 
 **Rust: ≥ 1.100 для всіх ОС.** `gpui 0.3.0` і `gpui-macros 0.3.0` вживають `std::mem::DropGuard` і
 `str::trim_prefix`, нестабільні до 1.100 (`error[E0658]: trim_prefix_suffix` на 1.97.1 і 1.99.1).
-Крейти без GUI збираються й з 1.97.
 Розробка й CI на 1.101.0 (`rust-toolchain.toml`; мінімум для збірки — `rust-version` у `Cargo.toml`): той самий
 toolchain у `ci.yml`, `package.yml` і `package-cross.yml` для всіх ОС.
 

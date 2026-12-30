@@ -6,12 +6,12 @@ default-members = ["crates/app"]
 
 [workspace.package]
 edition = "2024"
-# Найстаріший Rust, що збирає дерево (перевірено `cargo +1.97.1 check --workspace --all-targets`).
+# Найстаріший Rust, що збирає дерево (перевірено `cargo +1.100.0 check --workspace --all-targets`):
+# менше не дає gpui 0.3.0 (std::mem::DropGuard, str::trim_prefix).
 # Не піднімати слідом за rust-toolchain.toml: пакети збираються чужими toolchain — Flatpak
-# (rust-stable 26.08 = 1.98.0 на 2026-11-13), AUR slicenv-git (rust з Arch extra = 1.99.1).
-# API новіші за цю версію (std::mem::DropGuard, str::trim_prefix — 1.100) — лише коли їх
-# дадуть обидва. УВАГА: gpui 0.3.0 потребує ≥ 1.100 (docs/PORTING.md).
-rust-version = "1.97"
+# (rust-stable 26.08 = 1.100.1 на 2026-12-30), AUR slicenv-git (rust з Arch extra = 1.101.0).
+# API новіші за цю версію — лише коли їх дадуть обидва.
+rust-version = "1.100"
 version = "0.2.0"
 license = "AGPL-3.0-or-later"
 

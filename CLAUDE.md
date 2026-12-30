@@ -39,7 +39,7 @@ grep "^test result" /tmp/t.log | awk '{p+=$4; f+=$6} END {print "passed", p, "fa
 ```
 
 - Rust зафіксовано на **1.101.0**: `rust-toolchain.toml` (rustup бере сам) = `dtolnay/rust-toolchain@1.101.0` у CI. Новий stable приносить нові лінти clippy — оновлення версії окремим комітом, усі місця разом.
-- `rust-version` у `Cargo.toml` — мінімум для збірки (1.97), **не** версія розробки: Flatpak (rust-stable SDK) і AUR (rust з Arch) збирають своїм, старішим toolchain. API новіші за `rust-version` не використовувати; піднімати лише після перевірки обох.
+- `rust-version` у `Cargo.toml` — мінімум для збірки (1.100, його вимагає GPUI 0.3), **не** версія розробки: Flatpak (rust-stable SDK) і AUR (rust з Arch) збирають своїм, старішим toolchain. API новіші за `rust-version` не використовувати; піднімати лише після перевірки обох.
 - `.cargo/config.toml`: `global-min-publish-age = "3 days"` — `cargo update` не бере щойно опубліковані версії крейтів. Терміновий фікс: `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update <крейт> --precise <версія>`.
 - **Не запускати `cargo fmt --all`**: дерево свідомо не відформатоване, масове форматування — окремий коміт. Форматуй лише свої рядки.
 - Новий лінт clippy не додавати в `CLIPPY_ALLOW` у ci.yml — виправити код. Прибрав останнє місце лінту — прибери його зі списку.
