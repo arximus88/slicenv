@@ -493,11 +493,6 @@ pub fn gnome() -> bool {
 /// Радіус кутів вікна в шкірі GNOME — `--window-radius` libadwaita.
 const GNOME_WINDOW_RADIUS: f32 = 15.;
 
-/// Радіус рамки вікна для поточної шкіри; рамку малює латана gpui-component (`vendor/`).
-pub fn sync_window_radius() {
-    gpui_component::set_window_radius(gpui::px(if gnome() { GNOME_WINDOW_RADIUS } else { 0. }));
-}
-
 /// Заокруглює фон біля кутів вікна. GPUI обрізає вміст лише прямокутником, тож кожен фон, що
 /// торкається кута (поверхня, заголовок, док), округлюється сам. Кут біля краю, до
 /// якого вікно приклеєне, а також розгорнуте чи повноекранне вікно лишаються прямими.
@@ -1126,6 +1121,11 @@ fn apply_resolved(r: &Resolved, cx: &mut App) {
         theme.apply_config(&config);
         theme.font_family = ui;
         theme.mono_font_family = mono;
+        // Рамку вікна (обводку, тінь, кути) малює gpui-component; розгорнутому й приклеєному до
+        // краю вікну вона сама лишає прямі кути.
+        theme.window_radius = gpui::px(if r.skin == Skin::Gnome { GNOME_WINDOW_RADIUS } else { 0. });
+        // Обводка нейтральна: колір теми світліший за заголовок і виглядав би другою рамкою.
+        theme.window_border = gpui::hsla(0., 0., if r.light { 0.8 } else { 0.2 }, 1.);
     });
 }
 

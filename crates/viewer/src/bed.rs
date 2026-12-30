@@ -564,6 +564,7 @@ impl Decals {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let (mut w, mut h, mut level) = (width, height, pixels);
         for mip in 0..levels {

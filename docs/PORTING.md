@@ -16,12 +16,12 @@
 | Пакет | tar/AppImage/deb/rpm (`package.yml`) | zip + Inno Setup, лише CI | .app → zip/dmg, лише CI | те саме |
 | Запуск GUI | ✅ (раніше) | ✅ Windows-машина (RX 6800 XT, Vulkan, 115 %) | ніколи | ніколи |
 
-(1) Крос-перевірка з Linux без SDK цілі: C/C++ build-скрипти `ring` і `manifold-csg-sys`
+(1) Крос-перевірка з Linux без SDK цілі: C/C++ build-скрипти `ring` і `manifold3d-sys`
 замінено заглушками (`--config 'target.<T>.ring_core_0_17_14_.rustc-link-lib=[]'`,
 `…manifold.rustc-link-lib=[]` — ключ `links` дозволяє не запускати build.rs). Перевіряється
 весь Rust-код, але не компіляція C і не лінкування.
 
-(2) Build-скрипт `gpui-pre-apple` генерує Metal-шейдери лише на macOS-хості
+(2) Build-скрипт `gpui_platform_apple` генерує Metal-шейдери лише на macOS-хості
 (`#[cfg(target_os = "macos")]` у build.rs), тож для локального `check` у `target/` підкладено
 порожні `shaders.metallib`/`stitched_shaders.metal`. На CI їх компілює справжній `xcrun metal`.
 
@@ -29,9 +29,10 @@
 вони виправлені в коді, окремі дозволи для крос-перевірки більше не потрібні. `package-cross.yml`
 clippy не запускає.
 
-**Rust для macOS: ≥ 1.99.1.** `gpui-pre-macos 0.3.10` викликає `Option::map_or_default`,
-нестабільний у 1.97.1 (`error[E0658]: result_option_map_or_default`), а з 1.99.1 збирається.
-Розробка й CI на 1.100.0 (`rust-toolchain.toml`; мінімум для збірки — `rust-version` у `Cargo.toml`): той самий
+**Rust: ≥ 1.100 для всіх ОС.** `gpui 0.3.0` і `gpui-macros 0.3.0` вживають `std::mem::DropGuard` і
+`str::trim_prefix`, нестабільні до 1.100 (`error[E0658]: trim_prefix_suffix` на 1.97.1 і 1.99.1).
+Крейти без GUI збираються й з 1.97.
+Розробка й CI на 1.101.0 (`rust-toolchain.toml`; мінімум для збірки — `rust-version` у `Cargo.toml`): той самий
 toolchain у `ci.yml`, `package.yml` і `package-cross.yml` для всіх ОС.
 
 ## Матриця можливостей

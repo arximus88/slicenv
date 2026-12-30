@@ -113,7 +113,7 @@ pub(crate) fn closest_on_axis(
     let (a, b, c) = (axis.dot(axis), axis.dot(ray_d), ray_d.dot(ray_d));
     let (d, e) = (axis.dot(w), ray_d.dot(w));
     let denom = a * c - b * b;
-    (denom.abs() > 1e-6).then(|| (b * e - c * d) / denom)
+    (denom.abs() > 1e-6).then_some((b * e - c * d) / denom)
 }
 
 impl Workspace {

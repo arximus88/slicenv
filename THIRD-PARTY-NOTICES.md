@@ -35,7 +35,7 @@ Bambu Studio (Bambu Lab) та OrcaSlicer (SoftFever і учасники).
 | Шлях | Походження | Ліцензія |
 |---|---|---|
 | `crates/app/assets/fonts/IBMPlex*.ttf` | IBM Plex Sans / Mono, © 2017 IBM Corp., Reserved Font Name «Plex» | SIL Open Font License 1.1 — [`crates/app/assets/fonts/LICENSE.txt`](crates/app/assets/fonts/LICENSE.txt) |
-| Іконки інтерфейсу (`IconName::*` з `gpui-component`) | Lucide, вшиті крейтом `gpui-kit-assets` 0.8.1 | ISC (Lucide), Apache-2.0 (крейт); текст — у `THIRD-PARTY-LICENSES.txt` пакета (`LICENSE-LUCIDE`) |
+| Іконки інтерфейсу (`IconName::*` з `gpui-component`) | Lucide, вшиті крейтом `gpui-kit-assets` 1.1.0 | ISC (Lucide), Apache-2.0 (крейт); текст — у `THIRD-PARTY-LICENSES.txt` пакета (`LICENSE-LUCIDE`) |
 | `crates/app/assets/patterns/*.svg`, `crates/app/assets/sections/*.svg` | OrcaSlicer v2.4.2, `resources/images/` (кольори замінено на `currentColor`) | AGPL-3.0 |
 | `crates/viewer/assets/plate/*.svg` | OrcaSlicer v2.5.0-beta, `resources/images/plate_*.svg`, без змін | AGPL-3.0 |
 | `crates/app/assets/help/*.png` | Bambu Studio, `resources/tooltip/images/`, без змін | AGPL-3.0 |
@@ -65,9 +65,9 @@ AGPL-3.0. Окремо варто знати:
 - `self_cell` — `Apache-2.0 OR GPL-2.0-only`; використовується за Apache-2.0.
 - `option-ext` — `MPL-2.0` (файлова copyleft, сумісна з AGPL; використовується без змін,
   джерельний код — на crates.io).
-- `manifold-csg-sys` статично збирає C++-бібліотеку **manifold3d** v3.5.3
-  (Apache-2.0) з її залежностями (Clipper2 — BSL-1.0).
-- `gpui-pre*` (знімок GPUI із Zed) і `gpui-component` — Apache-2.0.
+- `manifold3d-sys` статично збирає C++-бібліотеку **manifold** v4.0.0 (Apache-2.0);
+  Clipper2 їй більше не потрібна.
+- `gpui`, `gpui_*` (GPUI із Zed) і `gpui-component` — Apache-2.0.
 
 ## 4. Закритий мережевий плагін Bambu Lab — НЕ постачається
 

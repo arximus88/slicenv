@@ -104,12 +104,12 @@ The packaging lives in [packaging/](packaging/README.md); publishing progress is
 ## Build from source
 
 You need:
-- Rust 1.100.0 (pinned in `rust-toolchain.toml`; rustup installs it on the first `cargo` run);
+- Rust 1.101.0 (pinned in `rust-toolchain.toml`; rustup installs it on the first `cargo` run);
 - CMake 3.18+, a C++17 compiler and git. The first build fetches and compiles the Manifold geometry kernel, so it needs network access.
 - System libraries on Linux:
   - **Debian/Ubuntu:**
     ```sh
-    sudo apt-get install pkg-config cmake clang libssl-dev libzstd-dev libfontconfig-dev \
+    sudo apt-get install pkg-config cmake clang libzstd-dev libfontconfig-dev \
       libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
     ```
   - **Arch:**

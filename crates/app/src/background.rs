@@ -234,10 +234,15 @@ pub(crate) fn start(launch: Launch, requests: Option<Requests>, cloud: Rc<RefCel
         eprintln!("Slicenv: no Wayland or X11 display");
         std::process::exit(1);
     }
-    if let Err(err) = open_window(cx) {
-        eprintln!("3D-рендерер не стартував: {err:#}");
-        std::process::exit(1);
-    }
+    // Другий запуск, поки вікно ще створюється, лише додає роботу в чергу.
+    agent.update(cx, |agent, _| agent.opening = true);
+    cx.spawn(async move |cx| {
+        if let Err(err) = open_window(cx).await {
+            eprintln!("3D-рендерер не стартував: {err:#}");
+            std::process::exit(1);
+        }
+    })
+    .detach();
 }
 
 fn opened(launch: &Launch) -> Work {
@@ -317,7 +322,11 @@ pub(crate) fn show(work: Work, display: Display, cx: &mut App) {
         return;
     }
     cx.spawn(async move |cx| {
-        if let Err(err) = connect_display(display, cx).await.and_then(|()| cx.update(open_window)) {
+        let opened = match connect_display(display, cx).await {
+            Ok(()) => open_window(cx).await,
+            Err(err) => Err(err),
+        };
+        if let Err(err) = opened {
             eprintln!("[background] window: {err:#}");
             cx.update(|cx| {
                 self::agent(cx).update(cx, |agent, _| {
@@ -340,7 +349,8 @@ async fn connect_display(display: Display, cx: &mut gpui::AsyncApp) -> anyhow::R
     let environment = gpui::GraphicalEnvironment {
         wayland_display: from.wayland.clone().map(Into::into),
         x11_display: from.x11.clone().map(Into::into),
-        xdg_runtime_dir: from.runtime_dir.clone().or(own.runtime_dir).map(Into::into),
+        xdg_runtime_dir: from.runtime_dir.clone().or_else(|| own.runtime_dir.clone()).map(Into::into),
+        current_desktop: from.desktop.clone().or_else(|| own.desktop.clone()).map(Into::into),
         activation_token: display.activation,
     };
     // Попереднє вікно могло закритися щойно: тоді від’єднання ще триває.
@@ -364,7 +374,28 @@ async fn connect_display(_: Display, _: &mut gpui::AsyncApp) -> anyhow::Result<(
     Ok(())
 }
 
-fn open_window(cx: &mut App) -> anyhow::Result<()> {
+async fn open_window(cx: &mut gpui::AsyncApp) -> anyhow::Result<()> {
+    let (work, created) = cx.update(create_window)?;
+    // Скасоване завдання скасовує й вікно, тож чекаємо на нього до кінця.
+    created.await?;
+    cx.update(|cx| {
+        let agent = agent(cx);
+        // Поки вікно створювалося, другий запуск міг додати ще роботи.
+        let (open, later) = agent.update(cx, |agent, _| (agent.window.clone(), std::mem::take(&mut agent.waiting)));
+        if let Some(open) = open {
+            for work in work.into_iter().chain(later) {
+                run_work(work, &open, cx);
+            }
+        }
+        cx.activate(true);
+    });
+    Ok(())
+}
+
+type Creating = Task<anyhow::Result<gpui::WindowHandle<gpui_component::Root>>>;
+
+/// Починає створювати вікно. Повертає роботу, яка на нього чекає.
+fn create_window(cx: &mut App) -> anyhow::Result<(Vec<Work>, Creating)> {
     let renderer = viewer::Renderer::new()?;
     let agent = agent(cx);
     let (mut work, cloud) = agent.update(cx, |agent, _| (std::mem::take(&mut agent.waiting), agent.cloud.clone()));
@@ -401,11 +432,11 @@ fn open_window(cx: &mut App) -> anyhow::Result<()> {
         window_min_size: Some(size(px(960.), px(600.))),
         ..Default::default()
     };
-    let mut created = None;
-    let handle = cx.open_window(options, |window, cx| {
+    let created = cx.open_window(options, move |window, cx| {
         use gpui::Styled as _;
         let workspace = cx.new(|cx| Workspace::new(renderer, library, cloud, window, cx));
-        created = Some(workspace.clone());
+        let open = Open { handle: window.window_handle(), workspace: workspace.clone() };
+        agent.update(cx, |agent, cx| agent.window_opened(open, cx));
         window.on_window_should_close(cx, |window, cx| {
             // Вікно закриває сам `Workspace`, щойно незбережене прилаштовано.
             close_window(window, cx);
@@ -414,28 +445,8 @@ fn open_window(cx: &mut App) -> anyhow::Result<()> {
         // Фон поверхні малює Workspace (із заокругленими кутами в шкірі GNOME):
         // квадратний фон Root стирчав би з-під круглої рамки.
         cx.new(|cx| gpui_component::Root::new(workspace, window, cx).bg(gpui::transparent_black()))
-    })?;
-    let open = Open { handle: handle.into(), workspace: created.expect("вікно створено") };
-    agent.update(cx, |agent, cx| {
-        agent.opening = false;
-        agent.window = Some(open.clone());
-        agent.idle = None;
-        agent.noticed = None;
-        agent.autosave = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(AUTOSAVE).await;
-                if this.update(cx, |_, cx| cx.defer(autosave)).is_err() {
-                    return;
-                }
-            }
-        }));
-        cx.notify();
     });
-    for work in work {
-        run_work(work, &open, cx);
-    }
-    cx.activate(true);
-    Ok(())
+    Ok((work, created))
 }
 
 fn run_work(work: Work, open: &Open, cx: &mut App) {
@@ -679,6 +690,23 @@ fn quit_on_signal(cx: &mut App) {
 }
 
 impl Agent {
+    /// Вікно щойно створено; викликається, поки воно ще будується.
+    fn window_opened(&mut self, open: Open, cx: &mut Context<Self>) {
+        self.opening = false;
+        self.window = Some(open);
+        self.idle = None;
+        self.noticed = None;
+        self.autosave = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AUTOSAVE).await;
+                if this.update(cx, |_, cx| cx.defer(autosave)).is_err() {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
     pub fn has_window(&self) -> bool {
         self.window.is_some()
     }

@@ -38,12 +38,12 @@ R=$HOME; T=$(mktemp -d); HOME=$T XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d XDG_CAC
 grep "^test result" /tmp/t.log | awk '{p+=$4; f+=$6} END {print "passed", p, "failed", f}'
 ```
 
-- Rust зафіксовано на **1.100.0**: `rust-toolchain.toml` (rustup бере сам) = `dtolnay/rust-toolchain@1.100.0` у CI. Новий stable приносить нові лінти clippy — оновлення версії окремим комітом, усі місця разом.
+- Rust зафіксовано на **1.101.0**: `rust-toolchain.toml` (rustup бере сам) = `dtolnay/rust-toolchain@1.101.0` у CI. Новий stable приносить нові лінти clippy — оновлення версії окремим комітом, усі місця разом.
 - `rust-version` у `Cargo.toml` — мінімум для збірки (1.97), **не** версія розробки: Flatpak (rust-stable SDK) і AUR (rust з Arch) збирають своїм, старішим toolchain. API новіші за `rust-version` не використовувати; піднімати лише після перевірки обох.
 - `.cargo/config.toml`: `global-min-publish-age = "3 days"` — `cargo update` не бере щойно опубліковані версії крейтів. Терміновий фікс: `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update <крейт> --precise <версія>`.
 - **Не запускати `cargo fmt --all`**: дерево свідомо не відформатоване, масове форматування — окремий коміт. Форматуй лише свої рядки.
 - Новий лінт clippy не додавати в `CLIPPY_ALLOW` у ci.yml — виправити код. Прибрав останнє місце лінту — прибери його зі списку.
-- Manifold (`manifold-csg-sys`) при першій збірці клонує й збирає C++ з GitHub. Без мережі: `MANIFOLD_CSG_LIB_DIR=<тека з libmanifoldc і libmanifold тієї самої версії>`, для статичних бібліотек ще `MANIFOLD_CSG_LIB_KIND=static`.
+- Manifold (`manifold3d-sys`) при першій збірці клонує й збирає C++ з GitHub. Без мережі: `MANIFOLD3D_LIB_DIR=<тека з libmanifoldc і libmanifold версії 4.0>`, для статичних бібліотек ще `MANIFOLD3D_LIB_KIND=static`.
 
 ## Безпека й дані
 - Тести, рушії й GUI — лише з тимчасовими HOME/XDG_*. Не змінювати `~/.config/BambuStudio`, `~/.config/OrcaSlicer`, `~/.config/slicenv`, `~/.local/share/slicenv`. `slicenv <файл>` відкриває вікно зі справжньою конфігурацією. Як запускати безпечно — skill `real-engine-test`.
@@ -71,9 +71,9 @@ grep "^test result" /tmp/t.log | awk '{p+=$4; f+=$6} END {print "passed", p, "fa
 - Bambu Studio CLI читає `custom_gcode_per_layer.xml` (паузи, зміни філаменту на шарі) лише з 3MF, де `Application` починається з «BambuStudio-», інакше мовчки пропускає; копію для рушія позначає `crates/slicer/src/layer_events.rs`. «По об’єктах» OrcaSlicer подій не додає взагалі, Bambu Studio — коли моделей кілька.
 - Батьківський пресет шукається в тому самому вендорі, потім в `OrcaFilamentLibrary` (`presets.rs`). Пошук по всіх вендорах підмінював однойменних службових батьків (Anker).
 
-## Пастки GPUI (gpui-pre 0.3.10, gpui-component 0.8.1)
+## Пастки GPUI (gpui 0.3.0, gpui-component 1.1.0)
 - Zero-copy 3D немає: кадр wgpu читається в зображення (`viewer`). Не шукай `paint_surface` на Linux.
-- Рамку вікна з тінню 20 px малює `Root` gpui-component. Не додавай другу рамку: перемикання `set_client_inset` дає секунди повних перемальовок (`workspace.rs`).
+- Рамку вікна з тінню 20 px і кути малює `Root` gpui-component; радіус — `Theme::window_radius`, задає `theme::apply_resolved`. Не додавай другу рамку: перемикання `set_client_inset` дає секунди повних перемальовок (`workspace.rs`).
 - Довгий текст: контейнер з `max_w(…)` і `whitespace_normal()`.
 - Трикрапка: `min_w_0()` + `truncate()` на дочірньому div. `ui::ghost_button` має `flex_none` і не стискається — для обрізання `ghost_button_bare` + свій дочірній div.
 - Шрифти Windows ширші — лишай запас ширини.

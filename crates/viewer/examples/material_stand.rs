@@ -390,7 +390,7 @@ fn highlight_shape(img: &RgbaImage, mask: &[bool]) -> Option<f32> {
                 }
             }
         }
-        (runs > 0).then(|| total as f32 / runs as f32)
+        (runs > 0).then_some(total as f32 / runs as f32)
     };
     let rx = mean_run(h, w, &|y, x| on(x, y))?;
     let ry = mean_run(w, h, &|x, y| on(x, y))?;

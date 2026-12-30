@@ -1825,7 +1825,6 @@ impl Render for Workspace {
             self.trace_ui_state(cx);
         }
 
-        crate::theme::sync_window_radius();
         crate::theme::sync_bottom_corners(window);
         let overlays = self.overlays(window, cx);
         let bottom = if self.shows_ready_strip() {

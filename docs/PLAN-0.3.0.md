@@ -68,6 +68,13 @@ Wayland, Windows, macOS, Rust 1.97.1, швидкість, clippy.
 6. reqwest, tokio-tungstenite, x509-parser; ashpd, ksni, notify, rfd, windows-sys.
 7. manifold-csg 0.5 (C++): розрізання моделей, Flatpak і AUR. Наприкінці — GitHub Actions.
 
+**Стан на 30.12.2026.** Гілка `t3/v030-stack`: групи 1, 4, 5, 7, GitHub Actions, glam і pollster із групи 3, решта групи 6
+без ashpd, ksni й notify. Гілка `t3/v030-stack-gpui` поверх неї: GPUI 0.3.0, wgpu 31, resvg 0.49, ashpd 0.14, ksni 0.4,
+notify 9. Окремо вона тому, що GPUI 0.3.0 збирається лише з Rust ≥ 1.100 (`DropGuard`, `trim_prefix`), тобто потребує
+рішення про `rust-version`. Flatpak (26.08) має 1.100.1, Arch — 1.101.0.
+
+Почекають: rustls ≥ 0.23.48 (`ring::default_provider()` застаріла), gpui-component 1.2.0 і reqwest 0.13.6 (молодші за 3 дні).
+
 Мінімальний Rust 1.97 не піднімати (`cargo +1.97.1 check`). Крейти, яким менше 3 днів, почекають. Після всього — збірка
 й запуск на Windows і Mac.
 
