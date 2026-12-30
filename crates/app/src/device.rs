@@ -2398,7 +2398,7 @@ pub(crate) fn jpeg_to_bgra(jpeg: &[u8], flip: CameraFlip) -> Option<image::RgbaI
     Some(bgra)
 }
 
-/// `switch` — заголовок із вибором «Камера / Модель», коли картка в них спільна.
+/// `switch` — заголовок із вибором «Камера / Модель», коли є що перемикати.
 fn camera_panel(cloud: &CloudState, switch: Option<gpui::AnyElement>, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = zed();
     let on = cloud.camera_on;

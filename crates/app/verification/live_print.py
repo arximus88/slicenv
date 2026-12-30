@@ -35,7 +35,7 @@ class App(tabs.App):
         folder = self.home / 'c/slicenv'
         folder.mkdir(parents=True)
         (folder / 'preferences.json').write_text(
-            json.dumps({'wizard_done': True, 'language': 'uk', 'theme': 'dark', **preferences}))
+            json.dumps({'wizard_done': True, 'language': 'uk', 'theme': 'dark', 'device_model': True, **preferences}))
 
     def begin(self):
         subprocess.run([str(self.args.seed.resolve()), 'TEST00000000', 'Wave_plate_1', 'Wave', '1',
@@ -172,13 +172,13 @@ def pages(app):
     app.look('3-back')
 
 
-def narrow(app):
-    """One card with a switch; the camera is first and nothing is read until the model is chosen."""
+def switch(app):
+    """One card with two tabs; the camera is first and nothing is read until the model is chosen."""
     app.begin()
     app.until_live(lambda l: l['offered'], 'offer')
     time.sleep(1.5)
     live = app.live()
-    assert not live['wide'] and live['scene'] == 'none', live
+    assert not live['model_tab'] and live['scene'] == 'none', live
     app.look('1-camera')
     app.click(app.args.switch)
     app.ready()
@@ -194,7 +194,7 @@ SCENARIOS = {
     'foreign': (foreign, dict(printer='1')),
     'other-layers': (other_layers, dict(script='from=30,layers=9999')),
     'pages': (pages, dict(script='from=40')),
-    'narrow': (narrow, dict(script='from=40', size=(1080, 760))),
+    'switch': (switch, dict(script='from=40', size=(1080, 760), device_model=False)),
     'light': (restart, dict(script='from=60', theme='light')),
     'gnome-dark': (restart, dict(script='from=60', skin='gnome')),
     'gnome-light': (restart, dict(script='from=60', skin='gnome', theme='light')),

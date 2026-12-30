@@ -33,8 +33,6 @@ use progress::{Phase, Progress};
 const STEP: Duration = Duration::from_secs(1);
 /// Скільки сцена чекає в пам’яті, коли її не видно (інша сторінка, збіг файлу зник).
 const KEEP_HIDDEN: Duration = Duration::from_secs(180);
-/// Ширина центру, від якої модель стоїть поруч із камерою: дві картки, стан і проміжки.
-const WIDE: f32 = 1200.;
 
 /// Який файл на якому принтері: той самий вміст, надісланий ще раз, — та сама модель.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,9 +74,8 @@ pub struct Live {
     job: Option<Key>,
     progress: Option<(Key, Progress)>,
     scene: Scene,
-    /// Вузька сторінка: у спільній картці вибрано модель, а не камеру.
+    /// У спільній картці вибрано модель, а не камеру (`Preferences::device_model`).
     model_tab: bool,
-    wide: bool,
     ticking: bool,
     /// Відлік до звільнення сцени: номер чинного й чи він іде.
     release: (u64, bool),
@@ -179,7 +176,6 @@ impl Live {
         serde_json::json!({
             "scene": scene,
             "offered": self.offered().is_some(),
-            "wide": self.wide,
             "model_tab": self.model_tab,
             "layer": self.offered(),
             "until": self.model().map(Model::until),
@@ -301,15 +297,14 @@ impl CloudState {
 
     /// Модель зараз на екрані: сторінка «Статус» і в картці вибрано її.
     fn shows_live(&self) -> bool {
-        self.tab == DeviceTab::Status && self.live.offered().is_some() && (self.live.wide || self.live.model_tab)
+        self.tab == DeviceTab::Status && self.live.offered().is_some() && self.live.model_tab
     }
 }
 
 impl Workspace {
     /// Перед малюванням сторінки: читає модель, коли її видно, рухає й звільняє.
     pub(super) fn sync_live(&mut self, cx: &mut Context<Self>) {
-        let left = self.dock_fit().left.map_or(0., |d| d.width);
-        self.cloud.live.wide = self.dock_room() - left >= WIDE;
+        self.cloud.live.model_tab = self.preferences.device_model;
         if matches!(self.cloud.live.scene, Scene::Reading(_)) && !self.jobs.is_running(JobKind::LivePrint) {
             self.cloud.live.scene = Scene::Empty;
         }
@@ -517,20 +512,17 @@ impl Workspace {
     }
 }
 
-/// Картки камери й моделі: поруч, а на вузькій сторінці — одна з перемикачем. Без моделі — лише
-/// камера, як завжди.
-pub(super) fn media_panels(cloud: &CloudState, cx: &mut Context<Workspace>) -> Vec<gpui::Div> {
+/// Одна картка з вкладками «Камера» й «Модель». Без моделі — лише камера, без вкладок.
+pub(super) fn media_panel(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::Div {
     let live = &cloud.live;
     if live.offered().is_none() {
-        return vec![camera_panel(cloud, None, cx)];
-    }
-    if live.wide {
-        return vec![camera_panel(cloud, None, cx), model_panel(cloud, None, cx)];
+        return camera_panel(cloud, None, cx);
     }
     let choice = |id: &'static str, icon: IconName, label: &'static str, model: bool, cx: &mut Context<Workspace>| {
         ui::ghost_button(id, Some(icon), label).toggled(live.model_tab == model).on_click(cx.listener(
             move |this, _, _, cx| {
-                this.cloud.live.model_tab = model;
+                this.preferences.device_model = model;
+                this.save_preferences(cx);
                 cx.notify();
             },
         ))
@@ -542,10 +534,10 @@ pub(super) fn media_panels(cloud: &CloudState, cx: &mut Context<Workspace>) -> V
         .child(choice("device-show-camera", IconName::Camera, "Камера", false, cx))
         .child(choice("device-show-model", IconName::Box, "Модель", true, cx))
         .into_any_element();
-    vec![if live.model_tab { model_panel(cloud, Some(switch), cx) } else { camera_panel(cloud, Some(switch), cx) }]
+    if live.model_tab { model_panel(cloud, switch, cx) } else { camera_panel(cloud, Some(switch), cx) }
 }
 
-fn model_panel(cloud: &CloudState, switch: Option<AnyElement>, cx: &mut Context<Workspace>) -> gpui::Div {
+fn model_panel(cloud: &CloudState, switch: AnyElement, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = zed();
     let live = &cloud.live;
     let ready = live.model().is_some();
@@ -567,7 +559,7 @@ fn model_panel(cloud: &CloudState, switch: Option<AnyElement>, cx: &mut Context<
         _ if ready => body.child(scene(cx)).children(caption(live)),
         _ => body.child(centered().child(ui::spinner("live-spin")).child(tr("Завантаження моделі…"))),
     };
-    card_with(switch.unwrap_or_else(|| card_title("Модель")), reset.into_iter().collect())
+    card_with(switch, reset.into_iter().collect())
         .flex_1()
         .min_w(px(360.))
         .child(body)
