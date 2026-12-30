@@ -32,6 +32,8 @@ use crate::{
 };
 
 pub enum LanCmd {
+    /// З’єднатися з вибраним принтером заново: змінилося те, від чого залежить довіра до нього.
+    Reconnect,
     /// Вибрано принтер; не LAN — робітник від’єднується.
     Select(DeviceId),
     Refresh,
@@ -106,6 +108,8 @@ pub struct LanUi {
     pub add_model: String,
     /// Модалку відкрито для ручного вводу (не з анонсу): модель треба вибрати.
     pub add_manual: bool,
+    /// Вибраний файл із CA, що чекає на згоду, або чому він не підходить.
+    pub ca: Option<Result<Vec<lan::user_ca::CaCertificate>, String>>,
 }
 
 /// Моделі для ручного вибору, коли принтер не оголосив себе в мережі.
@@ -278,11 +282,41 @@ pub fn spawn() -> (mpsc::Sender<LanCmd>, async_mpsc::UnboundedReceiver<CloudMsg>
     (cmd_tx, ui_rx)
 }
 
+/// Адреси, з яких озивається той самий серійний номер. Проксі Bambuddy має номер справжнього
+/// принтера, тож у мережі їх буває дві водночас: збережену не можна міняти, доки вона жива,
+/// інакше друк пішов би повз проксі.
+#[derive(Default)]
+struct Addresses(HashMap<(String, std::net::IpAddr), (Instant, Instant)>);
+
+impl Addresses {
+    /// Bambuddy оголошує себе раз на 30 с: два пропущені анонси ще не означають, що адреси немає.
+    const ALIVE: Duration = Duration::from_secs(75);
+    /// Стільки чекаємо на збережену адресу, перш ніж повірити новій.
+    const SETTLE: Duration = Duration::from_secs(35);
+
+    fn hear(&mut self, serial: &str, ip: std::net::IpAddr, now: Instant) {
+        let entry = self.0.entry((serial.to_owned(), ip)).or_insert((now, now));
+        if now.duration_since(entry.1) > Self::ALIVE {
+            entry.0 = now;
+        }
+        entry.1 = now;
+    }
+
+    /// Принтер справді переїхав із `saved` на `new`.
+    fn moved(&self, serial: &str, saved: std::net::IpAddr, new: std::net::IpAddr, now: Instant) -> bool {
+        let get = |ip| self.0.get(&(serial.to_owned(), ip));
+        get(saved).is_none_or(|(_, last)| now.duration_since(*last) > Self::ALIVE)
+            && get(new).is_some_and(|(first, _)| now.duration_since(*first) >= Self::SETTLE)
+    }
+}
+
+
 struct Worker {
     ui: async_mpsc::UnboundedSender<CloudMsg>,
     internal: mpsc::Sender<Internal>,
     saved: Vec<LanPrinter>,
     seen: HashMap<String, (lan::Discovered, Instant)>,
+    addresses: Addresses,
     selected: Option<String>,
     conn: Option<Conn>,
     connecting: bool,
@@ -698,6 +732,11 @@ impl Worker {
                 return false;
             }
             LanCmd::Select(dev) => self.select(dev),
+            LanCmd::Reconnect => {
+                self.drop_connection();
+                self.next_connect = Instant::now();
+                self.backoff = Duration::from_secs(5);
+            }
             LanCmd::Refresh => {
                 if let Some(conn) = &self.conn {
                     conn.client.request_status().ok();
@@ -764,9 +803,13 @@ impl Worker {
             saved.name = d.name.clone();
             lan::store::save(&self.saved).ok();
         }
+        self.addresses.hear(&d.serial, d.ip, Instant::now());
         // DHCP видав принтеру нову IP: оновлюємо збережену й перепідключаємось.
+        let connected = self.conn.as_ref().is_some_and(|c| c.serial == d.serial && c.client.is_connected());
         if let Some(saved) = self.saved.iter_mut().find(|p| p.serial == d.serial)
             && saved.ip != d.ip
+            && !connected
+            && self.addresses.moved(&d.serial, saved.ip, d.ip, Instant::now())
         {
             saved.ip = d.ip;
             lan::store::save(&self.saved).ok();
@@ -788,6 +831,7 @@ fn worker(commands: mpsc::Receiver<LanCmd>, ui: async_mpsc::UnboundedSender<Clou
         internal,
         saved: lan::store::load(),
         seen: HashMap::new(),
+        addresses: Addresses::default(),
         selected: None,
         conn: None,
         connecting: false,
@@ -940,6 +984,7 @@ impl Workspace {
                 }
                 lan.adding = true;
                 lan.add_error = None;
+                lan.ca = None;
                 lan.send(LanCmd::Add(Box::new(printer)));
             }
             Err(error) => lan.add_error = Some(error_text(&error).into()),
@@ -955,6 +1000,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.cloud.lan.add_error = None;
+        self.cloud.lan.ca = None;
         // Модель: з анонсу; для ручного вводу — з вибраного профілю принтера (змінюється в модалці).
         self.cloud.lan.add_manual = found.is_none();
         self.cloud.lan.add_model = match &found {
@@ -1006,6 +1052,11 @@ fn lan_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
         window,
         cx,
     );
+    let certificate = lan
+        .add_error
+        .as_ref()
+        .is_some_and(|e| is_unknown_ca(e))
+        .then(|| ca_card(&lan.ca, |ws, _, cx| ws.submit_lan(cx), cx));
     let model_picker = model_chips("lan-add-model", &lan.add_model, cx, |ws, code, _| {
         ws.cloud.lan.add_model = code;
     });
@@ -1074,6 +1125,7 @@ fn lan_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .child(tr("На новіших прошивках для друку й керування без хмари увімкніть на принтері LAN Only Mode і Developer Mode. Стан видно й без них.")),
         )
         .children(lan.add_error.clone().map(|e| div().text_sm().text_color(z.error).child(e)))
+        .children(certificate)
         .when(!lan.printers.is_empty(), |d| {
             d.child(ui::divider())
                 .child(label("Збережені принтери"))
@@ -1103,6 +1155,133 @@ fn lan_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspac
                 .into_any_element(),
         ),
     )
+}
+
+/// Чи помилка — про CA, якого Slicenv не знає: лише тоді сертифікат справді допоможе.
+pub fn is_unknown_ca(error: &str) -> bool {
+    use lan::tls::UserCa;
+    [UserCa::Missing, UserCa::Loaded, UserCa::NoCertificates, UserCa::Unreadable(String::new())]
+        .into_iter()
+        .any(|state| error.starts_with(&tr(LanError::UnknownCa(state).key())))
+}
+
+/// Під помилкою про невідомий CA: вибрати файл, звірити відбиток, погодитися. `retry` повторює
+/// перевірку принтера, коли сертифікат уже додано.
+pub fn ca_card(
+    chosen: &Option<Result<Vec<lan::user_ca::CaCertificate>, String>>,
+    retry: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+    cx: &mut Context<Workspace>,
+) -> gpui::Div {
+    let z = zed();
+    let text = |text: String, color: gpui::Hsla| div().text_xs().text_color(color).whitespace_normal().child(text);
+    let choose = |label: &'static str, cx: &mut Context<Workspace>| {
+        ui::ghost_button("lan-ca-choose", Some(IconName::FolderOpen), label)
+            .border_1()
+            .border_color(z.border_variant)
+            .on_click(cx.listener(|ws, _, window, cx| ws.choose_ca(window, cx)))
+    };
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .p(px(10.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(z.border_variant);
+    let Some(Ok(certificates)) = chosen else {
+        let problem = chosen.as_ref().and_then(|c| c.as_ref().err()).cloned();
+        return card
+            .child(text(
+                tr("Bambuddy дозволяє завантажити цей сертифікат у налаштуваннях віртуальних принтерів."),
+                z.text_muted,
+            ))
+            .children(problem.map(|p| text(p, z.error)))
+            .child(div().flex().child(choose("Вибрати файл сертифіката…", cx)));
+    };
+    card.child(text(tr("Порівняйте відбиток SHA-256 з тим, який показує Bambuddy:"), z.text_muted))
+        .children(certificates.iter().map(|ca| {
+            // 16 байтів у рядку: відбиток читають і звіряють частинами.
+            let (first, second) = ca.fingerprint.split_at(ca.fingerprint.len().min(48));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().min_w_0().truncate().text_sm().child(ca.name.clone()))
+                .child(
+                    div()
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_xs()
+                        .child(div().child(first.trim_end_matches(':').to_owned()))
+                        .child(div().child(second.to_owned())),
+                )
+        }))
+        .child(text(
+            tr("Slicenv довірятиме цьому сертифікату під час з’єднання з будь-яким принтером Bambu в локальній мережі. Додавайте його, лише якщо відбитки однакові."),
+            z.warning,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(choose("Вибрати інший файл…", cx))
+                .child(
+                    ui::ghost_button("lan-ca-trust", Some(IconName::ShieldCheck), "Довіряти й перевірити принтер")
+                        .border_1()
+                        .border_color(z.accent)
+                        .on_click(cx.listener(move |ws, _, window, cx| ws.trust_ca(retry, window, cx))),
+                ),
+        )
+}
+
+impl Workspace {
+    fn choose_ca(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr("Сертифікат CA").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let chosen = cx.background_executor().spawn(async move { lan::user_ca::read_file(&path) }).await;
+            this.update(cx, |ws, cx| {
+                ws.cloud.lan.ca = Some(chosen.map_err(|e| match &e {
+                    lan::user_ca::CaFileError::Unreadable(detail) => format!("{} ({detail})", tr(e.key())),
+                    _ => tr(e.key()),
+                }));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn trust_ca(
+        &mut self,
+        retry: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Ok(certificates)) = &self.cloud.lan.ca else {
+            return;
+        };
+        match lan::user_ca::trust(certificates) {
+            Ok(()) => {
+                self.cloud.lan.ca = None;
+                retry(self, window, cx);
+            }
+            Err(e) => {
+                self.cloud.lan.ca = Some(Err(format!("{} ({e})", tr("Сертифікат не вдалося зберегти"))));
+            }
+        }
+        cx.notify();
+    }
 }
 
 /// Рядок кнопок-моделей. Без моделі «Друкувати» неактивна: профіль нема з чим звірити.
@@ -1302,10 +1481,39 @@ mod tests {
     }
 
     #[test]
-    fn unknown_ca_text_says_what_to_do_and_where() {
+    fn a_saved_address_changes_only_when_it_went_silent() {
+        let (proxy, real) = ("10.0.0.2".parse().unwrap(), "10.0.0.3".parse().unwrap());
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        // Проксі й справжній принтер озиваються обоє: збережена адреса лишається.
+        let mut both = Addresses::default();
+        for s in (0..600).step_by(5) {
+            both.hear("SN", real, at(s));
+            assert!(!both.moved("SN", proxy, real, at(s)) || s >= 35, "{s}");
+            if s % 30 == 20 {
+                both.hear("SN", proxy, at(s));
+            }
+            assert!(s < 20 || !both.moved("SN", proxy, real, at(s)), "{s}");
+        }
+        // Стара адреса мовчить: нову прийнято, але не з першого анонсу.
+        let mut dhcp = Addresses::default();
+        dhcp.hear("SN", real, at(0));
+        assert!(!dhcp.moved("SN", proxy, real, at(0)));
+        dhcp.hear("SN", real, at(40));
+        assert!(dhcp.moved("SN", proxy, real, at(40)));
+    }
+
+    #[test]
+    fn unknown_ca_text_says_what_to_do() {
         let text = error_text(&LanError::UnknownCa(lan::tls::UserCa::Missing));
-        assert!(text.contains("Bambuddy") && text.contains(lan::tls::USER_CA_FILE), "{text}");
+        assert!(text.contains("Bambuddy"), "{text}");
+        // Файл є, але не допоміг: видно, де саме він лежить.
+        let text = error_text(&LanError::UnknownCa(lan::tls::UserCa::Loaded));
         assert!(text.contains(&lan::tls::user_ca_path().display().to_string()), "{text}");
         assert!(needs_attention(&LanError::UnknownCa(lan::tls::UserCa::Missing)));
+        // Сертифікат пропонується лише там, де він допоможе.
+        assert!(is_unknown_ca(&text));
+        assert!(!is_unknown_ca(&error_text(&LanError::UntrustedCertificate("x".into()))));
+        assert!(!is_unknown_ca(&error_text(&LanError::BadAccessCode)));
     }
 }

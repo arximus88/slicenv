@@ -202,20 +202,19 @@ pub(super) fn main_pane(
                     model: String::new(),
                     lan_only: false,
                 });
-            ui::empty_state(
-                IconName::WifiOff,
-                "Немає зв’язку з принтером у мережі",
-                cloud.lan.problem.clone().unwrap_or_default(),
-                vec![
-                    ui::ghost_button("device-lan-fix", Some(IconName::Pencil), "Змінити IP або код доступу…").h(px(28.))
-                        .border_1()
-                        .border_color(z.border_variant)
-                        .on_click(cx.listener(move |ws, _, window, cx| {
-                            ws.open_lan_dialog(Some(found.clone()), window, cx)
-                        }))
-                        .into_any_element(),
-                ],
-            )
+            let problem = cloud.lan.problem.clone().unwrap_or_default();
+            let edit = ui::ghost_button("device-lan-fix", Some(IconName::Pencil), "Змінити IP або код доступу…").h(px(28.))
+                .border_1()
+                .border_color(z.border_variant)
+                .on_click(cx.listener(move |ws, _, window, cx| ws.open_lan_dialog(Some(found.clone()), window, cx)));
+            // Невідомий CA: спершу сертифікат, бо IP і код тут не допоможуть.
+            let actions = if lan::is_unknown_ca(&problem) {
+                let card = lan::ca_card(&cloud.lan.ca, |ws, _, _| ws.cloud.lan.send(lan::LanCmd::Reconnect), cx);
+                div().flex().flex_col().items_center().gap(px(8.)).child(card.w(px(460.))).child(edit).into_any_element()
+            } else {
+                edit.into_any_element()
+            };
+            ui::empty_state(IconName::WifiOff, "Немає зв’язку з принтером у мережі", problem, vec![actions])
             .into_any_element()
         }
         (None, Some(_)) => ui::empty_state(

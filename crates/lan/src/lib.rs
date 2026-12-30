@@ -19,6 +19,7 @@ pub mod print;
 pub mod rtsps;
 pub mod store;
 pub mod tls;
+pub mod user_ca;
 
 use std::{
     path::Path,
