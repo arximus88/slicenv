@@ -823,6 +823,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sha256_and_base64_match_known_values() {
+        use base64::Engine as _;
+        let sha = |text| sha256_hex(text);
+        assert_eq!(sha(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let base64 = &base64::engine::general_purpose::STANDARD;
+        for (plain, encoded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64.encode(plain), encoded);
+            assert_eq!(base64.decode(encoded).unwrap(), plain.as_bytes());
+        }
+        // Без доповнення й зі сторонніми символами — помилка, як і раніше.
+        assert!(base64.decode("Zg").is_err() && base64.decode("Zm9v YmFy").is_err());
+    }
+
+    #[test]
     fn only_encrypted_addresses_leave_this_machine() {
         for (text, origin) in [
             ("https://relay.example.workers.dev/", "wss://relay.example.workers.dev"),

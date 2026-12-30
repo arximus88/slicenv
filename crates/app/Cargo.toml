@@ -40,14 +40,14 @@ async-channel = "2"
 # Стеження за теками бібліотеки (уже в дереві залежностей через gpui).
 notify = "8.2"
 
-sha2 = "0.10"
+sha2 = "0.11"
 # System locale for the language of a first start (already in the tree through gpui).
 sys-locale = "0.3"
 # Системний діалог відкриття з фільтром типів (у gpui PathPromptOptions фільтрів немає).
 # Windows — IFileOpenDialog, macOS — NSOpenPanel, Linux — xdg-desktop-portal через
 # libdbus (dlopen), без GTK і без другої копії ashpd.
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
-sha1 = "0.10"
+sha1 = "0.11"
 
 # Портал оформлення (color-scheme, accent-color). ashpd уже тягне gpui-component з тими ж
 # фічами, тож це не додає нових крейтів.

@@ -219,8 +219,8 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
- "sha1",
- "sha2 0.10.9",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
  "slicer",
  "sys-locale",
  "tempfile",
@@ -973,7 +973,7 @@ dependencies = [
  "paths",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "zip",
 ]
@@ -3681,7 +3681,7 @@ name = "lan"
 version = "0.2.0"
 dependencies = [
  "cloud",
- "md-5",
+ "md-5 0.11.0",
  "paths",
  "rumqttc",
  "rustls",
@@ -3993,11 +3993,11 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "cloud",
  "futures-util",
  "gcode",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "glam",
  "libc",
  "paths",
@@ -4011,7 +4011,7 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "slicer",
  "tempfile",
  "tokio",
@@ -4030,6 +4030,16 @@ checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
 dependencies = [
  "cfg-if",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "md-5"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -4865,7 +4875,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hkdf",
  "hmac",
- "md-5",
+ "md-5 0.10.6",
  "num",
  "num-bigint-dig",
  "pbkdf2",
@@ -5302,13 +5312,13 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 name = "prints"
 version = "0.2.0"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "libc",
- "md-5",
+ "md-5 0.11.0",
  "paths",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "zip",
 ]
@@ -6508,6 +6518,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.2",
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6638,7 +6659,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "gcode",
- "md-5",
+ "md-5 0.11.0",
  "paths",
  "quick-xml 0.43.0",
  "regex",
@@ -7498,7 +7519,7 @@ dependencies = [
  "rand 0.9.5",
  "rustls",
  "rustls-pki-types",
- "sha1",
+ "sha1 0.10.7",
  "thiserror 2.0.24",
  "utf-8",
 ]

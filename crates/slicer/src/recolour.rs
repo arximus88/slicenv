@@ -251,8 +251,15 @@ fn plate_json(json: &str, colours: &[(usize, String)]) -> Result<Vec<u8>> {
 /// MD5 файла великими літерами, як у пакетах Bambu Studio.
 fn md5_hex(path: &Path) -> Result<String> {
     use md5::{Digest as _, Md5};
+    let mut file = fs::File::open(path)?;
     let mut hash = Md5::new();
-    io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match io::Read::read(&mut file, &mut buf)? {
+            0 => break,
+            n => hash.update(&buf[..n]),
+        }
+    }
     Ok(hash.finalize().iter().map(|b| format!("{b:02X}")).collect())
 }
 
@@ -261,6 +268,21 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::time::Duration;
+
+    #[test]
+    fn md5_matches_known_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        // Останній зразок більший за буфер читання.
+        for (data, md5) in [
+            (Vec::new(), "D41D8CD98F00B204E9800998ECF8427E"),
+            (b"abc".to_vec(), "900150983CD24FB0D6963F7D28E17F72"),
+            (vec![b'a'; 1_000_000], "7707D6AE4E027C70EEA2A935C2296F21"),
+        ] {
+            fs::write(&path, data).unwrap();
+            assert_eq!(md5_hex(&path).unwrap(), md5);
+        }
+    }
 
     const GCODE: &str = "; HEADER_BLOCK_START\n; extruder_colour = #FFFFFF;#F6DA5A\n; filament_colour = #FFFFFF;#F6DA5A\r\n; filament_multi_colour = #FF8040;#1F4FBF #B0258C\n; note = #FFFFFF\nG1 X1 E1\n; filament_type = PLA;PLA\n";
 

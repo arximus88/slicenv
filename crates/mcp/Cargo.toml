@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 paths.workspace = true
 anyhow.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 glam.workspace = true
 libc.workspace = true
 serde.workspace = true
@@ -32,14 +32,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "fs"
 axum = "0.8"
 tokio-util = "0.7"
 url = "2"
-getrandom = "0.3"
+getrandom = "0.4"
 # Зв’язок із воркером (docs/RELAY.md): WebSocket на rustls + ring, що вже є в дереві через `lan`.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 # Та сама межа версії, що в crates/lan.
 rustls = { version = ">=0.23.46, <0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-sha2 = "0.10"
+sha2 = "0.11"
 # PNG для CPU-рендера render_view (та сама версія, що вже в дереві через `image`).
 png = "0.18"
 

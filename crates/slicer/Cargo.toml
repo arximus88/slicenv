@@ -14,5 +14,5 @@ zip.workspace = true
 tempfile.workspace = true
 quick-xml.workspace = true
 gcode.workspace = true
-md-5 = "0.10"
+md-5 = "0.11"
 regex = "1"
