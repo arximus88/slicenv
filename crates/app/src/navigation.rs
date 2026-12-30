@@ -648,6 +648,7 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                 .gap(px(2.))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(crate::view_modes::buttons(ws, icon_color, cx))
                 .child(
                     ui::icon_button("navigation-home", IconName::Box, "Ізометрія (0)").text_color(icon_color).on_click(
                         cx.listener(|this, _, _, cx| {

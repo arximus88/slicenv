@@ -19,6 +19,8 @@ pub(crate) mod plate_icons;
 pub(crate) mod bed;
 #[path = "photo.rs"]
 pub mod photo;
+#[path = "xray.rs"]
+mod xray;
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -82,6 +84,8 @@ struct Targets {
     id: u64,
     /// Буфер накопичення кадрів «Фото» (згладжування); лише поки режим увімкнено.
     accum: Option<wgpu::TextureView>,
+    /// Ціль накопичення рентгену; лише поки він увімкнений.
+    density: Option<xray::Density>,
 }
 
 /// Completed tightly packed BGRA8 sRGB frame. Dimensions belong to this submission,
@@ -145,6 +149,10 @@ pub struct Renderer {
     surface_overlay_pipeline: wgpu::RenderPipeline,
     toolpath_pipeline: wgpu::RenderPipeline,
     toolpath_layout: wgpu::BindGroupLayout,
+    /// Для пайплайнів рентгену, які створюються пізніше.
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    toolpath_pipeline_layout: wgpu::PipelineLayout,
     /// Прив’язки сегментів траєкторії шматками в межах ліміту storage-буфера:
     /// (bind group, діапазон сегментів).
     toolpath_chunks: Vec<(wgpu::BindGroup, Range<u32>)>,
@@ -191,6 +199,8 @@ pub struct Renderer {
     show_bed: bool,
     /// Моделі сцени — напівпрозорим силуетом (`set_ghost_models`).
     ghost_models: bool,
+    /// Рентген: `None`, доки вимкнено (ресурсів немає).
+    xray: Option<xray::Xray>,
     flat_toolpath: bool,
     targets: Option<Targets>,
     /// Скільки наборів цілей кадру створено (номер наступного).
@@ -633,6 +643,9 @@ impl Renderer {
             surface_overlay_pipeline,
             toolpath_pipeline,
             toolpath_layout,
+            shader,
+            layout,
+            toolpath_pipeline_layout,
             toolpath_chunks: Vec::new(),
             lod_chunks: Vec::new(),
             toolpath_lod: true,
@@ -663,6 +676,7 @@ impl Renderer {
             show_travel: false,
             show_bed: true,
             ghost_models: false,
+            xray: None,
             flat_toolpath: false,
             targets: None,
             targets_made: 0,
@@ -1316,6 +1330,24 @@ impl Renderer {
         self.ghost_models = ghost;
     }
 
+    /// Рентген: моделі, стінки, верх, низ і заповнення напівпрозорі; порожнини, підтримки й шви
+    /// видно крізь них. «Фото» його не має. Вимкнення звільняє пам’ять.
+    pub fn set_xray(&mut self, on: bool) {
+        if on == self.xray.is_some() {
+            return;
+        }
+        self.xray = on.then(|| {
+            xray::Xray::new(&self.device, &self.layout, &self.toolpath_pipeline_layout, &self.shader)
+        });
+        for t in self.targets.iter_mut().chain(self.pending.iter_mut().map(|p| &mut p.targets)) {
+            t.density = None;
+        }
+    }
+
+    pub fn xray(&self) -> bool {
+        self.xray.is_some()
+    }
+
     pub fn has_toolpath(&self) -> bool {
         self.toolpath.is_some()
     }
@@ -1762,7 +1794,59 @@ impl Renderer {
         } else if t.accum.is_none() {
             t.accum = Some(photo::accum::Accumulator::target(&self.device, width, height));
         }
+        match &self.xray {
+            Some(xray) if self.photo.is_none() => {
+                if t.density.is_none() {
+                    t.density = Some(xray.density(&self.device, width, height));
+                }
+            }
+            _ => t.density = None,
+        }
         Ok(t)
+    }
+
+    /// Вигляд рентгену: моделі мають колір філаменту й контури, лінії — нейтральну оболонку, а
+    /// заповнення в ній — свій колір.
+    fn xray_look(&self) -> xray::Look {
+        let model = self.toolpath.is_none();
+        let [r, g, b, _] = if self.ghost_models { [0.62, 0.64, 0.68, 1.0] } else { self.model_color };
+        let mut body = bed::srgb([r, g, b]);
+        if !model {
+            body[3] = 0.0;
+        }
+        xray::Look {
+            body,
+            infill: gcode::Role::InternalInfill.color_linear(),
+            params: [if model { 0.88 } else { 0.8 }, if model { 0.9 } else { 0.0 }, f32::from(self.light_theme), 0.0],
+        }
+    }
+
+    /// Моделі сцени: окрема сітка, сітки пластин, елементи «Підготовки».
+    fn draw_models(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
+        if let Some((buffer, count)) = &self.mesh {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(1, self.zero_offset.slice(..));
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..*count, 0..1);
+        }
+
+        for mesh in self.scene_meshes.values() {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, mesh.vertices.0.slice(..));
+            pass.set_vertex_buffer(1, mesh.offset.slice(..));
+            pass.draw(0..mesh.vertices.1, 0..1);
+        }
+
+        if let Some(items) = &self.scene_items {
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(1, items.transforms.slice(..));
+            for (key, instances) in &items.groups {
+                if let Some(mesh) = self.volume_meshes.get(key) {
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.draw(0..mesh.count, instances.clone());
+                }
+            }
+        }
     }
 
     fn encode_frame(
@@ -1813,25 +1897,35 @@ impl Renderer {
             self.encode_photo(state, &mut encoder, t, camera, photo);
         } else {
             let resolve_view = t.resolve.create_view(&Default::default());
+            // Рентген (не у «Фото») ділить кадр надвоє: між половинами — накопичення щільності.
+            let xray = self.xray.as_ref().zip(t.density.as_ref());
+            // `keep` — далі буде ще прохід, `load` — попередній уже намалював.
+            let attachments = |load: bool, keep: bool| {
+                let store = if keep { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
+                let (color, depth) = if load {
+                    (wgpu::LoadOp::Load, wgpu::LoadOp::Load)
+                } else {
+                    (wgpu::LoadOp::Clear(clear), wgpu::LoadOp::Clear(0.0))
+                };
+                (
+                    [Some(wgpu::RenderPassColorAttachment {
+                        view: &t.msaa,
+                        depth_slice: None,
+                        resolve_target: Some(xray.filter(|_| keep).map_or(&resolve_view, |(_, d)| &d.behind)),
+                        ops: wgpu::Operations { load: color, store },
+                    })],
+                    wgpu::RenderPassDepthStencilAttachment {
+                        view: &t.depth,
+                        depth_ops: Some(wgpu::Operations { load: depth, store }),
+                        stencil_ops: None,
+                    },
+                )
+            };
+            let (color, depth) = attachments(false, xray.is_some());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("viewer"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.msaa,
-                    depth_slice: None,
-                    resolve_target: Some(&resolve_view),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear),
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
+                color_attachments: &color,
+                depth_stencil_attachment: Some(depth),
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
@@ -1853,36 +1947,15 @@ impl Renderer {
                 draw_bed(&mut pass);
             }
 
-            let passes: &[&wgpu::RenderPipeline] = if self.ghost_models {
+            let passes: &[&wgpu::RenderPipeline] = if xray.is_some() {
+                &[]
+            } else if self.ghost_models {
                 &[&self.ghost_depth_pipeline, &self.ghost_pipeline]
             } else {
                 &[&self.mesh_pipeline]
             };
-            for &mesh_pipeline in passes {
-                if let Some((buffer, count)) = &self.mesh {
-                    pass.set_pipeline(mesh_pipeline);
-                    pass.set_vertex_buffer(1, self.zero_offset.slice(..));
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..*count, 0..1);
-                }
-
-                for mesh in self.scene_meshes.values() {
-                    pass.set_pipeline(mesh_pipeline);
-                    pass.set_vertex_buffer(0, mesh.vertices.0.slice(..));
-                    pass.set_vertex_buffer(1, mesh.offset.slice(..));
-                    pass.draw(0..mesh.vertices.1, 0..1);
-                }
-
-                if let Some(items) = &self.scene_items {
-                    pass.set_pipeline(mesh_pipeline);
-                    pass.set_vertex_buffer(1, items.transforms.slice(..));
-                    for (key, instances) in &items.groups {
-                        if let Some(mesh) = self.volume_meshes.get(key) {
-                            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                            pass.draw(0..mesh.count, instances.clone());
-                        }
-                    }
-                }
+            for pipeline in passes {
+                self.draw_models(&mut pass, pipeline);
             }
 
             // Кнопки пластини лежать на столі: знизу їх не видно, як і в Bambu Studio.
@@ -1899,7 +1972,7 @@ impl Renderer {
                 let instances =
                     instances.start.min(tp.total_instances)..instances.end.min(tp.total_instances);
                 if !instances.is_empty() {
-                    pass.set_pipeline(&self.toolpath_pipeline);
+                    pass.set_pipeline(xray.map_or(&self.toolpath_pipeline, |(xray, _)| &xray.inside));
                     for (bind, vertices) in self.bead_draws(tp, instances, camera, height, false) {
                         pass.set_bind_group(1, bind, &[]);
                         pass.draw(vertices, 0..1);
@@ -1914,6 +1987,31 @@ impl Renderer {
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(travel, 0..1);
                 }
+            }
+
+            if let Some((xray, density)) = xray {
+                drop(pass);
+                xray.set_look(&self.queue, self.xray_look());
+                let mut shell = xray.begin(&mut encoder, density, &t.depth);
+                shell.set_bind_group(0, &self.bind_group, &[]);
+                self.draw_models(&mut shell, &xray.mesh);
+                if let Some(tp) = self.toolpath.as_ref().filter(|_| !self.visible_instances().is_empty()) {
+                    shell.set_pipeline(&xray.shell);
+                    for (bind, vertices) in self.bead_draws(tp, self.visible_instances(), camera, height, false) {
+                        shell.set_bind_group(1, bind, &[]);
+                        shell.draw(vertices, 0..1);
+                    }
+                }
+                drop(shell);
+                let (color, depth) = attachments(true, false);
+                pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("viewer_xray"),
+                    color_attachments: &color,
+                    depth_stencil_attachment: Some(depth),
+                    ..Default::default()
+                });
+                xray.compose(&mut pass, density);
+                pass.set_bind_group(0, &self.bind_group, &[]);
             }
 
             if let Some((buffer, count)) = &self.modifier_xray {
@@ -2256,6 +2354,7 @@ fn create_targets(device: &wgpu::Device, width: u32, height: u32, id: u64) -> Ta
         padded_row,
         id,
         accum: None,
+        density: None,
     }
 }
 

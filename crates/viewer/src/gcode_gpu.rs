@@ -89,7 +89,8 @@ impl Lines {
                             [r, g, b, 1.0],
                             0.12,
                             0.12,
-                        ));
+                        )
+                        .inside(true));
                         instance_segment.push(index);
                     }
                 } else if seg.is_extrusion {
@@ -108,7 +109,14 @@ impl Lines {
                                     | gcode::Role::ExternalPerimeter
                                     | gcode::Role::OverhangPerimeter
                                     | gcode::Role::Skirt
-                            )),
+                            ))
+                            .inside(matches!(
+                                seg.role,
+                                gcode::Role::SupportMaterial
+                                    | gcode::Role::SupportMaterialInterface
+                                    | gcode::Role::SupportTransition
+                            ))
+                            .infill(seg.role == gcode::Role::InternalInfill),
                         );
                         instance_segment.push(index);
                     }

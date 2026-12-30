@@ -77,6 +77,7 @@ impl Workspace {
                     self.sync_plate_icons();
                     self.sync_bed_look();
                 }
+                self.sync_view_modes();
                 let _submit = settings::profile::Span::new("viewport::submit");
                 match self.renderer.submit_frame(width, height, &self.camera) {
                     Ok(true) => {
