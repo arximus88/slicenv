@@ -294,6 +294,8 @@ pub struct Workspace {
     pub local_box_cache: std::cell::RefCell<std::collections::HashMap<u64, (glam::DVec3, glam::DVec3)>>,
     pub geometry_error: Option<SharedString>,
     pub cut_enabled: bool,
+    /// Рентген сцени (`crate::view_modes`): діє до закриття вікна.
+    pub(crate) xray: bool,
     pub cut_ghost: bool,
     pub cut_axis: usize,
     pub cut_position: Entity<crate::widgets::Slider>,
@@ -728,6 +730,7 @@ impl Workspace {
             local_box_cache: Default::default(),
             geometry_error: None,
             cut_enabled: false,
+            xray: false,
             cut_ghost: crate::preferences::Preferences::load()
                 .unwrap_or_default()
                 .section_plane,
@@ -905,10 +908,13 @@ impl Workspace {
                 true
             }
             Page::Preview => {
-                self.preview_key(key, event.keystroke.modifiers.shift, cx) || self.camera_key(key)
+                self.preview_key(key, event.keystroke.modifiers.shift, cx)
+                    || self.camera_key(key)
+                    || self.view_mode_key(key, cx)
             }
             Page::Prepare => {
                 self.camera_key(key)
+                    || self.view_mode_key(key, cx)
                     || self.tool_key(key, window, cx)
                     || (!event.keystroke.modifiers.shift && self.scene_action_key(key, window, cx))
             }

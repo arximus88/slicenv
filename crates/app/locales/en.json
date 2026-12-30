@@ -3419,5 +3419,9 @@
   "Вибрати деталь і вказати грань, якою вона ляже на стіл": "Select the part and pick the face to lay on the plate",
   "«{name}» може перекинутися: центр мас суцільної деталі за межами опори. Покладіть деталь на іншу грань, додайте кайму або підтримки.": "“{name}” may tip over: the center of mass of the solid part is outside its support area. Lay the part on another face, or add a brim or supports.",
   "«{name}» має малу опору для своєї висоти: сопло може відірвати деталь від столу. Покладіть деталь на іншу грань, додайте кайму або підтримки.": "“{name}” has a small support area for its height: the nozzle may knock the part off the plate. Lay the part on another face, or add a brim or supports.",
-  "Ще нестійких об’єктів: {}. Додайте кайму або підтримки.": "More unstable objects: {}. Add a brim or supports."
+  "Ще нестійких об’єктів: {}. Додайте кайму або підтримки.": "More unstable objects: {}. Add a brim or supports.",
+  "Рентген: показати, що всередині (X)": "X-ray: show what is inside (X)",
+  "Вигляд без перспективи (P)": "Orthographic view (P)",
+  "Вигляд без перспективи": "Orthographic view",
+  "Розмір деталі на екрані не залежить від відстані до неї. У режимі «Фото» перспектива лишається.": "The size of a part on screen does not depend on its distance. Photo mode keeps the perspective."
 }

@@ -550,7 +550,7 @@ impl Workspace {
                 let angle_of = |p: glam::Vec2| (-(p.y - cs.y)).atan2(p.x - cs.x);
                 let mut delta = angle_of(cursor) - angle_of(drag.from);
                 // Вісь до глядача — проти годинникової на екрані означає додатний поворот.
-                if Gizmo::axis(i).dot(self.camera.eye() - c) < 0.0 {
+                if Gizmo::axis(i).dot(self.camera.view_point() - c) < 0.0 {
                     delta = -delta;
                 }
                 let mut deg = delta.to_degrees();

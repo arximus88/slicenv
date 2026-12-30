@@ -277,7 +277,7 @@ impl Workspace {
     /// Кнопки активної пластини у світових координатах сцени. Лише на «Підготовці» й лише
     /// для активної пластини — як у Bambu Studio, решта пластин чиста.
     fn plate_buttons(&self) -> Vec<(PlateButton, glam::Vec2, glam::Vec2)> {
-        if self.page != Page::Prepare || self.project.is_none() || self.camera.eye().z < 0. {
+        if self.page != Page::Prepare || self.project.is_none() || self.camera.view_point().z < 0. {
             return Vec::new();
         }
         let Some(number) = self.plate_number(self.active_plate) else {

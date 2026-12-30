@@ -124,7 +124,6 @@ impl Workspace {
     fn label_candidates(&self) -> Vec<Candidate> {
         let (Some(project), Some(screen)) = (&self.project, self.screen()) else { return Vec::new() };
         let view = Vec2::new(screen.width, screen.height);
-        let eye = self.camera.eye();
         let mut offsets = std::collections::HashMap::new();
         let mut out = Vec::new();
         for object in &project.objects {
@@ -139,7 +138,7 @@ impl Workspace {
                 let top = b.center().with_z(b.max.z).as_vec3() + offset;
                 let Some(at) = screen.project(top) else { continue };
                 if at.cmpge(Vec2::ZERO).all() && at.cmple(view).all() {
-                    out.push(Candidate { key, selected, at, depth: eye.distance_squared(top) });
+                    out.push(Candidate { key, selected, at, depth: self.camera.depth(top) });
                 }
             }
         }

@@ -74,6 +74,31 @@ impl ToolpathInstance {
         }
     }
 
+    /// Біт 30 — внутрішнє для рентгену (підтримки, витирання): лишається непрозорим.
+    /// Маркери ([`Self::DOT`]) — теж. Звичайний вигляд і «Фото» цього біта не читають.
+    pub const INSIDE: u32 = 1 << 30;
+
+    /// Біт 31 — заповнення: у рентгені напівпрозоре, але своїм кольором.
+    pub const INFILL: u32 = 1 << 31;
+
+    pub fn infill(mut self, infill: bool) -> Self {
+        if infill {
+            self.caps |= Self::INFILL;
+        }
+        self
+    }
+
+    /// Позначає лінію як внутрішню: див. `INSIDE`.
+    pub fn inside(mut self, inside: bool) -> Self {
+        if inside {
+            self.caps |= Self::INSIDE;
+        }
+        self
+    }
+
+    /// Лінії з різними з цих бітів спрощена копія не зливає.
+    const KIND: u32 = Self::WALL | Self::INSIDE | Self::INFILL;
+
     /// Маркер-куля діаметра `diameter` з центром у `center`.
     pub fn dot(center: Vec3, color: [f32; 4], diameter: f32) -> Self {
         Self {
@@ -353,7 +378,7 @@ fn simplify_part(
             && (a.width - b.width).abs() < 0.02
             && (a.height - b.height).abs() < 0.02
             && a.color == b.color
-            && (a.caps & ToolpathInstance::WALL) == (b.caps & ToolpathInstance::WALL)
+            && (a.caps ^ b.caps) & ToolpathInstance::KIND == 0
             && (a.caps | b.caps) & ToolpathInstance::DOT == 0
     };
     let tol2 = tolerance * tolerance;
@@ -386,7 +411,10 @@ fn simplify_part(
         }
         let wall = first.caps & ToolpathInstance::WALL != 0;
         let to = Vec3::from(instances[j].to);
-        let mut merged = ToolpathInstance::new(a, to, first.color, first.width, first.height).wall(wall);
+        let mut merged = ToolpathInstance::new(a, to, first.color, first.width, first.height)
+            .wall(wall)
+            .inside(first.caps & ToolpathInstance::INSIDE != 0)
+            .infill(first.caps & ToolpathInstance::INFILL != 0);
         // «Фото»: товщина й нахил стінки — і в спрощеній копії, інакше загальний план світився б
         // інакше за крупний.
         merged.set_wall_depth(first.wall_depth());
