@@ -76,6 +76,6 @@
 
 ## Перевірка
 
-`SLICENV_OWN_ENGINE=<slicenv-engine> SLICENV_REGRESSION_ENGINES="orca=<AppRun>" cargo test -p mcp --test own_engine -- --nocapture`
+`SLICENV_OWN_ENGINE=<slicenv-engine> SLICENV_REGRESSION_ENGINES="orca=<AppRun>" cargo test -p mcp --test own_engine -- --ignored --nocapture`
 порівнює обидва рушії на двох пластинах (межі, нагрів, пластик, час) і перевіряє відмови. Одна модель з командного рядка:
 `SLICENV_ENGINE=<slicenv-engine> cargo run -p slicer --example slice -- model.stl 1 "Bambu Lab A1 0.4 nozzle" slicenv`.

@@ -373,15 +373,9 @@ fn printer_status_without_credentials_is_a_clear_error() {
 }
 
 #[test]
+#[ignore = "потрібен справжній проєкт: SLICENV_REAL_3MF"]
 fn summarizes_a_real_project_when_present() {
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let path = std::path::Path::new(&home).join("Downloads/Phone+Stand+v3.3mf");
-    if !path.is_file() {
-        eprintln!("пропущено: немає {}", path.display());
-        return;
-    }
+    let path = std::env::var_os("SLICENV_REAL_3MF").map(std::path::PathBuf::from).expect("немає SLICENV_REAL_3MF");
     let mut c = Client::start(&[], &[]);
     let reply = c.call("open_project", json!({"path": path}));
     assert_eq!(reply["result"]["isError"], false, "{reply}");

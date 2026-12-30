@@ -480,14 +480,10 @@ fn legacy_triangle_ranges_become_separate_volumes() {
 }
 
 #[test]
+#[ignore = "потрібен справжній проєкт: SLICENV_ANGEL_3MF"]
 fn real_angel_ranges_and_negative_parts_survive_edits_when_available() {
-    // Справжній проєкт розробника; шлях — змінна SLICENV_ANGEL_3MF, без неї тест пропускається.
-    let Some(path) = std::env::var_os("SLICENV_ANGEL_3MF").map(std::path::PathBuf::from) else {
-        return;
-    };
-    if !path.exists() {
-        return;
-    }
+    // Справжній проєкт розробника; шлях — змінна SLICENV_ANGEL_3MF.
+    let path = std::env::var_os("SLICENV_ANGEL_3MF").map(PathBuf::from).expect("немає SLICENV_ANGEL_3MF");
     let temp = Temp::new();
     let mut project = Project::load(&path).unwrap();
     let assembly = project
@@ -703,4 +699,90 @@ fn saving_through_a_symlink_updates_its_target() {
     project.save_3mf(&link).unwrap();
     assert!(link.is_symlink());
     assert!(std::fs::read(&file).unwrap().starts_with(b"PK"));
+}
+
+/// Єдина правка завантаженого проєкту мусить дійти до файлу: без неї зберігаються старі байти.
+#[test]
+fn every_lone_edit_is_saved() {
+    type Edit = fn(&mut Project);
+    type Seen = fn(&Project) -> String;
+    let edits: &[(&str, Edit, Seen)] = &[
+        ("друк вимкнено", |p| p.objects[0].instances[0].printable = false, |p| p.objects[0].instances[0].printable.to_string()),
+        ("положення", |p| p.objects[0].instances[0].transform.translation.x += 5.0, |p| p.objects[0].instances[0].transform.translation.x.to_string()),
+        ("пластина", |p| p.objects[0].instances[0].plate = None, |p| format!("{:?}", p.objects[0].instances[0].plate)),
+        ("замок", |p| p.plates[0].locked = true, |p| p.plates[0].locked.to_string()),
+        ("назва пластини", |p| p.plates[0].name = "інша".into(), |p| p.plates[0].name.clone()),
+        ("тип столу", |p| p.plates[0].bed_type = Some("Cool Plate".into()), |p| format!("{:?}", p.plates[0].bed_type)),
+        ("назва об’єкта", |p| p.objects[0].name = "інша".into(), |p| p.objects[0].name.clone()),
+        (
+            "налаштування об’єкта",
+            |p| drop(p.objects[0].config.insert("wall_loops".into(), "7".into())),
+            |p| format!("{:?}", p.objects[0].config.get("wall_loops")),
+        ),
+        ("назва частини", |p| p.objects[0].volumes[0].name = "інша".into(), |p| p.objects[0].volumes[0].name.clone()),
+        (
+            "налаштування частини",
+            |p| drop(p.objects[0].volumes[0].config.insert("extruder".into(), "3".into())),
+            |p| format!("{:?}", p.objects[0].volumes[0].config.get("extruder")),
+        ),
+        ("вид частини", |p| p.objects[0].volumes[1].kind = VolumeKind::Modifier, |p| format!("{:?}", p.objects[0].volumes[1].kind)),
+        (
+            "зсув частини",
+            |p| p.objects[0].volumes[0].transform.translation.x += 3.0,
+            |p| p.objects[0].volumes[0].transform.translation.x.to_string(),
+        ),
+        (
+            "сітка",
+            |p| std::sync::Arc::make_mut(&mut p.objects[0].volumes[0].mesh).positions[1][0] = 12.5,
+            |p| p.objects[0].volumes[0].mesh.positions[1][0].to_string(),
+        ),
+        (
+            "налаштування проєкту",
+            |p| drop(p.config.insert("layer_height".into(), serde_json::json!("0.12"))),
+            |p| p.config["layer_height"].to_string(),
+        ),
+        ("метадані", |p| drop(p.metadata.insert("Title".into(), "інша".into())), |p| format!("{:?}", p.metadata.get("Title"))),
+    ];
+    let temp = Temp::new();
+    let mut p = fixture();
+    let second = p.objects[0].volumes[0].clone();
+    p.objects[0].volumes.push(second);
+    let source = temp.file("a.3mf");
+    p.save_3mf(&source).unwrap();
+    for (what, edit, seen) in edits {
+        let mut edited = Project::load(&source).unwrap();
+        let before = seen(&edited);
+        edit(&mut edited);
+        let wanted = seen(&edited);
+        assert_ne!(before, wanted, "{what}: правка нічого не змінює");
+        let path = temp.file("b.3mf");
+        edited.save_3mf(&path).unwrap();
+        assert_eq!(seen(&Project::load(&path).unwrap()), wanted, "{what}");
+    }
+}
+
+/// За цим номером принтер пропускає деталь посеред друку: у копій він мусить бути свій.
+#[test]
+fn copies_get_their_own_identify_ids() {
+    let ids = |p: &Project| -> Vec<u32> {
+        let instances = p.objects.iter().flat_map(|o| &o.instances);
+        instances.map(|i| i.metadata.as_ref().unwrap().metadata()["identify_id"].parse().unwrap()).collect()
+    };
+    let temp = Temp::new();
+    let first = InstanceRef { object: 2, instance: 0 };
+    let mut p = fixture();
+    p.duplicate_instance(first).unwrap();
+    p.save_3mf(temp.file("a.3mf")).unwrap();
+    let mut p = Project::load(temp.file("a.3mf")).unwrap();
+    assert_eq!(ids(&p), [1, 2]);
+    // Копія завантаженої деталі несе її метадані разом із номером.
+    p.duplicate_instance(first).unwrap();
+    p.duplicate_object(2).unwrap();
+    p.save_3mf(temp.file("b.3mf")).unwrap();
+    let saved = ids(&Project::load(temp.file("b.3mf")).unwrap());
+    assert_eq!(saved.iter().collect::<std::collections::BTreeSet<_>>().len(), saved.len(), "{saved:?}");
+    assert_eq!((saved.len(), &saved[..2]), (6, &[1, 2][..]), "номери наявних деталей не змінюються");
+    // Вхід рушія для однієї пластини нумерує той самий код окремо.
+    p.ensure_identify_ids();
+    assert_eq!(ids(&p), saved);
 }

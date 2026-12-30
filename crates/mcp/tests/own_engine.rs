@@ -2,8 +2,8 @@
 //! на своїх місцях, температури ті самі, пластику й часу приблизно стільки ж, а чого рушій не
 //! вміє — сказано до нарізки.
 //!
-//! `SLICENV_OWN_ENGINE=<slicenv-engine>` і `SLICENV_REGRESSION_ENGINES="orca=/шлях/AppRun"`; без
-//! них тест друкує «пропущено».
+//! `SLICENV_OWN_ENGINE=<slicenv-engine>` і `SLICENV_REGRESSION_ENGINES="orca=/шлях/AppRun"`; запуск —
+//! `-- --ignored`.
 use std::path::Path;
 
 use project::{Primitive, Project};
@@ -85,13 +85,12 @@ fn near(a: f64, b: f64, share: f64) -> bool {
 }
 
 #[test]
+#[ignore = "потрібні SLICENV_OWN_ENGINE і OrcaSlicer у SLICENV_REGRESSION_ENGINES; див. заголовок модуля"]
 fn the_own_engine_prints_what_orca_would() {
     let engines = std::env::var("SLICENV_REGRESSION_ENGINES").unwrap_or_default();
     let orca = engines.split(';').find_map(|item| item.strip_prefix("orca="));
-    let (Ok(own), Some(orca)) = (std::env::var("SLICENV_OWN_ENGINE"), orca) else {
-        eprintln!("пропущено: немає SLICENV_OWN_ENGINE або OrcaSlicer у SLICENV_REGRESSION_ENGINES");
-        return;
-    };
+    let orca = orca.expect("немає OrcaSlicer у SLICENV_REGRESSION_ENGINES");
+    let own = std::env::var("SLICENV_OWN_ENGINE").expect("немає SLICENV_OWN_ENGINE");
     let own = Engine { kind: EngineKind::Slicenv, path: own.into() };
     let orca = Engine { kind: EngineKind::Orca, path: orca.into() };
     assert!(slicer::own_engine::can_slice(&own.path), "рушій не вміє нарізати");

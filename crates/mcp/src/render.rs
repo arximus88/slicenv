@@ -181,13 +181,13 @@ fn light_dir(camera: &Camera) -> DVec3 {
     (camera.right * -0.35 + camera.up * 0.45 - camera.forward * 0.83).normalize_or_zero()
 }
 
-/// `#RRGGBB` у sRGB 0…1; як `hex_rgb` у застосунку (прозорість відкидається).
+/// `#RRGGBB` чи `#RRGGBBAA` у sRGB 0…1; як `hex_rgb` у застосунку (прозорість відкидається).
 pub fn hex_rgb(text: &str) -> Option<[f64; 3]> {
     let hex = text.trim().trim_start_matches('#');
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let v = u32::from_str_radix(hex, 16).ok()?;
+    let v = u32::from_str_radix(&hex[..6], 16).ok()?;
     Some([
         f64::from((v >> 16) & 0xff) / 255.0,
         f64::from((v >> 8) & 0xff) / 255.0,
@@ -201,17 +201,18 @@ pub fn rgb_hex(c: [f64; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", b(c[0]), b(c[1]), b(c[2]))
 }
 
-/// Кольори філаментів із конфігу проєкту (`filament_colour`: масив або рядок через `;`).
+/// Кольори філаментів із конфігу проєкту (`filament_colour`: масив або рядок через `;`). Номер
+/// слота — індекс, тож нечитабельний колір лишається на місці типовим.
 pub fn filament_colors(config: &Map<String, Value>) -> Vec<[f64; 3]> {
     let Some(value) = config.get("filament_colour") else {
         return Vec::new();
     };
     let texts: Vec<&str> = match value {
-        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+        Value::Array(items) => items.iter().map(|v| v.as_str().unwrap_or_default()).collect(),
         Value::String(s) => s.split(';').collect(),
         _ => Vec::new(),
     };
-    texts.iter().filter_map(|t| hex_rgb(t)).collect()
+    texts.iter().map(|t| hex_rgb(t).unwrap_or(DEFAULT_COLOR)).collect()
 }
 
 /// Колір частини: `extruder` у частини, далі в об’єкта, далі перший філамент, далі типовий.
@@ -715,6 +716,23 @@ mod tests {
         assert_eq!(volume_color(None, None, &[]), DEFAULT_COLOR);
         assert_eq!(printable_area(&config), Some(([0.0, 0.0], [200.0, 200.0])));
         assert_eq!(printable_area(&Map::new()), None);
+    }
+
+    #[test]
+    fn a_slot_keeps_its_number_whatever_its_colour_is() {
+        let (red, blue) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let green = hex_rgb("#00AE42").unwrap();
+        for (value, colours) in [
+            (serde_json::json!(["#00AE42FF", "#FF0000", "#0000FF"]), [green, red, blue]),
+            (serde_json::json!(["#FF0000", "", "#0000FF"]), [red, DEFAULT_COLOR, blue]),
+            (serde_json::json!(["#FF0000", null, "#0000FF"]), [red, DEFAULT_COLOR, blue]),
+            (serde_json::json!("#FF0000;червоний;#0000FF80"), [red, DEFAULT_COLOR, blue]),
+        ] {
+            let config = Map::from_iter([("filament_colour".to_owned(), value.clone())]);
+            assert_eq!(filament_colors(&config), colours, "{value}");
+        }
+        // Сім знаків чи не шістнадцяткові — не колір.
+        assert_eq!((hex_rgb("#FF00001"), hex_rgb("#ГГГ")), (None, None));
     }
 
     #[test]

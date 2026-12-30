@@ -910,20 +910,29 @@ mod tests {
             let link = start_with(address, credentials, None, true, host, dir.path(), timing, || {}).unwrap();
             let (stream, _) = listener.accept().await.unwrap();
             let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            // Відповіді ніхто не читає: буфери ядра й черга заповнюються.
-            for id in 0..3000 {
-                let body = json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": {}}).to_string();
-                let frame = json!({"t": "req", "id": id, "session": "", "headers": {}, "body": body}).to_string();
-                if !matches!(tokio::time::timeout(ms(300), socket.send(Message::text(frame))).await, Ok(Ok(()))) {
-                    break;
-                }
-            }
-            let noticed = async {
-                while link.state() == State::Connected {
+            let until = async |connected: bool| {
+                while (link.state() == State::Connected) != connected {
                     tokio::time::sleep(ms(20)).await;
                 }
             };
-            tokio::time::timeout(Duration::from_secs(10), noticed).await.expect("обрив не помічено");
+            let limit = Duration::from_secs(30);
+            tokio::time::timeout(limit, until(true)).await.expect("не з’єднано");
+            // Відповіді ніхто не читає: буфери ядра й черга заповнюються. Запити йдуть аж до обриву:
+            // пауза на зайнятій машині ще не означає, що буфери повні.
+            let flood = async {
+                for id in 0.. {
+                    let body = json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": {}}).to_string();
+                    let frame = json!({"t": "req", "id": id, "session": "", "headers": {}, "body": body}).to_string();
+                    if socket.send(Message::text(frame)).await.is_err() {
+                        break;
+                    }
+                }
+                std::future::pending::<()>().await
+            };
+            tokio::select! {
+                () = flood => {}
+                noticed = tokio::time::timeout(limit, until(false)) => noticed.expect("обрив не помічено"),
+            }
         }
     }
 

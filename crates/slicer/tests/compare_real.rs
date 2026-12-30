@@ -2,10 +2,10 @@
 //! HOME/XDG_*, рушії з `~/.local/share/slicenv/engines` лише ЧИТАЮТЬСЯ (запуск
 //! AppRun, `.opc`-каталог імпортується в тимчасову бібліотеку). Фікстура —
 //! синтетичний 3MF з `tools/bench/fixture_3mf.py`. Менше 2 рушіїв або немає
-//! `python3` — тест друкує «пропущено» і проходить: це не підтвердження.
+//! `python3` — тест падає.
 //!
 //! Запуск (без підміни HOME: тест ізолюється сам, рушії шукає у справжньому HOME):
-//! `cargo test -p slicer --test compare_real -- --nocapture`
+//! `cargo test -p slicer --test compare_real -- --ignored --nocapture`
 #![cfg(target_os = "linux")]
 
 use std::{fs, path::{Path, PathBuf}, process::Command};
@@ -47,17 +47,12 @@ fn specs(managed: &[Engine]) -> Vec<CompareEngine> {
 }
 
 #[test]
+#[ignore = "потрібні два керовані рушії у справжньому HOME; див. заголовок модуля"]
 fn real_managed_engines_compare_on_bench_fixture() {
     let real = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let managed = Engine::managed(&real.join(".local/share/slicenv/engines"));
     let python = Command::new("python3").arg("-V").output().is_ok();
-    if managed.len() < 2 || !python {
-        eprintln!(
-            "пропущено: керованих рушіїв {}, треба щонайменше 2 (python3: {python})",
-            managed.len()
-        );
-        return;
-    }
+    assert!(managed.len() >= 2 && python, "керованих рушіїв {}, треба щонайменше 2 (python3: {python})", managed.len());
     // Ні рушій, ні Slicenv не мають бачити справжній профіль користувача.
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path().join("home");

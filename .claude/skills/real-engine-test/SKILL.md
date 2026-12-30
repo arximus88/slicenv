@@ -30,10 +30,10 @@ done
 T=$(mktemp -d)
 HOME=$T XDG_CONFIG_HOME=$T/c XDG_DATA_HOME=$T/d XDG_CACHE_HOME=$T/k XDG_STATE_HOME=$T/s \
 RUSTUP_HOME=$R/.rustup CARGO_HOME=$R/.cargo SLICENV_REGRESSION_ENGINES="$E" \
-  cargo test -p slicer --test engine_presets -- --nocapture
+  cargo test -p slicer --test engine_presets -- --ignored --nocapture
 rm -rf "$T"
 ```
-Немає рушія або `python3` — тест друкує `пропущено` і проходить: це не підтвердження. Перевір у виводі, що рушій справді різав. Збірки лише з `.opc`-профілями (Orca 2.5) — `SLICENV_REGRESSION_PROFILES=<тека з <family>-<версія>/BBL.json>`.
+Тести зі справжнім рушієм — `#[ignore]`: звичайний прогін і `verify` їх не виконують. З `--ignored` без рушія тест падає. Збірки лише з `.opc`-профілями (Orca 2.5) — `SLICENV_REGRESSION_PROFILES=<тека з <family>-<версія>/BBL.json>`.
 
 ## 3. Інші тести з рушієм (`#[ignore]`, запускати з тим самим префіксом HOME/XDG)
 | Тест | Команда |

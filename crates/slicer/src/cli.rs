@@ -1574,6 +1574,12 @@ Start processing gcode,  Resident memory: 333MB; Shared memory: 84MB; Private me
             fs::read_to_string(capture).unwrap(),
             "--debug\n4\n--load-settings\nmachine.json;process.json\n--load-filaments\nfilament.json\n--load-defaultfila\n--orient\n0\n--arrange\n1\n--slice\n3\n--outputdir\n.\n--export-3mf\npart-plate3.gcode.3mf\npart.stl\n"
         );
+        // Окремий STL рушій ставить на стіл сам, а в проєкті деталі лишаються там, де їх поставила людина.
+        for (input, arrange) in [("part.stl", "1"), ("part.3mf", "0"), ("part.3MF", "0")] {
+            let args = command_args(&request(input), &["filament.json".into()], None, |_| true);
+            let at = args.iter().position(|a| a == "--arrange").unwrap();
+            assert_eq!(args[at + 1], arrange, "{input}");
+        }
     }
 
     #[test]

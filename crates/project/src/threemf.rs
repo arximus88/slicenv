@@ -1612,6 +1612,63 @@ enum ArchiveMode {
 }
 
 fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: ArchiveMode) -> Result<()> {
+    write_archive_with(path, entries, mode, |temp, path| std::fs::rename(temp, path))
+}
+
+/// Права файлу, який буде замінено: спершу їх має тимчасовий файл, а тоді й результат.
+#[cfg(unix)]
+struct Access {
+    mode: u32,
+    group: u32,
+}
+
+#[cfg(unix)]
+impl Access {
+    fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self { mode: meta.mode() & 0o777, group: meta.gid() })
+    }
+
+    fn give(&self, file: &std::fs::File) -> std::io::Result<()> {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let mut mode = self.mode;
+        if file.metadata()?.gid() != self.group && std::os::unix::fs::fchown(file, None, Some(self.group)).is_err() {
+            // Групу не змінити: нова не має отримати більше, ніж решта користувачів.
+            mode &= 0o707 | (mode & 0o007) << 3;
+        }
+        file.set_permissions(std::fs::Permissions::from_mode(mode))
+    }
+}
+
+/// Тимчасовий файл поруч із майбутнім. `private` — він замінить наявний, тож до заміни його читає
+/// лише власник; права нового — за umask.
+fn temporary(parent: &Path, private: bool) -> Result<(std::path::PathBuf, std::fs::File)> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).read(true).write(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    for serial in 0..1000 {
+        let candidate = parent.join(format!(".project-{}-{serial}.3mf.tmp", std::process::id()));
+        match options.open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    anyhow::bail!("не вдалося створити тимчасовий файл")
+}
+
+fn write_archive_with(
+    path: &Path,
+    entries: BTreeMap<String, Arc<[u8]>>,
+    mode: ArchiveMode,
+    replace: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
     // Символічне посилання лишається посиланням: замінюємо файл, на який воно вказує.
     let resolved = path.is_symlink().then(|| path.canonicalize().ok()).flatten();
     let path = resolved.as_deref().unwrap_or(path);
@@ -1619,24 +1676,13 @@ fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: Archiv
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let mut temp = None;
-    for serial in 0..1000 {
-        let candidate = parent.join(format!(".project-{}-{serial}.3mf.tmp", std::process::id()));
-        match std::fs::OpenOptions::new()
-            .create_new(true)
-            .read(true)
-            .write(true)
-            .open(&candidate)
-        {
-            Ok(file) => {
-                temp = Some((candidate, file));
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let (temp_path, file) = temp.context("не вдалося створити тимчасовий файл")?;
+    #[cfg(unix)]
+    let access = Access::of(path);
+    #[cfg(unix)]
+    let private = access.is_some();
+    #[cfg(not(unix))]
+    let private = false;
+    let (temp_path, file) = temporary(parent, private)?;
     let result = (|| -> Result<()> {
         let mut zip = ZipWriter::new(file);
         let options = SimpleFileOptions::default().compression_method(match mode {
@@ -1648,10 +1694,15 @@ fn write_archive(path: &Path, entries: BTreeMap<String, Arc<[u8]>>, mode: Archiv
             zip.write_all(&bytes)?;
         }
         let file = zip.finish()?;
+        #[cfg(unix)]
+        if let Some(access) = &access {
+            // Флешка чи мережева тека прав не змінює: файл лишається приватним, збереження — успішним.
+            let _ = access.give(&file);
+        }
         if mode == ArchiveMode::Durable {
             file.sync_all()?;
         }
-        std::fs::rename(&temp_path, path)?;
+        replace(&temp_path, path)?;
         Ok(())
     })();
     if result.is_err() {
@@ -1740,6 +1791,60 @@ fn hash_xml(n: &XmlNode, h: &mut impl Hasher) {
                 source[*start..*end].hash(h);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+
+    fn entries() -> BTreeMap<String, Arc<[u8]>> {
+        BTreeMap::from([("a.txt".to_owned(), Arc::from(&b"new"[..]))])
+    }
+
+    #[test]
+    fn a_failed_replacement_leaves_the_old_file_and_no_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.3mf");
+        std::fs::write(&path, b"previous").unwrap();
+        let failed = write_archive_with(&path, entries(), ArchiveMode::Durable, |temp, to| {
+            // Новий архів уже цілий, і лише тепер чіпають старий.
+            zip::ZipArchive::new(std::fs::File::open(temp)?).unwrap();
+            assert_eq!(std::fs::read(to)?, b"previous");
+            Err(std::io::Error::other("диск зник"))
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "диск зник");
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "тимчасовий файл прибрано");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_file_keeps_its_permissions() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let (path, link) = (dir.path().join("a.3mf"), dir.path().join("link.3mf"));
+        std::fs::write(&path, b"previous").unwrap();
+        symlink(&path, &link).unwrap();
+        for wanted in [0o600, 0o640, 0o664, 0o444] {
+            for target in [&path, &link] {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(wanted)).unwrap();
+                write_archive_with(target, entries(), ArchiveMode::Durable, |temp, to| {
+                    assert_eq!(mode(temp) & !wanted, 0, "тимчасовий файл ширший за результат");
+                    std::fs::rename(temp, to)
+                })
+                .unwrap();
+                assert_eq!(format!("{:o}", mode(&path)), format!("{wanted:o}"));
+            }
+        }
+        assert!(link.is_symlink());
+        assert_eq!(mode(&temporary(dir.path(), true).unwrap().0), 0o600, "поки архів пишеться, його читає лише власник");
+        // Новий файл — за umask, як будь-який інший.
+        let (new, plain) = (dir.path().join("new.3mf"), dir.path().join("plain"));
+        write_archive(&new, entries(), ArchiveMode::Durable).unwrap();
+        std::fs::write(&plain, b"").unwrap();
+        assert_eq!(mode(&new), mode(&plain));
     }
 }
 

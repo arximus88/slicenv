@@ -29,7 +29,7 @@ fn overrides_reach_the_engine() {
             r#"#!/bin/sh
 if [ "$1" = "--help" ]; then printf 'OrcaSlicer-01.10.01.50\n --slice --outputdir --load-settings --load-filaments\n'; exit 0; fi
 for a; do last="$a"; done
-cp process.json filament.json '{cap}/'
+cp machine.json process.json filament.json '{cap}/'
 cp "$last" '{cap}/input.3mf'
 cat > plate_1.gcode <<'G'
 ; HEADER_BLOCK_START
@@ -63,6 +63,7 @@ exit 0
     s.open_project(OpenArgs { path: fixture.to_str().unwrap().into() }).unwrap();
     s.set_overrides(args(json!({"scope": "process", "values": {"sparse_infill_density": 40}}))).unwrap();
     s.set_overrides(args(json!({"scope": "filament", "values": {"nozzle_temperature": 205}}))).unwrap();
+    s.set_overrides(args(json!({"scope": "machine", "values": {"nozzle_diameter": 0.6}}))).unwrap();
     s.set_overrides(args(json!({"scope": "object", "object": 2, "values": {"wall_loops": 6}}))).unwrap();
     s.set_overrides(args(json!({"scope": "plate", "plate": 1, "values": {"print_sequence": "by object"}}))).unwrap();
 
@@ -80,6 +81,10 @@ exit 0
     assert_eq!(process["layer_height"], "0.1", "профіль Fine під правками");
     let filament: Value = serde_json::from_slice(&fs::read(capture.join("filament.json")).unwrap()).unwrap();
     assert_eq!(filament["nozzle_temperature"], json!(["205"]));
+
+    let machine: Value = serde_json::from_slice(&fs::read(capture.join("machine.json")).unwrap()).unwrap();
+    assert_eq!(machine["nozzle_diameter"], json!(["0.6"]));
+    assert_eq!(machine["printable_area"], json!(["0x0", "256x256"]), "профіль під правками");
 
     let mut zip = zip::ZipArchive::new(fs::File::open(capture.join("input.3mf")).unwrap()).unwrap();
     let mut text = String::new();

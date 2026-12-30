@@ -285,6 +285,23 @@ fn an_excluded_corner_limits_the_size_and_the_place() {
     assert_eq!(p.fit(slab, &volume).unwrap(), Some(Fit::Inside));
     assert!(min(&p, slab).x >= 18.0);
 
+    // Впритул до зони — вже перетин: OrcaSlicer 2.5 таку деталь не ріже. Поруч є місце, коли деталь
+    // вужча за 238 мм; рівно 238 — уже завелика, хоч би якою була сітка.
+    for (size, x, y, fit) in [
+        (100.0, 68.0, 60.0, Fit::Excluded),
+        (100.0, 68.001, 60.0, Fit::Inside),
+        (237.9, 137.05, 128.0, Fit::Inside),
+    ] {
+        let mut p = project();
+        let key = add(&mut p, "куб", [size, size, 5.0], [x, y]);
+        assert_eq!(p.fit(key, &volume).unwrap(), Some(fit), "{size} у {x} {y}");
+    }
+    let mut p = project();
+    let exact = add(&mut p, "плита", [238.0, 256.0, 4.0], [137.0, 128.0]);
+    assert!(matches!(p.fit(exact, &volume).unwrap(), Some(Fit::TooBig(f)) if f > 0.999 && f < 1.0));
+    p.shrink_to_fit(exact, &volume, 6.0).unwrap();
+    assert!(min(&p, exact).x > 18.0001);
+
     // Круглій вазі кут не заважає: вміщується на всю ширину.
     let mut p = project();
     let vase = p.add_mesh_object("ваза", Primitive::Cylinder.mesh(), 1, [128.0; 2], BED.0, BED.1).unwrap();

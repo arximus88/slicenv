@@ -1,7 +1,7 @@
 //! Чи стає текст (назва, рядковий параметр) командою в G-code справжнього рушія.
 //!
 //! Рушії — `SLICENV_REGRESSION_ENGINES="bambu=/шлях/AppRun;orca=/шлях/AppRun"`, інакше керовані
-//! Slicenv зі справжнього HOME (лише запуск). Немає рушія — тест друкує «пропущено».
+//! Slicenv зі справжнього HOME (лише запуск). Запуск — `-- --ignored`; без рушія тест падає.
 #![cfg(target_os = "linux")]
 
 use project::{ImportedModel, Project};
@@ -89,12 +89,10 @@ fn poison(from: &Path, to: &Path) {
 }
 
 #[test]
+#[ignore = "потрібен справжній рушій: SLICENV_REGRESSION_ENGINES або керований; див. заголовок модуля"]
 fn text_never_becomes_a_command() {
     let engines = engines(&PathBuf::from(std::env::var_os("HOME").unwrap_or_default()));
-    if engines.is_empty() {
-        eprintln!("пропущено: немає рушія Bambu/Orca");
-        return;
-    }
+    let mut checked = 0;
     let scratch = tempfile::tempdir().unwrap();
     fs::create_dir_all(scratch.path().join("run")).unwrap();
     fs::set_permissions(scratch.path().join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
@@ -212,5 +210,9 @@ fn text_never_becomes_a_command() {
             slice("параметри об’єкта", own, Overrides::default());
             assert_eq!((through, set), (Some(vec![]), Some(vec![])), "{label} {machine}");
         }
+        checked += 1;
     }
+    // Заданий рушій, якого не перевірено, — помилка, а не пропуск.
+    let explicit = std::env::var_os("SLICENV_REGRESSION_ENGINES").is_some();
+    assert!(checked > 0 && (!explicit || checked == engines.len()), "перевірено рушіїв: {checked} з {}", engines.len());
 }

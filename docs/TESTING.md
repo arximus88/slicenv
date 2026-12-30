@@ -72,6 +72,10 @@ SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ig
 потік), не глобальний `paths::offline::set`: інакше паралельні тести побачать вимкнену мережу.
 `SLICENV_OFFLINE=1` вмикає режим для запуску застосунку без зміни налаштувань ([OFFLINE.md](OFFLINE.md)).
 
+Тести зі справжнім рушієм (`*_engine.rs`, `engine_presets.rs`, `custom_base.rs`, `compare_real.rs`,
+`condition_on_profiles.rs`) — `#[ignore]`: `verify` і CI їх не виконують, запуск — `-- --ignored`. Без рушія вони падають,
+а не проходять мовчки. Проганяти після змін у нарізці й перед релізом.
+
 `crates/slicer/tests/engine_presets.rs` (skill `real-engine-test`) ще й ріже власним
 принтером («Створити принтер»: дельта `inherits` + `from: User` з іншим столом і висотою) —
 `printer_settings_id`, `printable_area`, `printable_height` у CONFIG_BLOCK, G-code від бази.
@@ -102,7 +106,7 @@ OrcaSlicer малює `pick_N.png` лише з дисплеєм; без вікн
 рушіїв: назва об’єкта з чужого 3MF (Orca) і `filament_type` (обидва) потрапляють у виконувані рядки.
 
 `crates/mcp/tests/own_engine.rs` — нарізка власним рушієм поруч з OrcaSlicer: `SLICENV_OWN_ENGINE=<slicenv-engine>
-SLICENV_REGRESSION_ENGINES="orca=<AppRun>"`, без них — «пропущено». Дві пластини: межі, нагрів, пластик, час; відмови й
+SLICENV_REGRESSION_ENGINES="orca=<AppRun>"`. Дві пластини: межі, нагрів, пластик, час; відмови й
 попередження до нарізки. Що й чому порівнюється — [OWN-ENGINE.md](OWN-ENGINE.md).
 
 ## Бюджети без вікна: `perf`
@@ -508,7 +512,7 @@ cargo run --release -p gcode --example rhythm -- plate_1.gcode   # скільк�
 
 ```bash
 # Справжні рушії (близько 10 с на рушій): SLICENV_REGRESSION_ENGINES="bambu=<AppRun>;orca=<AppRun>"
-cargo test -p mcp --test layer_events_engine -- --nocapture
+cargo test -p mcp --test layer_events_engine -- --ignored --nocapture
 python3 -I crates/app/verification/layer_events.py --binary target/debug/slicenv --engine <Bambu AppRun> --orca <Orca AppRun> \
     --preview <тека з slicenv-engine і slicenv-preview> --output /tmp/events
 ```
@@ -586,7 +590,7 @@ python3 -I crates/app/verification/live_print.py --binary target/release/slicenv
 закриває його, тож нічого не надсилається:
 
 ```bash
-SLICENV_READY_FILES=/tmp/ready cargo test -p mcp --test ready_file_engine -- --nocapture
+SLICENV_READY_FILES=/tmp/ready cargo test -p mcp --test ready_file_engine -- --ignored --nocapture
 python3 -I crates/app/verification/ready_file.py --binary target/debug/slicenv --files /tmp/ready --output /tmp/ready-shots
 ```
 

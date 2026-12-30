@@ -253,15 +253,80 @@ fn keep_each(value: &Value, fields: &[&str]) -> Value {
     value.as_array().into_iter().flatten().map(|v| keep(v, fields)).collect::<Vec<_>>().into()
 }
 
-/// Шлях починається після пробілу, лапки чи дужки: `/…`, `~/…`, `C:\…`, `\\…`, `file://…`.
+/// Початок шляху: `/…`, `//…`, `~/…`, `C:\…`, `\\…`, `file:/…`.
 fn path_start(text: &str) -> bool {
     let mut chars = text.chars();
     match (chars.next(), chars.next(), chars.next()) {
-        (Some('/'), Some(c), _) => c.is_alphanumeric() || "._-~".contains(c),
+        (Some('/'), Some('/'), Some(c)) | (Some('/'), Some(c), _) => c.is_alphanumeric() || "._-~".contains(c),
         (Some('~'), Some('/' | '\\'), _) | (Some('\\'), Some('\\'), _) => true,
         (Some(drive), Some(':'), Some('/' | '\\')) => drive.is_ascii_alphabetic(),
         _ => text.starts_with("file:/"),
     }
+}
+
+/// Чи починається в `text` шлях, коли перед ним стоїть `previous`. Після літери, цифри чи косої
+/// риски — ні: «мм/с», «1/2», «K1/K1 Max». Після іншого знака («)», «°», «%», «-») коса риска буває
+/// й діленням, тож там шлях — лише те, що має другу риску чи відому кореневу теку.
+fn path_after(previous: char, text: &str) -> bool {
+    const ROOTS: &[&str] = &[
+        "home", "Users", "Volumes", "private", "root", "tmp", "var", "mnt", "media", "run", "opt", "usr", "etc", "srv", "data",
+    ];
+    if previous.is_alphanumeric() || "/\\".contains(previous) || !path_start(text) {
+        return false;
+    }
+    let clear = previous.is_whitespace() || "\"'`«“„‘‹([{<=:,;|—–‒―−".contains(previous);
+    if clear || !text.starts_with('/') {
+        // «https://…»: дві риски після двокрапки — адреса, а не шлях.
+        return previous != ':' || !text.starts_with("//");
+    }
+    let token = text.trim_start_matches('/').split(char::is_whitespace).next().unwrap_or_default();
+    let (first, more) = token.split_once('/').map_or((token, false), |(first, _)| (first, true));
+    ROOTS.contains(&first) || more && first.chars().any(char::is_alphabetic)
+}
+
+/// Довжина шляху на початку `text`. Назви тек бувають із пробілами, дужками й лапками, тож кінець —
+/// новий рядок, «: » або лапка, дужка чи «;», які не належать самій назві.
+fn path_len(text: &str) -> usize {
+    const PAIRS: &[(char, char)] = &[('(', ')'), ('[', ']'), ('{', '}'), ('<', '>'), ('«', '»'), ('“', '”'), ('„', '“')];
+    let separator = |c: char| matches!(c, '/' | '\\');
+    let mut open = Vec::new();
+    let mut previous = ' ';
+    for (i, c) in text.char_indices() {
+        let before = std::mem::replace(&mut previous, c);
+        let after = &text[i + c.len_utf8()..];
+        let next = after.chars().next().unwrap_or(' ');
+        if i == 0 {
+            continue;
+        }
+        if c == '\n' || c == ':' && next == ' ' {
+            return i;
+        }
+        if open.last() == Some(&c) {
+            open.pop();
+            continue;
+        }
+        let quote = "\"'`".contains(c);
+        if let Some((_, close)) = PAIRS.iter().find(|(from, _)| *from == c) {
+            open.push(*close);
+        } else if quote && !before.is_alphanumeric() && next.is_alphanumeric() {
+            open.push(c);
+        } else if quote || ";|".contains(c) || PAIRS.iter().any(|(_, close)| *close == c) {
+            // Без пари, але посеред назви: «O'Brien/a.stl», «a)/b.stl».
+            let line = after.lines().next().unwrap_or_default();
+            let ahead = if ";|".contains(c) { line.split(char::is_whitespace).next().unwrap_or_default() } else { line };
+            if !(separator(next) || next.is_alphanumeric() && ahead.contains(separator)) {
+                return i;
+            }
+        }
+    }
+    text.len()
+}
+
+/// Довжина вебадреси на початку `text` без параметрів: коси риски в ній — не шлях цієї машини.
+fn url_len(text: &str) -> Option<usize> {
+    let scheme = ["https://", "http://"].into_iter().find(|s| text.starts_with(s))?.len();
+    let end = text[scheme..].find(|c: char| !(c.is_ascii_alphanumeric() || "/.-_~%@+".contains(c)));
+    Some(end.map_or(text.len(), |end| scheme + end))
 }
 
 /// Прибирає з тексту шляхи цієї машини: у них ім’я користувача й розкладка тек.
@@ -270,20 +335,20 @@ pub(crate) fn scrub(text: &str) -> String {
     let mut previous = ' ';
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
-        let boundary = previous.is_whitespace() || "\"'`«“([{<=:,;|".contains(previous);
-        if boundary && path_start(rest) {
-            // Назви тек бувають із пробілами, тож кінець — лапка, дужка, новий рядок або «: ».
-            let tail = rest.char_indices().skip(3).find(|(i, c)| {
-                "\"'`»”)]}>\n;|".contains(*c) || rest[*i..].starts_with(": ")
-            });
+        let taken = if let Some(length) = url_len(rest).filter(|_| !previous.is_alphanumeric()) {
+            out.push_str(&rest[..length]);
+            previous = rest[..length].chars().next_back().unwrap_or(c);
+            length
+        } else if path_after(previous, rest) {
             out.push('…');
-            rest = &rest[tail.map_or(rest.len(), |(i, _)| i)..];
             previous = '…';
-            continue;
-        }
-        out.push(c);
-        previous = c;
-        rest = &rest[c.len_utf8()..];
+            path_len(rest)
+        } else {
+            out.push(c);
+            previous = c;
+            c.len_utf8()
+        };
+        rest = &rest[taken..];
     }
     out
 }
@@ -1279,8 +1344,61 @@ mod tests {
             ("50 мм/с, 1/2, K1/K1 Max", "50 мм/с, 1/2, K1/K1 Max"),
             ("https://wiki.bambulab.com/en/a", "https://wiki.bambulab.com/en/a"),
             ("0.20mm Standard @BBL A1", "0.20mm Standard @BBL A1"),
+            // Перед шляхом — будь-який розділовий знак.
+            ("CAD—/home/demo/private/model.stl", "CAD—…"),
+            ("CAD–/home/demo/a.stl", "CAD–…"),
+            ("CAD—/Клієнт.stl", "CAD—…"),
+            ("CAD-/home/demo/a.stl", "CAD-…"),
+            ("CAD—C:\\Users\\demo\\a.stl", "CAD—…"),
+            ("(rev)/home/demo/a.stl", "(rev)…"),
+            ("готово!/Users/demo/a.stl", "готово!…"),
+            ("«a»~/a.stl", "«a»…"),
+            ("див. //home/demo/a.stl", "див. …"),
+            ("https://a.com?file=/home/demo/a.stl", "https://a.com?file=…"),
+            // Дужки й лапки в назвах тек — частина шляху.
+            ("/home/demo/Project (rev)/private.stl", "…"),
+            ("(/home/demo/Project (rev)/a (1).stl)", "(…)"),
+            ("/home/demo/Project rev)/private.stl", "…"),
+            ("«/home/demo/[Клієнт] «Дім»/a.stl» зник", "«…» зник"),
+            ("'/home/demo/O'Brien files/a.stl' зник", "'…' зник"),
+            ("/home/demo/\"Дім\" Іван/a.stl", "…"),
+            ("/home/demo/a;b/c.stl", "…"),
+            ("\"/a\" і мм/с", "\"…\" і мм/с"),
+            // Звичайний текст.
+            ("(мм)/с, 5 °/с, 20 %/год, (31)/12/2026, 30/12/2026", "(мм)/с, 5 °/с, 20 %/год, (31)/12/2026, 30/12/2026"),
+            ("+/-0.1 мм, см³/с, і/або, A1/P1S (0.4)/X1", "+/-0.1 мм, см³/с, і/або, A1/P1S (0.4)/X1"),
+            ("так — 1/2 – 3/4, 12:30, 0.4: добре", "так — 1/2 – 3/4, 12:30, 0.4: добре"),
+            ("https://git.example.com/a/-/tree/main/b_/c (опис)", "https://git.example.com/a/-/tree/main/b_/c (опис)"),
         ] {
-            assert_eq!(scrub(text), clean);
+            assert_eq!(scrub(text), clean, "{text}");
+        }
+    }
+
+    #[test]
+    fn errors_carry_no_paths() {
+        let err = anyhow::anyhow!("немає файлу /home/demo/Дім (1)/a.stl").context("не вдалося відкрити «/home/demo/a.3mf»");
+        assert_eq!(error_text(&err), "не вдалося відкрити «…»: немає файлу …");
+        // Саме цей текст іде в чат.
+        let sent = serde_json::to_string(&reply(Err(err))).unwrap();
+        assert!(sent.contains("не вдалося відкрити") && !sent.contains("demo") && !sent.contains("a.3mf"), "{sent}");
+    }
+
+    /// Перелік навмисно записано окремо від [`CLOSED_FIELDS`]: прибрати звідти поле непомітно не вийде.
+    #[test]
+    fn closed_fields_disappear_at_any_depth() {
+        for field in ["path", "file", "source_file", "source_files", "gcode_3mf", "input", "serial", "access_code"] {
+            for value in [json!("relative.stl"), json!(["relative.stl"]), json!({"a": "relative.stl"})] {
+                let mut out = json!({
+                    "keep": 1, field: value,
+                    "objects": [{"name": "a", field: value, "parts": [[{field: value}]]}],
+                    "nested": {"deeper": {field: value, "keep": 2}},
+                });
+                clean(&mut out);
+                let expected = json!({
+                    "keep": 1, "objects": [{"name": "a", "parts": [[{}]]}], "nested": {"deeper": {"keep": 2}},
+                });
+                assert_eq!(out, expected, "{field}");
+            }
         }
     }
 

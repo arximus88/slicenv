@@ -1,7 +1,7 @@
 //! Перевірка `compatible_printers_condition` на встановлених профілях OrcaSlicer 2.4.2.
 //!
-//! Бере лише читання профілів; власні пресети — у тимчасовій теці. Якщо профілів
-//! немає (зокрема в CI/verify із тимчасовим HOME), тест пропускається.
+//! Бере лише читання профілів; власні пресети — у тимчасовій теці. Запуск —
+//! `-- --ignored`; без профілів тест падає.
 
 use std::{
     collections::BTreeSet,
@@ -56,12 +56,12 @@ fn collect_process_json(dir: &Path, out: &mut BTreeSet<String>) {
 }
 
 #[test]
+#[ignore = "потрібні профілі OrcaSlicer 2.4.2: SLICENV_TEST_ENGINE або керований рушій"]
 fn conditions_evaluate_without_unknowns_on_installed_orca_profiles() {
     let Some(root) = profiles_root() else {
-        eprintln!(
-            "пропуск: немає профілів Orca 2.4.2 (SLICENV_TEST_ENGINE=<…/orca/2.4.2/AppRun> або ~/.local/share/slicenv/engines/orca/2.4.2)"
+        panic!(
+            "немає профілів Orca 2.4.2 (SLICENV_TEST_ENGINE=<…/orca/2.4.2/AppRun> або ~/.local/share/slicenv/engines/orca/2.4.2)"
         );
-        return;
     };
     let own = tempfile::tempdir().expect("тимчасова тека власних пресетів");
     let store = PresetStore::open_with_own_root(&root, own.path()).expect("відкриття профілів");

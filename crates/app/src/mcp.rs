@@ -594,19 +594,25 @@ mod tests {
     #[test]
     fn the_remote_bridge_checks_every_tool() {
         let (tx, rx) = async_channel::bounded(1);
-        let remote = |edit| Bridge(tx.clone(), Access { edit, remote: true });
-        for name in ["open_project", "save_project", "gcode_stats", "compare_engines", "printer_status", "майбутній"] {
-            assert!(remote(true).call(name, Box::new(|_| Ok(Value::Null))).is_err(), "{name}");
-        }
-        for name in mcp::remote::tools(true).filter(|t| !mcp::remote::allows(t, false)) {
-            assert!(remote(false).call(name, Box::new(|_| Ok(Value::Null))).is_err(), "{name}");
-        }
-        assert!(remote(true).ui_state().is_err());
-        assert!(rx.is_empty(), "жоден запит не дійшов до вікна");
-        // Дозволений — доходить (і чекає вікна, якого тут немає).
+        // Вікна немає: дозволений виклик дістає іншу помилку, а не чекає відповіді вічно.
         rx.close();
-        let err = remote(false).call("pick", Box::new(|_| Ok(Value::Null))).unwrap_err();
-        assert_eq!(err.to_string(), "сервер для AI зупинено");
+        let remote = |edit| Bridge(tx.clone(), Access { edit, remote: true });
+        let answer = |edit, name| remote(edit).call(name, Box::new(|_| Ok(Value::Null))).unwrap_err().to_string();
+        for name in ["open_project", "save_project", "gcode_stats", "compare_engines", "printer_status", "майбутній"] {
+            assert_eq!(answer(true, name), "інструмент недоступний", "{name}");
+        }
+        // Перелік навмисно не з `allows`: саме її тут перевіряють.
+        const EDIT: [&str; 19] = [
+            "add_model", "arrange_plate", "create_upload", "delete_objects", "delete_plate", "duplicate_object",
+            "lay_on_face", "move_to_plate", "new_project", "orient_plate", "redo", "rename_object", "replace_model",
+            "select_profiles", "set_layer_ranges", "set_overrides", "transform_object", "undo", "update_plates",
+        ];
+        for name in EDIT {
+            assert_eq!(answer(false, name), "інструмент недоступний", "{name}");
+            assert_eq!(answer(true, name), "сервер для AI зупинено", "{name}");
+        }
+        assert_eq!(remote(true).ui_state().unwrap_err().to_string(), "інструмент недоступний");
+        assert_eq!(answer(false, "pick"), "сервер для AI зупинено");
         assert!(Access { edit: false, remote: false }.allows("printer_status"));
     }
 }
