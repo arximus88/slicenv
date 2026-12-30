@@ -281,7 +281,13 @@ pub(crate) fn engine_name(kind: EngineKind, version: &str) -> String {
         EngineKind::Orca => "OrcaSlicer",
         EngineKind::Bambu => "Bambu Studio",
     };
-    format!("{name} {}", slicer::version_number(version)).trim_end().to_owned()
+    // «02.07.01.62-20260616195227»: дата збірки людині нічого не каже.
+    let number = slicer::version_number(version);
+    let number = match number.rsplit_once('-') {
+        Some((number, build)) if build.len() >= 8 && build.bytes().all(|b| b.is_ascii_digit()) => number,
+        _ => number,
+    };
+    format!("{name} {number}").trim_end().to_owned()
 }
 
 /// Номер версії як числа: «OrcaSlicer 2.5.0» → [2, 5, 0], «02.09.01.70» → [2, 9, 1, 70].
@@ -483,10 +489,77 @@ pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Opt
 /// Що робити з незбереженими змінами пресетів при зміні рушія.
 #[derive(Clone)]
 pub(crate) enum Carry {
-    /// Змін немає або ще не питали — спитати діалогом.
+    /// Змін немає або людина ще не бачила, що з ними буде, — показати вікно рушіїв.
     Ask,
-    Edits(Vec<PresetEdit>),
-    Discard,
+    /// Перенести. `reviewed` — вікно вже сказало, що саме не підійде.
+    Edits { edits: Vec<PresetEdit>, reviewed: bool },
+}
+
+/// Рушій, виділений у вікні «Рушій нарізки», але ще не активний.
+pub(crate) struct EngineChoice {
+    engine: Engine,
+    state: ChoiceState,
+    /// Список змін під рядком сумісності розгорнуто.
+    expanded: bool,
+}
+
+enum ChoiceState {
+    /// Профілі рушія читаються.
+    Checking,
+    Ready(Box<LoadedEngine>),
+    /// Каталогу профілів у рушія немає: завантажиться під час переходу.
+    NeedsProfiles,
+    Failed(String),
+}
+
+type EngineData = (slicer::EngineInfo, &'static settings::Schema, PresetStore);
+
+struct LoadedEngine {
+    data: EngineData,
+    /// Чого з вибраного в новому рушії немає: вид, було, стане.
+    replaced: Vec<(&'static str, String, String)>,
+}
+
+/// Значення параметра так, як його видно в налаштуваннях: «Без кайми», а не `no_brim`.
+fn shown_option(schema: &settings::Schema, key: &str, value: Option<&serde_json::Value>) -> String {
+    let named = || {
+        let def = schema.options.get(key)?;
+        let index = def.enum_values.iter().position(|v| Some(v.as_str()) == value.and_then(|v| v.as_str()))?;
+        def.enum_label(index, crate::i18n::locale()).filter(|label| !label.is_empty())
+    };
+    named().map_or_else(|| shown(value), str::to_owned)
+}
+
+/// Позначка рушія, яким зараз нарізається; однакова у вікні рушіїв і в списку версій.
+pub(crate) fn active_badge() -> gpui::Div {
+    let z = zed();
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(z.success)
+        .text_xs()
+        .text_color(z.success)
+        .child(crate::i18n::tr("Активний"))
+}
+
+/// Чи прийме рушій із такою схемою зміну пресета.
+fn edit_fits(schema: &settings::Schema, edit: &PresetEdit) -> bool {
+    schema.options.contains_key(&edit.key) && schema.validate(&edit.key, &edit.new).is_ok()
+}
+
+/// Що з вибраних профілів заміниться, бо в новому рушії їх немає.
+fn replaced_profiles(from: &slicer::Selection, to: &slicer::Selection) -> Vec<(&'static str, String, String)> {
+    [
+        ("Принтер", &from.machine, &to.machine),
+        ("Процес", &from.process, &to.process),
+        ("Філамент", &from.filament, &to.filament),
+    ]
+    .into_iter()
+    .filter(|(_, from, to)| !from.is_empty() && from != to)
+    .map(|(kind, from, to)| (kind, from.clone(), to.clone()))
+    .collect()
 }
 
 pub(crate) fn kind_title(kind: settings::PresetType) -> &'static str {
@@ -656,8 +729,8 @@ impl Workspace {
         format!(
             "{} — {label} ({} → {})",
             crate::i18n::tr(kind_title(edit.kind)),
-            shown(edit.old.as_ref()),
-            shown(Some(&edit.new))
+            shown_option(self.settings_schema, &edit.key, edit.old.as_ref()),
+            shown_option(self.settings_schema, &edit.key, Some(&edit.new))
         )
     }
 
@@ -670,101 +743,183 @@ impl Workspace {
         self.switch_engine(candidate, Carry::Ask, window, cx)
     }
 
-    /// Діалог у момент зміни рушія: незбережені зміни й чотири дії замість глухого тосту.
-    fn open_engine_switch_dialog(&mut self, engine: Engine, window: &mut Window, cx: &mut Context<Self>) {
+    /// Виділяє рушій у вікні й перевіряє, що з налаштувань йому підійде. Активним він стане лише
+    /// після кнопки «Перейти».
+    fn choose_engine(&mut self, engine: Engine, window: &mut Window, cx: &mut Context<Self>) {
+        self.engine_choice_revision += 1;
+        self.packages.switching = None;
+        if self.engine.as_ref().is_some_and(|active| same_engine(active, &engine)) {
+            self.engine_choice = None;
+            cx.notify();
+            return;
+        }
+        let revision = self.engine_choice_revision;
+        let selection = self.selection.clone();
+        self.engine_choice = Some(EngineChoice { engine: engine.clone(), state: ChoiceState::Checking, expanded: false });
+        cx.spawn_in(window, async move |this, cx| {
+            let state = cx
+                .background_executor()
+                .spawn(async move {
+                    match load_engine(&engine) {
+                        Ok(data) => {
+                            let replaced = replaced_profiles(&selection, &data.2.sanitize(selection.clone()));
+                            ChoiceState::Ready(Box::new(LoadedEngine { data, replaced }))
+                        }
+                        Err(e) if e.is::<slicer::ProfileCatalogMissing>() => ChoiceState::NeedsProfiles,
+                        Err(e) => ChoiceState::Failed(crate::i18n::tr_error(&e)),
+                    }
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                if this.engine_choice_revision == revision
+                    && let Some(choice) = this.engine_choice.as_mut()
+                {
+                    choice.state = state;
+                    if this.packages.switching.is_some() {
+                        this.settle_direct_choice(window, cx);
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// «Використовувати» у списку версій: якщо все підходить, рушій вмикається одразу, а список
+    /// лишається відкритим; інакше вікно рушіїв показує, що зміниться.
+    pub(crate) fn use_engine(&mut self, engine: Engine, window: &mut Window, cx: &mut Context<Self>) {
+        self.slice_after_engine_switch = None;
+        self.choose_engine(engine.clone(), window, cx);
+        self.packages.switching = self.engine_choice.is_some().then_some(engine.path);
+    }
+
+    fn settle_direct_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Список закрили, доки читалися профілі: людина передумала.
+        if self.modal.is_none() {
+            self.packages.switching = None;
+            self.engine_choice = None;
+            return;
+        }
         let edits = self.pending_edits();
-        let lines: Vec<String> = edits.iter().map(|e| self.edit_line(e)).collect();
-        // Назва рушія, а не шлях до файлу: «OrcaSlicer 2.5.0».
-        let title = crate::wizard::engine_title(engine.kind);
-        let target = known_version(&engine)
-            .or_else(|| crate::engine_manager::manifest_version(&engine.path))
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| title.to_owned(), |v| format!("{title} {}", crate::wizard::version_text(&v)));
-        self.open_modal(
-            Rc::new(move |_, _, cx| {
-                let z = zed();
-                let engine = engine.clone();
-                let edits = edits.clone();
-                let mut list = div().flex().flex_col().gap(px(4.)).pl(px(8.));
-                for line in lines.iter().take(12) {
-                    list = list.child(div().text_sm().child(line.clone()));
-                }
-                if lines.len() > 12 {
-                    list = list.child(
-                        div()
-                            .text_xs()
-                            .text_color(z.text_muted)
-                            .child(crate::tr_format!("…і ще {n}", n = lines.len() - 12)),
-                    );
-                }
-                let carry = {
-                    let engine = engine.clone();
-                    let edits = edits.clone();
-                    cx.listener(move |ws, _, window, cx| {
-                        ws.close_modal(cx);
-                        ws.switch_engine(Ok(engine.clone()), Carry::Edits(edits.clone()), window, cx)
-                    })
-                };
-                let discard = {
-                    let engine = engine.clone();
-                    cx.listener(move |ws, _, window, cx| {
-                        ws.close_modal(cx);
-                        ws.switch_engine(Ok(engine.clone()), Carry::Discard, window, cx)
-                    })
-                };
-                let save = cx.listener(move |ws, _, window, cx| {
-                    let Some(kind) = ws.pending_edits().first().map(|e| e.kind) else {
-                        return;
-                    };
-                    ws.close_modal(cx);
-                    ws.pending_engine = Some(engine.clone());
-                    ws.open_save_preset_dialog(kind, window, cx);
-                });
-                widgets::modal(
-                    "Є незбережені зміни пресетів",
-                    560.,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .p(px(14.))
-                        .gap(px(10.))
-                        .child(div().text_sm().child(crate::tr_format!(
-                            "Перед переходом на {target} вирішіть, що зробити зі змінами:",
-                            target = target.as_str()
-                        )))
-                        .child(list)
-                        .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr(
-                            "«Перенести» застосує значення там, де новий рушій знає цей параметр і таке значення; решту покажемо окремо.",
-                        ))),
-                    Some(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .child(ui::ghost_button("engine-switch-cancel", None, "Скасувати").h(px(28.))
-                                .on_click(cx.listener(|ws, _, _, cx| {
-                                    ws.slice_after_engine_switch = None;
-                                    ws.close_modal(cx);
-                                })))
-                            .child(ui::ghost_button("engine-switch-discard", Some(IconName::Undo2), "Скинути").h(px(28.))
-                                .border_1().border_color(z.border_variant).on_click(discard))
-                            .child(ui::ghost_button("engine-switch-save", Some(IconName::Save), "Зберегти як пресет…").h(px(28.))
-                                .border_1().border_color(z.border_variant).on_click(save))
-                            .child(ui::accent_button("engine-switch-carry", IconName::ArrowRight, "Перенести", true)
-                                .on_primary(carry))
-                            .into_any_element(),
-                    ),
-                )
+        let fits = self.engine_choice.as_ref().is_some_and(|choice| match &choice.state {
+            ChoiceState::Ready(loaded) => loaded.replaced.is_empty() && edits.iter().all(|e| edit_fits(loaded.data.1, e)),
+            _ => false,
+        });
+        if fits {
+            self.confirm_engine_choice(window, cx);
+        } else {
+            self.packages.switching = None;
+            self.show_engines(window, cx);
+        }
+    }
+
+    /// «Перейти на …» у вікні рушіїв: зміни пресетів переходять разом.
+    fn confirm_engine_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(choice) = self.engine_choice.take() else { return };
+        let edits = self.pending_edits();
+        let (preloaded, reviewed) = match choice.state {
+            ChoiceState::Ready(loaded) => (Some(loaded.data), true),
+            _ => (None, false),
+        };
+        self.switch_engine_with(Ok(choice.engine), Carry::Edits { edits, reviewed }, preloaded, window, cx);
+    }
+
+    /// Рядок під списком рушіїв: чи підійдуть виділеному рушію теперішні налаштування.
+    fn choice_review(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let z = zed();
+        let tr = crate::i18n::tr;
+        let choice = self.engine_choice.as_ref()?;
+        let line = |icon: gpui::AnyElement, text: String| {
+            div().flex().items_center().gap(px(8.)).min_h(px(26.)).child(icon)
+                .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(text))
+        };
+        let panel = |border: gpui::Hsla| {
+            div().flex().flex_col().gap(px(6.)).px(px(10.)).py(px(6.)).rounded(px(6.)).border_1().border_color(border)
+        };
+        let loaded = match &choice.state {
+            ChoiceState::Checking => {
+                return Some(panel(z.border_variant)
+                    .child(line(ui::spinner("engine-choice-checking").into_any_element(), tr("Перевірка сумісності налаштувань…")))
+                    .into_any_element());
+            }
+            ChoiceState::NeedsProfiles => {
+                return Some(panel(z.border_variant)
+                    .child(line(ui::icon(IconName::Info).text_color(z.text_muted).into_any_element(),
+                        tr("Профілі цього рушія завантажаться з інтернету під час переходу.")))
+                    .into_any_element());
+            }
+            ChoiceState::Failed(error) => {
+                return Some(panel(z.error)
+                    .child(line(ui::icon(IconName::TriangleAlert).text_color(z.error).into_any_element(),
+                        crate::tr_format!("Цей рушій не запускається: {error}")))
+                    .into_any_element());
+            }
+            ChoiceState::Ready(loaded) => loaded,
+        };
+        let (kept, lost): (Vec<_>, Vec<_>) =
+            self.pending_edits().into_iter().partition(|edit| edit_fits(loaded.data.1, edit));
+        let warn = !lost.is_empty() || !loaded.replaced.is_empty();
+        let text = if !lost.is_empty() {
+            crate::tr_format!("Частина налаштувань не підходить цьому рушію. Не перенесеться змін: {n}", n = lost.len())
+        } else if warn {
+            tr("У цьому рушії немає частини вибраних профілів. Їх буде замінено.")
+        } else if kept.is_empty() {
+            tr("Налаштування проєкту підходять цьому рушію.")
+        } else {
+            crate::tr_format!("Ваші зміни підходять цьому рушію й перенесуться: {n}", n = kept.len())
+        };
+        let (icon, color) = if warn { (IconName::TriangleAlert, z.warning) } else { (IconName::CircleCheck, z.success) };
+        let details = warn || !kept.is_empty();
+        let mut review = panel(if warn { z.warning } else { z.border_variant }).child(
+            line(ui::icon(icon).text_color(color).into_any_element(), text).when(details, |d| {
+                d.child(ui::ghost_button("engine-choice-review", None, if choice.expanded { "Згорнути" } else { "Переглянути" })
+                    .border_1().border_color(z.border_variant)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(choice) = this.engine_choice.as_mut() {
+                            choice.expanded = !choice.expanded;
+                        }
+                        cx.notify();
+                    })))
             }),
-            window,
-            cx,
         );
+        if details && choice.expanded {
+            let mut list = div().id("engine-choice-changes").flex().flex_col().gap(px(4.)).max_h(px(180.)).overflow_y_scroll();
+            let replaced = loaded.replaced.iter().map(|(kind, from, to)| {
+                let to = if to.is_empty() { tr("немає") } else { to.clone() };
+                format!("{} — {from} → {to}", tr(kind))
+            });
+            let groups: [(&'static str, Vec<String>); 3] = [
+                ("Не перенесеться", lost.iter().map(|e| self.edit_line(e)).collect()),
+                ("Заміниться профіль", replaced.collect()),
+                ("Перенесеться", kept.iter().map(|e| self.edit_line(e)).collect()),
+            ];
+            for (title, lines) in groups.into_iter().filter(|(_, lines)| !lines.is_empty()) {
+                list = list.child(div().flex_none().pt(px(4.)).text_xs().text_color(z.text_muted).child(tr(title)))
+                    .children(lines.into_iter().map(|line| div().flex_none().pl(px(8.)).text_sm().whitespace_normal().child(line)));
+            }
+            review = review.child(list);
+        }
+        Some(review.into_any_element())
     }
 
     fn switch_engine(
         &mut self,
         candidate: anyhow::Result<Engine>,
         carry: Carry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.switch_engine_with(candidate, carry, None, window, cx)
+    }
+
+    /// `preloaded` — уже прочитані профілі рушія з вікна вибору.
+    fn switch_engine_with(
+        &mut self,
+        candidate: anyhow::Result<Engine>,
+        carry: Carry,
+        preloaded: Option<EngineData>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -788,26 +943,13 @@ impl Workspace {
         };
         let was_clean = self.pending_edits().is_empty();
         if matches!(carry, Carry::Ask) && !was_clean {
-            self.open_engine_switch_dialog(candidate, window, cx);
+            self.show_engines(window, cx);
+            self.choose_engine(candidate, window, cx);
             return;
         }
-        if matches!(carry, Carry::Discard) {
-            for editor in [
-                self.process_editor.as_mut(),
-                self.machine_editor.as_mut(),
-                self.filament_editor.as_mut(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                editor.preset.reset_all();
-                editor.clear_controls();
-            }
-        }
-        self.pending_engine = None;
-        let carried = match &carry {
-            Carry::Edits(edits) => edits.clone(),
-            _ => Vec::new(),
+        let (carried, reviewed) = match &carry {
+            Carry::Edits { edits, reviewed } => (edits.clone(), *reviewed),
+            Carry::Ask => (Vec::new(), false),
         };
         // Зміни, які були на момент старту: якщо під час завантаження додалися нові — скасовуємо.
         let edits_at_start = self.pending_edits().len();
@@ -825,12 +967,13 @@ impl Workspace {
         self.engine_revision += 1;
         let revision = self.engine_revision;
         let presets_at_start = self.presets.clone();
+        let read_earlier = preloaded.is_some();
         cx.spawn_in(window, async move |this, cx| {
             let (result, recovery_version) = cx
                 .background_executor()
                 .spawn(async move {
                     let version = PresetStore::engine_version(&candidate);
-                    let result = load_engine(&candidate).map(|(info, schema, store)| (candidate, info, schema, store));
+                    let result = preloaded.map_or_else(|| load_engine(&candidate), Ok).map(|(info, schema, store)| (candidate, info, schema, store));
                     (result, version)
                 })
                 .await;
@@ -875,7 +1018,7 @@ impl Workspace {
                             this.selection.clone()
                         };
                         // Пресет, збережений, доки каталог читався, у прочитаному міг ще не з’явитись.
-                        if !crate::preset_manage::is_same_store(this.presets.as_ref(), presets_at_start.as_ref()) {
+                        if read_earlier || !crate::preset_manage::is_same_store(this.presets.as_ref(), presets_at_start.as_ref()) {
                             slicer::Kind::ALL.into_iter().for_each(|kind| store.rescan_own(kind));
                         }
                         this.presets = Some(Arc::new(store));
@@ -884,9 +1027,12 @@ impl Workspace {
                             this.apply_project_presets(cx);
                             this.apply_waiting_settings(cx);
                         }
-                        this.close_modal(cx);
+                        // Перемикання зі списку версій: він лишається, і видно, що тепер активне.
+                        if this.packages.switching.is_none() {
+                            this.close_modal(cx);
+                        }
                         if !carried.is_empty() {
-                            this.apply_carried_edits(carried, window, cx);
+                            this.apply_carried_edits(carried, reviewed, window, cx);
                         }
                         // «Нарізати в …» з картки невдалої нарізки: ріжемо щойно активованим рушієм.
                         if this
@@ -920,6 +1066,7 @@ impl Workspace {
                     }
                 }
                 if !this.engine_loading {
+                    this.packages.switching = None;
                     this.join_background(window, cx);
                     this.wizard_engine_settled(window, cx);
                 }
@@ -933,7 +1080,7 @@ impl Workspace {
 
     /// Переносить зміни на щойно активований рушій: лише ключі, які знає його схема, і лише
     /// значення, які вона приймає. Що не перенеслося — показуємо списком.
-    fn apply_carried_edits(&mut self, edits: Vec<PresetEdit>, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_carried_edits(&mut self, edits: Vec<PresetEdit>, reviewed: bool, window: &mut Window, cx: &mut Context<Self>) {
         let schema = self.settings_schema;
         let mut skipped = Vec::new();
         let mut applied = 0;
@@ -962,6 +1109,15 @@ impl Workspace {
             self.toast(
                 ToastKind::Success,
                 crate::tr_format!("Рушій змінено, перенесено змін: {applied}"),
+                cx,
+            );
+            return;
+        }
+        // Список уже був у вікні вибору рушія.
+        if reviewed {
+            self.toast(
+                ToastKind::Success,
+                crate::tr_format!("Рушій змінено, перенесено змін: {applied}, не перенесено: {n}", n = skipped.len()),
                 cx,
             );
             return;
@@ -1099,6 +1255,12 @@ impl Workspace {
                     eprintln!("[engines] не вдалося записати рушій у список: {e:#}");
                 }
                 this.refresh_engine_lists();
+                // З вікна рушіїв — виділити, як і рушій зі списку; у майстрі ввімкнути одразу.
+                if this.wizard.is_none() && this.engine.is_some() {
+                    this.show_engines(window, cx);
+                    this.choose_engine(engine.clone(), window, cx);
+                    return;
+                }
                 this.wizard_engine_chosen();
                 this.activate_engine(Ok(engine.clone()), window, cx)
             })
@@ -1150,26 +1312,42 @@ impl Workspace {
     }
 
     pub fn open_engines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.engine_choice = None;
+        self.slice_after_engine_switch = None;
+        self.show_engines(window, cx);
+    }
+
+    fn show_engines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_app_modal(Rc::new(move |ws,_,cx| {
             let z = zed();
             let tr = crate::i18n::tr;
-            let engines = installed_with_versions();
+            let mut engines = installed_with_versions();
+            // Найновіша версія кожного рушія — перша; стабільна вище за бету того самого номера.
+            engines.sort_by_key(|(engine, version)| {
+                (engine.kind != EngineKind::Bambu, std::cmp::Reverse((version_numbers(version), stable_version(version))))
+            });
             let active = ws.engine.clone();
             let active_version = ws.engine_label.to_string();
             let active_crashes = ws.engine_identity.as_deref().is_some_and(|id| slicer::engine_compat(id).crashes_in_safe_mode);
             let better = active.as_ref().filter(|_| active_crashes)
                 .and_then(|current| alternative_engine(current, &active_version, &engines));
             let mut body = div().flex().flex_col().p(px(12.)).gap(px(8.))
-                .child(div().text_xs().text_color(z.text_muted).child(tr("Кожен рушій має власні профілі. Після зміни рушія перевірте налаштування проєкту.")));
+                .child(div().text_xs().text_color(z.text_muted).child(tr("Кожен рушій має власні профілі. Виберіть рушій, щоб побачити, чи підходять йому налаштування проєкту.")));
+            let chosen = ws.engine_choice.as_ref().map(|choice| choice.engine.clone());
+            let mut chosen_name = None;
             let mut list = div().flex().flex_col().gap(px(4.));
             for (i, (engine, version)) in engines.iter().enumerate() {
-                let selected = active.as_ref().is_some_and(|e| same_engine(e, engine));
-                let newer = !selected && active.as_ref().is_some_and(|a| {
+                let current = active.as_ref().is_some_and(|e| same_engine(e, engine));
+                let selected = chosen.as_ref().map_or(current, |e| same_engine(e, engine));
+                if selected && !current {
+                    chosen_name = Some(engine_name(engine.kind, version));
+                }
+                let newer = !current && active.as_ref().is_some_and(|a| {
                     a.kind == engine.kind && version_numbers(version) > version_numbers(&active_version)
                 });
-                let crashes = if selected { active_crashes } else { slicer::engine_crashes_in_safe_mode(engine) };
+                let crashes = if current { active_crashes } else { slicer::engine_crashes_in_safe_mode(engine) };
                 let managed = crate::engine_manager::manifest_version(&engine.path).is_some();
-                let source = EngineSource::of(managed, is_manual(engine), &engine.path.display().to_string()).text();
+                let source = EngineSource::of(managed, is_manual(engine), &engine.path.display().to_string());
                 let full_path: SharedString = engine.path.display().to_string().into();
                 let candidate = engine.clone();
                 let badge = |text: &'static str, color: gpui::Hsla| {
@@ -1185,16 +1363,18 @@ impl Workspace {
                     .map(|d| if selected { d.bg(z.accent_bg).border_color(z.accent_border) } else { d.border_color(z.border_variant).hover(|d| d.bg(z.element_hover)) })
                     .child(div().flex().flex_col().flex_1().min_w_0()
                         .child(div().text_base().font_weight(gpui::FontWeight::MEDIUM).child(engine_name(engine.kind, version)))
-                        .child(div().text_xs().text_color(z.text_muted).truncate().child(source)))
+                        // «Встановлено Slicenv» під кожним рядком нічого не розрізняє.
+                        .when(source != EngineSource::Managed, |d| d.child(div().text_xs().text_color(z.text_muted).truncate().child(source.text()))))
+                    .when(current, |d| d.child(active_badge()))
                     .when(newer, |d| d.child(badge("Новіший", z.accent)))
                     .when(crashes, |d| d.child(badge("Падає", z.error)))
                     .tooltip(move |window, cx| crate::ui::Tooltip::new(full_path.clone()).build(window, cx));
                 if !selected && !ws.engine_loading {
-                    row = row.on_click(cx.listener(move |this,_,window,cx| this.activate_engine(Ok(candidate.clone()),window,cx)));
+                    row = row.on_click(cx.listener(move |this,_,window,cx| this.choose_engine(candidate.clone(),window,cx)));
                 }
                 list = list.child(row);
                 // Попередження — біля активного рядка, з переходом на кращий встановлений рушій.
-                if selected && active_crashes {
+                if current && active_crashes {
                     let mut warning = div().flex().items_center().gap(px(8.)).px(px(10.)).py(px(6.))
                         .child(ui::icon(IconName::TriangleAlert).text_color(z.warning))
                         .child(div().flex_1().text_xs().text_color(z.warning).child(tr(if better.is_some() {
@@ -1204,8 +1384,8 @@ impl Workspace {
                         })));
                     if let Some((target, target_version)) = better.clone() {
                         warning = warning.child(ui::tinted_button("engine-switch-better", IconName::ArrowRight,
-                            crate::tr_format!("Перейти на {name}", name = engine_name(target.kind, &target_version).as_str()), !ws.engine_loading)
-                            .when(!ws.engine_loading, |d| d.on_click(cx.listener(move |this,_,window,cx| this.activate_engine(Ok(target.clone()),window,cx)))));
+                            crate::tr_format!("Вибрати {name}", name = engine_name(target.kind, &target_version).as_str()), !ws.engine_loading)
+                            .when(!ws.engine_loading, |d| d.on_click(cx.listener(move |this,_,window,cx| this.choose_engine(target.clone(),window,cx)))));
                     }
                     list = list.child(warning);
                 }
@@ -1242,8 +1422,25 @@ impl Workspace {
                 .border_1().border_color(z.border_variant)
                 .on_click(cx.listener(|this,_,window,cx| this.open_migration(window,cx))));
             actions = actions.child(div().flex_1()).child(more);
-            body = body.child(ui::divider()).child(actions);
-            widgets::modal("Рушій нарізки",700.,body,None).into_any_element()
+            body = body.child(ui::divider()).child(actions).children(ws.choice_review(cx));
+            let ready = !ws.engine_loading && ws.engine_choice.as_ref()
+                .is_some_and(|choice| matches!(choice.state, ChoiceState::Ready(_) | ChoiceState::NeedsProfiles));
+            let footer = div().flex().gap(px(6.))
+                .child(ui::ghost_button("engine-switch-cancel", None, if chosen.is_some() { "Скасувати" } else { "Закрити" }).h(px(28.))
+                    .on_click(cx.listener(|ws, _, _, cx| {
+                        ws.engine_choice = None;
+                        ws.slice_after_engine_switch = None;
+                        ws.close_modal(cx);
+                    })))
+                .children(chosen.is_some().then(|| {
+                    let label = match &chosen_name {
+                        Some(name) => crate::tr_format!("Перейти на {name}", name = name.as_str()),
+                        None => tr("Перейти"),
+                    };
+                    ui::accent_button("engine-switch-confirm", IconName::ArrowRight, label, ready)
+                        .when(ready, |d| d.on_primary(cx.listener(|ws, _, window, cx| ws.confirm_engine_choice(window, cx))))
+                }));
+            widgets::modal("Рушій нарізки",700.,body,Some(footer.into_any_element())).into_any_element()
         }),window,cx);
     }
 }
@@ -1374,9 +1571,31 @@ mod list_tests {
     }
 
     #[test]
+    fn only_edits_the_new_engine_accepts_fit_it() {
+        use serde_json::json;
+        let edit = |key: &str, new: serde_json::Value| PresetEdit {
+            kind: settings::PresetType::Process, key: key.into(), old: None, new, project: None,
+        };
+        let orca = settings::Schema::load_orca().unwrap();
+        assert!(edit_fits(&orca, &edit("wall_loops", json!("3"))));
+        assert!(!edit_fits(&orca, &edit("немає_такого", json!("3"))));
+        assert!(!edit_fits(&orca, &edit("wall_generator", json!("немає_такого"))));
+    }
+
+    #[test]
+    fn replaced_profiles_lists_only_what_changes() {
+        let from = slicer::Selection { machine: "A1".into(), process: "0.20".into(), filament: "PLA".into(), bed_type: "x".into() };
+        assert!(replaced_profiles(&from, &from).is_empty());
+        let to = slicer::Selection { process: "0.16".into(), bed_type: "y".into(), ..from.clone() };
+        assert_eq!(replaced_profiles(&from, &to), [("Процес", "0.20".to_owned(), "0.16".to_owned())]);
+    }
+
+    #[test]
     fn engine_names_have_no_duplicated_product() {
         assert_eq!(engine_name(EngineKind::Orca, "OrcaSlicer-2.5.0"), "OrcaSlicer 2.5.0");
         assert_eq!(engine_name(EngineKind::Orca, "2.5.0"), "OrcaSlicer 2.5.0");
+        assert_eq!(engine_name(EngineKind::Orca, "2.5.0-beta"), "OrcaSlicer 2.5.0-beta");
+        assert_eq!(engine_name(EngineKind::Bambu, "02.07.01.62-20260616195227"), "Bambu Studio 02.07.01.62");
     }
 }
 

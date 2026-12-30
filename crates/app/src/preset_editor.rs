@@ -1614,7 +1614,7 @@ impl Workspace {
         let save = {
             let name = name.clone();
             Rc::new(
-                move |ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                move |ws: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspace>| {
                     let text = name.read(cx).value().trim().to_owned();
                     match ws.save_preset(kind, &text, cx) {
                         Ok(()) => {
@@ -1624,11 +1624,6 @@ impl Workspace {
                                 crate::tr_format!("Збережено пресет «{text}»"),
                                 cx,
                             );
-                            // Збереження з діалогу зміни рушія: продовжуємо перехід (інші
-                            // незбережені зміни знову покаже той самий діалог).
-                            if let Some(engine) = ws.pending_engine.take() {
-                                ws.activate_engine(Ok(engine), window, cx);
-                            }
                         }
                         Err(err) => ws.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx),
                     }

@@ -241,7 +241,6 @@ impl Workspace {
             self.modal = None;
             self.modal_document = None;
         }
-        self.pending_engine = None;
         self.slice_after_engine_switch = None;
         // Перенесені на новий рушій зміни пресетів були з іншого документа: спитати знову.
         self.recovery_carry = None;

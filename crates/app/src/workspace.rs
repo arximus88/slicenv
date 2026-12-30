@@ -200,8 +200,10 @@ pub struct Workspace {
     process_hints_for: (usize, String, Vec<SharedString>),
     pub filament_select: PresetSelect,
     pub process_editor: Option<PresetEditor>,
-    /// Рушій, на який перейдемо після «Зберегти як пресет…» з діалогу зміни рушія.
-    pub pending_engine: Option<slicer::Engine>,
+    /// Рушій, виділений у вікні рушіїв, але ще не активний.
+    pub(crate) engine_choice: Option<crate::engines::EngineChoice>,
+    /// Лише остання перевірка виділеного рушія має значення.
+    pub(crate) engine_choice_revision: u64,
     /// Рушій, яким нарізати, щойно він активується («Нарізати в …» з картки невдалої нарізки).
     pub(crate) slice_after_engine_switch: Option<slicer::Engine>,
     /// Нарізка впала на всіх стадіях сумісного режиму: «Нарізати знову» не допоможе.
@@ -672,7 +674,8 @@ impl Workspace {
             process_hints_for: Default::default(),
             filament_select,
             process_editor: None,
-            pending_engine: None,
+            engine_choice: None,
+            engine_choice_revision: 0,
             slice_after_engine_switch: None,
             slice_exhausted: false,
             slice_fallback: None,
@@ -1523,7 +1526,7 @@ impl Workspace {
     /// Рушія нарізки немає й він не завантажується: нарізати нічим, наступний крок —
     /// встановити його. Смуга під сценою й панель профілів кажуть це однаково.
     pub fn engine_missing(&self) -> bool {
-        self.engine.is_none() && self.pending_engine.is_none() && !self.engine_loading
+        self.engine.is_none() && !self.engine_loading
     }
 
     /// Показану пластину можна нарізати просто зараз.
