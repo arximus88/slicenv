@@ -477,15 +477,24 @@ impl Project {
                 // Кілька копій — щільно. Одну модель ставимо як є, з місцем під brim біля краю
                 // столу, а повертаємо чи притискаємо до краю, лише коли інакше не вміщується.
                 let tight = [(options.margin, options.rotate)];
+                // На порожній пластині копії стають посередині столу, доки їм вистачає місця: без відступу
+                // розкладка тисне їх у кут.
+                let centered = [(options.margin.max(0.5), options.rotate), tight[0]];
                 let gentle = [(BRIM, false), (BRIM, options.rotate), (options.margin, false), tight[0]];
-                let attempts = if count == 1 { &gentle[..] } else { &tight[..] };
+                let attempts = match (count, empty) {
+                    (1, _) => &gentle[..],
+                    (_, true) => &centered[..],
+                    _ => &tight[..],
+                };
                 for (i, &(margin, rotate)) in attempts.iter().enumerate() {
                     let room = (hi[0] - lo[0]).min(hi[1] - lo[1]) / 4.0;
                     let margin = margin.min(room).max(options.margin);
                     let mut trial = next.clone();
                     let options = crate::ArrangeOptions { margin, rotate, ..options };
                     // На нові пластини — лише останньою спробою: спершу шукаємо місце на цій.
-                    match trial.arrange_contours(target, Some(&keys), lo, hi, options, overflow) {
+                    let whole = empty && count > 1;
+                    let spill = overflow && (!whole || i + 1 == attempts.len());
+                    match trial.arrange_contours(target, (!whole).then_some(&keys[..]), lo, hi, options, spill) {
                         Ok(_) => {
                             next = trial;
                             break;

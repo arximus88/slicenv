@@ -670,6 +670,27 @@ fn add_model_starts_a_project_and_fills_several_plates() {
     assert!(s.project().unwrap().objects.is_empty());
 }
 
+/// Копії на порожній пластині й розкладка без режиму — посередині столу, а не в куті.
+#[test]
+fn copies_and_arranging_stay_in_the_middle_of_the_bed() {
+    let mut s = Session::new(true);
+    let middle = |s: &mut Session| {
+        let summary = s.project_summary().unwrap();
+        let objects = summary["plates"][0]["objects"].as_array().unwrap();
+        let edge = |key: &str, i: usize, pick: fn(f64, f64) -> f64| {
+            objects.iter().map(|o| o[key][i].as_f64().unwrap()).reduce(pick).unwrap()
+        };
+        [0, 1].map(|i| (edge("bounds_min", i, f64::min) + edge("bounds_max", i, f64::max)) / 2.0)
+    };
+    add(&mut s, json!({"data_base64": cube_base64(18.0), "count": 3, "spacing_mm": 12})).unwrap();
+    for _ in 0..2 {
+        assert!(middle(&mut s).iter().all(|c| (c - 128.0).abs() < 1.5), "{:?}", middle(&mut s));
+        assert_apart(&s.project_summary().unwrap()["plates"][0]);
+        s.transform_object(args(json!({"object": 1, "translate": [40, 0, 0]}))).unwrap();
+        s.arrange_plate(args(json!({"plate": 1}))).unwrap();
+    }
+}
+
 #[test]
 fn add_model_keeps_existing_objects_in_place() {
     let (mut s, dir) = open(true);
