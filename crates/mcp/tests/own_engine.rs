@@ -153,20 +153,18 @@ fn the_own_engine_prints_what_orca_would() {
         assert!(gcode(&mine.gcode_3mf, plate).contains("; CONFIG_BLOCK_START"));
     }
 
-    // Дві деталі можна пропускати окремо, і номери — від тих самих копій; на пластині з однією міток
-    // немає. Рушій 0.5.1 не віднімає зсуву сопла (`extruder_offset`, 2 мм у P1 і X1), тож номерів там
-    // не зіставити й пропуску не буде: краще так, ніж пропустити не ту деталь.
+    // Дві деталі можна пропускати окремо, і номери — від тих самих копій; на пластині з однією міток немає.
     let (lo, hi) = ([0.0; 2], [256.0; 2]);
-    for machine in [A1, "Bambu Lab P1S 0.4 nozzle"] {
-        let selection = store.defaults_for_machine(machine).unwrap();
-        for (plate, count) in [(1, 0), (2, if machine == A1 { 2 } else { 0 })] {
-            let request = SliceRequest { input: input.clone(), plate, allow_newer_file: false, selection: selection.clone(), overrides: Overrides::default() };
-            let out = slicer::slice_with_engine(&own, &store, &request).unwrap();
-            let found = mcp::part_ids::find(&out.gcode_3mf, &project, plate, lo, hi).unwrap();
-            assert_eq!(found.map_or(0, |(ids, _)| ids.len()), count, "{machine}, пластина {plate}");
-            assert_eq!(gcode(&out.gcode_3mf, plate).contains("\nM624 "), plate == 2);
-        }
+    for (plate, count) in [(1, 0), (2, 2)] {
+        let out = slice(&own, plate);
+        let found = mcp::part_ids::find(&out.gcode_3mf, &project, plate, lo, hi).unwrap();
+        assert_eq!(found.map_or(0, |(ids, _)| ids.len()), count, "пластина {plate}");
     }
+    // P1S: сопло зсунуте на 2 мм. Рушій, який цього не знає, нарізати там не може.
+    let p1s = store.defaults_for_machine("Bambu Lab P1S 0.4 nozzle").unwrap();
+    let limits = slicer::own_engine::review(&own, &store, &p1s, &Overrides::default(), &project, 1, &Default::default()).unwrap();
+    let old = ["0.5.0", "0.5.1"].contains(&own.probe().unwrap().version.as_str());
+    assert_eq!(limits.iter().any(|l| l.stops && l.text.contains("зі зсувом")), old, "{limits:?}");
 
     let review = |project: &Project, overrides: &Overrides| {
         slicer::own_engine::review(&own, &store, &selection, overrides, project, 1, &Default::default()).unwrap()

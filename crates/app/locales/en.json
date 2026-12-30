@@ -3480,5 +3480,6 @@
   "Змінити джерело плагіна…": "Change the plugin source…",
   "версія {version}": "version {version}",
   "Принтер отримує файл: {p}": "The printer is receiving the file: {p}",
-  "Принтер готується до друку": "The printer is getting ready to print"
+  "Принтер готується до друку": "The printer is getting ready to print",
+  "Ця версія рушія Slicenv друкує на цьому принтері зі зсувом. Оновіть рушій або виберіть OrcaSlicer.": "This version of the Slicenv engine prints with an offset on this printer. Update the engine or choose OrcaSlicer."
 }

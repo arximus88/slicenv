@@ -169,6 +169,7 @@ const PROFILE_ONLY: &[&str] = &[
 ];
 
 const UNSUPPORTED: &str = "Рушій Slicenv не підтримує цього принтера.";
+const SHIFTED: &str = "Ця версія рушія Slicenv друкує на цьому принтері зі зсувом. Оновіть рушій або виберіть OrcaSlicer.";
 const IGNORED: &str = "Рушій Slicenv не враховує частини налаштувань.";
 
 /// Стіл за назвою типу: ключ температури.
@@ -454,6 +455,16 @@ fn area(points: &[[f64; 2]]) -> f64 {
     points.iter().zip(next).map(|(a, b)| (a[0] * b[1] - b[0] * a[1]) / 2.0).sum::<f64>().abs()
 }
 
+/// Зсув сопла, який рушій віднімає від координат: `0x2` у P1 і X1.
+fn nozzle_offset(settings: &Map<String, Value>) -> [f64; 2] {
+    settings.get("extruder_offset").and_then(polygon).and_then(|p| p.first().copied()).unwrap_or_default()
+}
+
+/// До 0.5.1 включно рушій цього зсуву не знає.
+fn ignores_offset(version: &str) -> bool {
+    version_rank(version).1 <= vec![0, 5, 1]
+}
+
 /// Стіл з `printable_area`; `None` — не прямокутник уздовж осей (круглий стіл дельти).
 fn bed(settings: &Map<String, Value>) -> Option<([f64; 2], [f64; 2])> {
     let points = polygon(settings.get("printable_area")?).filter(|p| p.len() >= 3)?;
@@ -490,6 +501,9 @@ fn limits(
     let all = &settings.all;
     if SPECIAL_PRINTERS.iter().any(|key| all.get(*key).is_some_and(|v| !matches!(first(v).as_str(), "" | "0" | "false"))) {
         out.push(Limit::stop(UNSUPPORTED));
+    }
+    if nozzle_offset(all) != [0.0; 2] && ignores_offset(&engine.probe_cancellable(cancellation)?.version) {
+        out.push(Limit::stop(SHIFTED));
     }
     let Some((lo, hi)) = bed(all) else {
         out.push(Limit::stop("Рушій Slicenv працює лише з прямокутним столом."));
@@ -732,6 +746,7 @@ const UNSAFE: &str = "G-code рушія Slicenv не пройшов переві
 /// Шари — у межах області друку, температури — з профілю, наприкінці все вимкнено.
 fn audit(gcode: &str, settings: &Map<String, Value>) -> Result<()> {
     let (lo, hi) = bed(settings).context("the bed is not a rectangle")?;
+    let offset = nozzle_offset(settings);
     let tall = number(settings, "printable_height").context("no printable_height")?;
     let need = |key: &str| number(settings, key).with_context(|| format!("no {key}"));
     let (nozzle, nozzle_first) = (need("nozzle_temperature")?, need("nozzle_temperature_initial_layer")?);
@@ -797,7 +812,7 @@ fn audit(gcode: &str, settings: &Map<String, Value>) -> Result<()> {
                 if custom || layer == 0 || !moved || pushed <= 0.0 {
                     continue;
                 }
-                let inside = (0..2).all(|a| at[a] >= lo[a] - EDGE && at[a] <= hi[a] + EDGE) && at[2] > 0.0 && at[2] <= tall + EDGE;
+                let inside = (0..2).all(|a| (lo[a] - EDGE..=hi[a] + EDGE).contains(&(at[a] + offset[a]))) && at[2] > 0.0 && at[2] <= tall + EDGE;
                 ensure!(inside, "line {}: X{} Y{} Z{} is outside the printable area", n + 1, at[0], at[1], at[2]);
                 if layer == 1 {
                     ensure!(now_nozzle == Some(nozzle_first), "line {}: first layer at nozzle {now_nozzle:?}, not {nozzle_first} °C", n + 1);
@@ -1184,6 +1199,19 @@ mod tests {
             }
             assert!(said.as_ref().is_err_and(|e| e.contains(why)), "{to}: {said:?}");
         }
+    }
+
+    #[test]
+    fn a_shifted_nozzle_needs_an_engine_that_knows_about_it() {
+        let offset = |v: Value| nozzle_offset(json!({"extruder_offset": v}).as_object().unwrap());
+        assert_eq!((offset(json!(["0x2"])), offset(json!("0x0")), nozzle_offset(&a1())), ([0.0, 2.0], [0.0; 2], [0.0; 2]));
+        assert!(ignores_offset("0.5.0") && ignores_offset("0.5.1"));
+        assert!(!ignores_offset("0.5.2") && !ignores_offset("0.6.0"));
+        // Координати біля краю — від’ємні, а пластик лягає на стіл.
+        let near = "M104 S220\nM190 S65\nM83\n; CHANGE_LAYER\n; FEATURE: Outer wall\nG1 X10 Y-1 Z0.2 E1\n; FEATURE: Custom\nM140 S0\nM104 S0\n";
+        let mut shifted = a1();
+        shifted.insert("extruder_offset".into(), json!(["0x2"]));
+        assert!(audit(near, &a1()).is_err() && audit(near, &shifted).is_ok());
     }
 
     #[test]
