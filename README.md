@@ -35,7 +35,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
 - **Profiles**
   - Printer, process and filament presets come from the engine's own profiles.
   - Edit them: filament overrides, multi-line G-code, illustrated help for each setting.
-  - The interface is in English and Ukrainian, switchable live. Setting labels come from the engine's own translations, with Slicenv's texts where the engine has none.
+  - The interface is in English and Ukrainian, switchable live. The `main` branch adds German, Spanish, French, Brazilian Portuguese and Simplified Chinese; these are machine translations, and corrections are welcome. Setting labels come from the engine's own translations, with Slicenv's texts where the engine has none.
 - **Preview**
   - Layers and toolpaths, layer and move sliders, colour schemes (line type, speed, acceleration, flow, fan, temperature and more), time and filament estimates.
   - **Photo mode** renders the sliced plate as the finished print. The material comes from your filament profile (Matte, Silk, PETG, Marble, CF and more), with studio lighting and visible layer lines. You can save a PNG up to 3840 px ([docs/PHOTO-MODE.md](docs/PHOTO-MODE.md)).
