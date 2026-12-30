@@ -13,19 +13,35 @@ use anyhow::{Context as _, Result, bail};
 pub enum EngineKind {
     Bambu,
     Orca,
+    /// Власний рушій Slicenv (`slicenv-engine`), див. [`crate::own_engine`].
+    Slicenv,
 }
 
 impl EngineKind {
+    /// Чиї профілі й назви параметрів бере рушій: власних профілів Slicenv не має.
+    pub fn profiles(self) -> Self {
+        match self {
+            Self::Slicenv => Self::Orca,
+            kind => kind,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Bambu, Self::Orca, Self::Slicenv].into_iter().find(|kind| kind.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Bambu => "bambu",
             Self::Orca => "orca",
+            Self::Slicenv => "slicenv",
         }
     }
     fn env_var(self) -> &'static str {
         match self {
             Self::Bambu => "BAMBU_STUDIO",
             Self::Orca => "ORCA_SLICER",
+            Self::Slicenv => "SLICENV_ENGINE",
         }
     }
     /// Імена виконуваних файлів у `PATH`. На Windows і macOS CMake Bambu/Orca не перейменовує
@@ -36,11 +52,13 @@ impl EngineKind {
         return match self {
             Self::Bambu => &["bambu-studio.exe", "BambuStudio.exe"],
             Self::Orca => &["orca-slicer.exe", "OrcaSlicer.exe"],
+            Self::Slicenv => &["slicenv-engine.exe"],
         };
         #[cfg(not(windows))]
         return match self {
             Self::Bambu => &["bambu-studio", "bambustudio", "BambuStudio"],
             Self::Orca => &["orca-slicer", "OrcaSlicer"],
+            Self::Slicenv => &["slicenv-engine"],
         };
     }
     /// Типові місця встановлення поза `PATH`.
@@ -59,6 +77,7 @@ fn installed_candidates(kind: EngineKind) -> Vec<PathBuf> {
             ("Bambu Studio.app", "BambuStudio"),
         ],
         EngineKind::Orca => &[("OrcaSlicer.app", "OrcaSlicer")],
+        EngineKind::Slicenv => &[],
     };
     let roots = [
         PathBuf::from("/Applications"),
@@ -82,6 +101,7 @@ fn installed_candidates(kind: EngineKind) -> Vec<PathBuf> {
     let dirs: &[&str] = match kind {
         EngineKind::Bambu => &["Bambu Studio", "BambuStudio"],
         EngineKind::Orca => &["OrcaSlicer", "Orca Slicer"],
+        EngineKind::Slicenv => &[],
     };
     let mut roots: Vec<PathBuf> = ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"]
         .iter()
@@ -120,6 +140,7 @@ fn installed_candidates(kind: EngineKind) -> Vec<PathBuf> {
             "/opt/OrcaSlicer/orca-slicer",
             "/opt/orca-slicer/bin/orca-slicer",
         ],
+        EngineKind::Slicenv => &[],
     };
     list.iter().map(PathBuf::from).collect()
 }
@@ -203,6 +224,8 @@ impl Engine {
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .and_then(|config| Self::decode(&config["active"]))
             .filter(|e| e.path.is_file())
+            // Власний рушій без OrcaSlicer не має профілів: починати з ним немає сенсу.
+            .filter(|e| e.kind != EngineKind::Slicenv || crate::own_engine::orca(config, engines_dir).is_ok())
         {
             return Ok(saved);
         }
@@ -217,13 +240,19 @@ impl Engine {
             .map_or(discovered, Ok)
     }
 
-    /// Запис `{"kind": "bambu"|"orca", "path": …}` з `engines.json`.
+    /// Рушій, чиї профілі, типові значення й переклади бере цей: сам рушій, а для власного
+    /// рушія Slicenv — встановлений OrcaSlicer ([`crate::own_engine::NeedsOrca`], якщо його немає).
+    pub fn catalog(&self) -> Result<Self> {
+        if self.kind != EngineKind::Slicenv {
+            return Ok(self.clone());
+        }
+        let config = paths::config_dir().join("engines.json");
+        crate::own_engine::orca(&config, &paths::data_dir().join("engines"))
+    }
+
+    /// Запис `{"kind": "bambu"|"orca"|"slicenv", "path": …}` з `engines.json`.
     pub fn decode(value: &serde_json::Value) -> Option<Self> {
-        let kind = match value["kind"].as_str()? {
-            "bambu" => EngineKind::Bambu,
-            "orca" => EngineKind::Orca,
-            _ => return None,
-        };
+        let kind = EngineKind::from_name(value["kind"].as_str()?)?;
         Some(Self {
             kind,
             path: value["path"].as_str()?.into(),
@@ -277,11 +306,20 @@ impl Engine {
     pub fn probe_cancellable(&self, cancellation: &crate::SliceCancellation) -> Result<EngineInfo> {
         let binary = fs::canonicalize(&self.path)
             .with_context(|| format!("missing engine {}", self.path.display()))?;
-        let key = ProbeKey::new(self.kind, &self.path, &binary);
+        // Власний рушій ріже за профілями OrcaSlicer: інший OrcaSlicer — інша розвідка.
+        let catalog = (self.kind == EngineKind::Slicenv).then(|| self.catalog()).transpose()?;
+        let key = ProbeKey::new(self.kind, &self.path, catalog.as_ref().map_or(&binary, |c| &c.path));
         if let Some(info) = key.as_ref().and_then(|key| PROBES.lock().unwrap().get(key).cloned()) {
             return Ok(info);
         }
-        let info = self.probe_uncached(&binary, cancellation)?;
+        let info = match &catalog {
+            Some(orca) => {
+                let mut info = crate::own_engine::probe(self, cancellation)?;
+                info.identity = format!("{}+{}", info.identity, orca.probe_cancellable(cancellation)?.identity);
+                info
+            }
+            None => self.probe_uncached(&binary, cancellation)?,
+        };
         if let Some(key) = key {
             PROBES.lock().unwrap().insert(key, info.clone());
         }
@@ -328,20 +366,13 @@ impl Engine {
         if !output.status.success() {
             bail!("{} --help failed ({})", self.kind.name(), output.status);
         }
-        let identity_name = match self.kind {
-            EngineKind::Bambu => "bambustudio",
-            EngineKind::Orca => "orcaslicer",
+        let (identity_name, product) = match self.kind {
+            EngineKind::Bambu => ("bambustudio", "BambuStudio"),
+            EngineKind::Orca | EngineKind::Slicenv => ("orcaslicer", "OrcaSlicer"),
         };
         let lower = text.to_ascii_lowercase();
         if !lower.contains(identity_name) {
-            bail!(
-                "{} --help did not identify as {}",
-                self.kind.name(),
-                match self.kind {
-                    EngineKind::Bambu => "BambuStudio",
-                    EngineKind::Orca => "OrcaSlicer",
-                }
-            );
+            bail!("{} --help did not identify as {product}", self.kind.name());
         }
         let version = extract_version(&text, identity_name);
         let flags = text
@@ -381,7 +412,11 @@ impl Engine {
         }
     }
 
+    /// Типові значення всіх параметрів; для власного рушія — з OrcaSlicer ([`Self::catalog`]).
     pub fn export_defaults(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
+        if self.kind == EngineKind::Slicenv {
+            return self.catalog()?.export_defaults();
+        }
         let info = self.probe()?;
         if !info.supports_flag("--export-settings") {
             bail!("{} does not support --export-settings", self.kind.name());
@@ -461,7 +496,7 @@ pub(crate) fn engine_command(binary: &Path) -> Command {
 fn bounded_output(command: &mut Command) -> Result<Output> {
     bounded_output_cancellable(command, &crate::SliceCancellation::default())
 }
-fn bounded_output_cancellable(
+pub(crate) fn bounded_output_cancellable(
     command: &mut Command,
     cancellation: &crate::SliceCancellation,
 ) -> Result<Output> {
@@ -511,7 +546,7 @@ pub(crate) fn manifest_version(engine: &Engine) -> Option<String> {
 /// «OrcaSlicer-01.10.01.50» → «01.10.01.50».
 pub fn version_number(version: &str) -> &str {
     let lower = version.to_ascii_lowercase();
-    ["orcaslicer", "bambustudio"]
+    ["orcaslicer", "bambustudio", "slicenv"]
         .iter()
         .find(|p| lower.starts_with(*p))
         .map_or(version, |p| version[p.len()..].trim_start_matches(['-', '_', ' ', 'v', 'V']))

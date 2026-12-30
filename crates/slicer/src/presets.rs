@@ -298,7 +298,7 @@ pub struct ProfileCatalogMissing {
 impl std::fmt::Display for ProfileCatalogMissing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self.family {
-            crate::EngineKind::Orca => "OrcaSlicer",
+            crate::EngineKind::Orca | crate::EngineKind::Slicenv => "OrcaSlicer",
             crate::EngineKind::Bambu => "Bambu Studio",
         };
         write!(f, "{name} {} постачається без профілів принтерів", self.version)?;
@@ -435,15 +435,17 @@ impl PresetStore {
 
     /// Engine catalogs remain separate; never inherit a same-named template from
     /// another slicer. A packaged resource tree works without starting its GUI.
+    /// Власний рушій Slicenv бере каталог OrcaSlicer ([`crate::Engine::catalog`]).
     pub fn open_for_engine(engine: &crate::Engine) -> Result<Self> {
+        let engine = &engine.catalog()?;
         let kind = engine.kind;
         let variable = match kind {
             crate::EngineKind::Bambu => "SLICENV_PROFILE_ROOT",
-            crate::EngineKind::Orca => "ORCA_PROFILE_ROOT",
+            crate::EngineKind::Orca | crate::EngineKind::Slicenv => "ORCA_PROFILE_ROOT",
         };
         let own = match kind {
             crate::EngineKind::Bambu => Self::own_root(),
-            crate::EngineKind::Orca => Self::own_root().join("orca"),
+            crate::EngineKind::Orca | crate::EngineKind::Slicenv => Self::own_root().join("orca"),
         };
         if let Some(root) = paths::env(variable) {
             let mut store = Self::open_with_own_root(Path::new(&root), &own)?;
@@ -483,7 +485,7 @@ impl PresetStore {
                         .extend(["BambuStudio", "BambuStudioBeta"].map(|app| config.join(app)));
                 }
             }
-            crate::EngineKind::Orca => {
+            crate::EngineKind::Orca | crate::EngineKind::Slicenv => {
                 // Custom versions must carry resources or use ORCA_PROFILE_ROOT;
                 // a system catalog from a different installation is not a fallback.
                 if fs::canonicalize("/usr/bin/orca-slicer").ok().as_ref() == Some(&binary) {

@@ -70,6 +70,8 @@ pub(crate) struct Inputs {
     pub problem: Option<Problem>,
     /// Є значення, з яким рушій не наріже.
     pub bad_setting: bool,
+    /// Власний рушій цієї пластини не наріже.
+    pub unsupported: bool,
     pub slice: SliceIs,
     pub print: PrintIs,
 }
@@ -89,6 +91,8 @@ pub(crate) enum Step {
     Print,
     Loading,
     FixSetting,
+    /// Пластину має нарізати інший рушій.
+    OtherEngine,
     Failed,
     Reslice,
     Slice,
@@ -114,6 +118,7 @@ impl Step {
             Step::Print => "print",
             Step::Loading => "loading",
             Step::FixSetting => "setting",
+            Step::OtherEngine => "other-engine",
             Step::Failed => "failed",
             Step::Reslice => "stale",
             Step::Slice => "slice",
@@ -169,6 +174,9 @@ pub(crate) fn step(i: &Inputs) -> Step {
     // Рушій відмовить через це саме значення: причина важливіша за наслідок.
     if i.bad_setting {
         return Step::FixSetting;
+    }
+    if i.unsupported {
+        return Step::OtherEngine;
     }
     match i.slice {
         SliceIs::Failed => Step::Failed,
@@ -320,6 +328,7 @@ impl Workspace {
             no_work,
             problem: self.plate_problem(),
             bad_setting: self.guard_issues().iter().any(|i| i.severity == Severity::Error),
+            unsupported: self.own_limits().iter().any(|l| l.stops),
             slice,
             print,
         }
@@ -558,6 +567,12 @@ impl Workspace {
                 };
                 view(Tone::Error, text, button)
             }
+            Step::OtherEngine => view(
+                Tone::Error,
+                self.own_stop().unwrap_or_default().trim_end_matches('.').to_owned(),
+                Button::new(IconName::ArrowRight, tr("Вибрати рушій"), act(|ws, window, cx| ws.open_engines(window, cx)))
+                    .tip(tr("Відкрити список рушіїв нарізки")),
+            ),
             Step::Failed => {
                 let SliceState::Failed(err, failure) = &self.slice_state else {
                     return view(Tone::Error, String::new(), slice("Нарізати знову"));
@@ -854,7 +869,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
             d.tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
         });
     // Єдине зауваження вже сказано реченням: лічильник поруч повторив би його.
-    let said = usize::from(step == Step::FixSetting);
+    let said = usize::from(matches!(step, Step::FixSetting | Step::OtherEngine));
     let counter = (step != Step::Slicing && !file && width >= TINY)
         .then(|| crate::guard_rails::chips(ws, said, cx))
         .flatten();
@@ -972,6 +987,7 @@ mod tests {
             engine: EngineIs::Missing,
             no_work: Some(NoWork::Empty),
             bad_setting: true,
+            unsupported: true,
             slice: SliceIs::None,
             ..ready()
         };
@@ -1005,6 +1021,7 @@ mod tests {
             no_work: None,
             problem: None,
             bad_setting: false,
+            unsupported: false,
             slice: SliceIs::Fresh,
             print: PrintIs::Ready,
         }
@@ -1045,6 +1062,7 @@ mod tests {
             no_work: Some(NoWork::Empty),
             problem: Some(big),
             bad_setting: true,
+            unsupported: true,
             slice: SliceIs::Failed,
             print: PrintIs::Refused,
         };
@@ -1066,6 +1084,8 @@ mod tests {
         i.engine = EngineIs::Ready;
         assert_eq!(step(&i), Step::FixSetting);
         i.bad_setting = false;
+        assert_eq!(step(&i), Step::OtherEngine);
+        i.unsupported = false;
         assert_eq!(step(&i), Step::Failed);
     }
 

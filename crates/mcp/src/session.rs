@@ -1580,7 +1580,7 @@ impl Session {
             return Ok(schema);
         }
         let orca = self.presets().ok().is_some_and(|p| {
-            p.engine.as_ref().map(|e| e.kind).or(p.store.engine_kind())
+            p.engine.as_ref().map(|e| e.kind.profiles()).or(p.store.engine_kind())
                 == Some(slicer::EngineKind::Orca)
         });
         let name = if orca { "orca" } else { "bambu" };
@@ -2606,7 +2606,7 @@ fn compare_schema_check()
 -> Arc<dyn Fn(&slicer::EngineKind, &str, &Value) -> Result<(), String> + Send + Sync> {
     Arc::new(|kind, key, value| {
         let name = match kind {
-            slicer::EngineKind::Orca => "orca",
+            slicer::EngineKind::Orca | slicer::EngineKind::Slicenv => "orca",
             slicer::EngineKind::Bambu => "bambu",
         };
         let Some((_, schema)) = schemas().iter().find(|(source, _)| *source == name) else {

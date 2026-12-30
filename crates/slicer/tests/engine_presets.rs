@@ -103,10 +103,7 @@ fn targets(real_home: &Path) -> Vec<Target> {
 }
 
 fn kind_name(kind: EngineKind) -> &'static str {
-    match kind {
-        EngineKind::Bambu => "bambu",
-        EngineKind::Orca => "orca",
-    }
+    kind.name()
 }
 
 fn json_tree(root: &Path) -> bool {
@@ -289,7 +286,7 @@ fn engine_slices_like_system_presets_without_slicenv() {
         };
         let variable = match target.kind {
             EngineKind::Bambu => "SLICENV_PROFILE_ROOT",
-            EngineKind::Orca => "ORCA_PROFILE_ROOT",
+            EngineKind::Orca | EngineKind::Slicenv => "ORCA_PROFILE_ROOT",
         };
         // SAFETY: див. вище.
         unsafe { std::env::set_var(variable, &root) };

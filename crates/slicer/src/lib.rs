@@ -7,6 +7,7 @@ mod enclosure;
 mod engine;
 mod layer_ranges;
 mod orca_compat;
+pub mod own_engine;
 pub mod opc;
 mod recolour;
 mod guide;

@@ -140,6 +140,12 @@ impl SliceCancellation {
         state.gcode_ready = false;
     }
 
+    /// Етап без відсотка: власний рушій прогресу не повідомляє.
+    pub(crate) fn set_stage(&self, stage: &str) {
+        self.reset_progress();
+        self.0.lock().unwrap().stage = Some(stage.to_owned());
+    }
+
     fn watch_gcode(&self, path: Option<PathBuf>) {
         let mut state = self.0.lock().unwrap();
         state.gcode = path;
@@ -450,6 +456,8 @@ pub enum SliceWarning {
     Engine(String),
     /// Значення параметра замінене перед нарізкою, бо рушій його не приймає.
     Substitution { key: String, old: String, new: String },
+    /// Чого рушій не врахував: речення й, якщо відомо, параметри ([`crate::own_engine::Limit`]).
+    Ignored { text: String, keys: Vec<String> },
 }
 
 impl SliceWarning {
@@ -474,6 +482,8 @@ impl std::fmt::Display for SliceWarning {
         match self {
             Self::Engine(text) => f.write_str(text),
             Self::Substitution { key, old, new } => write!(f, "{key}: {old} → {new}"),
+            Self::Ignored { text, keys } if keys.is_empty() => f.write_str(text),
+            Self::Ignored { text, keys } => write!(f, "{text} ({})", keys.join(", ")),
         }
     }
 }
@@ -523,8 +533,11 @@ pub fn slice_with_engine_cancellable(
             .with_context(|| format!("не знайдено модель {}", request.input.display()))?,
         ..request.clone()
     };
-    if store.engine_kind().is_some_and(|kind| kind != engine.kind) {
+    if store.engine_kind().is_some_and(|kind| kind != engine.kind.profiles()) {
         bail!("каталог профілів належить іншому рушію");
+    }
+    if engine.kind == EngineKind::Slicenv {
+        return crate::own_engine::slice(engine, store, &request, cancellation, started);
     }
     let info = {
         let _s = paths::profile::Span::new("slice::probe");
@@ -1198,7 +1211,7 @@ fn command_args(
     args
 }
 
-fn safe_component(s: &str) -> String {
+pub(crate) fn safe_component(s: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut hash);
@@ -1274,7 +1287,7 @@ pub(crate) fn sync_filament_colour(
 }
 
 /// Кольори філаментів із `Metadata/project_settings.config` вхідного 3MF.
-fn project_colours(input: &std::path::Path) -> Vec<String> {
+pub(crate) fn project_colours(input: &std::path::Path) -> Vec<String> {
     use std::io::Read as _;
     if is_stl(input) {
         return Vec::new();
@@ -1298,7 +1311,7 @@ fn project_colours(input: &std::path::Path) -> Vec<String> {
     .unwrap_or_default()
 }
 
-fn is_stl(path: &std::path::Path) -> bool {
+pub(crate) fn is_stl(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("stl"))
 }

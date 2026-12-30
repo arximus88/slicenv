@@ -6348,6 +6348,7 @@ dependencies = [
  "memchr",
  "paths",
  "png",
+ "project",
  "quick-xml 0.43.0",
  "regex",
  "serde",

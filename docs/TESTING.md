@@ -96,6 +96,10 @@ OrcaSlicer малює `pick_N.png` лише з дисплеєм; без вікн
 параметр із переведенням рядка командою в G-code. Через Slicenv — ні. Для порівняння друкує й поведінку самих
 рушіїв: назва об’єкта з чужого 3MF (Orca) і `filament_type` (обидва) потрапляють у виконувані рядки.
 
+`crates/mcp/tests/own_engine.rs` — нарізка власним рушієм поруч з OrcaSlicer: `SLICENV_OWN_ENGINE=<slicenv-engine>
+SLICENV_REGRESSION_ENGINES="orca=<AppRun>"`, без них — «пропущено». Дві пластини: межі, нагрів, пластик, час; відмови й
+попередження до нарізки. Що й чому порівнюється — [OWN-ENGINE.md](OWN-ENGINE.md).
+
 ## Бюджети без вікна: `perf`
 
 ```bash

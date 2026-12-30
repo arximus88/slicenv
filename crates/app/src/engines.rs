@@ -94,6 +94,15 @@ pub(crate) fn installed() -> Vec<Engine> {
             result.push(Engine { kind, path });
         }
     }
+    // Власний рушій: лише версії, які вміють нарізати, а не тільки показувати шари.
+    let own = crate::engine_manager::installed(&Default::default(), crate::fast_preview::FAMILY);
+    for (_, path) in own {
+        let engine = Engine { kind: EngineKind::Slicenv, path };
+        if !result.iter().any(|e| same_engine(e, &engine)) {
+            result.push(engine);
+        }
+    }
+    result.retain(|e| e.kind != EngineKind::Slicenv || slicer::own_engine::can_slice(&e.path));
     for kind in [EngineKind::Bambu, EngineKind::Orca] {
         if let Ok(engine) = Engine::discover(kind)
             && !result
@@ -105,6 +114,11 @@ pub(crate) fn installed() -> Vec<Engine> {
     }
     result.sort_by(|a, b| (a.kind.name(), &a.path).cmp(&(b.kind.name(), &b.path)));
     result
+}
+
+/// Рушії, які Slicenv пропонує сам (майстер): без власного, доки він експериментальний.
+pub(crate) fn suggested() -> Vec<Engine> {
+    installed().into_iter().filter(|e| e.kind != EngineKind::Slicenv).collect()
 }
 
 /// Версія з `engines.json` (запам’ятовується після першої активації); `None` — ще не запускали.
@@ -156,10 +170,12 @@ pub(crate) fn runtime_schema(
     if let Some(schema) = schemas.lock().unwrap().get(identity) {
         return Ok(*schema);
     }
+    // Власний рушій має ті самі параметри, що й OrcaSlicer, з якого бере профілі.
+    let engine = &engine.catalog()?;
     let defaults = engine.export_defaults()?;
     let mut schema = match engine.kind {
         EngineKind::Bambu => settings::Schema::load()?,
-        EngineKind::Orca => settings::Schema::load_orca()?,
+        EngineKind::Orca | EngineKind::Slicenv => settings::Schema::load_orca()?,
     };
     schema.options.retain(|key, _| defaults.contains_key(key));
     // Never offer a setting's new source default to an older executable.
@@ -209,12 +225,12 @@ fn builtin_schema(kind: EngineKind) -> &'static settings::Schema {
     static ORCA: OnceLock<&'static settings::Schema> = OnceLock::new();
     let loaded = match kind {
         EngineKind::Bambu => settings::Schema::load(),
-        EngineKind::Orca => settings::Schema::load_orca(),
+        EngineKind::Orca | EngineKind::Slicenv => settings::Schema::load_orca(),
     }
     .expect("вбудована схема налаштувань зламана");
     let cell = match kind {
         EngineKind::Bambu => &BAMBU,
-        EngineKind::Orca => &ORCA,
+        EngineKind::Orca | EngineKind::Slicenv => &ORCA,
     };
     cell.get_or_init(|| Box::leak(Box::new(loaded)))
 }
@@ -280,6 +296,7 @@ pub(crate) fn engine_name(kind: EngineKind, version: &str) -> String {
     let name = match kind {
         EngineKind::Orca => "OrcaSlicer",
         EngineKind::Bambu => "Bambu Studio",
+        EngineKind::Slicenv => "Slicenv",
     };
     // «02.07.01.62-20260616195227»: дата збірки людині нічого не каже.
     let number = slicer::version_number(version);
@@ -375,7 +392,8 @@ impl EngineSource {
 
 /// Інший встановлений рушій, коли поточний падає навіть у сумісному режимі: стабільний
 /// найновіший, у межах цього — того самого виду (Orca → Orca). Поточний рушій і та сама
-/// версія того самого виду (копія за іншим шляхом) не підходять. `candidates` — рушій і його
+/// версія того самого виду (копія за іншим шляхом) не підходять, а власний експериментальний
+/// рушій сам не пропонується. `candidates` — рушій і його
 /// версія з `engines.json` (порожня, якщо невідома).
 pub(crate) fn alternative_engine(
     current: &Engine,
@@ -386,7 +404,8 @@ pub(crate) fn alternative_engine(
     candidates
         .iter()
         .filter(|(engine, version)| {
-            !same_engine(engine, current)
+            engine.kind != EngineKind::Slicenv
+                && !same_engine(engine, current)
                 && !(engine.kind == current.kind
                     && !current_numbers.is_empty()
                     && version_numbers(version) == current_numbers)
@@ -410,7 +429,7 @@ pub(crate) enum SliceFallback {
 pub(crate) fn profile_status(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::AnyElement> {
     let (engine, version, _) = ws.profile_recovery.as_ref()?;
     let z = zed();
-    let name = engine_name(engine.kind, version);
+    let name = engine_name(engine.kind.profiles(), version);
     let body = div().flex().flex_col().gap(px(6.)).py(px(6.));
     Some(match &ws.profile_fetch {
         ProfileFetch::Failed(_) | ProfileFetch::Ask if ui::offline() => body
@@ -509,6 +528,8 @@ enum ChoiceState {
     Ready(Box<LoadedEngine>),
     /// Каталогу профілів у рушія немає: завантажиться під час переходу.
     NeedsProfiles,
+    /// Власний рушій бере профілі з OrcaSlicer, а його не встановлено.
+    NeedsOrca,
     Failed(String),
 }
 
@@ -518,6 +539,8 @@ struct LoadedEngine {
     data: EngineData,
     /// Чого з вибраного в новому рушії немає: вид, було, стане.
     replaced: Vec<(&'static str, String, String)>,
+    /// Чого власний рушій не вміє для показаної пластини.
+    limits: Vec<slicer::own_engine::Limit>,
 }
 
 /// Значення параметра так, як його видно в налаштуваннях: «Без кайми», а не `no_brim`.
@@ -542,6 +565,20 @@ pub(crate) fn active_badge() -> gpui::Div {
         .text_xs()
         .text_color(z.success)
         .child(crate::i18n::tr("Активний"))
+}
+
+/// Позначка власного рушія: у вікні рушіїв і в списку версій.
+pub(crate) fn experimental_badge() -> gpui::Div {
+    let z = zed();
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(z.warning)
+        .text_xs()
+        .text_color(z.warning)
+        .child(crate::i18n::tr("Експериментальний"))
 }
 
 /// Чи прийме рушій із такою схемою зміну пресета.
@@ -755,6 +792,11 @@ impl Workspace {
         }
         let revision = self.engine_choice_revision;
         let selection = self.selection.clone();
+        let plate = self.plate_to_slice().filter(|n| engine.kind == EngineKind::Slicenv && self.plate_no_work(*n).is_none());
+        let input = plate.map(|plate| {
+            let overrides = self.preset_overrides();
+            (plate, self.project.clone().map(|p| self.project_for_write(p)), overrides)
+        });
         self.engine_choice = Some(EngineChoice { engine: engine.clone(), state: ChoiceState::Checking, expanded: false });
         cx.spawn_in(window, async move |this, cx| {
             let state = cx
@@ -762,10 +804,21 @@ impl Workspace {
                 .spawn(async move {
                     match load_engine(&engine) {
                         Ok(data) => {
-                            let replaced = replaced_profiles(&selection, &data.2.sanitize(selection.clone()));
-                            ChoiceState::Ready(Box::new(LoadedEngine { data, replaced }))
+                            let wanted = data.2.sanitize(selection.clone());
+                            let replaced = replaced_profiles(&selection, &wanted);
+                            let limits = match input {
+                                Some((plate, Some(project), overrides)) => {
+                                    slicer::own_engine::review(&engine, &data.2, &wanted, &overrides, &project, plate, &Default::default())
+                                }
+                                _ => Ok(Vec::new()),
+                            };
+                            match limits {
+                                Ok(limits) => ChoiceState::Ready(Box::new(LoadedEngine { data, replaced, limits })),
+                                Err(e) => ChoiceState::Failed(crate::i18n::tr_error(&e)),
+                            }
                         }
                         Err(e) if e.is::<slicer::ProfileCatalogMissing>() => ChoiceState::NeedsProfiles,
+                        Err(e) if e.is::<slicer::own_engine::NeedsOrca>() => ChoiceState::NeedsOrca,
                         Err(e) => ChoiceState::Failed(crate::i18n::tr_error(&e)),
                     }
                 })
@@ -804,7 +857,7 @@ impl Workspace {
         }
         let edits = self.pending_edits();
         let fits = self.engine_choice.as_ref().is_some_and(|choice| match &choice.state {
-            ChoiceState::Ready(loaded) => loaded.replaced.is_empty() && edits.iter().all(|e| edit_fits(loaded.data.1, e)),
+            ChoiceState::Ready(loaded) => loaded.replaced.is_empty() && loaded.limits.is_empty() && edits.iter().all(|e| edit_fits(loaded.data.1, e)),
             _ => false,
         });
         if fits {
@@ -850,6 +903,14 @@ impl Workspace {
                         tr("Профілі цього рушія завантажаться з інтернету під час переходу.")))
                     .into_any_element());
             }
+            ChoiceState::NeedsOrca => {
+                let install = ui::accent_button("engine-choice-orca", IconName::Download, "Встановити OrcaSlicer", true)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_packages(window, cx)));
+                return Some(panel(z.warning)
+                    .child(line(ui::icon(IconName::TriangleAlert).text_color(z.warning).into_any_element(), tr(slicer::own_engine::NEEDS_ORCA))
+                        .when(crate::packages::MANAGER_SUPPORTED, |d| d.child(install)))
+                    .into_any_element());
+            }
             ChoiceState::Failed(error) => {
                 return Some(panel(z.error)
                     .child(line(ui::icon(IconName::TriangleAlert).text_color(z.error).into_any_element(),
@@ -860,9 +921,14 @@ impl Workspace {
         };
         let (kept, lost): (Vec<_>, Vec<_>) =
             self.pending_edits().into_iter().partition(|edit| edit_fits(loaded.data.1, edit));
-        let warn = !lost.is_empty() || !loaded.replaced.is_empty();
-        let text = if !lost.is_empty() {
+        let (stops, ignored): (Vec<_>, Vec<_>) = loaded.limits.iter().partition(|l| l.stops);
+        let warn = !lost.is_empty() || !loaded.replaced.is_empty() || !loaded.limits.is_empty();
+        let text = if !stops.is_empty() {
+            tr("Цей рушій не зможе нарізати показану пластину.")
+        } else if !lost.is_empty() {
             crate::tr_format!("Частина налаштувань не підходить цьому рушію. Не перенесеться змін: {n}", n = lost.len())
+        } else if loaded.replaced.is_empty() && warn {
+            tr("Цей рушій не враховує частини налаштувань пластини.")
         } else if warn {
             tr("У цьому рушії немає частини вибраних профілів. Їх буде замінено.")
         } else if kept.is_empty() {
@@ -890,7 +956,10 @@ impl Workspace {
                 let to = if to.is_empty() { tr("немає") } else { to.clone() };
                 format!("{} — {from} → {to}", tr(kind))
             });
-            let groups: [(&'static str, Vec<String>); 3] = [
+            let limit = |l: &&slicer::own_engine::Limit| crate::own_engine::limit_text(loaded.data.1, &l.text, &l.keys);
+            let groups: [(&'static str, Vec<String>); 5] = [
+                ("Заважає нарізці", stops.iter().map(limit).collect()),
+                ("Не враховується", ignored.iter().map(limit).collect()),
                 ("Не перенесеться", lost.iter().map(|e| self.edit_line(e)).collect()),
                 ("Заміниться профіль", replaced.collect()),
                 ("Перенесеться", kept.iter().map(|e| self.edit_line(e)).collect()),
@@ -972,7 +1041,8 @@ impl Workspace {
             let (result, recovery_version) = cx
                 .background_executor()
                 .spawn(async move {
-                    let version = PresetStore::engine_version(&candidate);
+                    // Профілі власного рушія — з OrcaSlicer, тож і версія каталогу його.
+                    let version = PresetStore::engine_version(&candidate.catalog().unwrap_or_else(|_| candidate.clone()));
                     let result = preloaded.map_or_else(|| load_engine(&candidate), Ok).map(|(info, schema, store)| (candidate, info, schema, store));
                     (result, version)
                 })
@@ -1241,7 +1311,9 @@ impl Workspace {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
-            let kind = if name.contains("bambu") {
+            let kind = if name.contains("slicenv") {
+                EngineKind::Slicenv
+            } else if name.contains("bambu") {
                 EngineKind::Bambu
             } else if name.contains("orca") {
                 EngineKind::Orca
@@ -1324,7 +1396,7 @@ impl Workspace {
             let mut engines = installed_with_versions();
             // Найновіша версія кожного рушія — перша; стабільна вище за бету того самого номера.
             engines.sort_by_key(|(engine, version)| {
-                (engine.kind != EngineKind::Bambu, std::cmp::Reverse((version_numbers(version), stable_version(version))))
+                (engine.kind as u8, std::cmp::Reverse((version_numbers(version), stable_version(version))))
             });
             let active = ws.engine.clone();
             let active_version = ws.engine_label.to_string();
@@ -1363,8 +1435,11 @@ impl Workspace {
                     .map(|d| if selected { d.bg(z.accent_bg).border_color(z.accent_border) } else { d.border_color(z.border_variant).hover(|d| d.bg(z.element_hover)) })
                     .child(div().flex().flex_col().flex_1().min_w_0()
                         .child(div().text_base().font_weight(gpui::FontWeight::MEDIUM).child(engine_name(engine.kind, version)))
+                        .when(engine.kind == EngineKind::Slicenv, |d| d.child(div().text_xs().text_color(z.text_muted).whitespace_normal()
+                            .child(tr("Власний рушій: один філамент, профілі з OrcaSlicer. Перед друком перевірте шари в «Перегляді»."))))
                         // «Встановлено Slicenv» під кожним рядком нічого не розрізняє.
                         .when(source != EngineSource::Managed, |d| d.child(div().text_xs().text_color(z.text_muted).truncate().child(source.text()))))
+                    .when(engine.kind == EngineKind::Slicenv, |d| d.child(experimental_badge()))
                     .when(current, |d| d.child(active_badge()))
                     .when(newer, |d| d.child(badge("Новіший", z.accent)))
                     .when(crashes, |d| d.child(badge("Падає", z.error)))
@@ -1407,8 +1482,8 @@ impl Workspace {
             );
             let mut actions = div().flex().flex_wrap().items_center().gap(px(6.))
                 .child(div().text_xs().text_color(z.text_muted).child(tr("Додати вручну…")))
-                .children([EngineKind::Bambu,EngineKind::Orca].into_iter().enumerate().map(|(i,kind)| {
-                    ui::ghost_button(("engine-import",i),Some(IconName::FolderOpen),match kind { EngineKind::Bambu => "Bambu Studio…", EngineKind::Orca => "OrcaSlicer…" })
+                .children([(EngineKind::Bambu,"Bambu Studio…"),(EngineKind::Orca,"OrcaSlicer…")].into_iter().enumerate().map(|(i,(kind,label))| {
+                    ui::ghost_button(("engine-import",i),Some(IconName::FolderOpen),label)
                         .border_1().border_color(z.border_variant)
                         .inert(ws.engine_loading).on_click(cx.listener(move |this,_,window,cx| this.prompt_engine(kind,window,cx)))
                 }));
@@ -1553,6 +1628,10 @@ mod list_tests {
         // Інших рушіїв немає.
         assert_eq!(pick(&current, "OrcaSlicer 2.3.0", &[(current.clone(), "OrcaSlicer 2.3.0")]), None);
         assert_eq!(pick(&current, "OrcaSlicer 2.3.0", &[]), None);
+        // Власний експериментальний рушій заміною не стає ніколи, а йому самому заміна є.
+        let own = Engine { kind: EngineKind::Slicenv, path: "/m/slicenv-engine".into() };
+        assert_eq!(pick(&current, "OrcaSlicer 2.3.0", &[(own.clone(), "0.5.0")]), None);
+        assert_eq!(pick(&own, "Slicenv 0.5.0", &[(own.clone(), "0.5.0"), (orca("/m/orca-2.5.0"), "2.5.0")]).as_deref(), Some("/m/orca-2.5.0"));
     }
 
     #[test]

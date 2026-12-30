@@ -177,7 +177,7 @@ fn installed_state(ws: &Workspace, manifest: &Value, id: String, cx: &mut Contex
     if ws.packages.switching.as_ref() == Some(&path) {
         return ui::spinner(SharedString::from(id)).into_any_element();
     }
-    let kind = if manifest["family"] == "orca" { slicer::EngineKind::Orca } else { slicer::EngineKind::Bambu };
+    let kind = crate::own_engine::kind_of(manifest["family"].as_str().unwrap_or(""));
     let busy = ws.packages.busy || ws.engine_loading || ws.packages.switching.is_some();
     ui::ghost_button(SharedString::from(id), None, "Використовувати")
         .border_1()
@@ -190,17 +190,39 @@ fn installed_state(ws: &Workspace, manifest: &Value, id: String, cx: &mut Contex
         })
         .into_any_element()
 }
-/// Власний рушій Slicenv: поки що малює шари до нарізки, а друкувати ним не можна, тож замість
-/// «Використовувати» — той самий перемикач, що й у налаштуваннях.
+/// Власний рушій Slicenv: перемикач швидкого перегляду (той самий, що й у налаштуваннях) і, коли
+/// встановлена версія вміє нарізати, — «Використовувати», як в інших рушіїв.
 fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = zed();
-    let version = crate::fast_preview::installed_version();
+    let newest = crate::fast_preview::newest();
+    let can_slice = newest.as_ref().is_some_and(|(_, path)| slicer::own_engine::can_slice(path));
+    let version = newest.as_ref().map(|(version, _)| version.clone());
     let offline = ui::offline();
     let state = if ws.fast_preview_installing {
         ui::spinner("package-own-installing").into_any_element()
     } else if version.is_some() {
-        widgets::switch("package-own-on", ws.fast_preview_on())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx)))
+        let using = newest.filter(|_| can_slice).map(|(_, path)| {
+            let manifest = serde_json::json!({"family": crate::fast_preview::FAMILY, "executable_path": path});
+            installed_state(ws, &manifest, "package-own-use".into(), cx)
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .child(div().text_xs().text_color(z.text_muted).child(crate::i18n::tr("Швидкий перегляд")))
+            .child(
+                widgets::switch("package-own-on", ws.fast_preview_on())
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))),
+            )
+            .map(|d| match using {
+                Some(using) => d.child(using),
+                None => d.child(
+                    ui::ghost_button("package-own-update", Some(IconName::Download), "Оновити")
+                        .when(offline, ui::offline_blocked)
+                        .when(!offline, |d| d.on_click(cx.listener(|this, _, _, cx| this.update_own_engine(cx)))),
+                ),
+            })
             .into_any_element()
     } else {
         ui::ghost_button("package-own-install", Some(IconName::Download), "Встановити")
@@ -226,9 +248,16 @@ fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().child(format!("Slicenv {}", version.unwrap_or_default()).trim_end().to_owned()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().text_sm().child(format!("Slicenv {}", version.unwrap_or_default()).trim_end().to_owned()))
+                        .child(crate::engines::experimental_badge()),
+                )
                 .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(crate::i18n::tr(
-                    "Власний рушій, менше 2 МБ. Поки що лише показує шари в «Перегляді» до нарізки.",
+                    "Власний рушій, менше 2 МБ. Показує шари в «Перегляді» до нарізки й може нарізати моделі для друку одним філаментом.",
                 ))),
         )
         .child(ui::icon_button("package-own-source", IconName::ExternalLink, "Джерело та changelog").on_click(|_, _, cx| {
@@ -532,11 +561,7 @@ impl Workspace {
                         cx,
                     );
                     if this.engine_missing() {
-                        let kind = if family == "orca" {
-                            slicer::EngineKind::Orca
-                        } else {
-                            slicer::EngineKind::Bambu
-                        };
+                        let kind = crate::own_engine::kind_of(&family);
                         this.activate_engine(Ok(slicer::Engine { kind, path }), window, cx);
                     }
                 }
@@ -678,7 +703,7 @@ impl Workspace {
                 let active=manifest.is_some_and(|m|active(ws,m));
                 let loading=ws.packages.active_asset.as_deref()==Some(asset_key(family,asset).as_str());
                 let valid=asset["sha256"].as_str().is_some_and(|v|v.len()==64);
-                let kind=if family=="orca" {slicer::EngineKind::Orca} else {slicer::EngineKind::Bambu};
+                let kind=crate::own_engine::kind_of(family);
                 let mut card=div().flex().items_center().gap(px(8.)).min_h(px(48.)).px(px(10.)).py(px(8.)).rounded(px(6.)).border_1().border_color(z.border_variant).bg(z.element.opacity(0.45))
                     .child(engine_logo(family))
                     .child(div().text_sm().child(crate::engines::engine_name(kind,crate::engine_manager::clean_tag(tag))))
@@ -712,7 +737,7 @@ impl Workspace {
                 let is_active=active(ws,m);let manifest=m.clone();let url=m["source_url"].as_str().unwrap_or("").to_owned();
                 rows=rows.child(div().flex().items_center().gap(px(8.)).p(px(10.)).border_1().border_color(z.border_variant).rounded(px(6.))
                     .child(engine_logo(m["family"].as_str().unwrap_or("")))
-                    .child(div().flex_1().text_sm().child(crate::engines::engine_name(if m["family"]=="orca" {slicer::EngineKind::Orca} else {slicer::EngineKind::Bambu},m["version"].as_str().unwrap_or(""))))
+                    .child(div().flex_1().text_sm().child(crate::engines::engine_name(crate::own_engine::kind_of(m["family"].as_str().unwrap_or("")),m["version"].as_str().unwrap_or(""))))
                     .when(is_active,|d|d.bg(z.accent_bg).border_color(z.accent_border))
                     .when(url.starts_with("https://"),|d|d.child(ui::icon_button(("package-other-source",i),IconName::ExternalLink,"Джерело та changelog").on_click(move|_,_,cx|cx.open_url(&url))))
                     .child(installed_state(ws,m,format!("package-other-use-{i}"),cx))
