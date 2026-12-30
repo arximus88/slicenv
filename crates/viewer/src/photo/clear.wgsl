@@ -244,6 +244,37 @@ fn layer_line(p: vec3<f32>) -> f32 {
     return mix(h.x, h.y, f) * 2.0 - 1.0;
 }
 
+// Нерівність шарів: сусідні лінії справжнього друку зсунуті одна щодо одної на соті частки
+// міліметра, тож кожна нахилена трохи інакше й відбиває світло уривками. На фото бенчі з Bambu
+// PETG Translucent і LBL CoPET це білі рисочки 0.5–2 мм уздовж шарів, а не суцільна пляма.
+// Найбільший нахил (тангенс), довжина уривка (мм), опуклість лінії й шорсткість за нахилом.
+const TILT_SPREAD: f32 = 0.6;
+const TILT_NODE: f32 = 0.8;
+const LINE_ROUND: f32 = 0.12;
+const LINE_ROUGH: f32 = 0.4;
+// Скільки тону тіла додає чи забирає нахил.
+const LINE_TONE: f32 = 0.4;
+// Розсіяне світло проходить пластик двічі (до межі валика й назад; менше за 2 — частина йде
+// навскіс коротше) і завжди крізь поверхневий шар, мм.
+const VEIL_PATH: f32 = 1.8;
+const VEIL_SKIN: f32 = 0.45;
+
+// Нахил лінії в точці (тангенс): сталий для місця на нитці, свій у кожному шарі.
+fn layer_tilt(in: BeadOut) -> f32 {
+    // Шар дрібніший за ~1.5 пікселя не показати без мерехтіння: здалеку нахили зникають
+    // (screen.z — пікселів на мм на відстані 1 мм, clip.w — обернена глибина).
+    let visible = smoothstep(1.0, 2.8, 2.0 * in.dims.z * globals.screen.z * in.clip.w);
+    let x = thread_along(in, in.world, normalize(in.b - in.a + vec3<f32>(1e-6, 0.0, 0.0))) / TILT_NODE;
+    let i = floor(x);
+    // Хеш без синуса: дешевий, а для сотень шарів і уривків візерунка не видно.
+    var h = fract(vec2<f32>(i, i + 1.0) * 0.1031 + fract(floor(in.a.z * 37.0 + 0.5) * 0.11369));
+    h *= h + 33.33;
+    h = fract(h * (h + h));
+    let line = mix(h.x, h.y, smoothstep(0.0, 1.0, x - i)) * 2.0 - 1.0;
+    let across = clamp((in.world.z - in.a.z) / in.dims.z, -1.0, 1.0);
+    return visible * (TILT_SPREAD * line * line * line + LINE_ROUND * across);
+}
+
 struct ClearShaded {
     // Власне світло поверхні (відбиття, розсіяння), до тонмапінгу.
     color: vec3<f32>,
@@ -257,6 +288,12 @@ struct ClearShaded {
 }
 
 fn clear_shade(in: BeadOut) -> ClearShaded {
+    // Одне число й до `bead_shading`: кінці нитки (in.a, in.b), що живуть крізь трасування
+    // валика, коштували 8 регістрів і дві паралельні групи з 14 (RDNA3).
+    var tilt = 0.0;
+    if !CATALOG_CLEAR && (in.material.y & FLAG_WALL) != 0u {
+        tilt = layer_tilt(in);
+    }
     let b = bead_shading(in, true);
     let m = materials[min(in.material.x, MAX_MATERIALS - 1u)];
     let sigma_a = m.p4.rgb;
@@ -301,13 +338,20 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     // зсуву точка поверхні опинялась то перед, то за найближчою глибиною свого ж валика —
     // світлі «ромби» на кожному сегменті з різкими краями.
     s.tint = transmit_at(b.pos + b.n * (in.dims.x * 1.5));
+    var n = b.n;
+    if !CATALOG_CLEAR {
+        n = normalize(n + vec3<f32>(0.0, 0.0, tilt));
+        s.ao *= 1.0 + LINE_TONE * tilt;
+        // Поверхня лінії сама нерівна: з гладкою кожен уривок був би білою рискою, як сніг.
+        s.roughness = min(s.roughness + LINE_ROUGH * abs(tilt), 1.0);
+    }
     // Відбиття (пряме й оточення, лак) — той самий BSDF без дифузу.
     var mirror = s;
     mirror.base = vec3<f32>(0.0);
     mirror.sheen = 0.0;
     mirror.translucency = 0.0;
     mirror.emission = 0.0;
-    var reflection = shade(b.n, b.v, mirror);
+    var reflection = shade(n, b.v, mirror);
     if CATALOG_CLEAR {
         // Під ковзним кутом кімната відбивалась сірим поверх густого кольору.
         reflection *= VASE_GLOSS * smoothstep(0.15, 0.95, nv) * mix(exp(-sigma_a * dk), vec3<f32>(1.0), nv);
@@ -324,20 +368,29 @@ fn clear_shade(in: BeadOut) -> ClearShaded {
     // Освітлення всередині: оточення з обох боків (світло заходить і крізь дальню стінку) і
     // ключове світло без різкого термінатора.
     let l = globals.light.xyz;
-    let irr = 0.5 * (textureSampleLevel(irr_cube, cube_sampler, b.n, 0.0).rgb
-        + textureSampleLevel(irr_cube, cube_sampler, -b.n, 0.0).rgb);
+    let irr = 0.5 * (textureSampleLevel(irr_cube, cube_sampler, n, 0.0).rgb
+        + textureSampleLevel(irr_cube, cube_sampler, -n, 0.0).rgb);
     let key = globals.light_color.rgb * globals.light.w * s.shadow * s.tint;
-    let inside = irr * globals.light_color.w * s.ao + key * (0.3 + 0.7 * clamp(dot(b.n, l) * 0.5 + 0.5, 0.0, 1.0)) / PI
-        + globals.light_color.rgb * cam_fill(b.n, b.v) * s.ao;
+    let inside = irr * globals.light_color.w * s.ao + key * (0.3 + 0.7 * clamp(dot(n, l) * 0.5 + 0.5, 0.0, 1.0)) / PI
+        + globals.light_color.rgb * cam_fill(n, b.v) * s.ao;
     // Розсіяне в об’ємі світло (каламуть, 1 − e^(−σs·d)). До ока повертається приблизно половина розсіяного
     // (решта йде вперед, крізь деталь): з 1.2, як у білої дифузної поверхні, вуаль на
     // пластині 1 мм була ~50 % білого (на фото PLA Translucent над написом — ~16 %), а
     // циліндр із 4 стінками — блідим замість каталожного кольору.
-    // Розсіяне фарбується на всьому шляху (dk), а не на половині: світло, що повернулось із
-    // глибини, пройшло її двічі, а розсіяне біля поверхні — вуаль поверхні, вона в `tau`. З
-    // половиною шляху вуаль була майже білою: циліндр із 4 стінками синього `#3B6DD2` при
-    // `#1342D7` на графіку Bambu «Wall Loops», помаранчевого `#FF733B` при `#FD4B01`.
-    let scattered = inside * exp(-sigma_a * dk) * (1.0 - exp(-tau)) * BACKSCATTER;
+    // Світло повертається з кожної глибини, пройшовши лише свій шлях: сума за глибиною —
+    // τ · (1 − e^(−x)) / x, де x = τ + a. Тонке лишається прозорим, а товсте не чорніє, як скло, а
+    // стає молочним свого кольору (фото бенчі: борт Light Blue — (132, 152, 197), був (17, 70, 181)).
+    // Раніше все розсіяне фарбувалось повною товщиною. (1 − e^(−x)) / x і поглинання поверхневого
+    // шару e^(−y) — дробами, без експонент (похибка до 9 % на x < 10 і до 12 % на y < 2).
+    var veil: vec3<f32>;
+    if CATALOG_CLEAR {
+        veil = exp(-sigma_a * dk) * (1.0 - exp(-tau));
+    } else {
+        let x = tau + sigma_a * dk * VEIL_PATH;
+        let y = sigma_a * VEIL_SKIN;
+        veil = tau / ((1.0 + x * (0.5 + 0.05 * x)) * (1.0 + y * (1.0 + y * (0.5 + 0.2 * y))));
+    }
+    let scattered = inside * veil * BACKSCATTER;
     // Контрове світло крізь деталь до ока (ключове світло позаду): розсіяння на межах
     // валиків розширює пелюстку, тонке світиться яскравіше.
     let back = clamp(dot(b.v, -l), 0.0, 1.0);
