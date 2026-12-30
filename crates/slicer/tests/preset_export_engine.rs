@@ -93,10 +93,7 @@ fn values(pairs: &[(&str, Value)]) -> Map<String, Value> {
 #[ignore = "потрібен справжній OrcaSlicer; див. заголовок модуля"]
 fn exported_preset_slices_in_orca_cli_and_round_trips() {
     let real_home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let Some(app) = engine(&real_home) else {
-        eprintln!("пропущено: немає OrcaSlicer з JSON-профілями");
-        return;
-    };
+    let app = engine(&real_home).expect("немає OrcaSlicer");
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path().join("home");
     let runtime = scratch.path().join("run");
@@ -115,6 +112,9 @@ fn exported_preset_slices_in_orca_cli_and_round_trips() {
     let engine = Engine { kind: EngineKind::Orca, path: app.clone() };
     let info = engine.probe().expect("рушій відповідає");
     let version = PresetStore::engine_version(&engine);
+    // Старіший CLI не розгортає `inherits` власного пресета (код −17).
+    let numbers: Vec<u32> = version.split(['.', '-']).take(2).map(|n| n.parse().unwrap_or(0)).collect();
+    assert!(numbers >= vec![2, 5], "потрібен OrcaSlicer 2.5 або новіший, а це {version}");
     let profiles = profiles(&app, &version, scratch.path()).expect("JSON-профілі рушія");
     // SAFETY: див. вище.
     unsafe { std::env::set_var("ORCA_PROFILE_ROOT", &profiles) };

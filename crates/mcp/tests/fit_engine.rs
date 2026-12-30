@@ -2,7 +2,7 @@
 //! більша вже ні або про неї теж попереджають.
 //!
 //! Рушії — `SLICENV_REGRESSION_ENGINES="bambu=/шлях/AppRun;orca=/шлях/AppRun"` (з JSON-профілями
-//! поруч); без змінної тест друкує «пропущено». `SLICENV_FIT_SHARD=1/4` — лише кожен четвертий
+//! поруч); запуск — `-- --ignored`. `SLICENV_FIT_SHARD=1/4` — лише кожен четвертий
 //! випадок: один процес ріже по одному, тож частини запускають окремими процесами.
 use project::{DVec3, Fit, Primitive, Project};
 use slicer::{Engine, EngineKind, Overrides, PresetStore, Selection, SliceRequest};
@@ -67,15 +67,13 @@ fn profiles(engine: &Engine, scratch: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore = "потрібен справжній рушій: SLICENV_REGRESSION_ENGINES; див. заголовок модуля"]
 fn a_model_shrunk_as_advised_always_slices() {
-    let Ok(engines) = std::env::var("SLICENV_REGRESSION_ENGINES") else {
-        eprintln!("пропущено: немає SLICENV_REGRESSION_ENGINES");
-        return;
-    };
+    let engines = std::env::var("SLICENV_REGRESSION_ENGINES").expect("немає SLICENV_REGRESSION_ENGINES");
     let shard = std::env::var("SLICENV_FIT_SHARD").unwrap_or_else(|_| "0/1".into());
     let (part, parts): (usize, usize) = shard.split_once('/').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let mut failed = Vec::new();
+    let (mut failed, mut sliced) = (Vec::new(), 0);
     for item in engines.split(';').filter(|s| !s.is_empty()) {
         let (family, path) = item.split_once('=').expect("kind=path");
         let (kind, root) = match family {
@@ -117,7 +115,10 @@ fn a_model_shrunk_as_advised_always_slices() {
             project.save_3mf(&input).unwrap();
             let request = SliceRequest { input, plate: 1, allow_newer_file: newer, selection, overrides };
             match slicer::slice_with_engine(&engine, &store, &request) {
-                Ok(_) => eprintln!("{label}: {percent:.1} % — нарізано"),
+                Ok(_) => {
+                    eprintln!("{label}: {percent:.1} % — нарізано");
+                    sliced += 1;
+                }
                 Err(err) => {
                     eprintln!("{label}: {percent:.1} % — ВІДМОВА {err:#}");
                     failed.push(label);
@@ -125,5 +126,5 @@ fn a_model_shrunk_as_advised_always_slices() {
             }
         }
     }
-    assert!(failed.is_empty(), "{failed:#?}");
+    assert!(failed.is_empty() && sliced > 0, "нарізано {sliced}, відмови: {failed:#?}");
 }

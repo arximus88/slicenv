@@ -4,7 +4,7 @@
 //!
 //! Рушії — `SLICENV_REGRESSION_ENGINES="bambu=/шлях/AppRun;orca=/шлях/AppRun"`, інакше керовані
 //! Slicenv зі справжнього HOME (лише запуск). JSON-профілі — `resources/profiles` поруч із рушієм
-//! або з його кешу `.opc`. Немає рушія чи `python3` — тест друкує «пропущено». Усі процеси — з
+//! або з його кешу `.opc`. Запуск — `-- --ignored`; без рушія тест падає. Усі процеси — з
 //! тимчасовим HOME/XDG_*.
 #![cfg(target_os = "linux")]
 
@@ -136,12 +136,9 @@ fn layers(package: &Path) -> Vec<Layer> {
 }
 
 #[test]
+#[ignore = "потрібен справжній рушій: SLICENV_REGRESSION_ENGINES або керований; див. заголовок модуля"]
 fn range_without_layer_height_is_sliced_up_to_the_top() {
     let engines = engines(&PathBuf::from(std::env::var_os("HOME").unwrap_or_default()));
-    if engines.is_empty() || Command::new("python3").arg("-V").output().is_err() {
-        eprintln!("пропущено: немає рушія Bambu/Orca або python3");
-        return;
-    }
     let scratch = tempfile::tempdir().unwrap();
     let runtime = scratch.path().join("run");
     fs::create_dir_all(&runtime).unwrap();
@@ -244,5 +241,7 @@ fn range_without_layer_height_is_sliced_up_to_the_top() {
         }
         checked += 1;
     }
-    eprintln!("перевірено рушіїв: {checked} з {}", engines.len());
+    // Заданий рушій, якого не перевірено, — помилка, а не пропуск.
+    let explicit = std::env::var_os("SLICENV_REGRESSION_enginesINES").is_some();
+    assert!(checked > 0 && (!explicit || checked == engines.len()), "перевірено рушіїв: {checked} з {}", engines.len());
 }

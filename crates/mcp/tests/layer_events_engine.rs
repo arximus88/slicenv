@@ -1,8 +1,8 @@
 //! Паузи й зміни філаменту на шарі в справжніх рушіях: подія з проєкту Slicenv є в G-code на своєму
 //! шарі, у сумісному режимі теж, а зниклу висоту називає попередження.
 //!
-//! Рушії — `SLICENV_REGRESSION_ENGINES="bambu=/шлях/AppRun;orca=/шлях/AppRun"`; без змінної тест
-//! друкує «пропущено». Один рушій — близько 20 с; кілька швидше окремими процесами.
+//! Рушії — `SLICENV_REGRESSION_ENGINES="bambu=/шлях/AppRun;orca=/шлях/AppRun"`; запуск —
+//! `-- --ignored`. Один рушій — близько 20 с; кілька швидше окремими процесами.
 #![cfg(target_os = "linux")]
 
 use gcode::{FoundEvent, LayerEventScan};
@@ -108,11 +108,10 @@ impl Bench<'_> {
 }
 
 #[test]
+#[ignore = "потрібен справжній рушій: SLICENV_REGRESSION_ENGINES; див. заголовок модуля"]
 fn layer_events_reach_the_gcode() {
-    let Ok(engines) = std::env::var("SLICENV_REGRESSION_ENGINES") else {
-        eprintln!("пропущено: немає SLICENV_REGRESSION_ENGINES");
-        return;
-    };
+    let engines = std::env::var("SLICENV_REGRESSION_ENGINES").expect("немає SLICENV_REGRESSION_ENGINES");
+    assert!(engines.contains('='), "SLICENV_REGRESSION_ENGINES не називає жодного рушія");
     let scratch = tempfile::tempdir().unwrap();
     fs::create_dir_all(scratch.path().join("run")).unwrap();
     fs::set_permissions(scratch.path().join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();

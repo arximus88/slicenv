@@ -7,8 +7,8 @@
 //!
 //! Рушії: керовані Slicenv (`~/.local/share/slicenv/engines/{bambu,orca}/*/AppRun`, лише
 //! запуск), `/usr/bin/bambustudio`, `/usr/bin/orca-slicer`, або явно
-//! `SLICENV_REGRESSION_ENGINES="bambu=/path/AppRun;orca=/path/AppRun"`. Немає рушія — тест
-//! пропускається. JSON-профілі: `resources/profiles` поруч із рушієм, вміст AppImage
+//! `SLICENV_REGRESSION_ENGINES="bambu=/path/AppRun;orca=/path/AppRun"`. Запуск — `-- --ignored`;
+//! без рушія тест падає. JSON-профілі: `resources/profiles` поруч із рушієм, вміст AppImage
 //! (`--appimage-extract` у тимчасову теку) або `SLICENV_REGRESSION_PROFILES=<тека>` з
 //! `<family>-<версія>/BBL.json` (для збірок лише з `.opc`, як Orca 2.5). Фікстури —
 //! `tools/bench/fixture_3mf.py` (потрібен `python3`). Усі процеси — з тимчасовим HOME/XDG_*.
@@ -85,6 +85,7 @@ fn targets(real_home: &Path) -> Vec<Target> {
     if let Ok(list) = std::env::var("SLICENV_REGRESSION_ENGINES") {
         for item in list.split(';').filter(|s| !s.is_empty()) {
             let (kind, path) = item.split_once('=').expect("kind=path");
+            assert!(Path::new(path).is_file(), "немає рушія {path}");
             push(if kind == "orca" { EngineKind::Orca } else { EngineKind::Bambu }, PathBuf::from(path));
         }
         return out;
@@ -245,13 +246,10 @@ fn close(label: &str, ours: f64, reference: f64) {
 }
 
 #[test]
+#[ignore = "потрібен справжній рушій: SLICENV_REGRESSION_ENGINES або керований; див. заголовок модуля"]
 fn engine_slices_like_system_presets_without_slicenv() {
     let real_home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let targets = targets(&real_home);
-    if targets.is_empty() || Command::new("python3").arg("-V").output().is_err() {
-        eprintln!("пропущено: немає рушія Bambu/Orca або python3");
-        return;
-    }
     // Ні рушій, ні Slicenv не мають бачити справжній профіль користувача.
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path().join("home");
@@ -490,5 +488,7 @@ fn engine_slices_like_system_presets_without_slicenv() {
         unsafe { std::env::remove_var(variable) };
         checked += 1;
     }
-    eprintln!("перевірено рушіїв: {checked}");
+    // Заданий рушій, якого не перевірено, — помилка, а не пропуск.
+    let explicit = std::env::var_os("SLICENV_REGRESSION_targetsINES").is_some();
+    assert!(checked > 0 && (!explicit || checked == targets.len()), "перевірено рушіїв: {checked} з {}", targets.len());
 }

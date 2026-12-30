@@ -5,8 +5,8 @@ use gcode::parse_file;
 
 // Real model exports are optional local fixtures, never implicitly read from HOME.
 // Set SLICENV_GCODE_SAMPLES to a directory containing the two export subdirectories.
-fn samples_root() -> Option<PathBuf> {
-    std::env::var_os("SLICENV_GCODE_SAMPLES").map(PathBuf::from)
+fn samples_root() -> PathBuf {
+    std::env::var_os("SLICENV_GCODE_SAMPLES").map(PathBuf::from).expect("немає SLICENV_GCODE_SAMPLES")
 }
 
 fn sample_shelves(root: &std::path::Path) -> PathBuf {
@@ -19,11 +19,9 @@ fn sample_shelves(root: &std::path::Path) -> PathBuf {
 }
 
 #[test]
+#[ignore = "потрібні справжні експорти: SLICENV_GCODE_SAMPLES"]
 fn test_all_shelves_real_sample() {
-    let Some(root) = samples_root() else {
-        eprintln!("Set SLICENV_GCODE_SAMPLES to test real All+Shelves exports");
-        return;
-    };
+    let root = samples_root();
     let path = sample_shelves(&root);
     assert!(
         path.exists(),
@@ -118,16 +116,11 @@ fn test_all_shelves_real_sample() {
 }
 
 #[test]
+#[ignore = "потрібні справжні експорти: SLICENV_GCODE_SAMPLES"]
 fn test_ducksie_real_sample() {
-    let Some(root) = samples_root() else {
-        eprintln!("Set SLICENV_GCODE_SAMPLES to test real Ducksie exports");
-        return;
-    };
+    let root = samples_root();
     let path = root.join("Ducksie_EasyWheel-plate1/plate_1.gcode");
-    if !path.exists() {
-        eprintln!("Ducksie sample not found at {}, skipping", path.display());
-        return;
-    }
+    assert!(path.exists(), "sample file does not exist: {}", path.display());
 
     let started = Instant::now();
     let toolpath = parse_file(&path).expect("failed to parse Ducksie G-code");
