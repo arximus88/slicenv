@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Повна перевірка Slicenv перед комітом або злиттям: переклади, clippy як у CI,
-# тести workspace з тимчасовим HOME/XDG. Вихід 0 — усе пройшло, 1 — щось упало.
-# Використання: bash .claude/skills/verify/verify.sh [--no-clippy] [--no-tests]
+# тести workspace з тимчасовим HOME/XDG, воркер relay/. Вихід 0 — усе пройшло, 1 — щось упало.
+# Використання: bash .claude/skills/verify/verify.sh [--no-clippy] [--no-tests] [--relay]
+#   --relay    перевірити воркер, навіть якщо relay/ не змінено (без прапорця — лише коли змінено)
+#   SLICENV_REQUIRE_GPU=0    дозволити GPU-тестам пропуск на машині з відеокартою
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-run_clippy=1 run_tests=1
+run_clippy=1 run_tests=1 run_relay=0
+# Менше виконаних тестів — ознака, що запустився не весь workspace (30.12.2026 їх 1383).
+MIN_TESTS=1000
 for arg in "$@"; do
   case $arg in
     --no-clippy) run_clippy=0 ;;
     --no-tests) run_tests=0 ;;
+    --relay) run_relay=1 ;;
     *) echo "невідомий аргумент: $arg" >&2; exit 2 ;;
   esac
 done
@@ -44,17 +49,8 @@ esac
 
 step translations python3 -I crates/app/tools/check_translations.py
 
-# Гігієна крейтів, як job headless у CI: крейти без GUI не тягнуть wgpu/GPUI.
-hygiene() {
-  local crate bad=0
-  for crate in paths project settings slicer gcode geometry mcp cloud lan moonraker prints; do
-    if cargo tree -p "$crate" -e normal --prefix none | grep -Eq '^(wgpu|gpui|gpui_[a-z_]+|gpui-component) '; then
-      echo "$crate тягне wgpu/GPUI"; bad=1
-    fi
-  done
-  return $bad
-}
-step hygiene hygiene
+# Той самий скрипт, що й у job headless.
+step hygiene bash .claude/skills/verify/hygiene.sh
 
 if [ $run_clippy = 1 ]; then
   # Той самий список дозволів, що й CLIPPY_ALLOW у CI.
@@ -62,23 +58,44 @@ if [ $run_clippy = 1 ]; then
   for lint in $(grep -oE 'clippy::[a-z_]+' .github/workflows/ci.yml | sort -u); do
     allow+=(-A "$lint")
   done
-  step clippy cargo clippy --workspace --all-targets -- -D warnings "${allow[@]}"
+  step clippy cargo clippy --locked --workspace --all-targets -- -D warnings "${allow[@]}"
 fi
 
 if [ $run_tests = 1 ]; then
+  # Є відеокарта — пропуск GPU-тестів («SKIP», який cargo test ховає) стає провалом.
+  if [ -z "${SLICENV_REQUIRE_GPU:-}" ] && compgen -G '/dev/dri/renderD*' >/dev/null; then
+    export SLICENV_REQUIRE_GPU=1
+    echo "    GPU-тести обов’язкові; дозволити пропуск — SLICENV_REQUIRE_GPU=0"
+  fi
   T=$(mktemp -d -t slicenv-home.XXXXXX)
   step tests env HOME="$T" XDG_CONFIG_HOME="$T/c" XDG_DATA_HOME="$T/d" \
     XDG_CACHE_HOME="$T/k" XDG_STATE_HOME="$T/s" \
     RUSTUP_HOME="$RUSTUP" CARGO_HOME="$CARGO_H" \
-    cargo test --workspace
-  read -r passed failed < <(grep '^test result' "$LOG/tests.log" | awk '{p+=$4; f+=$6} END {print p+0, f+0}')
-  echo "    тестів: passed $passed, failed $failed"
+    cargo test --locked --workspace
+  read -r passed failed ignored < <(grep '^test result' "$LOG/tests.log" | awk '{p+=$4; f+=$6; i+=$8} END {print p+0, f+0, i+0}')
+  echo "    тестів: passed $passed, failed $failed, ignored $ignored"
+  if [ "${result[tests]}" = passed ] && [ "$passed" -lt $MIN_TESTS ]; then
+    echo "    виконано лише $passed тестів, очікувалося щонайменше $MIN_TESTS"
+    result[tests]=failed; status=1
+  fi
   rm -rf "$T"
+
+  # Воркер перевіряється, коли гілка змінила relay/ від спільного з main коміту (разом із незакоміченим).
+  # Немає main — порівняти ні з чим, тож перевіряється теж.
+  base=$(git merge-base HEAD main 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null)
+  if [ -z "$base" ] || ! git diff --quiet "$base" -- relay || [ -n "$(git status --porcelain -- relay)" ]; then
+    run_relay=1
+  fi
 fi
+
+relay() {
+  cd relay && bun install --frozen-lockfile && bun run check && bun test
+}
+if [ $run_relay = 1 ]; then step relay relay; else echo "==> relay: пропущено, relay/ не змінено (--relay — перевірити)"; fi
 
 echo
 echo "Підсумок:"
-for name in translations hygiene clippy tests; do
+for name in translations hygiene clippy tests relay; do
   [ -n "${result[$name]:-}" ] && printf '  %-12s %s\n' "$name" "${result[$name]}"
 done
 if [ $status = 0 ]; then echo "VERIFY: passed"; else echo "VERIFY: failed (логи: $LOG)"; fi
