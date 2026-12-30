@@ -271,7 +271,7 @@ fn status_tab(
                 .flex_wrap()
                 .gap(px(12.))
                 .items_start()
-                .children(super::live::media_panels(cloud, cx))
+                .child(super::live::media_panel(cloud, cx))
                 .child(control_panel(cloud, s, window, cx)),
         )
         .child(history_panel(cloud, cx))

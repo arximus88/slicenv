@@ -90,6 +90,8 @@ pub struct Preferences {
     /// Ширина й видимість бічних панелей (`crate::panels`): лише відмінне від типового.
     #[serde(skip_serializing_if = "crate::panels::Panels::is_default")]
     pub panels: crate::panels::Panels,
+    /// На «Пристрої» в картці друку показано модель, а не камеру (`crate::device`).
+    pub device_model: bool,
     /// Смуги шарів і ходів, подробиці яких видно завжди (`crate::strips`); решта — при наведенні.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub pinned_strips: crate::strips::PinnedStrips,
@@ -142,6 +144,7 @@ impl Default for Preferences {
             check_updates: true,
             fast_preview: false,
             panels: Default::default(),
+            device_model: false,
             pinned_strips: Default::default(),
             orthographic: false,
             extra: Default::default(),
