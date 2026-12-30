@@ -90,6 +90,11 @@ impl Journal {
         &self.limits
     }
 
+    /// Найновіший запис: для фіктивного друку, яким перевіряють інтерфейс.
+    pub fn newest(&self) -> Option<&Record> {
+        self.records.first()
+    }
+
     fn load(&mut self) -> Vec<PathBuf> {
         self.salt = store::salt(&self.root);
         let (records, broken) = store::load(&self.root);

@@ -199,17 +199,19 @@ pub struct LayerClock {
 impl LayerClock {
     pub fn new(toolpath: &Toolpath, layer: usize) -> Self {
         let Some(l) = toolpath.layers.get(layer) else { return Self::default() };
-        let segments = &toolpath.segments[l.segment_range.clone()];
+        Self::from_times(toolpath.segments[l.segment_range.clone()].iter().map(|s| s.time), layer_time(l))
+    }
+
+    /// Те саме з самого часу сегментів шару; `total` — час шару, с.
+    pub fn from_times(times: impl ExactSizeIterator<Item = f32>, total: f32) -> Self {
+        let count = times.len() as f64;
         let mut sum = 0.0;
-        let raw: Vec<f64> = segments
-            .iter()
-            .map(|s| {
-                sum += f64::from(s.time.max(0.0));
+        let raw: Vec<f64> = times
+            .map(|t| {
+                sum += f64::from(t.max(0.0));
                 sum
             })
             .collect();
-        let total = layer_time(l);
-        let count = segments.len() as f64;
         let ends = raw
             .into_iter()
             .enumerate()
