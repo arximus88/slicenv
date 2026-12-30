@@ -201,6 +201,15 @@ mod tests {
             for key in own.options.keys().chain(own.plain.keys()) {
                 assert!(bambu.options.contains_key(key) || orca.options.contains_key(key), "{locale:?}: {key}");
             }
+            // Назви значень беруться за номером, тож у схемах обох рушіїв під ним має бути те саме.
+            for (key, own) in &own.options {
+                let (Some(a), Some(b)) = (bambu.options.get(key), orca.options.get(key)) else { continue };
+                for i in (0..own.enum_labels.len()).filter(|i| !own.enum_labels[*i].is_empty()) {
+                    if let (Some(a), Some(b)) = (a.enum_labels.get(i), b.enum_labels.get(i)) {
+                        assert!(a.eq_ignore_ascii_case(b), "{locale:?}: {key}/{i}: {a} — {b}");
+                    }
+                }
+            }
         }
     }
 }

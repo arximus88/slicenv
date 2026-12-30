@@ -453,7 +453,8 @@
   "Рух головки дозволено лише у стані очікування": "O movimento da cabeça só é permitido quando a impressora está ociosa",
   "Вісь {} не в домашній позиції: спершу виконайте хоумінг": "O eixo {} não está na origem: execute o retorno à origem primeiro",
   "Модель принтера невідома: команда заблокована": "Modelo de impressora desconhecido: comando bloqueado",
-  "Температура {what}: 0 (вимк.) або {MIN_TARGET}..={max} °C": "Temperatura de {what}: 0 (desl.) ou {MIN_TARGET}–{max} °C",
+  "Температура сопла: 0 (вимк.) або {MIN_TARGET}..={max} °C": "Temperatura do bico: 0 (desl.) ou {MIN_TARGET}–{max} °C",
+  "Температура столу: 0 (вимк.) або {MIN_TARGET}..={max} °C": "Temperatura da mesa: 0 (desl.) ou {MIN_TARGET}–{max} °C",
   "Обкладинка: дозволено лише https-посилання": "Capa: apenas links HTTPS são permitidos",
   "Обкладинка: недопустимі символи в посиланні": "Capa: o link contém caracteres inválidos",
   "Обкладинка завелика": "A capa é grande demais",
@@ -3225,5 +3226,7 @@
   "Принтер отримує файл: {p}": "A impressora está recebendo o arquivo: {p}",
   "Принтер готується до друку": "A impressora está se preparando para imprimir",
   "Ця версія рушія Slicenv друкує на цьому принтері зі зсувом. Оновіть рушій або виберіть OrcaSlicer.": "Esta versão do motor Slicenv imprime com deslocamento nesta impressora. Atualize o motor ou escolha o OrcaSlicer.",
-  "Для китайської мови потрібен шрифт із китайськими ієрогліфами, наприклад Noto Sans CJK SC. Встановіть його й перезапустіть Slicenv.": "O chinês requer uma fonte com caracteres chineses, por exemplo, Noto Sans CJK SC. Instale uma e reinicie o Slicenv."
+  "Для китайської мови потрібен шрифт із китайськими ієрогліфами, наприклад Noto Sans CJK SC. Встановіть його й перезапустіть Slicenv.": "O chinês requer uma fonte com caracteres chineses, por exemplo, Noto Sans CJK SC. Instale uma e reinicie o Slicenv.",
+  "Принтер не повідомив, чи він вільний, тому друк не розпочато. Перевірте стан принтера в Mainsail чи Fluidd і повторіть спробу": "A impressora não informou se está livre, por isso a impressão não foi iniciada. Verifique o estado dela no Mainsail ou Fluidd e tente novamente",
+  "Принтер не повідомив, чи він вільний. Рух, хоумінг, вентилятор і консоль заблоковано, доки стан не стане відомим. Перевірте його в Mainsail чи Fluidd": "A impressora não informou se está livre. Movimento, retorno à origem, ventilador e console ficam bloqueados até que o estado seja conhecido. Verifique-o no Mainsail ou Fluidd"
 }

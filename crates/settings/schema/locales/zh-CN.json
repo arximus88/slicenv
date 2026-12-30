@@ -130,27 +130,6 @@
       "label": "孔洞下限",
       "tooltip": "孔洞下限"
     },
-    "host_type": {
-      "enum_labels": [
-        "PrusaLink",
-        "OctoPrint",
-        "Duet",
-        "FlashAir",
-        "AstroBox",
-        "Repetier",
-        "AstroBox",
-        "Repetier",
-        "",
-        "",
-        "CrealityPrint",
-        "Obico",
-        "Flashforge",
-        "SimplyPrint",
-        "Elegoo Link",
-        "3DPrinterOS",
-        "Moonraker (Klipper)"
-      ]
-    },
     "inherits": {
       "tooltip": "父级配置名称"
     },

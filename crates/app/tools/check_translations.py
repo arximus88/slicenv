@@ -254,7 +254,6 @@ def main(paths: list[str]) -> int:
             # Logger payloads and interpolation arguments are not displayed as
             # independently translated text.
             if key.startswith(NOT_SHOWN) or key in {
-                "сопла", "столу",
                 "Потік хмари завершився з помилкою під час закриття",
                 "не стартував потік хмари",
             }:
