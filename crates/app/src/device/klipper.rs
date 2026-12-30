@@ -1313,7 +1313,7 @@ impl Workspace {
                                 .text_color(z.text_placeholder)
                                 .child(file_line.clone()),
                         )
-                        .children(stop.clone().map(&warn))
+                        .children(stop.clone().map(warn))
                         .when(bambu_profile, |d| {
                             d.child(warn(crate::tr_format!(
                                 "Профіль «{machine}» — для принтера Bambu Lab. G-code з нього може не підійти для Klipper: виберіть профіль свого принтера.",
