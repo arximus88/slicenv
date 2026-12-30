@@ -26,6 +26,7 @@ mod home;
 mod home_panel;
 mod jobs;
 mod i18n;
+mod layer_actions;
 mod library;
 mod migration;
 mod model_info;

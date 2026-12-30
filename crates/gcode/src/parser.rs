@@ -487,6 +487,13 @@ fn read_moves<'a>(
                 continue;
             }
 
+            if crate::layer_events::is_pause(comment) {
+                if in_layers && stats.pauses.last() != Some(&layers.len()) {
+                    stats.pauses.push(layers.len());
+                }
+                continue;
+            }
+
             if comment == "WIPE_START" || comment == "_WIPE_START" {
                 state.is_wiping = true;
                 continue;

@@ -102,3 +102,79 @@ fn pauses_and_thumbnails_follow_their_plate() {
     assert!(gcode.contains(r#"id="2"/><layer top_z="1""#), "{gcode}");
     assert_eq!(gcode.matches("<plate>").count(), 2);
 }
+
+fn event(top_z: f64, kind: project::LayerEventKind) -> project::PlateLayerEvent {
+    project::PlateLayerEvent { top_z, kind, extruder: 1, color: String::new(), gcode: "M400 U1".into() }
+}
+
+/// Файл, як його пише Bambu Studio, з чужими записами: багаторядковий G-code, невідомий тип,
+/// атрибут і вузол, коментар.
+const FOREIGN: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- звідси -->\n<custom_gcodes_per_layer future=\"1\">\n\
+    <plate>\n<plate_info id=\"2\"/>\n<layer top_z=\"3\" type=\"4\" extruder=\"1\" color=\"\" extra=\"a &amp; b\" gcode=\"M117 A&#10;M117 B\" new=\"x\"/>\n\
+    <!-- усередині --><layer top_z=\"5\" type=\"9\" extruder=\"2\" color=\"#FF0000\" extra=\"\" gcode=\"\"/>\n<other a=\"1\"/>\n\
+    <mode value=\"MultiAsSingle\"/>\n</plate>\n</custom_gcodes_per_layer>\n";
+
+#[test]
+fn layer_events_are_added_and_removed_without_losing_foreign_records() {
+    use project::LayerEventKind::{Custom, Other, Pause};
+    let mut p = fixture();
+    p.archive.insert(GCODE.into(), Arc::from(FOREIGN.as_bytes()));
+    let before = p.clone();
+    p.add_layer_event(2, &event(f64::from(4.2f32), Pause)).unwrap();
+    assert!(p.differs_only_in_layer_events(&before) && !p.differs_only_in_layer_events(&p.clone()));
+    p.add_layer_event(1, &event(0.4, Pause)).unwrap();
+    let mut p = reopen(&p);
+    let two = p.layer_events(2);
+    assert_eq!(two.iter().map(|(i, e)| (*i, e.kind)).collect::<Vec<_>>(), [(0, Custom), (1, Pause), (2, Other)]);
+    assert_eq!(two[1].1, event(4.2, Pause), "висота без хвоста f32");
+    assert_eq!(two[0].1.gcode, "M117 A\nM117 B");
+    assert!(two[1].1.at(4.2004) && !two[1].1.at(4.24));
+    assert_eq!(p.layer_events(1).len(), 1);
+    assert!(p.layer_events(3).is_empty());
+    let xml = text(&p, GCODE);
+    for part in [
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- звідси -->\n", "future=\"1\"", "new=\"x\"", "extra=\"a &amp; b\"",
+        "M117 A&#10;M117 B", "type=\"9\"", "<!-- усередині -->", "<other a=\"1\"/>", "<mode value=\"MultiAsSingle\"/>",
+    ] {
+        assert!(xml.contains(part), "{part}: {xml}");
+    }
+    assert_eq!(xml.matches("<mode").count(), 2, "новій пластині — свій режим, наявній — той самий");
+    p.remove_layer_event(2, 1).unwrap();
+    assert_eq!(p.layer_events(2), before.layer_events(2));
+    assert!(p.remove_layer_event(2, 7).is_err() && p.remove_layer_event(3, 0).is_err());
+    assert!(p.add_layer_event(9, &event(1.0, Pause)).is_err());
+    assert!(p.add_layer_event(1, &event(0.0, Pause)).is_err());
+    assert!(p.add_layer_event(1, &event(1.0, Other)).is_err());
+}
+
+#[test]
+fn an_unreadable_event_file_is_left_alone() {
+    let mut p = fixture();
+    p.archive.insert(GCODE.into(), Arc::from(b"<custom".as_slice()));
+    let before = p.clone();
+    assert!(p.add_layer_event(1, &event(1.0, project::LayerEventKind::Pause)).is_err());
+    assert_eq!(p, before);
+    assert!(p.layer_events(1).is_empty());
+}
+
+#[test]
+fn layer_events_undo_and_redo() {
+    use project::history::{Entry, History, Selection};
+    let mut p = fixture();
+    p.archive.remove(GCODE);
+    let start = p.clone();
+    let mut history = History::default();
+    for z in [1.0, 2.0] {
+        let before = Entry { label: "z".into(), project: p.clone(), selection: Selection::default() };
+        p.add_layer_event(1, &event(z, project::LayerEventKind::Pause)).unwrap();
+        assert!(history.record(before, &p));
+    }
+    let end = p.clone();
+    history.undo(&mut p, Selection::default()).unwrap();
+    assert_eq!(p.layer_events(1).len(), 1);
+    history.undo(&mut p, Selection::default()).unwrap();
+    assert_eq!(p, start);
+    history.redo(&mut p, Selection::default()).unwrap();
+    history.redo(&mut p, Selection::default()).unwrap();
+    assert_eq!(p, end);
+}

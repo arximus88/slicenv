@@ -309,11 +309,13 @@ fn warnings(project: &Project, plate: u32, overlaps: &[(InstanceRef, InstanceRef
 }
 
 /// Додає до результату нарізки попередження про об’єкти, яких немає в G-code або які
-/// надрукуються один в одному. Названі пари замінюють загальне «траєкторії перетинаються»: це те
+/// надрукуються один в одному, і про паузи, яких рушій не вставив. Названі пари замінюють загальне «траєкторії перетинаються»: це те
 /// саме, але без імен. Обходить трикутники: не для UI-потоку.
 pub fn add_warnings(out: &mut SliceOutput, project: &Project, plate: u32, volume: Option<&BuildVolume>) {
     let overlaps = project.overlapping_instances(plate).unwrap_or_default();
-    let own = warnings(project, plate, &overlaps, volume);
+    let mut own = warnings(project, plate, &overlaps, volume);
+    let events: Vec<_> = project.layer_events(plate).into_iter().map(|(_, event)| event).collect();
+    own.extend(crate::layer_events::warnings(&events, project.plate_filaments(plate).len() > 1, &out.gcode_3mf.with_file_name(format!("plate_{plate}.gcode"))));
     if !overlaps.is_empty() {
         out.warnings.retain(|w| !matches!(w, SliceWarning::Engine(text) if text == PATH_CONFLICT));
     }

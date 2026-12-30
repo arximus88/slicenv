@@ -634,6 +634,18 @@ pub fn slice_with_engine_cancellable(
             }
         }
     };
+    let request = if is_stl(&request.input) || engine.kind != EngineKind::Bambu {
+        request
+    } else {
+        match crate::layer_events::as_bambu_project(&request.input, &work.join("input-events"), &info.version, &project_settings) {
+            Ok(Some(input)) => SliceRequest { input, ..request },
+            Ok(None) => request,
+            Err(e) => {
+                eprintln!("[slice] події шарів: {e:#}");
+                request
+            }
+        }
+    };
     drop(rewrite_span);
     let selection = &request.selection;
     let write_span = paths::profile::Span::new("slice::write_configs");
