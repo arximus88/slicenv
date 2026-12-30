@@ -18,7 +18,7 @@
     },
     "conformal_infill": {
       "label": "Remplissage conforme",
-      "tooltip": "Fait suivre au remplissage clairsemé le contour de chaque couche au lieu d’utiliser un seul ensemble de lignes parallèles. Sur les formes allongées ou courbes, les lignes rayonnent depuis un centre. S’applique aux motifs Zig Zag, Cross Zag, Rectiligne, Rectiligne aligné et Locked Zag."
+      "tooltip": "Fait suivre au remplissage clairsemé le contour de chaque couche au lieu d’utiliser un seul ensemble de lignes parallèles. Sur les formes allongées ou courbes, les lignes rayonnent depuis un centre. S’applique aux motifs Zig Zag, Zig Zag croisé, Rectiligne, Rectiligne aligné et Zig Zag verrouillé."
     },
     "conformal_link_flip_layers": {
       "label": "Couches inversées",
@@ -70,7 +70,7 @@
     },
     "default_nozzle_volume_type": {
       "tooltip": "Type de volume de buse par défaut pour les extrudeurs de cette imprimante",
-      "label": "Type de volume de buse par défaut."
+      "label": "Type de volume de buse par défaut"
     },
     "diameter_limit": {
       "tooltip": "Limite de diamètre"
@@ -490,7 +490,7 @@
       "effect": "Qualité des petites pièces : chaque couche a le temps de refroidir, mais l’impression est plus longue."
     },
     "sparse_infill_density": {
-      "effect": "Solidité, poids et durée : plus dense est plus solide mais plus lourd et plus lent. 10–20 % suffisent au quotidien ; au-delà de 50 % est rarement nécessaire."
+      "effect": "Solidité, poids et durée : plus dense est plus solide mais plus lourd et plus lent. 10–20 % suffisent au quotidien ; plus de 50 % est rarement utile."
     },
     "sparse_infill_pattern": {
       "effect": "Solidité et durée : les motifs en grille et 3D résistent dans toutes les directions, les lignes simples sont plus rapides."
