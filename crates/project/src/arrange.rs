@@ -72,9 +72,9 @@ impl Zones {
         self.rects[0].is_none()
     }
 
-    /// Чи накриває опуклий контур `hull` хоч одну зону; дотик не рахується.
+    /// Чи накриває опуклий контур `hull` хоч одну зону. Дотик — теж: OrcaSlicer 2.5 відмовляє,
+    /// коли стінка лежить рівно на межі.
     pub(crate) fn hit(&self, hull: &[DVec2]) -> bool {
-        const TOUCH: f64 = 0.01;
         self.iter().any(|(lo, hi)| {
             let (lo, hi) = (DVec2::from(lo), DVec2::from(hi));
             let corners = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
@@ -84,13 +84,17 @@ impl Zones {
                     points.iter().map(|p| p.dot(normal)).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
                 };
                 let (a, b) = (span(hull), span(&corners));
-                a.1 <= b.0 + TOUCH || b.1 <= a.0 + TOUCH
+                a.1 < b.0 - ROUNDING || b.1 < a.0 - ROUNDING
             };
             let edges = (0..hull.len()).map(|i| (hull[(i + 1) % hull.len()] - hull[i]).perp().normalize_or_zero());
             !edges.filter(|n| *n != DVec2::ZERO).chain([DVec2::X, DVec2::Y]).any(apart)
         })
     }
 }
+
+/// Похибка, з якою координати доходять до рушія, мм: вершини й перетворення він читає як `f32`,
+/// а на столі до 512 мм крок `f32` не більший за 0,00004 мм.
+const ROUNDING: f64 = 1e-4;
 
 #[derive(Debug)]
 pub struct ArrangeCapacity {
@@ -295,8 +299,9 @@ impl Grid {
         let mut zones = Vec::new();
         for (lo, hi) in options.zones.iter() {
             zones.resize(size.y.max(0) as usize, Vec::new());
-            let lo = ((DVec2::from(lo) - origin) / step + 1e-6).floor().as_ivec2().clamp(IVec2::ZERO, size);
-            let hi = ((DVec2::from(hi) - origin) / step - 1e-6).ceil().as_ivec2().clamp(IVec2::ZERO, size);
+            // Клітинка, що лише торкається зони, теж зайнята: див. [`Zones::hit`].
+            let lo = ((DVec2::from(lo) - ROUNDING - origin) / step).floor().as_ivec2().clamp(IVec2::ZERO, size);
+            let hi = ((DVec2::from(hi) + ROUNDING - origin) / step).ceil().as_ivec2().clamp(IVec2::ZERO, size);
             if hi.cmpgt(lo).all() {
                 zones[lo.y as usize..hi.y as usize].iter_mut().for_each(|row| union(row, lo.x..hi.x));
             }
