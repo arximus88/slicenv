@@ -3,7 +3,7 @@
 JSON catalogs live at `$XDG_DATA_HOME/slicenv/profiles/<family>/<version>/`
 (default `~/.local/share`). Families (`bambu`, `orca`) never share templates.
 A catalog has `BBL.json`, `BBL/{machine,process,filament}/` and `catalog.json`:
-`family`, `version`, `source` (`engine-package`, `git-tag`, reserved `bambu-config`),
+`family`, `version`, `source` (`engine-cache`, `git-tag`),
 `source_ref`, UTC `fetched_at`, and `vendors`.
 
 Resolution: `SLICENV_PROFILE_ROOT` / `ORCA_PROFILE_ROOT`, package JSON tree,
@@ -18,20 +18,14 @@ and the printer model has no `default_bed_type` (Slicenv falls back to the first
 standard plate, which is what every Bambu Lab model declares). An unknown cache
 version or a damaged file is rejected; the official git-tag JSON is then fetched.
 
-```sh
-python3 crates/slicer/tools/manage_engines.py profiles fetch --family orca --ref v2.5.0-beta --vendor BBL
-python3 crates/slicer/tools/manage_engines.py profiles import --family bambu --version 02.08.02.61 --package /path/to/resources/profiles
-```
+The fetch (`crates/app/src/profile_fetch.rs`) takes the JSON of the BBL vendor and of the
+selected printers' vendors from the official release tag: the git trees API and vendor blobs
+only (no cover PNGs), over HTTPS, each file checked against its Git blob hash. Files are
+validated and staged beside the destination before the rename, with rollback on failure; the
+new catalog replaces the previous one of the same version. Removing an engine does not remove
+its catalog.
 
-Repeat `--vendor` to include another selected printer's vendor; BBL is the default.
-`--data-home` overrides XDG data home for isolated automation. Fetch uses official
-repositories, the git trees API and vendor JSON blobs only (no cover PNGs), with
-HTTPS/redirect restrictions and Git blob hash verification. Downloads validate
-JSON and stage beside the destination before rename, with rollback on failure.
-Existing vendors in the same catalog are preserved. Profile catalog removal is
-independent of engine removal.
-
-The desktop package installer imports JSON or fetches the matching release tag.
+The package installer decodes the `.opc` caches or fetches the matching release tag.
 A catalog failure leaves the installed engine intact and reports a warning.
 Activation errors offer a Ukrainian download action in the settings panel;
 a successful fetch retries activation and reloads profiles. Nightlies require a
