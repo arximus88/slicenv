@@ -642,12 +642,11 @@ pub fn slice_with_engine_cancellable(
         profiles.insert("printer_settings_id".into(), json!(selection.machine));
         profiles.insert("print_settings_id".into(), json!(selection.process));
         profiles.insert("filament_settings_id".into(), json!([selection.filament]));
-        let version = crate::version_number(&info.version);
-        match crate::copy_settings::with_studio_mark(&request.input, &work.join("input-copies"), version, &profiles) {
+        match crate::studio_mark::with_studio_mark(&request.input, &work.join("input-marked"), engine.kind, &info.version, &profiles) {
             Ok(Some(input)) => SliceRequest { input, ..request },
             Ok(None) => request,
             Err(e) => {
-                eprintln!("[slice] налаштування копій: {e:#}");
+                eprintln!("[slice] позначка Bambu Studio: {e:#}");
                 request
             }
         }

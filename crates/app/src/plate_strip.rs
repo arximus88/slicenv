@@ -32,14 +32,16 @@ pub struct SliceStamp {
     engine: u64,
     settings: u64,
     pub(crate) content: u64,
+    /// Паузи й зміни філаменту на шарах. Окремо від `content`: шарів до нарізки вони не міняють.
+    events: u64,
 }
 
 #[cfg(test)]
 impl SliceStamp {
     /// Штампи, що відрізняються від типового рівно одним полем.
-    pub(crate) fn changed_variants() -> [Self; 4] {
+    pub(crate) fn changed_variants() -> [Self; 5] {
         let base = Self::default();
-        [Self { epoch: 1, ..base }, Self { engine: 1, ..base }, Self { settings: 1, ..base }, Self { content: 1, ..base }]
+        [Self { epoch: 1, ..base }, Self { engine: 1, ..base }, Self { settings: 1, ..base }, Self { content: 1, ..base }, Self { events: 1, ..base }]
     }
 }
 
@@ -110,6 +112,8 @@ pub struct PlateSlicing {
     /// Кеш результатів нарізок за хешем входів (docs/IDEAS.md п. III.7): у пам’яті
     /// на сесію, LRU на кожен відкритий файл; для фонової задачі нарізки — за `Arc`.
     pub(crate) cache: Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>,
+    /// Розібрані події шарів (`layer_actions`).
+    pub(crate) events: crate::layer_actions::EventMemo,
     /// Прокрутка колонки: переживає перебудову сцени при зміні пластини.
     scroll: gpui::ScrollHandle,
 }
@@ -201,7 +205,12 @@ pub(crate) fn changed_plates(before: &project::Project, after: &project::Project
     let mut plates: Vec<u32> = before.plates.iter().chain(&after.plates).map(|p| p.index).collect();
     plates.sort_unstable();
     plates.dedup();
-    plates.retain(|n| shared || plate_content(before, *n) != plate_content(after, *n));
+    let events = before.layer_events_source() != after.layer_events_source();
+    plates.retain(|n| {
+        shared
+            || plate_content(before, *n) != plate_content(after, *n)
+            || events && before.layer_events(*n) != after.layer_events(*n)
+    });
     plates
 }
 
@@ -278,6 +287,7 @@ impl Workspace {
             engine: self.engine_revision,
             settings: self.plate_slicing.settings,
             content: self.plate_content_of(number),
+            events: self.plate_events_stamp(number),
         }
     }
 

@@ -274,7 +274,7 @@ pub(crate) fn discard_input_copies(output: &Path, input: &Path) {
     let (Some(work), Some(name)) = (output.parent(), input.file_name()) else {
         return;
     };
-    for subdir in ["input", "input-ranges", "input-safe", "input-bare"] {
+    for subdir in ["input", "input-ranges", "input-marked", "input-safe", "input-bare"] {
         let dir = work.join(subdir);
         if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             let _ = std::fs::remove_file(dir.join(name));
@@ -459,7 +459,7 @@ mod tests {
         let output = work.join("model.gcode.3mf");
         std::fs::create_dir(&work).unwrap();
         let log = work.join("input-safe/keep.log");
-        for subdir in ["input", "input-ranges", "input-safe", "input-bare"] {
+        for subdir in ["input", "input-ranges", "input-marked", "input-safe", "input-bare"] {
             let dir = work.join(subdir);
             std::fs::create_dir(&dir).unwrap();
             std::fs::write(dir.join("model.3mf"), []).unwrap();

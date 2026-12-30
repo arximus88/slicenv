@@ -1,13 +1,18 @@
-//! Налаштування об’єкта з кількома копіями в проєкті, створеному не в Bambu Studio чи OrcaSlicer.
+//! Позначка Bambu Studio в копії 3MF для нарізки: проєкт, створений не в рушії, губить без неї частину
+//! роботи людини, і рушій про це мовчить.
 //!
-//! Файл без `Application` = «BambuStudio-…» рушії вважають чужим і розкладають копії на окремі
-//! об’єкти ще до того, як прочитають налаштування: їх дістає лише перша копія, а решта гублять
-//! параметри об’єкта, модифікатори, діапазони висот, змінну висоту шару й вушка країв. Тому копія
-//! 3MF для нарізки дістає позначку з версією самого рушія — тоді копії лишаються одним об’єктом, а
-//! поправок для старих файлів рушій не вмикає. Проєкт без таких об’єктів іде рушієві як був.
+//! - **Копії об’єкта.** Файл без `Application` = «BambuStudio-…» обидва рушії вважають чужим і
+//!   розкладають копії на окремі об’єкти ще до того, як прочитають налаштування: їх дістає лише перша
+//!   копія, а решта гублять параметри об’єкта, модифікатори, діапазони висот, змінну висоту шару й вушка країв.
+//! - **Паузи й зміни філаменту на шарі.** CLI Bambu Studio 02.07 читає їх лише з файлу з цією
+//!   позначкою, тож і з проєкту OrcaSlicer пауза зникала. OrcaSlicer 2.4.2 і 2.5.0 читають їх з будь-якого.
+//!
+//! Тому копія дістає позначку з версією самого рушія: поправок для старих файлів він тоді не вмикає.
+//! Проєкт, якому губити нічого, іде рушієві як був; файл людини не змінюється.
 use anyhow::{Context as _, Result};
 use quick_xml::events::{BytesStart, Event};
 use serde_json::{Map, Value};
+use crate::EngineKind;
 use std::{
     collections::HashSet,
     fs,
@@ -18,6 +23,7 @@ use std::{
 const MODEL: &str = "3D/3dmodel.model";
 const SETTINGS: &str = "Metadata/model_settings.config";
 const CONFIG: &str = "Metadata/project_settings.config";
+const EVENTS: &str = "Metadata/custom_gcode_per_layer.xml";
 /// Файли, де налаштування об’єктів лежать окремо, і ознака, що там щось є.
 const BESIDE: [(&str, &str); 3] = [
     ("Metadata/layer_config_ranges.xml", "<range"),
@@ -27,29 +33,33 @@ const BESIDE: [(&str, &str); 3] = [
 
 type Archive = zip::ZipArchive<std::io::BufReader<fs::File>>;
 
-/// Копія 3MF у `dir`, з якої рушій версії `version` дасть усім копіям об’єкта його налаштування.
+/// Копія 3MF у `dir`, з якої рушій `kind` версії `version` візьме налаштування всіх копій і події шарів.
 /// `profiles` — розгорнуті вибрані профілі з назвами: файлу з позначкою рушій вірить і без повного
 /// конфігу аварійно завершується. `None` — губити нічого, нарізати `input`.
 pub(crate) fn with_studio_mark(
     input: &Path,
     dir: &Path,
+    kind: EngineKind,
     version: &str,
     profiles: &Map<String, Value>,
 ) -> Result<Option<PathBuf>> {
     let mut archive = zip::ZipArchive::new(std::io::BufReader::new(fs::File::open(input)?))
         .with_context(|| format!("{} не є 3MF", input.display()))?;
     let Some(model) = read(&mut archive, MODEL)? else { return Ok(None) };
-    let Some(copied) = copied_objects(&model)? else { return Ok(None) };
-    let settings = read(&mut archive, SETTINGS)?.unwrap_or_default();
-    let mut losing = has_settings(&settings, &copied)?;
-    for (name, sign) in BESIDE {
-        losing = losing || read(&mut archive, name)?.is_some_and(|text| text.contains(sign));
+    let events = kind == EngineKind::Bambu && read(&mut archive, EVENTS)?.is_some_and(|text| text.contains("<layer "));
+    let mut losing = events;
+    if !losing && let Some(copied) = copied_objects(&model)? {
+        losing = has_settings(&read(&mut archive, SETTINGS)?.unwrap_or_default(), &copied)?;
+        for (name, sign) in BESIDE {
+            losing = losing || read(&mut archive, name)?.is_some_and(|text| text.contains(sign));
+        }
     }
-    // Кольори трикутників чужого файлу рушій читає лише без позначки.
+    // Кольори трикутників чужого файлу рушій читає лише без позначки. Пауза тоді не потрапить у
+    // G-code, але про це скаже перевірка після нарізки, а про втрачені кольори не сказав би ніхто.
     if !losing || model.contains("colorgroup") {
         return Ok(None);
     }
-    let Some(model) = marked(&model, version) else { return Ok(None) };
+    let Some(model) = marked(&model, version, events) else { return Ok(None) };
     let mut config: Map<String, Value> = match read(&mut archive, CONFIG)? {
         Some(text) => serde_json::from_str(&text)?,
         None => Map::new(),
@@ -143,8 +153,10 @@ fn has_settings(settings: &str, copied: &HashSet<String>) -> Result<bool> {
     }
 }
 
-/// Модель із позначкою Bambu Studio; `None` — позначка рушія вже є.
-fn marked(model: &str, version: &str) -> Option<String> {
+/// Модель із позначкою Bambu Studio; `None` — позначка рушія вже є. `only_bambu` — позначки
+/// OrcaSlicer замало.
+fn marked(model: &str, version: &str, only_bambu: bool) -> Option<String> {
+    let version = crate::version_number(version).split('-').next().unwrap_or_default();
     let start = model.find("<model")?;
     let head = start + model[start..].find('>')? + 1;
     let end = model[head..].find("<resources").map_or(model.len(), |at| head + at);
@@ -153,7 +165,8 @@ fn marked(model: &str, version: &str) -> Option<String> {
         return Some(format!("{}\n {mark}{}", &model[..head], &model[head..]));
     };
     let text = old + model[old..end].find('>')? + 1;
-    if ["BambuStudio-", "OrcaSlicer-"].iter().any(|own| model[text..].starts_with(own)) {
+    let own = if only_bambu { &["BambuStudio-"][..] } else { &["BambuStudio-", "OrcaSlicer-"] };
+    if own.iter().any(|own| model[text..].starts_with(own)) {
         return None;
     }
     let close = "</metadata>";
@@ -191,9 +204,10 @@ mod tests {
         };
         let profiles = json!({"printer_settings_id": "A1", "print_settings_id": "0.2", "filament_settings_id": ["PLA"], "layer_height": "0.2"});
         let profiles = profiles.as_object().unwrap();
+        let kind = std::cell::Cell::new(EngineKind::Orca);
         let mark = |files: &[(&str, &str)]| {
             let input = pack(dir.path(), files);
-            let output = with_studio_mark(&input, &out, "02.07.01.62", profiles).unwrap()?;
+            let output = with_studio_mark(&input, &out, kind.get(), "02.07.01.62-20260616195227", profiles).unwrap()?;
             let mut zip = zip::ZipArchive::new(std::io::BufReader::new(fs::File::open(output).unwrap())).unwrap();
             assert_eq!(zip.len(), files.len().max(3));
             let config = serde_json::from_str(&read(&mut zip, CONFIG).unwrap().unwrap()).unwrap();
@@ -219,6 +233,15 @@ mod tests {
             assert_eq!(config.as_object(), Some(profiles));
         }
         let ranges = ("Metadata/layer_config_ranges.xml", r#"<objects><object id="1"><range/></object></objects>"#);
+        // Події шарів губить лише Bambu Studio — навіть з файлу OrcaSlicer і без копій.
+        let orca = model("<metadata name=\"Application\">OrcaSlicer-2.5.0</metadata>", &[1]);
+        let paused = (EVENTS, r#"<custom_gcodes_per_layer><plate><layer top_z="3"/></plate></custom_gcodes_per_layer>"#);
+        assert!(mark(&[(MODEL, &orca), paused, (CONFIG, "{}")]).is_none());
+        kind.set(EngineKind::Bambu);
+        assert!(mark(&[(MODEL, &orca), (EVENTS, "<custom_gcodes_per_layer/>"), (CONFIG, "{}")]).is_none());
+        assert!(mark(&[(MODEL, &orca), paused, (CONFIG, "{}")]).unwrap().0.contains(tag));
+        kind.set(EngineKind::Orca);
+
         // Чужа позначка замінюється, а значення проєкту лишаються своїми.
         let other = model("<metadata name=\"Application\">3D Builder</metadata>", &[1, 1]);
         let own = r#"{"printer_settings_id":"A1","print_settings_id":"x","filament_settings_id":["y","z"]}"#;

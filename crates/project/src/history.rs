@@ -53,6 +53,15 @@ impl History {
         self.redo.last().map(|e| e.label.as_str())
     }
 
+    /// Проєкт, який поверне наступне скасування.
+    pub fn undo_project(&self) -> Option<&Project> {
+        self.undo.last().map(|e| &e.project)
+    }
+
+    pub fn redo_project(&self) -> Option<&Project> {
+        self.redo.last().map(|e| &e.project)
+    }
+
     /// Commit a checkpoint only after a successful change. A no-op preserves redo.
     pub fn record(&mut self, before: Entry, current: &Project) -> bool {
         if before.project == *current {

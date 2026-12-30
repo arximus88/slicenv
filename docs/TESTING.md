@@ -488,6 +488,29 @@ cargo run --release -p gcode --example rhythm -- plate_1.gcode   # скільк�
 - **Час від початку** приведено до повного часу з нарізки, щоб останній шар збігався зі статистикою.
 - `ui_state`: `shell.strips` (`open` — смуги шарів і ходів, `menu` — рядок меню), `shell.strip_blocks`.
 
+### Паузи на шарі
+
+`crates/project/src/layer_events.rs` — запис у `Metadata/custom_gcode_per_layer.xml`, `crates/app/src/layer_actions.rs` — дії
+меню смуги, `crates/mcp/src/layer_events.rs` — звірка з готовим G-code, `crates/slicer/src/layer_events.rs` — позначка для Bambu Studio.
+
+```bash
+# Справжні рушії (близько 10 с на рушій): SLICENV_REGRESSION_ENGINES="bambu=<AppRun>;orca=<AppRun>"
+cargo test -p mcp --test layer_events_engine -- --nocapture
+python3 -I crates/app/verification/layer_events.py --binary target/debug/slicenv --engine <Bambu AppRun> --orca <Orca AppRun> \
+    --preview <тека з slicenv-engine і slicenv-preview> --output /tmp/events
+```
+
+Перевірено 30.12.2026 на Bambu Studio 02.07.01.62, OrcaSlicer 2.4.2 і 2.5.0 (Linux):
+
+- **Пауза** стоїть на початку шару з цією висотою; команду рушій бере з `machine_pause_gcode` профілю, а не з файлу
+  (A1 — `M400 U1`, Voron — `PAUSE`). Те саме — на всіх стадіях сумісного режиму.
+- **Зміна філаменту** (`type="2"`) працює, коли в проєкті є щонайменше два філаменти, а моделі пластини друкуються одним.
+  Зміна кольору (`type="0"`) лишає в G-code порожню позначку, тому в меню її немає, а після нарізки є попередження.
+- **Висоти немає серед шарів** — рушій бере сусідній шар. Подію вище за модель OrcaSlicer ставить на останній шар, Bambu
+  Studio пропускає. Обидва випадки називає попередження після нарізки.
+- **Порядок «По об’єктах»** — OrcaSlicer подій не додає взагалі, Bambu Studio — коли моделей кілька; меню пояснює це замість дії.
+- **Bambu Studio** читає файл лише з 3MF із `Application` «BambuStudio-…»; копія для рушія отримує цю позначку.
+
 ## Друк наживо в 3D
 
 Що це й межі — [LIVE-PRINT.md](LIVE-PRINT.md). Фіктивний принтер (`crates/app/src/device/fake.rs`) «друкує» файл із журналу за

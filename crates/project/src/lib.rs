@@ -11,6 +11,8 @@ pub mod bounds_cache;
 pub mod history;
 mod hull;
 pub mod orient;
+mod layer_events;
+pub use layer_events::{LayerEventKind, PlateLayerEvent, SAME_Z};
 mod side_files;
 mod object_ops;
 mod plate_ids;

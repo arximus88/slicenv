@@ -3,7 +3,6 @@
 mod cli;
 pub mod compare;
 pub mod condition;
-mod copy_settings;
 mod enclosure;
 mod engine;
 mod layer_ranges;
@@ -14,6 +13,7 @@ mod guide;
 pub use guide::{Glue, GuideColor, GuideFilament, filament_guide};
 mod presets;
 mod safe_mode;
+mod studio_mark;
 
 pub use cli::{
     Cancelled, SliceCancellation, cancel_active_slice, slice_with_engine,

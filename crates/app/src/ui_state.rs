@@ -113,6 +113,8 @@ impl Workspace {
             "instant_drawing": self.instant.drawing(),
             // Смуги шарів і ходів: чи розгорнуто, рядок меню, завжди показані блоки.
             "strips": self.strips.state(),
+            "layer_events": self.layer_events_state(),
+            "warnings": self.after_slice_messages(),
             "strip_blocks": self.preferences.strip_blocks,
             "live": self.cloud.live.state(),
             "photo": self.preview.as_ref().is_some_and(|p| p.photo_on()),
