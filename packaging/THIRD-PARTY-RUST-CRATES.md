@@ -5,16 +5,16 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 (slicenv-mcp). Не редагувати вручну — перегенерувати після зміни Cargo.lock.
 Повні тексти ліцензій постачаються в пакетах як `THIRD-PARTY-LICENSES.txt`.
 
-Усього крейтів: 625.
+Усього крейтів: 628.
 
 ## Зведення за ліцензіями
 
 | Ліцензія (SPDX) | Крейтів |
 |---|---|
-| `MIT OR Apache-2.0` | 276 |
+| `MIT OR Apache-2.0` | 278 |
 | `MIT` | 140 |
-| `Apache-2.0 OR MIT` | 57 |
-| `Apache-2.0` | 30 |
+| `Apache-2.0 OR MIT` | 55 |
+| `Apache-2.0` | 32 |
 | `MIT/Apache-2.0` | 26 |
 | `Unicode-3.0` | 18 |
 | `BSD-3-Clause` | 9 |
@@ -39,6 +39,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | `0BSD OR MIT OR Apache-2.0` | 1 |
 | `Apache-2.0 / MIT` | 1 |
 | `Apache-2.0 AND ISC` | 1 |
+| `Apache-2.0 AND MIT AND Apache-2.0 WITH LLVM-exception` | 1 |
 | `Apache-2.0 OR BSL-1.0` | 1 |
 | `Apache-2.0 OR GPL-2.0-only` | 1 |
 | `CC0-1.0 OR Apache-2.0` | 1 |
@@ -226,7 +227,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | getrandom | 0.4.4 | `MIT OR Apache-2.0` | https://github.com/rust-random/getrandom |
 | gif | 0.14.2 | `MIT OR Apache-2.0` | https://github.com/image-rs/image-gif |
 | gimli | 0.34.1 | `MIT OR Apache-2.0` | https://github.com/gimli-rs/gimli |
-| glam | 0.30.10 | `MIT OR Apache-2.0` | https://github.com/bitshifter/glam-rs |
+| glam | 0.34.4 | `MIT OR Apache-2.0` | https://github.com/bitshifter/glam-rs |
 | glob | 0.3.4 | `MIT OR Apache-2.0` | https://github.com/rust-lang/glob |
 | globset | 0.4.22 | `Unlicense OR MIT` | https://github.com/BurntSushi/ripgrep/tree/master/crates/globset |
 | globwalk | 0.8.1 | `MIT` | https://github.com/gilnaa/globwalk |
@@ -328,14 +329,16 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | lyon_path | 1.0.19 | `MIT OR Apache-2.0` | https://github.com/nical/lyon |
 | lyon_tessellation | 1.0.23 | `MIT OR Apache-2.0` | https://github.com/nical/lyon |
 | mac | 0.1.1 | `MIT/Apache-2.0` | https://github.com/reem/rust-mac.git |
-| manifold-csg | 0.4.1 | `Apache-2.0 OR MIT` | https://github.com/zmerlynn/manifold-csg |
-| manifold-csg-sys | 3.5.106 | `Apache-2.0 OR MIT` | https://github.com/zmerlynn/manifold-csg |
+| manifold-csg | 0.5.1 | `Apache-2.0` | https://github.com/zmerlynn/manifold-csg |
+| manifold3d | 0.5.1 | `Apache-2.0` | https://github.com/zmerlynn/manifold-csg |
+| manifold3d-sys | 4.0.1 | `Apache-2.0 AND MIT AND Apache-2.0 WITH LLVM-exception` | https://github.com/zmerlynn/manifold-csg |
 | markdown | 1.0.0 | `MIT` | https://github.com/wooorm/markdown-rs |
 | markup5ever | 0.12.1 | `MIT OR Apache-2.0` | https://github.com/servo/html5ever |
 | markup5ever_rcdom | 0.3.0 | `MIT OR Apache-2.0` | https://github.com/servo/html5ever |
 | matchit | 0.8.4 | `MIT AND BSD-3-Clause` | https://github.com/ibraheemdev/matchit |
 | maybe-rayon | 0.1.1 | `MIT` | https://github.com/shssoichiro/maybe-rayon |
 | md-5 | 0.10.6 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
+| md-5 | 0.11.0 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
 | memchr | 2.8.4 | `Unlicense OR MIT` | https://github.com/BurntSushi/memchr |
 | memmap2 | 0.9.12 | `MIT OR Apache-2.0` | https://github.com/RazrFalcon/memmap2-rs |
 | mime | 0.3.18 | `MIT OR Apache-2.0` | https://github.com/hyperium/mime |
@@ -405,6 +408,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | png | 0.18.1 | `MIT OR Apache-2.0` | https://github.com/image-rs/image-png |
 | polling | 3.12.0 | `Apache-2.0 OR MIT` | https://github.com/smol-rs/polling |
 | pollster | 0.4.0 | `Apache-2.0/MIT` | https://github.com/zesterer/pollster |
+| pollster | 1.0.3 | `MIT OR Apache-2.0` | https://github.com/zesterer/pollster |
 | polycool | 0.4.0 | `MIT OR Apache-2.0` | https://github.com/linebender/kurbo |
 | potential_utf | 0.1.6 | `Unicode-3.0` | https://github.com/unicode-org/icu4x |
 | powerfmt | 0.2.1 | `MIT OR Apache-2.0` | https://github.com/jhpratt/powerfmt |
@@ -419,7 +423,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | qoi | 0.4.1 | `MIT/Apache-2.0` | https://github.com/aldanor/qoi-rust |
 | quick-error | 2.0.1 | `MIT/Apache-2.0` | http://github.com/tailhook/quick-error |
 | quick-xml | 0.41.0 | `MIT` | https://github.com/tafia/quick-xml |
-| quick-xml | 0.42.0 | `MIT` | https://github.com/tafia/quick-xml |
+| quick-xml | 0.43.0 | `MIT` | https://github.com/tafia/quick-xml |
 | quote | 1.0.47 | `MIT OR Apache-2.0` | https://github.com/dtolnay/quote |
 | rand | 0.10.5 | `MIT OR Apache-2.0` | https://github.com/rust-random/rand |
 | rand | 0.8.8 | `MIT OR Apache-2.0` | https://github.com/rust-random/rand |
@@ -444,7 +448,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | regex-syntax | 0.8.12 | `MIT OR Apache-2.0` | https://github.com/rust-lang/regex |
 | renderdoc-sys | 1.1.0 | `MIT OR Apache-2.0` | https://github.com/ebkalderon/renderdoc-rs |
 | resvg | 0.46.0 | `Apache-2.0 OR MIT` | https://github.com/linebender/resvg |
-| rfd | 0.17.2 | `MIT` | https://github.com/PolyMeilex/rfd |
+| rfd | 0.18.0 | `MIT` | https://github.com/PolyMeilex/rfd |
 | rgb | 0.8.53 | `MIT` | https://github.com/kornelski/rust-rgb |
 | ring | 0.17.14 | `Apache-2.0 AND ISC` | https://github.com/briansmith/ring |
 | rmcp | 3.17.0 | `Apache-2.0` | https://github.com/modelcontextprotocol/rust-sdk/ |
@@ -491,7 +495,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | serde_spanned | 0.6.9 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | serde_spanned | 1.1.3 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | serde_urlencoded | 0.7.1 | `MIT/Apache-2.0` | https://github.com/nox/serde_urlencoded |
-| sha1 | 0.10.7 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
+| sha1 | 0.11.0 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
 | sha1_smol | 1.0.1 | `BSD-3-Clause` | https://github.com/mitsuhiko/sha1-smol |
 | sha2 | 0.10.9 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
 | sha2 | 0.11.3 | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
@@ -517,7 +521,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | sse-stream | 0.2.6 | `MIT OR Apache-2.0` | https://github.com/4t145/sse-stream/ |
 | stable_deref_trait | 1.2.1 | `MIT OR Apache-2.0` | https://github.com/storyyeller/stable_deref_trait |
 | static_assertions | 1.1.0 | `MIT OR Apache-2.0` | https://github.com/nvzqz/static-assertions-rs |
-| stl_io | 0.8.6 | `MIT` | https://github.com/hmeyer/stl_io |
+| stl_io | 0.11.1 | `MIT` | https://github.com/hmeyer/stl_io |
 | str_indices | 0.4.4 | `MIT OR Apache-2.0` | https://github.com/cessen/str_indices |
 | strict-num | 0.1.1 | `MIT` | https://github.com/RazrFalcon/strict-num |
 | string_cache | 0.8.9 | `MIT OR Apache-2.0` | https://github.com/servo/string-cache |
@@ -558,7 +562,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | tokio-macros | 2.7.2 | `MIT` | https://github.com/tokio-rs/tokio |
 | tokio-rustls | 0.26.6 | `MIT OR Apache-2.0` | https://github.com/rustls/tokio-rustls |
 | tokio-stream | 0.1.19 | `MIT` | https://github.com/tokio-rs/tokio |
-| tokio-tungstenite | 0.28.0 | `MIT` | https://github.com/snapview/tokio-tungstenite |
+| tokio-tungstenite | 0.30.0 | `MIT` | https://github.com/snapview/tokio-tungstenite |
 | tokio-util | 0.7.20 | `MIT` | https://github.com/tokio-rs/tokio |
 | toml | 0.8.23 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
 | toml | 1.2.3+spec-1.1.0 | `MIT OR Apache-2.0` | https://github.com/toml-rs/toml |
@@ -578,7 +582,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | triomphe | 0.1.17 | `MIT OR Apache-2.0` | https://github.com/Manishearth/triomphe |
 | try-lock | 0.2.5 | `MIT` | https://github.com/seanmonstar/try-lock |
 | ttf-parser | 0.25.1 | `MIT OR Apache-2.0` | https://github.com/harfbuzz/ttf-parser |
-| tungstenite | 0.28.0 | `MIT OR Apache-2.0` | https://github.com/snapview/tungstenite-rs |
+| tungstenite | 0.30.0 | `MIT OR Apache-2.0` | https://github.com/snapview/tungstenite-rs |
 | typed-path | 0.13.0 | `MIT OR Apache-2.0` | https://github.com/chipsenkbeil/typed-path |
 | typenum | 1.20.1 | `MIT OR Apache-2.0` | https://github.com/paholg/typenum |
 | unicase | 2.10.0 | `MIT OR Apache-2.0` | https://github.com/seanmonstar/unicase |
@@ -632,7 +636,7 @@ x86_64-unknown-linux-gnu: лише normal-залежності крейтів `a
 | x11 | 2.21.0 | `MIT` | https://github.com/AltF02/x11-rs.git |
 | x11rb | 0.13.2 | `MIT OR Apache-2.0` | https://github.com/psychon/x11rb |
 | x11rb-protocol | 0.13.2 | `MIT OR Apache-2.0` | https://github.com/psychon/x11rb |
-| x509-parser | 0.17.0 | `MIT OR Apache-2.0` | https://github.com/rusticata/x509-parser.git |
+| x509-parser | 0.18.1 | `MIT OR Apache-2.0` | https://github.com/rusticata/x509-parser.git |
 | xcb | 1.7.1 | `MIT` | https://github.com/rust-x-bindings/rust-xcb |
 | xcursor | 0.3.12 | `MIT` | https://github.com/esposm03/xcursor-rs |
 | xim-ctext | 0.3.0 | `MIT` | https://github.com/Riey/xim-rs |

@@ -9,7 +9,7 @@ url='https://slicenv.borys.app'
 license=('AGPL-3.0-or-later')
 depends=('libgcc' 'libstdc++' 'glibc' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland'
          'vulkan-icd-loader' 'hicolor-icon-theme' 'python' 'curl' 'tar' 'xdg-utils')
-# manifold-csg-sys clones and builds manifold3d (cmake, C++17) during cargo build.
+# manifold3d-sys clones and builds manifold3d (cmake, C++17) during cargo build.
 makedepends=('git' 'cargo' 'cmake' 'clang' 'pkgconf' 'librsvg' 'openssl' 'zstd' 'fontconfig' 'freetype2')
 optdepends=('squashfs-tools: faster unpacking of AppImage slicer engines'
             'vulkan-driver: GPU rendering (mesa, nvidia-utils, ...)')

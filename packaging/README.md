@@ -111,7 +111,7 @@ squashfs-tools.
 - `slicenv-bin` розпаковує tar.gz релізу; `source_x86_64` вказує на
   `https://github.com/arximus88/slicenv/releases/download/v$pkgver/…`, `sha256sums_x86_64` —
   сума tarball з `SHA256SUMS` релізу.
-- `slicenv-git` збирає `-p app -p mcp` з git; `manifold-csg-sys` під час збірки клонує
+- `slicenv-git` збирає `-p app -p mcp` з git; `manifold3d-sys` під час збірки клонує
   manifold3d (потрібні мережа, cmake, C++17).
 - `tools/package.sh aur-bin aur-git` копіює PKGBUILD у `dist/aur/*`, підміняє джерело
   на локальний tarball / `git+file://<робоче дерево>#branch=<поточна>` і запускає
@@ -138,9 +138,9 @@ squashfs-tools.
 
 Збірка офлайн, як вимагає Flathub: rust-stable з SDK, крейти — `cargo-sources.json`
 (`tools/flatpak-cargo-sources.sh`, генератор flatpak-builder-tools з фіксованим комітом;
-файл не в git, генерується з `Cargo.lock`), manifold3d + Clipper2 — окремі модулі з
-фіксованими комітами, статичні бібліотеки → `MANIFOLD_CSG_LIB_DIR` + `MANIFOLD_CSG_LIB_KIND=static`
-(версія manifold — та, що зашита в `manifold-csg-sys`: `MANIFOLD_VERSION` у його build.rs).
+файл не в git, генерується з `Cargo.lock`), manifold — окремий модуль із
+фіксованим комітом (4.0 уже не потребує Clipper2), статичні бібліотеки → `MANIFOLD3D_LIB_DIR` + `MANIFOLD3D_LIB_KIND=static`
+(версія manifold — та, що зашита в `manifold3d-sys`: `MANIFOLD_VERSION` у його build.rs).
 
 ```sh
 tools/package.sh flatpak                     # → dist/Slicenv-<версія>-x86_64.flatpak
@@ -224,7 +224,8 @@ snapcraft і LXD/Multipass.
 ## Nix
 
 `flake.nix` (корінь репозиторію): `packages.unwrapped` — `rustPlatform.buildRustPackage`
-з `cargoLock`, manifold3d з nixpkgs через `MANIFOLD_CSG_LIB_DIR` (у пісочниці Nix немає
+з `cargoLock`, Manifold 4.0 через `MANIFOLD3D_LIB_DIR` (у nixpkgs
+поки 3.5.x, тож `flake.nix` перевизначає версію; у пісочниці Nix немає
 мережі для build.rs), RUNPATH доповнено dlopen-бібліотеками (wayland, vulkan-loader,
 libxkbcommon). `packages.default` — `buildFHSEnv`: рушії-AppImage й закритий плагін Bambu
 очікують FHS (`/lib64/ld-linux-x86-64.so.2`, бібліотеки в `/usr/lib`), тож вони
@@ -232,7 +233,8 @@ libxkbcommon). `packages.default` — `buildFHSEnv`: рушії-AppImage й за
 `programs.nix-ld.enable = true` з тим самим набором бібліотек і `.#unwrapped`.
 `devShells.default` — cargo, clippy, rustfmt і системні бібліотеки.
 
-Перевірено 2026-11-08 на NixOS 26.05 (nixpkgs nixos-unstable, manifold 3.5.4 з `manifoldc`):
+Перевірено 2026-11-08 на NixOS 26.05 (nixpkgs nixos-unstable, ще з manifold 3.5.4;
+перевизначення на 4.0 у Nix не збирали):
 `nix build`, `nix build .#unwrapped`, `nix run`, `nix run .#mcp`, `nix flake check`. У FHS
 `manage_engines.py` ставить OrcaSlicer 2.5.0 і Bambu Studio 2.9.1 (AppImage, розпаковка
 `unsquashfs`), обидва CLI запускаються; плагін Bambu 02.08.04.60 відкривається dlopen.

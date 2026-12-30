@@ -1,6 +1,6 @@
 # Geometry preview
 
-Safe, read-only native CSG through pinned `manifold-csg = 0.4.1`.
+Safe, read-only native CSG through pinned `manifold-csg = 0.5.1` (facade of `manifold3d`).
 
 ```rust,ignore
 let mesh: viewer::Mesh = geometry::plate_preview(&project, Some(1))?;
@@ -39,10 +39,10 @@ stale generations. `object_preview` allows local-result caching by a caller.
 ## Build requirements
 
 Rust 1.85+, git, CMake >=3.18 and a C++17 compiler. The sys crate initially clones
-manifold3d v3.5.3 and fetches its native dependencies, then caches the build.
+manifold v4.0.0 (no Clipper2 any more), then caches the build.
 Network access is needed on that first build. Parallel/TBB support is disabled
 to avoid an extra native dependency and leave scheduling to the caller.
-For prebuilt/offline installations see `MANIFOLD_CSG_LIB_DIR` in the
+For prebuilt/offline installations see `MANIFOLD3D_LIB_DIR` in the
 [official crate README](https://github.com/zmerlynn/manifold-csg#build-requirements).
 
 ## Verification

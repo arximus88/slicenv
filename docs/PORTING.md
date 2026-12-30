@@ -16,7 +16,7 @@
 | Пакет | tar/AppImage/deb/rpm (`package.yml`) | zip + Inno Setup, лише CI | .app → zip/dmg, лише CI | те саме |
 | Запуск GUI | ✅ (раніше) | ✅ Windows-машина (RX 6800 XT, Vulkan, 115 %) | ніколи | ніколи |
 
-(1) Крос-перевірка з Linux без SDK цілі: C/C++ build-скрипти `ring` і `manifold-csg-sys`
+(1) Крос-перевірка з Linux без SDK цілі: C/C++ build-скрипти `ring` і `manifold3d-sys`
 замінено заглушками (`--config 'target.<T>.ring_core_0_17_14_.rustc-link-lib=[]'`,
 `…manifold.rustc-link-lib=[]` — ключ `links` дозволяє не запускати build.rs). Перевіряється
 весь Rust-код, але не компіляція C і не лінкування.

@@ -65,8 +65,8 @@ AGPL-3.0. Окремо варто знати:
 - `self_cell` — `Apache-2.0 OR GPL-2.0-only`; використовується за Apache-2.0.
 - `option-ext` — `MPL-2.0` (файлова copyleft, сумісна з AGPL; використовується без змін,
   джерельний код — на crates.io).
-- `manifold-csg-sys` статично збирає C++-бібліотеку **manifold3d** v3.5.3
-  (Apache-2.0) з її залежностями (Clipper2 — BSL-1.0).
+- `manifold3d-sys` статично збирає C++-бібліотеку **manifold** v4.0.0 (Apache-2.0);
+  Clipper2 їй більше не потрібна.
 - `gpui-pre*` (знімок GPUI із Zed) і `gpui-component` — Apache-2.0.
 
 ## 4. Закритий мережевий плагін Bambu Lab — НЕ постачається

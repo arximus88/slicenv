@@ -43,7 +43,7 @@ grep "^test result" /tmp/t.log | awk '{p+=$4; f+=$6} END {print "passed", p, "fa
 - `.cargo/config.toml`: `global-min-publish-age = "3 days"` — `cargo update` не бере щойно опубліковані версії крейтів. Терміновий фікс: `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update <крейт> --precise <версія>`.
 - **Не запускати `cargo fmt --all`**: дерево свідомо не відформатоване, масове форматування — окремий коміт. Форматуй лише свої рядки.
 - Новий лінт clippy не додавати в `CLIPPY_ALLOW` у ci.yml — виправити код. Прибрав останнє місце лінту — прибери його зі списку.
-- Manifold (`manifold-csg-sys`) при першій збірці клонує й збирає C++ з GitHub. Без мережі: `MANIFOLD_CSG_LIB_DIR=<тека з libmanifoldc і libmanifold тієї самої версії>`, для статичних бібліотек ще `MANIFOLD_CSG_LIB_KIND=static`.
+- Manifold (`manifold3d-sys`) при першій збірці клонує й збирає C++ з GitHub. Без мережі: `MANIFOLD3D_LIB_DIR=<тека з libmanifoldc і libmanifold версії 4.0>`, для статичних бібліотек ще `MANIFOLD3D_LIB_KIND=static`.
 
 ## Безпека й дані
 - Тести, рушії й GUI — лише з тимчасовими HOME/XDG_*. Не змінювати `~/.config/BambuStudio`, `~/.config/OrcaSlicer`, `~/.config/slicenv`, `~/.local/share/slicenv`. `slicenv <файл>` відкриває вікно зі справжньою конфігурацією. Як запускати безпечно — skill `real-engine-test`.
