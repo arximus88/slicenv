@@ -88,6 +88,10 @@ OrcaSlicer малює `pick_N.png` лише з дисплеєм; без вікн
 «Зменшити до N %»: шари 0.08–0.28, X/Y і Z, підкладка, спідниця, заборонені зони. Довго, тож ділиться на
 окремі процеси: `SLICENV_FIT_SHARD=1/4` … `4/4`.
 
+`crates/mcp/tests/ready_file_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи читаються готові `.gcode.3mf` обох
+рушіїв: одна й три пластини, A1 mini, сопло 0.6, два філаменти. `SLICENV_READY_FILES=<тека>` лишає ці файли для
+сценаріїв вікна («Готовий файл» нижче).
+
 `crates/mcp/tests/gcode_injection_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи стає назва або рядковий
 параметр із переведенням рядка командою в G-code. Через Slicenv — ні. Для порівняння друкує й поведінку самих
 рушіїв: назва об’єкта з чужого 3MF (Orca) і `filament_type` (обидва) потрапляють у виконувані рядки.
@@ -512,3 +516,15 @@ python3 -I crates/app/verification/live_print.py --binary target/release/slicenv
   --file file.gcode.3mf --output /tmp/live            # сценарії й знімки
 #   … --measure 100                                   # натомість CPU, GPU, пам’ять і кадри
 ```
+
+## Готовий файл
+
+Що це й що зупиняє друк — [READY-FILE.md](READY-FILE.md). Файли бере з рушіїв, принтер фіктивний, головна кнопка діалогу лише
+закриває його, тож нічого не надсилається:
+
+```bash
+SLICENV_READY_FILES=/tmp/ready cargo test -p mcp --test ready_file_engine -- --nocapture
+python3 -I crates/app/verification/ready_file.py --binary target/debug/slicenv --files /tmp/ready --output /tmp/ready-shots
+```
+
+`ui_state`: `shell.file` — `[пластина, скільки їх]`, `null` — готового файлу не відкрито.

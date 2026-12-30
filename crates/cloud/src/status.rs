@@ -11,6 +11,8 @@ pub struct PrinterStatus {
     pub total_layer_num: Option<u32>,
     pub nozzle_temper: Option<f64>,
     pub nozzle_target_temper: Option<f64>,
+    /// Діаметр установленого сопла, мм; принтери з двома соплами цим полем не користуються.
+    pub nozzle_diameter: Option<f64>,
     pub bed_temper: Option<f64>,
     pub bed_target_temper: Option<f64>,
     pub print_error: Option<i64>,
@@ -229,6 +231,7 @@ impl PrinterStatus {
             total_layer_num: uint(&v["total_layer_num"]),
             nozzle_temper: number(&v["nozzle_temper"]),
             nozzle_target_temper: number(&v["nozzle_target_temper"]),
+            nozzle_diameter: number(&v["nozzle_diameter"]).filter(|d| (0.05..3.0).contains(d)),
             bed_temper: number(&v["bed_temper"]),
             bed_target_temper: number(&v["bed_target_temper"]),
             print_error: v["print_error"]
@@ -435,6 +438,10 @@ mod tests {
             &json!({"nozzle_temper":"unknown", "layer_num":"9", "vt_tray":{"id":254,"tray_type":"PLA"},"lights_report":[{"node":"chamber_light","mode":"on"}]}),
         );
         assert_eq!(status.nozzle_temper, None);
+        assert_eq!(status.nozzle_diameter, None);
+        for (value, expected) in [(json!("0.4"), Some(0.4)), (json!(0.6), Some(0.6)), (json!("0"), None), (json!(""), None)] {
+            assert_eq!(PrinterStatus::from_json(&json!({"nozzle_diameter": value})).nozzle_diameter, expected);
+        }
         assert_eq!(status.layer_num, Some(9));
         assert_eq!(status.vt_tray.unwrap().id.as_deref(), Some("254"));
         assert_eq!(status.lights[0].mode, "on");

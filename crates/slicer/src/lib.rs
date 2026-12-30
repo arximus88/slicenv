@@ -21,6 +21,7 @@ pub use cli::{
 };
 pub use cli::{FailureKind, NOTHING_TO_SLICE, PATH_CONFLICT, SAFE_MODE_FAILED_HINT, SliceFailure, explain_failure};
 pub mod object_ids;
+pub mod sliced;
 pub use safe_mode::{
     COMPATIBLE_NOTE, EngineCompat, NO_PROJECT_SETTINGS_NOTE, PlateAssets, Stage, attach_plate_assets,
     engine_compat, engine_crashes_in_safe_mode,

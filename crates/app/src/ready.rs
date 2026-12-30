@@ -61,6 +61,8 @@ pub(crate) enum PrintIs {
 pub(crate) struct Inputs {
     /// На екрані готовий G-code з файлу, а не пластина проєкту.
     pub foreign: bool,
+    /// Це пластина готового `.gcode.3mf`, яку можна надіслати на друк.
+    pub file: bool,
     pub slicing: bool,
     pub engine: EngineIs,
     pub no_work: Option<NoWork>,
@@ -123,7 +125,13 @@ pub(crate) fn step(i: &Inputs) -> Step {
         return Step::Slicing;
     }
     if i.foreign {
-        return Step::Foreign;
+        // Рушій, модель і налаштування проєкту готового файлу не стосуються.
+        return match i.print {
+            _ if !i.file => Step::Foreign,
+            PrintIs::Busy => Step::Sending,
+            PrintIs::Refused => Step::Refused,
+            PrintIs::Ready => Step::Print,
+        };
     }
     // Без рушія немає ні профілів, ні нарізки; встановлюється він довго, тож краще почати одразу.
     if i.engine == EngineIs::Missing {
@@ -290,15 +298,17 @@ impl Workspace {
             (_, Some(PlateStatus::Stale)) => SliceIs::Stale,
             _ => SliceIs::None,
         };
+        let file = self.shown_file().is_some();
         let print = if self.can_send_print() {
             PrintIs::Ready
-        } else if self.cloud.sending || self.slice_recolouring() || self.engine_loading {
+        } else if self.cloud.sending || (!file && (self.slice_recolouring() || self.engine_loading)) {
             PrintIs::Busy
         } else {
             PrintIs::Refused
         };
         Inputs {
             foreign: self.page == Page::Preview && self.preview.as_ref().is_some_and(|p| p.foreign),
+            file,
             // Агент ріже іншу пластину — показана живе своїм життям, про агента каже рядок задач.
             slicing: self.slicing() && !self.agent_slicing_other_plate(),
             engine,
@@ -346,6 +356,9 @@ impl Workspace {
 
     /// Час, вага й пластик нарізаної пластини.
     fn sliced_facts(&self) -> String {
+        if let Some(facts) = self.file_facts() {
+            return facts;
+        }
         let SliceState::Done(out) = &self.slice_state else { return String::new() };
         let tools = self.plate_to_slice().and_then(|n| self.plate_tools(n)).unwrap_or_default();
         // Кілька філаментів — кілька котушок: сума грамів ще нічого не каже.
@@ -792,7 +805,9 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
     let view = ws.ready_view(step);
     let width = ws.project_bar.window.get();
     let progress = (step == Step::Slicing).then(|| ws.slice_progress()).flatten();
-    let several = ws.can_slice_others();
+    // Поверх готового файлу зауваження й дії проєкту були б не про нього.
+    let file = ws.shown_file().is_some();
+    let several = !file && ws.can_slice_others();
 
     let mark = match (step, view.tone) {
         (Step::Slicing | Step::Loading, _) => Some(ui::spinner("ready-spin")),
@@ -825,7 +840,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         });
     // Єдине зауваження вже сказано реченням: лічильник поруч повторив би його.
     let said = usize::from(step == Step::FixSetting);
-    let counter = (step != Step::Slicing && width >= TINY)
+    let counter = (step != Step::Slicing && !file && width >= TINY)
         .then(|| crate::guard_rails::chips(ws, said, cx))
         .flatten();
 
@@ -935,6 +950,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_ready_file_is_printed_without_the_project_or_an_engine() {
+        let file = Inputs {
+            foreign: true,
+            file: true,
+            engine: EngineIs::Missing,
+            no_work: Some(NoWork::Empty),
+            bad_setting: true,
+            slice: SliceIs::None,
+            ..ready()
+        };
+        assert_eq!(step(&file), Step::Print);
+        assert_eq!(step(&Inputs { print: PrintIs::Busy, ..file }), Step::Sending);
+        assert_eq!(step(&Inputs { print: PrintIs::Refused, ..file }), Step::Refused);
+        // Чистий G-code на принтер Bambu не надсилається; нарізка, що триває, важливіша.
+        assert_eq!(step(&Inputs { file: false, ..file }), Step::Foreign);
+        assert_eq!(step(&Inputs { slicing: true, ..file }), Step::Slicing);
+    }
+
+    #[test]
     fn one_spool_is_not_enough_only_for_a_single_filament() {
         assert!(over_spool(1000.1, 1) && over_spool(1200., 0));
         assert!(!over_spool(1000., 1));
@@ -950,6 +984,7 @@ mod tests {
     fn ready() -> Inputs {
         Inputs {
             foreign: false,
+            file: false,
             slicing: false,
             engine: EngineIs::Ready,
             no_work: None,
@@ -976,6 +1011,7 @@ mod tests {
     fn obstacles_are_told_one_at_a_time_in_order() {
         let big = Problem::TooBig { key: key(1), percent: 77.0 };
         let mut i = Inputs {
+            file: false,
             foreign: true,
             slicing: true,
             engine: EngineIs::Missing,

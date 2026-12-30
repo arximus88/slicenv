@@ -65,7 +65,7 @@ fn log(error: &std::io::Error) {
     eprintln!("[prints] the sent job was not recorded: {error}");
 }
 
-fn seen<'a>(dev: &'a DeviceId, status: &'a PrinterStatus, klipper: bool) -> Seen<'a> {
+pub(super) fn seen<'a>(dev: &'a DeviceId, status: &'a PrinterStatus, klipper: bool) -> Seen<'a> {
     let state = status.gcode_state.as_deref();
     let known = |id: &'a Option<String>| id.as_deref().filter(|v| !v.is_empty());
     let ids = [known(&status.subtask_id), known(&status.task_id)];

@@ -55,6 +55,7 @@
 | [research/bambuddy-live-check.md](research/bambuddy-live-check.md) | Віртуальний принтер Bambuddy наживо: `lan-ca.pem`, пошук, надсилання файлу, знахідки |
 | [CLOUD.md](CLOUD.md) | Bambu Cloud: плагін за згодою, сесії, вхід через браузер |
 | [CURRENT-PRINT.md](CURRENT-PRINT.md) | Журнал надісланих файлів: як Slicenv знає, що зараз друкується, де лежать записи й копії, як їх видалити |
+| [READY-FILE.md](READY-FILE.md) | Друк готового `.gcode.3mf`: що читається з файлу, як передається пластина, що зупиняє друк |
 | [LIVE-PRINT.md](LIVE-PRINT.md) | Друк наживо в 3D на «Пристрої»: коли з’являється, що точне, а що оцінка, пам’ять і кадри |
 | [OFFLINE.md](OFFLINE.md) | Режим «Повністю офлайн»: що вимикається, де перевірки, що лишається (LAN, Klipper); `curl` і проксі |
 | [LINUX-CLOUD-PRINT.md](LINUX-CLOUD-PRINT.md) | Друк через інтернет на Linux: Bambu Studio, відкритий плагін, LAN — заміри |
