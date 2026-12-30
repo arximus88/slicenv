@@ -1054,7 +1054,7 @@ pub(crate) fn menu(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<AnyEle
                     .hover(|s| s.bg(z.element_hover))
                     .on_click(cx.listener(move |ws, _, _, cx| ws.press_strip_row(row, cx)))
             });
-            body = body.children(refused.map(&note));
+            body = body.children(refused.map(note));
         }
         body = body.child(note("Друк зупиняється або змінює філамент перед початком цього шару.")).child(ui::divider().my(px(4.)));
     }
