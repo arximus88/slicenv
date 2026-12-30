@@ -2,15 +2,22 @@
 //! властивості, умови друку й дія «взяти для друку» — профіль під поточний принтер і колір.
 //!
 //! Дані — [`slicer::filament_guide`]. Знімки рендеряться на місці (`viewer::specimen`, той
-//! самий «Фото», що показує нарізку) окремим рендерером у фоні, по одному: спершу великий
-//! вибраний, далі обкладинки карток. Кадр в’юпорта на це не чекає; з закриттям вікна
-//! рендерер і знімки звільняються.
+//! самий «Фото», що показує нарізку) окремим рендерером у фоні, по одному: спершу вибраний,
+//! далі обкладинки карток, потім решта кольорів вибраного матеріалу. Кадр в’юпорта на це не
+//! чекає; з закриттям вікна рендерер і знімки звільняються. Кожен колір рендериться раз:
+//! готовий знімок лежить на диску ([`ShotStore`]), доки не зміниться вигляд «Фото».
 
-use std::{collections::HashMap, rc::Rc, sync::Arc, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use gpui::{
     AnyElement, Context, Entity, FontWeight, ObjectFit, RenderImage, ScrollHandle, SharedString, Subscription, Window, div, img,
-    prelude::*, px,
+    AnimationExt as _, prelude::*, px,
 };
 use gpui_component::{
     input::{Input, InputEvent, InputState},
@@ -62,8 +69,20 @@ fn dot_limit(card: f32, colors: usize) -> usize {
     if colors <= slots { slots } else { slots - 2 }
 }
 
+/// Скільки новий знімок проступає поверх попереднього.
+const FADE: Duration = Duration::from_millis(160);
+
 /// Знімок: матеріал, колір (індекс), сторона.
 type ShotKey = (usize, usize, u32);
+
+/// Що готувати далі.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Job {
+    /// Знімок, який зараз на екрані.
+    Show(ShotKey),
+    /// Колір вибраного матеріалу, на який людина, може, натисне: лише на диск, не в пам’ять.
+    Ahead(usize, usize),
+}
 
 /// Профіль поточного принтера для кожного матеріалу каталогу (за індексом).
 type Profiles = Vec<Option<String>>;
@@ -77,9 +96,18 @@ pub struct FilamentGuide {
     profiles: Profiles,
     machine: SharedString,
     shots: HashMap<ShotKey, Arc<RenderImage>>,
+    /// Колір, чий знімок показує картка: поки новий не готовий, лишається попередній.
+    displayed: HashMap<usize, usize>,
+    /// Матеріал, чий знімок щойно змінився: попередній колір і час зміни.
+    fades: HashMap<usize, (usize, Instant)>,
+    /// Кольори, які вже готували наперед (диск може бути недоступний — друга спроба зайва).
+    ahead: HashSet<(usize, usize)>,
+    store: ShotStore,
     renderer: Arc<Mutex<Option<(viewer::Renderer, viewer::specimen::Specimen)>>>,
-    /// Знімок зараз рендериться.
+    /// Знімок зараз рендериться (або читаються збережені).
     busy: bool,
+    /// Читаються збережені знімки: плитки кольору в цю мить лише блимнули б.
+    warming: bool,
     /// Рендерера немає (GPU недоступний) — картки лишаються з кольоровою плиткою.
     no_gpu: bool,
     height: f32,
@@ -120,20 +148,84 @@ fn photo_material(f: &GuideFilament, index: usize) -> viewer::PhotoMaterial {
     m
 }
 
-/// Знімок у BGRA для `RenderImage`.
-fn render_shot(renderer: &Mutex<Option<(viewer::Renderer, viewer::specimen::Specimen)>>, material: viewer::PhotoMaterial, size: u32) -> anyhow::Result<image::RgbaImage> {
-    let mut slot = renderer.lock().unwrap_or_else(|e| e.into_inner());
+type Studio = Mutex<Option<(viewer::Renderer, viewer::specimen::Specimen)>>;
+
+/// Знімки на диску: `<кеш>/catalog/<відбиток рендера>/<матеріал>.jpg`, 640 px, ~30 КБ кожен
+/// (усі 290 кольорів — до 10 МБ). Відбиток — [`viewer::specimen::LOOK`].
+#[derive(Clone)]
+struct ShotStore {
+    root: PathBuf,
+}
+
+impl ShotStore {
+    fn dir(&self) -> PathBuf {
+        self.root.join(format!("{:016x}", viewer::specimen::LOOK))
+    }
+
+    fn path(&self, material: &viewer::PhotoMaterial) -> PathBuf {
+        self.dir().join(format!("{:016x}.jpg", viewer::specimen::shot_key(material)))
+    }
+
+    /// Пошкоджений чи чужий файл — те саме, що відсутній: знімок зробиться знову.
+    fn load(&self, material: &viewer::PhotoMaterial) -> Option<image::RgbaImage> {
+        let bytes = std::fs::read(self.path(material)).ok()?;
+        let shot = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?.into_rgba8();
+        (shot.dimensions() == (PHOTO_PX, PHOTO_PX)).then_some(shot)
+    }
+
+    fn save(&self, material: &viewer::PhotoMaterial, shot: &image::RgbaImage) -> anyhow::Result<()> {
+        let mut jpeg = Vec::new();
+        let rgb = image::DynamicImage::ImageRgba8(shot.clone()).into_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 93).encode_image(&rgb)?;
+        std::fs::create_dir_all(self.dir())?;
+        paths::atomic::write(&self.path(material), &jpeg)?;
+        Ok(())
+    }
+
+    /// Знімки, зроблені з іншим виглядом «Фото» (попередня версія Slicenv), більше не потрібні.
+    fn drop_stale(&self) {
+        let keep = self.dir();
+        for entry in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let ours = name.to_str().is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+            if ours && entry.path() != keep && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                std::fs::remove_dir_all(entry.path()).ok();
+            }
+        }
+    }
+}
+
+/// Знімок 640 px: з диска, а якщо його там немає — рендер і запис на диск.
+fn take_shot(studio: &Studio, store: &ShotStore, material: viewer::PhotoMaterial) -> anyhow::Result<image::RgbaImage> {
+    if let Some(shot) = store.load(&material) {
+        return Ok(shot);
+    }
+    let mut slot = studio.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_none() {
+        store.drop_stale();
         let r = viewer::Renderer::new()?;
         let vases = viewer::specimen::Specimen::new(&r);
         *slot = Some((r, vases));
     }
     let (r, vases) = slot.as_mut().expect("рендерер щойно створено");
-    let mut shot = vases.shot(r, material, size)?;
+    let shot = vases.quick_shot(r, material, PHOTO_PX)?;
+    if let Err(e) = store.save(&material, &shot) {
+        eprintln!("[filament-guide] {e:#}");
+    }
+    Ok(shot)
+}
+
+/// Зображення для GPUI (BGRA) зі стороною `size`.
+fn to_image(shot: &image::RgbaImage, size: u32) -> Arc<RenderImage> {
+    let mut shot = if size == shot.width() {
+        shot.clone()
+    } else {
+        image::imageops::resize(shot, size, size, image::imageops::FilterType::Triangle)
+    };
     for p in shot.pixels_mut() {
         p.0.swap(0, 2);
     }
-    Ok(shot)
+    Arc::new(RenderImage::new(vec![image::Frame::new(shot)]))
 }
 
 fn range(v: [u16; 2], unit: &str) -> String {
@@ -160,7 +252,7 @@ impl FilamentGuide {
             let same = |c: &GuideColor| hex.as_deref().is_some_and(|h| c.hex.len() == 1 && c.hex[0][..7].eq_ignore_ascii_case(h));
             colors[index] = guide[index].colors.iter().position(same).unwrap_or(0);
         }
-        Self {
+        let guide = Self {
             group: 0,
             query,
             selected,
@@ -168,15 +260,56 @@ impl FilamentGuide {
             profiles,
             machine,
             shots: HashMap::new(),
+            displayed: HashMap::new(),
+            fades: HashMap::new(),
+            ahead: HashSet::new(),
+            store: ShotStore { root: paths::cache_dir().join("catalog") },
             renderer: Arc::default(),
-            busy: false,
+            busy: true,
+            warming: true,
             no_gpu: false,
             height: 560.,
             card: CARD_MIN,
             scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
             _sub: sub,
-        }
+        };
+        guide.warm(cx);
+        guide
+    }
+
+    /// Збережені знімки всіх карток — разом, на всіх ядрах: по одному за кадр картки
+    /// з’являлися б чергою.
+    fn warm(&self, cx: &mut Context<Self>) {
+        let loads: Vec<_> = self
+            .colors
+            .iter()
+            .enumerate()
+            .map(|(index, &color)| {
+                let (store, selected) = (self.store.clone(), index == self.selected);
+                cx.background_executor().spawn(async move {
+                    let shot = store.load(&photo_material(&filament_guide()[index], color))?;
+                    let big = selected.then(|| ((index, color, PHOTO_PX), to_image(&shot, PHOTO_PX)));
+                    Some(std::iter::once(((index, color, COVER_PX), to_image(&shot, COVER_PX))).chain(big).collect::<Vec<_>>())
+                })
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let mut shots = Vec::new();
+            for load in loads {
+                shots.extend(load.await.into_iter().flatten());
+            }
+            this.update(cx, |this, cx| {
+                (this.busy, this.warming) = (false, false);
+                this.shots.extend(shots);
+                for index in 0..this.colors.len() {
+                    this.settle(index);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn shown(&self, cx: &Context<Self>) -> Vec<usize> {
@@ -195,32 +328,60 @@ impl FilamentGuide {
             .collect()
     }
 
-    /// Наступний знімок, якого бракує: великий вибраний, потім обкладинки показаних карток.
-    fn next_shot(&self, shown: &[usize]) -> Option<ShotKey> {
+    /// Наступна робота: великий вибраний, обкладинки показаних карток, потім наперед — решта
+    /// кольорів вибраного матеріалу.
+    fn next_job(&self, shown: &[usize]) -> Option<Job> {
         std::iter::once((self.selected, self.colors[self.selected], PHOTO_PX))
             .chain(shown.iter().map(|&i| (i, self.colors[i], COVER_PX)))
             .find(|k| !self.shots.contains_key(k))
+            .map(Job::Show)
+            .or_else(|| {
+                (0..filament_guide()[self.selected].colors.len())
+                    .find(|&c| !self.ahead.contains(&(self.selected, c)) && !self.shots.contains_key(&(self.selected, c, COVER_PX)))
+                    .map(|c| Job::Ahead(self.selected, c))
+            })
     }
 
     fn pump(&mut self, shown: &[usize], cx: &mut Context<Self>) {
         if self.busy || self.no_gpu {
             return;
         }
-        let Some(key) = self.next_shot(shown) else { return };
+        let Some(job) = self.next_job(shown) else { return };
         self.busy = true;
-        let material = photo_material(&filament_guide()[key.0], key.1);
-        let renderer = self.renderer.clone();
+        let (index, color, sizes): (usize, usize, &[u32]) = match job {
+            Job::Show((i, c, PHOTO_PX)) => (i, c, &[COVER_PX, PHOTO_PX]),
+            Job::Show((i, c, _)) => (i, c, &[COVER_PX]),
+            Job::Ahead(i, c) => (i, c, &[]),
+        };
+        let material = photo_material(&filament_guide()[index], color);
+        let (renderer, store) = (self.renderer.clone(), self.store.clone());
         cx.spawn(async move |this, cx| {
-            let shot = cx.background_executor().spawn(async move { render_shot(&renderer, material, key.2) }).await;
+            let made = cx
+                .background_executor()
+                .spawn(async move {
+                    if sizes.is_empty() && store.path(&material).is_file() {
+                        return Ok(Vec::new());
+                    }
+                    let shot = take_shot(&renderer, &store, material)?;
+                    anyhow::Ok(sizes.iter().map(|&s| (s, to_image(&shot, s))).collect::<Vec<_>>())
+                })
+                .await;
             this.update(cx, |this, cx| {
                 this.busy = false;
-                match shot {
-                    Ok(shot) => {
-                        this.shots.insert(key, Arc::new(RenderImage::new(vec![image::Frame::new(shot)])));
+                match made {
+                    Ok(images) => {
+                        this.ahead.insert((index, color));
+                        this.shots.extend(images.into_iter().map(|(s, image)| ((index, color, s), image)));
+                        this.settle(index);
                     }
                     Err(e) => {
                         eprintln!("[filament-guide] {e:#}");
                         this.no_gpu = true;
+                        // Ваза іншого кольору вже нічого не чекає — вибраний колір покаже плитка.
+                        this.displayed.clear();
+                        for i in 0..this.colors.len() {
+                            this.settle(i);
+                        }
                     }
                 }
                 // Кадр сам попросить наступний знімок.
@@ -231,6 +392,20 @@ impl FilamentGuide {
         .detach();
     }
 
+    /// Показує знімок вибраного кольору, якщо він готовий; інакше лишається попередній.
+    fn settle(&mut self, index: usize) {
+        let color = self.colors[index];
+        if !self.shots.contains_key(&(index, color, COVER_PX)) {
+            if self.no_gpu {
+                self.displayed.remove(&index);
+            }
+            return;
+        }
+        if let Some(from) = self.displayed.insert(index, color).filter(|&from| from != color) {
+            self.fades.insert(index, (from, Instant::now()));
+        }
+    }
+
     fn select(&mut self, index: usize, color: Option<usize>, cx: &mut Context<Self>) {
         if self.selected != index {
             self.detail_scroll.set_offset(gpui::Point::default());
@@ -238,6 +413,7 @@ impl FilamentGuide {
         self.selected = index;
         if let Some(color) = color {
             self.colors[index] = color;
+            self.settle(index);
         }
         cx.notify();
     }
@@ -249,20 +425,38 @@ impl FilamentGuide {
         Some((profile, color))
     }
 
-    /// Знімок або, поки його немає, плитка кольору на тому самому папері.
+    /// Знімок; поки нового кольору немає — попередній, а як не було жодного — плитка кольору
+    /// на тому самому папері.
     fn picture(&self, index: usize, size: u32, side: f32, round: fn(gpui::Img) -> gpui::Img) -> gpui::Div {
-        let color = self.colors[index];
-        let shot = self.shots.get(&(index, color, size)).or_else(|| self.shots.get(&(index, color, COVER_PX)));
+        let layer = |color: usize| {
+            let shot = self.shots.get(&(index, color, size)).or_else(|| self.shots.get(&(index, color, COVER_PX)))?;
+            Some(img(shot.clone()).absolute().top_0().left_0().size(px(side)).object_fit(ObjectFit::Cover).map(round))
+        };
+        let displayed = self.displayed.get(&index).copied();
+        let fade = self.fades.get(&index).filter(|(_, at)| at.elapsed() < FADE).copied();
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .size(px(side))
             .bg(gpui::rgb(PAPER))
-            .map(|d| match shot {
-                Some(shot) => d.child(img(shot.clone()).size(px(side)).object_fit(ObjectFit::Cover).map(round)),
-                None => d.child(div().size(px(side * 0.3)).rounded_full().bg(hsla(first_hex(&filament_guide()[index], color)))),
+            .map(|d| match (displayed.and_then(layer), fade) {
+                (Some(shot), Some((from, at))) => {
+                    // Частка від справжнього початку: картка, що з’явилась посеред зміни, не
+                    // починає її спочатку.
+                    let start = at.elapsed().as_secs_f32() / FADE.as_secs_f32();
+                    let id = SharedString::from(format!("guide-fade-{index}-{size}-{from}-{}", displayed.unwrap_or(0)));
+                    d.children(layer(from))
+                        .child(shot.with_animation(id, gpui::Animation::new(FADE), move |shot, t| shot.opacity(t.max(start).min(1.))))
+                }
+                (Some(shot), None) => d.child(shot),
+                (None, _) if self.warming => d,
+                (None, _) => {
+                    let color = first_hex(&filament_guide()[index], self.colors[index]);
+                    d.child(div().size(px(side * 0.3)).rounded_full().bg(hsla(color)))
+                }
             })
     }
 
@@ -685,6 +879,43 @@ mod tests {
         // 38 кольорів: на картці лишається місце для «+N».
         assert_eq!(dot_limit(182., 38), 16);
         assert_eq!(dot_limit(182., 18), 18);
+    }
+
+    #[test]
+    fn shots_survive_on_disk_until_the_look_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ShotStore { root: dir.path().join("catalog") };
+        let cf = index("PLA-CF");
+        let (first, second) = (photo_material(&filament_guide()[cf], 0), photo_material(&filament_guide()[cf], 1));
+        assert!(store.load(&first).is_none());
+        let shot = image::RgbaImage::from_pixel(PHOTO_PX, PHOTO_PX, image::Rgba([105, 57, 142, 255]));
+        store.save(&first, &shot).unwrap();
+        let back = store.load(&first).unwrap();
+        assert!(back.get_pixel(9, 9).0.iter().zip([105u8, 57, 142, 255]).all(|(a, b)| a.abs_diff(b) <= 3));
+        assert!(store.load(&second).is_none(), "інший колір — інший знімок");
+        // Недописаний файл не показується, а робиться знову.
+        std::fs::write(store.path(&second), b"\xff\xd8").unwrap();
+        assert!(store.load(&second).is_none());
+        // Прибираються лише теки з іншим відбитком.
+        let (old, foreign) = (store.root.join("0123456789abcdef"), store.root.join("notes"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&foreign).unwrap();
+        store.drop_stale();
+        assert!(!old.exists() && foreign.exists() && store.load(&first).is_some());
+    }
+
+    /// Два кольори з однаковим ім’ям файлу показували б чужу вазу.
+    #[test]
+    fn every_look_has_its_own_file() {
+        let mut seen: HashMap<u64, viewer::PhotoMaterial> = HashMap::new();
+        for f in filament_guide() {
+            for c in 0..f.colors.len() {
+                let m = photo_material(f, c);
+                let other = seen.insert(viewer::specimen::shot_key(&m), m);
+                assert!(other.is_none_or(|o| o == m), "{} {c}", f.name);
+            }
+        }
+        assert!(seen.len() > 200, "{}", seen.len());
     }
 
     #[test]
