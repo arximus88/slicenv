@@ -3427,5 +3427,6 @@
   "{size:.0} МБ": "{size:.0} MB",
   "Офіційні збірки для Linux x86_64. Нова версія стане поруч зі старою.": "Official builds for Linux x86_64. A new version installs next to the old one.",
   "Офіційні збірки для macOS (DMG). Нова версія стане поруч зі старою.": "Official builds for macOS (DMG). A new version installs next to the old one.",
-  "Офіційні збірки для Windows: без інсталятора й прав адміністратора. Нова версія стане поруч зі старою.": "Official builds for Windows: no installer or administrator rights. A new version installs next to the old one."
+  "Офіційні збірки для Windows: без інсталятора й прав адміністратора. Нова версія стане поруч зі старою.": "Official builds for Windows: no installer or administrator rights. A new version installs next to the old one.",
+  "Власний рушій, менше 2 МБ. Поки що лише показує шари в «Перегляді» до нарізки.": "Slicenv’s own engine, under 2 MB. For now it only shows layers in Preview before slicing."
 }

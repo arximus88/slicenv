@@ -77,14 +77,21 @@ pub(crate) fn executable() -> Option<PathBuf> {
     executable_in(&engine_manager::Dirs::default())
 }
 
+pub(crate) fn installed_version() -> Option<String> {
+    newest_in(&engine_manager::Dirs::default()).map(|(version, _)| version)
+}
+
 fn executable_in(dirs: &engine_manager::Dirs) -> Option<PathBuf> {
+    newest_in(dirs).map(|(_, path)| path)
+}
+
+fn newest_in(dirs: &engine_manager::Dirs) -> Option<(String, PathBuf)> {
     if !SUPPORTED {
         return None;
     }
     engine_manager::installed(dirs, FAMILY)
         .into_iter()
         .max_by_key(|(version, _)| crate::packages::version_key_numbers(version))
-        .map(|(_, path)| path)
 }
 
 /// Значення параметра профілю в мкм: `"0.2"`, `0.2` або `["0.2", …]`. Відсотки й нуль

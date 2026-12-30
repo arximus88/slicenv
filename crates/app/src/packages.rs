@@ -190,6 +190,52 @@ fn installed_state(ws: &Workspace, manifest: &Value, id: String, cx: &mut Contex
         })
         .into_any_element()
 }
+/// Власний рушій Slicenv: поки що малює шари до нарізки, а друкувати ним не можна, тож замість
+/// «Використовувати» — той самий перемикач, що й у налаштуваннях.
+fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
+    let z = zed();
+    let version = crate::fast_preview::installed_version();
+    let offline = ui::offline();
+    let state = if ws.fast_preview_installing {
+        ui::spinner("package-own-installing").into_any_element()
+    } else if version.is_some() {
+        widgets::switch("package-own-on", ws.fast_preview_on())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx)))
+            .into_any_element()
+    } else {
+        ui::ghost_button("package-own-install", Some(IconName::Download), "Встановити")
+            .when(offline, ui::offline_blocked)
+            .when(!offline, |d| d.on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))))
+            .into_any_element()
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .min_h(px(48.))
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(z.border_variant)
+        .bg(z.element.opacity(0.45))
+        .child(gpui::img("app/slicenv.svg").size(px(28.)).flex_none())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_sm().child(format!("Slicenv {}", version.unwrap_or_default()).trim_end().to_owned()))
+                .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(crate::i18n::tr(
+                    "Власний рушій, менше 2 МБ. Поки що лише показує шари в «Перегляді» до нарізки.",
+                ))),
+        )
+        .child(ui::icon_button("package-own-source", IconName::ExternalLink, "Джерело та changelog").on_click(|_, _, cx| {
+            cx.open_url("https://github.com/arximus88/slicenv-engine/releases")
+        }))
+        .child(state)
+}
 /// Менеджер рушіїв (`crate::engine_manager`): Linux — AppImage, Windows — portable zip,
 /// macOS — dmg (на Mac не перевірено).
 pub(crate) const MANAGER_SUPPORTED: bool = true;
@@ -613,6 +659,7 @@ impl Workspace {
         self.open_app_modal(Rc::new(|ws,window,cx|{
             let z=zed();
             let mut rows=div().id("package-list").max_h(px((f32::from(window.viewport_size().height)-300.).clamp(140.,460.))).overflow_y_scroll().flex().flex_col().gap(px(10.));
+            if crate::fast_preview::SUPPORTED {rows=rows.child(own_engine_row(ws,cx));}
             // Кожна родина: найновіша версія відкрито, старші — під «Старші версії (N)».
             let order=ordered_releases(&ws.packages.releases);
             for(position,&ri) in order.iter().enumerate() {
