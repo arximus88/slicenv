@@ -70,9 +70,9 @@ grep "^test result" /tmp/t.log | awk '{p+=$4; f+=$6} END {print "passed", p, "fa
 - Рушій падає на 3MF (OrcaSlicer 2.3.0 CLI на Windows — 0xC0000005 на багатьох файлах) → сумісний режим зі стадіями (`cli.rs`, `safe_mode.rs`), запам’ятовується в `engine-compat.json` у кеші.
 - Батьківський пресет шукається в тому самому вендорі, потім в `OrcaFilamentLibrary` (`presets.rs`). Пошук по всіх вендорах підмінював однойменних службових батьків (Anker).
 
-## Пастки GPUI (gpui-pre 0.3.10, gpui-component 0.8.1)
+## Пастки GPUI (gpui 0.3.0, gpui-component 1.1.0)
 - Zero-copy 3D немає: кадр wgpu читається в зображення (`viewer`). Не шукай `paint_surface` на Linux.
-- Рамку вікна з тінню 20 px малює `Root` gpui-component. Не додавай другу рамку: перемикання `set_client_inset` дає секунди повних перемальовок (`workspace.rs`).
+- Рамку вікна з тінню 20 px і кути малює `Root` gpui-component; радіус — `Theme::window_radius`, задає `theme::apply_resolved`. Не додавай другу рамку: перемикання `set_client_inset` дає секунди повних перемальовок (`workspace.rs`).
 - Довгий текст: контейнер з `max_w(…)` і `whitespace_normal()`.
 - Трикрапка: `min_w_0()` + `truncate()` на дочірньому div. `ui::ghost_button` має `flex_none` і не стискається — для обрізання `ghost_button_bare` + свій дочірній div.
 - Шрифти Windows ширші — лишай запас ширини.
