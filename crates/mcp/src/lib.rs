@@ -13,6 +13,7 @@
 
 pub mod changes;
 mod import;
+mod layer_events;
 mod layers;
 pub mod server;
 pub mod session;
@@ -20,6 +21,7 @@ mod status;
 pub mod oauth;
 pub mod relay;
 pub mod remote;
+pub mod part_ids;
 pub mod plate_fit;
 pub mod render;
 

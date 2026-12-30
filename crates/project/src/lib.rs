@@ -11,8 +11,11 @@ pub mod bounds_cache;
 pub mod history;
 mod hull;
 pub mod orient;
+mod layer_events;
+pub use layer_events::{LayerEventKind, PlateLayerEvent, SAME_Z};
 mod side_files;
 mod object_ops;
+mod plate_ids;
 mod plates;
 mod primitives;
 mod replace;
@@ -26,6 +29,7 @@ pub use add::{
     is_network_path, read_3mf_bytes, read_mesh_file, read_model,
 };
 pub use hull::{HullPlane, convex_hull, hull_planes, pick_plane};
+pub use plate_ids::{PlateView, engine_top_view};
 pub use object_ops::{INCH, connected_components};
 pub use plates::{NewPlate, Placing, PlateChange, PlateContents};
 pub use primitives::{Handy, Primitive};

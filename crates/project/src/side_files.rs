@@ -1,13 +1,12 @@
 //! Файли 3MF, прив’язані до номера пластини чи порядкового номера об’єкта: мініатюри, паузи й
 //! зміни кольору, змінна висота шару, вушка країв, розрізи. Проєкт їх не розбирає, тож зміна
 //! складу пластин чи об’єктів мусить перенумерувати й ці записи.
-use crate::{ObjectId, Plate, Project, XmlContent, XmlNode};
+use crate::{layer_events::CUSTOM_GCODE, ObjectId, Plate, Project, XmlContent, XmlNode};
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, sync::Arc};
 
 type Archive = BTreeMap<String, Arc<[u8]>>;
 
-const CUSTOM_GCODE: &str = "Metadata/custom_gcode_per_layer.xml";
 const SLICE_INFO: &str = "Metadata/slice_info.config";
 const FILAMENT_SEQUENCE: &str = "Metadata/filament_sequence.json";
 const CUT_INFO: &str = "Metadata/cut_information.xml";

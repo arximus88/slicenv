@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{Context, Image, ImageFormat, ObjectFit, SharedString, Task, div, img, prelude::*, px};
+use gpui::{Context, Image, ImageFormat, SharedString, Task, div, prelude::*, px};
 use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 
@@ -32,14 +32,16 @@ pub struct SliceStamp {
     engine: u64,
     settings: u64,
     pub(crate) content: u64,
+    /// Паузи й зміни філаменту на шарах. Окремо від `content`: шарів до нарізки вони не міняють.
+    events: u64,
 }
 
 #[cfg(test)]
 impl SliceStamp {
     /// Штампи, що відрізняються від типового рівно одним полем.
-    pub(crate) fn changed_variants() -> [Self; 4] {
+    pub(crate) fn changed_variants() -> [Self; 5] {
         let base = Self::default();
-        [Self { epoch: 1, ..base }, Self { engine: 1, ..base }, Self { settings: 1, ..base }, Self { content: 1, ..base }]
+        [Self { epoch: 1, ..base }, Self { engine: 1, ..base }, Self { settings: 1, ..base }, Self { content: 1, ..base }, Self { events: 1, ..base }]
     }
 }
 
@@ -110,6 +112,8 @@ pub struct PlateSlicing {
     /// Кеш результатів нарізок за хешем входів (docs/IDEAS.md п. III.7): у пам’яті
     /// на сесію, LRU на кожен відкритий файл; для фонової задачі нарізки — за `Arc`.
     pub(crate) cache: Arc<std::sync::Mutex<crate::slice_cache::SliceCache>>,
+    /// Розібрані події шарів (`layer_actions`).
+    pub(crate) events: crate::layer_actions::EventMemo,
     /// Прокрутка колонки: переживає перебудову сцени при зміні пластини.
     scroll: gpui::ScrollHandle,
 }
@@ -201,7 +205,12 @@ pub(crate) fn changed_plates(before: &project::Project, after: &project::Project
     let mut plates: Vec<u32> = before.plates.iter().chain(&after.plates).map(|p| p.index).collect();
     plates.sort_unstable();
     plates.dedup();
-    plates.retain(|n| shared || plate_content(before, *n) != plate_content(after, *n));
+    let events = before.layer_events_source() != after.layer_events_source();
+    plates.retain(|n| {
+        shared
+            || plate_content(before, *n) != plate_content(after, *n)
+            || events && before.layer_events(*n) != after.layer_events(*n)
+    });
     plates
 }
 
@@ -278,6 +287,7 @@ impl Workspace {
             engine: self.engine_revision,
             settings: self.plate_slicing.settings,
             content: self.plate_content_of(number),
+            events: self.plate_events_stamp(number),
         }
     }
 
@@ -882,16 +892,39 @@ fn status_badge(status: PlateStatus, id: SharedString) -> gpui::AnyElement {
 
 /// Ширина колонки пластин, якщо вона показана (для карток, що стоять поруч).
 pub(crate) fn strip_width(ws: &Workspace) -> Option<f32> {
+    if let Some(count) = ws.file_plate_count() {
+        return (count > 1).then(|| thumb_size(count) + 2. * STRIP_PAD + 2.);
+    }
     let count = ws.plates.iter().filter(|p| p.number > 0).count();
     (count > 1 && ws.path.is_some()).then(|| thumb_size(count) + 2. * STRIP_PAD + 2.)
 }
 
+/// Плитка колонки пластин.
+pub(crate) struct Tile {
+    pub number: u32,
+    pub selected: bool,
+    pub thumb: Option<Arc<Image>>,
+    pub tip: SharedString,
+    pub badge: Option<gpui::AnyElement>,
+    /// Поступ нарізки, %.
+    pub progress: Option<f32>,
+    pub pick: ui::Click,
+}
+
 /// Колонка пластин ліворуч у 3D-області «Перегляду»: мініатюри зі станом нарізки. Одна пластина —
-/// колонки немає. «Нарізати всі» й поступ черги — у смузі під сценою (`ready`).
+/// колонки немає. «Нарізати всі» й поступ черги — у смузі під сценою (`ready`). Поверх шарів
+/// готового файлу — його власні пластини.
 pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<gpui::AnyElement> {
     let width = strip_width(ws)?;
+    let tiles = match ws.file_tiles(cx) {
+        Some(tiles) => tiles,
+        None => project_tiles(ws, cx),
+    };
+    Some(column(ws, width, tiles))
+}
+
+fn project_tiles(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Vec<Tile> {
     ws.ensure_plate_thumbs(cx);
-    let z = zed();
     let plates: Vec<(usize, u32, Option<String>)> = ws
         .plates
         .iter()
@@ -899,18 +932,35 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
         .filter(|(_, p)| p.number > 0)
         .map(|(i, p)| (i, p.number, p.name.clone()))
         .collect();
-    let size = thumb_size(plates.len());
     let statuses: Vec<PlateStatus> = plates.iter().map(|(_, n, _)| ws.plate_status(*n)).collect();
     let active = ws.active_plate;
-    let items = plates.into_iter().zip(statuses).map(|((index, number, name), status)| {
-        let selected = index == active;
-        let thumb = ws.plate_slicing.thumbs.get(&number).and_then(|t| t.1.clone());
+    let tiles = plates.into_iter().zip(statuses).map(|((index, number, name), status)| {
         let title = match &name {
             Some(name) => crate::tr_format!("Пластина {}: {}", number, name),
             None => crate::tr_format!("Пластина {}", number),
         };
         let state = ws.plate_no_work(number).map_or_else(|| status_text(status), crate::plate_checks::no_work_text);
-        let tip: SharedString = format!("{title}\n{state}").into();
+        Tile {
+            number,
+            selected: index == active,
+            thumb: ws.plate_slicing.thumbs.get(&number).and_then(|t| t.1.clone()),
+            tip: format!("{title}\n{state}").into(),
+            badge: Some(status_badge(status, format!("plate-strip-spin-{number}").into())),
+            progress: match status {
+                PlateStatus::Slicing(Some(p)) => Some(f32::from(p)),
+                _ => None,
+            },
+            pick: std::rc::Rc::new(cx.listener(move |this, _, _, cx| this.select_plate(index, cx))),
+        }
+    });
+    tiles.collect()
+}
+
+fn column(ws: &Workspace, width: f32, tiles: Vec<Tile>) -> gpui::AnyElement {
+    let z = zed();
+    let size = thumb_size(tiles.len());
+    let items = tiles.into_iter().map(|tile| {
+        let Tile { number, selected, thumb, tip, badge, progress, pick } = tile;
         div()
             .id(SharedString::from(format!("plate-strip-{number}")))
             .relative()
@@ -930,10 +980,7 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(match thumb {
-                        Some(image) => img(image).size_full().object_fit(ObjectFit::Contain).into_any_element(),
-                        None => ui::icon(IconName::Box).text_color(z.text_muted.opacity(0.5)).into_any_element(),
-                    }),
+                    .child(crate::ready_file::tile_image(thumb)),
             )
             .child(
                 div()
@@ -946,29 +993,22 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
                     .text_color(if selected { z.accent } else { z.text })
                     .child(number.to_string()),
             )
-            .when_some(
-                match status {
-                    PlateStatus::Slicing(Some(p)) => Some(f32::from(p)),
-                    _ => None,
-                },
-                |d, p| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(4.))
-                            .right(px(22.))
-                            .bottom(px(8.))
-                            .child(crate::widgets::progress(p)),
-                    )
-                },
-            )
-            .child(status_badge(status, format!("plate-strip-spin-{number}").into()))
+            .when_some(progress, |d, p| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(4.))
+                        .right(px(22.))
+                        .bottom(px(8.))
+                        .child(crate::widgets::progress(p)),
+                )
+            })
+            .children(badge)
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.select_plate(index, cx)))
+            .on_click(move |e, window, cx| pick(e, window, cx))
     });
 
-    Some(
-        div()
+    div()
             .absolute()
             .top(px(crate::project_bar::BELOW))
             .left(px(12.))
@@ -1000,8 +1040,7 @@ pub(crate) fn strip(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Option<g
                             .children(items),
                     ),
             )
-            .into_any_element(),
-    )
+            .into_any_element()
 }
 
 #[cfg(test)]

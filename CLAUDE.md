@@ -68,6 +68,7 @@ grep "^test result" /tmp/t.log | awk '{p+=$4; f+=$6} END {print "passed", p, "fa
 - Друк через Bambu Cloud із закритого плагіна завжди дає **-26** (`BAMBU_NETWORK_SIGNED_ERROR`, `cloud::PluginError::UNSIGNED_SOFTWARE`): лише програми з підписом Bambu Lab. Друк через інтернет — Bambu Connect (`bambu-connect://import-file`, параметри тільки `path`, `name`, `version`), інакше LAN. На Linux, якщо користувач вибрав відкритий плагін (`cloud::obn`), LAN-друк іде через `start_local_print` у дочірньому процесі `--obn-local-print`, а хмарний — лише з `block_cloud = 0`.
 - OrcaSlicer пише лог у `00000.log` у робочій теці. Прогрес і номер шару — з `--debug 4` (`default_status_callback: percent=…, message=Generating G-code: layer N`), не з `--pipe` (`crates/slicer/src/cli.rs`).
 - Рушій падає на 3MF (OrcaSlicer 2.3.0 CLI на Windows — 0xC0000005 на багатьох файлах) → сумісний режим зі стадіями (`cli.rs`, `safe_mode.rs`), запам’ятовується в `engine-compat.json` у кеші.
+- Bambu Studio CLI читає `custom_gcode_per_layer.xml` (паузи, зміни філаменту на шарі) лише з 3MF, де `Application` починається з «BambuStudio-», інакше мовчки пропускає; копію для рушія позначає `crates/slicer/src/layer_events.rs`. «По об’єктах» OrcaSlicer подій не додає взагалі, Bambu Studio — коли моделей кілька.
 - Батьківський пресет шукається в тому самому вендорі, потім в `OrcaFilamentLibrary` (`presets.rs`). Пошук по всіх вендорах підмінював однойменних службових батьків (Anker).
 
 ## Пастки GPUI (gpui-pre 0.3.10, gpui-component 0.8.1)

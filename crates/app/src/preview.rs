@@ -193,6 +193,11 @@ impl Preview {
         }
     }
 
+    /// G-code, з якого прочитано шари.
+    pub(crate) fn source_path(&self) -> Option<&std::path::Path> {
+        self.source.as_ref().map(|(path, _)| path.as_path())
+    }
+
     /// Шари прочитано з файлу `gcode`.
     pub(crate) fn is_from(&self, gcode: &std::path::Path) -> bool {
         self.source.as_ref().is_some_and(|(path, _)| path == gcode)
@@ -424,8 +429,12 @@ impl Workspace {
         // Прев’ю належить цій нарізці: тій самій пластині й тому самому входу нарізки.
         let target = if foreign { self.job_target() } else { self.job_target().settings().active_plate() };
         let subject = foreign.then(|| gcode.clone());
-        let foreign_name =
-            subject.as_deref().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned());
+        // Пластину готового `.gcode.3mf` спершу треба розпакувати.
+        let packed = self.ready_file.as_ref().filter(|_| foreign).and_then(|file| Some((file.unpacking(&gcode)?, file.title.clone())));
+        let foreign_name = match &packed {
+            Some((_, title)) => Some(title.clone()),
+            None => subject.as_deref().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()),
+        };
         if let Some(mut loaded) = shelved {
             if !photo || loaded.photo.is_some() {
                 // Усе готове: показуємо до наступного кадру, без екрана завантаження.
@@ -466,12 +475,20 @@ impl Workspace {
             target,
             move || {
                 let _total = paths::profile::Span::new("preview::load");
+                if let Some(((package, plate), _)) = &packed {
+                    slicer::sliced::unpack(package, *plate, &gcode, || cancel.check().is_err())?;
+                }
                 // До читання: файл, переписаний посередині, не збіжиться зі знімком.
                 let stamp = file_stamp(&gcode);
                 let toolpath = {
                     let _s = paths::profile::Span::new("preview::parse_gcode");
-                    gcode::parse_file_cancellable(&gcode, &cancel)?
+                    gcode::parse_file_cancellable(&gcode, &cancel)
                 };
+                if packed.is_some() {
+                    // Усе прочитано; для Klipper і повернення до пластини є сам файл.
+                    std::fs::remove_file(&gcode).ok();
+                }
+                let toolpath = toolpath?;
                 // Будь-який текст «розбирається»: у ньому просто немає рухів.
                 anyhow::ensure!(!foreign || toolpath.segments.iter().any(|s| s.is_extrusion), "немає рухів друку");
                 cancel.check()?;
@@ -524,7 +541,7 @@ impl Workspace {
                 Err(err) => {
                     eprintln!("[preview] G-code: {err:#}");
                     if let Some(name) = foreign_name {
-                        this.error = Some(crate::tr_format!("«{name}» — не G-code або файл пошкоджено: рухів друку в ньому немає.").into());
+                        this.error = Some(crate::tr_format!("«{name}» — не G-code або файл пошкоджено: прочитати рухи друку не вдалося.").into());
                         return;
                     }
                     this.error = Some(crate::i18n::tr("G-code не прочитано: файл зник або пошкоджений. Наріжте модель ще раз.").into());
@@ -1661,7 +1678,7 @@ fn legend_section(
 }
 
 /// Рядок підсумку: підпис ліворуч, значення праворуч.
-fn stat_row(label: &str, value: String) -> gpui::Div {
+pub(crate) fn stat_row(label: &str, value: String) -> gpui::Div {
     let z = zed();
     div()
         .flex()
@@ -1753,7 +1770,8 @@ fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
 /// з одною пластиною «Загальна оцінка» вище і так усе проєкту. Порожньо — поки жодної
 /// нарізаної нема: сум нема, і список «не нарізано» нічого б не уточнив.
 fn all_plates_section(ws: &mut Workspace, cx: &mut Context<Workspace>) -> Vec<gpui::AnyElement> {
-    if crate::plate_strip::strip_width(ws).is_none() {
+    // Поверх шарів готового файлу зведення проєкту було б не про нього.
+    if ws.preview.as_ref().is_some_and(|p| p.foreign) || crate::plate_strip::strip_width(ws).is_none() {
         return Vec::new();
     }
     ws.ensure_plate_stats(cx);
@@ -1942,6 +1960,8 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
     }
 
     let photo = preview.photo_on();
+    let foreign = preview.foreign;
+    let file_rows = ws.file_section(cx);
     if photo {
         legend = crate::photo_mode::panel(ws, cx);
     }
@@ -1954,6 +1974,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                 .min_h_0()
                 .overflow_y_scroll()
                 .pb(px(12.))
+                .children(file_rows)
                 .when(!photo && !contours, |d| d.child(ui::prop_row("Схема кольорів", preview.scheme.clone())))
                 .children(legend)
                 .when(!photo && !contours, |d| d.child(ui::ghost_button("preview-show-all", Some(IconName::Eye), "Показати всі типи ліній")
@@ -1977,7 +1998,8 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                         .child(crate::i18n::tr("↑ ↓ — шар, ← → — рух у шарі (Shift — по 10). Клік по типу лінії ховає його.")),
                 )),
         )
-        .child(
+        // Готовий G-code вже лежить у файлі: експортувати нічого.
+        .when(photo || !foreign, |dock| dock.child(
             div()
                 .flex()
                 .flex_none()
@@ -1997,7 +2019,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                         )
                     }
                 }),
-        )
+        ))
         .into_any_element()
 }
 

@@ -74,9 +74,23 @@ SLICENV_EDIT_MONKEY_STEPS=20000 cargo test -p project --test edit_monkey -- --ig
 `crates/slicer/tests/layer_ranges_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — діапазон висот без
 `layer_height`, на якому самі рушії падають із сигналом 11: нарізається, стінки й заповнення діють до верху деталі.
 
+<a id="object-ids"></a>
+`crates/mcp/tests/object_ids_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`; типово — найновіший керований
+рушій кожного виду) — номер деталі однаковий у мітках G-code, `slice_info.config` і `pick_N.png` та належить
+деталі, яка стоїть на цьому місці в проєкті: копії, дві пластини, 64 деталі, налаштування об’єкта, друк по
+об’єктах, сумісний режим. Номери веде рушій, а чиї вони — `mcp::part_ids` дізнається з місця зовнішніх стінок.
+Якщо певності немає (деталі одна над одною, понад 64), `slicer::object_ids::skippable_ids` порожній. Тут же —
+що всі копії об’єкта дістають його налаштування й у проєкті, створеному в Slicenv (`copy_settings.rs`).
+OrcaSlicer малює `pick_N.png` лише з дисплеєм; без вікна на робочому столі —
+`WLR_BACKENDS=headless cage -- <команда>` із власним `XDG_RUNTIME_DIR`.
+
 `crates/mcp/tests/fit_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи ріже рушій модель, яку зменшила порада
 «Зменшити до N %»: шари 0.08–0.28, X/Y і Z, підкладка, спідниця, заборонені зони. Довго, тож ділиться на
 окремі процеси: `SLICENV_FIT_SHARD=1/4` … `4/4`.
+
+`crates/mcp/tests/ready_file_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи читаються готові `.gcode.3mf` обох
+рушіїв: одна й три пластини, A1 mini, сопло 0.6, два філаменти. `SLICENV_READY_FILES=<тека>` лишає ці файли для
+сценаріїв вікна («Готовий файл» нижче).
 
 `crates/mcp/tests/gcode_injection_engine.rs` (ті самі `SLICENV_REGRESSION_ENGINES`) — чи стає назва або рядковий
 параметр із переведенням рядка командою в G-code. Через Slicenv — ні. Для порівняння друкує й поведінку самих
@@ -293,6 +307,7 @@ PNG без вікна: `cargo run --release -p viewer --example gcode_preview --
 | Змінна | Що дає |
 |---|---|
 | `SLICENV_FAKE_PRINTER=1` (`=idle`) | один хмарний принтер зі статусом, історією, мініатюрою |
+| `SLICENV_FAKE_PRINTER=print`, `SLICENV_FAKE_PRINT=…` | фіктивний друк найновішого запису журналу, [нижче](#друк-наживо-в-3d) |
 | `SLICENV_FAKE_PRINT_MODEL=<код>` | разом із `SLICENV_FAKE_PRINTER`: діалог друку вважає, що файл нарізано для цієї моделі (`N7`, `C12`…) — попередження про іншу модель |
 | `SLICENV_FAKE_PRINTERS=N` | ще N−1 фіктивних принтерів (масштаб списку доку) |
 | `SLICENV_FAKE_FOUND=N` | N «знайдених у мережі» Bambu (LAN вимкнено) |
@@ -472,3 +487,67 @@ cargo run --release -p gcode --example rhythm -- plate_1.gcode   # скільк�
 - **Гістограма**: найдовший шар рядка, шкала — 99-й процентиль без першого шару й замін філаменту.
 - **Час від початку** приведено до повного часу з нарізки, щоб останній шар збігався зі статистикою.
 - `ui_state`: `shell.strips` (`open` — смуги шарів і ходів, `menu` — рядок меню), `shell.strip_blocks`.
+
+### Паузи на шарі
+
+`crates/project/src/layer_events.rs` — запис у `Metadata/custom_gcode_per_layer.xml`, `crates/app/src/layer_actions.rs` — дії
+меню смуги, `crates/mcp/src/layer_events.rs` — звірка з готовим G-code, `crates/slicer/src/layer_events.rs` — позначка для Bambu Studio.
+
+```bash
+# Справжні рушії (близько 10 с на рушій): SLICENV_REGRESSION_ENGINES="bambu=<AppRun>;orca=<AppRun>"
+cargo test -p mcp --test layer_events_engine -- --nocapture
+python3 -I crates/app/verification/layer_events.py --binary target/debug/slicenv --engine <Bambu AppRun> --orca <Orca AppRun> \
+    --preview <тека з slicenv-engine і slicenv-preview> --output /tmp/events
+```
+
+Перевірено 30.12.2026 на Bambu Studio 02.07.01.62, OrcaSlicer 2.4.2 і 2.5.0 (Linux):
+
+- **Пауза** стоїть на початку шару з цією висотою; команду рушій бере з `machine_pause_gcode` профілю, а не з файлу
+  (A1 — `M400 U1`, Voron — `PAUSE`). Те саме — на всіх стадіях сумісного режиму.
+- **Зміна філаменту** (`type="2"`) працює, коли в проєкті є щонайменше два філаменти, а моделі пластини друкуються одним.
+  Зміна кольору (`type="0"`) лишає в G-code порожню позначку, тому в меню її немає, а після нарізки є попередження.
+- **Висоти немає серед шарів** — рушій бере сусідній шар. Подію вище за модель OrcaSlicer ставить на останній шар, Bambu
+  Studio пропускає. Обидва випадки називає попередження після нарізки.
+- **Порядок «По об’єктах»** — OrcaSlicer подій не додає взагалі, Bambu Studio — коли моделей кілька; меню пояснює це замість дії.
+- **Bambu Studio** читає файл лише з 3MF із `Application` «BambuStudio-…»; копія для рушія отримує цю позначку.
+
+## Друк наживо в 3D
+
+Що це й межі — [LIVE-PRINT.md](LIVE-PRINT.md). Фіктивний принтер (`crates/app/src/device/fake.rs`) «друкує» файл із журналу за
+часом його шарів. Лише з тимчасовими HOME/XDG:
+
+```bash
+cargo run -p prints --example seed -- TEST00000000 Wave_plate_1 Wave 1 file.gcode.3mf
+SLICENV_FAKE_PRINTER=print SLICENV_FAKE_PRINT=speed=60,pause=20 SLICENV_CLOUD_OFF=1 SLICENV_LAN_OFF=1 \
+  SLICENV_UPDATE_CHECK=off cargo run -p app
+```
+
+| `SLICENV_FAKE_PRINT` (через кому) | Що робить |
+|---|---|
+| `speed=60` | друк у 60 разів швидший; прискорюється й оцінка місця в шарі |
+| `from=100` | починає з шару 100, як після перезапуску програми посеред друку |
+| `pause=20` | пауза на початку шару 20 |
+| `fail=50` | друк зупиняється з помилкою на шарі 50 |
+| `layers=12` | принтер називає іншу кількість шарів: файл не збігається, моделі немає |
+
+Із `speed` чи `from` час, що лишився, не повідомляється: журнал відкинув би друк, який триває довше, ніж минуло від
+надсилання. «Пауза», «Продовжити» й «Зупинити» діють. Після завершення чи відмови запис журналу закрито: для нового запуску — знову
+`seed`. `SLICENV_FAKE_PRINTER=1` показує друк, якого в журналі немає.
+
+```bash
+python3 -I crates/app/verification/live_print.py --binary target/release/slicenv --seed target/release/examples/seed \
+  --file file.gcode.3mf --output /tmp/live            # сценарії й знімки
+#   … --measure 100                                   # натомість CPU, GPU, пам’ять і кадри
+```
+
+## Готовий файл
+
+Що це й що зупиняє друк — [READY-FILE.md](READY-FILE.md). Файли бере з рушіїв, принтер фіктивний, головна кнопка діалогу лише
+закриває його, тож нічого не надсилається:
+
+```bash
+SLICENV_READY_FILES=/tmp/ready cargo test -p mcp --test ready_file_engine -- --nocapture
+python3 -I crates/app/verification/ready_file.py --binary target/debug/slicenv --files /tmp/ready --output /tmp/ready-shots
+```
+
+`ui_state`: `shell.file` — `[пластина, скільки їх]`, `null` — готового файлу не відкрито.
