@@ -18,7 +18,7 @@
     },
     "conformal_infill": {
       "label": "Preenchimento conformal",
-      "tooltip": "Faz o preenchimento esparso acompanhar o contorno de cada camada em vez de usar um único conjunto de linhas paralelas. Em formas alongadas ou curvas, as linhas irradiam de um centro. Aplica-se a Zig Zag, Cross Zag, Retilíneo, Retilíneo alinhado e Locked Zag."
+      "tooltip": "Faz o preenchimento esparso acompanhar o contorno de cada camada em vez de usar um único conjunto de linhas paralelas. Em formas alongadas ou curvas, as linhas irradiam de um centro. Aplica-se a Zigue-Zague, Zague Cruzado, Retilíneo, Retilíneo alinhado e à textura do Zague Travado."
     },
     "conformal_link_flip_layers": {
       "label": "Camadas reversas",
@@ -45,7 +45,7 @@
     },
     "conformal_stagger": {
       "label": "Alternância de camadas",
-      "tooltip": "Como camadas vizinhas são deslocadas. Desativado empilha o mesmo padrão. Alternar mantém as mesmas direções de linha, mas conecta cada linha à vizinha do lado oposto, melhorando a adesão entre camadas.",
+      "tooltip": "Como camadas vizinhas são deslocadas. Desligado empilha o mesmo padrão. Alternar mantém as mesmas direções de linha, mas conecta cada linha à vizinha do lado oposto, melhorando a adesão entre camadas.",
       "enum_labels": [
         "",
         "Alternar"
@@ -68,7 +68,7 @@
     },
     "default_nozzle_volume_type": {
       "tooltip": "Tipo padrão de volume de bico para as extrusoras desta impressora",
-      "label": "Tipo padrão de volume do bico."
+      "label": "Tipo padrão de volume do bico"
     },
     "diameter_limit": {
       "tooltip": "diameter_limit"
@@ -168,12 +168,12 @@
     "host_type": {
       "enum_labels": [
         "PrusaLink",
-        "OctoPrint",
-        "Duet",
-        "FlashAir",
-        "AstroBox",
-        "Repetier",
-        "AstroBox",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
         "Repetier",
         "",
         "",
@@ -318,7 +318,7 @@
     },
     "high_precision_gcode": {
       "label": "G-code de alta precisão (experimental)",
-      "tooltip": "Grava X, Y, Z, I e J com 4 casas decimais em vez de 3, e E com 6 em vez de 5, para reduzir erros de arredondamento no G-code. Com distâncias E relativas, o erro de arredondamento de cada movimento também se acumula no seguinte. Suportes são removidos após a impressão, então mantêm a precisão padrão. Isso pode ajudar a estabilizar a extrusão com bicos pequenos (ex.: 0,2 mm) e camadas finas (ex.: 0,08 mm ou menos), onde cada movimento extruda tão pouco material que os erros de arredondamento pesam mais. O efeito depende muito de quão bem o restante das configurações está ajustado e pode ser difícil de notar sem um perfil bem calibrado. O arquivo G-code fica cerca de 10% maior, o que pode deixar mais lentas impressoras que interpretam G-code devagar."
+      "tooltip": "Grava X, Y, Z, I e J com 4 casas decimais em vez de 3, e E com 6 em vez de 5, para reduzir erros de arredondamento no G-code. Com distâncias E relativas, o erro de arredondamento de cada movimento também é compensado no movimento seguinte. Suportes são removidos após a impressão, então mantêm a precisão padrão. Isso pode ajudar a estabilizar a extrusão com bicos pequenos (ex.: 0,2 mm) e camadas finas (ex.: 0,08 mm ou menos), onde cada movimento extruda tão pouco material que os erros de arredondamento pesam mais. O efeito depende muito de quão bem o restante das configurações está ajustado e pode ser difícil de notar sem um perfil bem calibrado. O arquivo G-code fica cerca de 10% maior, o que pode deixar mais lentas impressoras que interpretam G-code devagar."
     },
     "infill_anchor": {
       "enum_labels": [
