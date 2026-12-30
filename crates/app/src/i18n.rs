@@ -266,12 +266,13 @@ pub fn tr_rendered(rendered: &str) -> String {
         .unwrap_or_else(|| rendered.into())
 }
 /// Найдовший шаблон словника, під який підходить текст. Шаблони майже без сталого тексту
-/// (`{}`, `{a}: {b}`) не розглядаються — вони підійшли б до будь-чого.
+/// (`{}`, `{a}: {b}`) не розглядаються — вони підійшли б до будь-чого. Українська кома в дробах
+/// (`{z:.2}`) стає крапкою.
 fn match_template(strings: &HashMap<String, String>, rendered: &str) -> Option<String> {
     strings
         .iter()
         .filter(|(source, _)| source.contains('{') && source.chars().count() >= 24)
-        .filter_map(|(source, translated)| Some((source.len(), format_into(source, translated, rendered)?)))
+        .filter_map(|(source, translated)| Some((source.len(), format_with(source, translated, rendered, |v| v.replace(',', "."))?)))
         .max_by_key(|(len, _)| *len)
         .map(|(_, text)| text)
 }

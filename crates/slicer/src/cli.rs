@@ -634,6 +634,23 @@ pub fn slice_with_engine_cancellable(
             }
         }
     };
+    let request = if is_stl(&request.input) {
+        request
+    } else {
+        let selection = &request.selection;
+        let mut profiles = project_settings.clone();
+        profiles.insert("printer_settings_id".into(), json!(selection.machine));
+        profiles.insert("print_settings_id".into(), json!(selection.process));
+        profiles.insert("filament_settings_id".into(), json!([selection.filament]));
+        match crate::studio_mark::with_studio_mark(&request.input, &work.join("input-marked"), engine.kind, &info.version, &profiles) {
+            Ok(Some(input)) => SliceRequest { input, ..request },
+            Ok(None) => request,
+            Err(e) => {
+                eprintln!("[slice] позначка Bambu Studio: {e:#}");
+                request
+            }
+        }
+    };
     drop(rewrite_span);
     let selection = &request.selection;
     let write_span = paths::profile::Span::new("slice::write_configs");
@@ -642,6 +659,9 @@ pub fn slice_with_engine_cancellable(
         printer_model_id: store.machine_model_id(&selection.machine).unwrap_or_default(),
         filament_colours: project_colours(&request.input),
     };
+    if resolves_inherits(engine.kind, &info.version) {
+        machine.remove("inherits");
+    }
     let files = [
         ("machine.json", machine),
         ("process.json", process),
@@ -740,6 +760,15 @@ pub fn slice_with_engine_cancellable(
             }
         }
     }
+}
+
+/// OrcaSlicer від 2.5 сам розгортає профіль з `inherits`: шукає основу в теці `system` свого каталогу
+/// даних, якої під час нарізки немає, і відмовляє з кодом −5. Наш профіль уже розгорнутий, тож
+/// основа йому не потрібна. Старіші версії й Bambu Studio без неї відмовляють з кодом −16.
+fn resolves_inherits(kind: EngineKind, version: &str) -> bool {
+    let mut parts = crate::version_number(version).split(['.', '-']).map(|p| p.parse::<u32>().ok());
+    let number = (parts.next().flatten(), parts.next().flatten());
+    kind == EngineKind::Orca && matches!(number, (Some(major), Some(minor)) if (major, minor) >= (2, 5))
 }
 
 /// Порада, коли не допоміг і сумісний режим: не вимога, а варіант.
@@ -1428,6 +1457,17 @@ mod tests {
         assert_eq!(waiter.stage().as_deref(), Some("Generating perimeters"));
         waiter.cancel();
         assert!(waiter.is_cancelled() && !engine.is_cancelled());
+    }
+
+    #[test]
+    fn only_new_orca_resolves_the_parent_itself() {
+        for version in ["2.5.0", "2.5.0-beta", "OrcaSlicer 2.5.1", "3.0.0", "2.10.0"] {
+            assert!(resolves_inherits(EngineKind::Orca, version), "{version}");
+        }
+        for version in ["2.4.2", "2.3.0", "", "nightly"] {
+            assert!(!resolves_inherits(EngineKind::Orca, version), "{version}");
+        }
+        assert!(!resolves_inherits(EngineKind::Bambu, "02.07.01.62"));
     }
 
     #[test]

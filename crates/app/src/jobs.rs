@@ -32,10 +32,12 @@ pub enum JobKind {
     Thumbnails,
     McpEdit,
     McpSlice,
+    /// Модель поточного друку на «Пристрої».
+    LivePrint,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 12] = [
+    pub const ALL: [JobKind; 13] = [
         JobKind::Open,
         JobKind::Slice,
         JobKind::GcodePreview,
@@ -48,6 +50,7 @@ impl JobKind {
         JobKind::Thumbnails,
         JobKind::McpEdit,
         JobKind::McpSlice,
+        JobKind::LivePrint,
     ];
 
     /// Типова позначка в рядку стану (ключ перекладу); `None` — тиха задача.
@@ -63,7 +66,7 @@ impl JobKind {
             JobKind::Replace => "Замінюю сітки…",
             JobKind::McpEdit => "AI-агент редагує…",
             JobKind::McpSlice => "AI-агент нарізає…",
-            JobKind::ToolpathBuild | JobKind::Thumbnails => return None,
+            JobKind::ToolpathBuild | JobKind::Thumbnails | JobKind::LivePrint => return None,
         })
     }
 

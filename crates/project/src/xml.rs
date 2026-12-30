@@ -106,7 +106,18 @@ impl XmlNode {
             out.push(' ');
             out.push_str(key);
             out.push_str("=\"");
-            out.push_str(&quick_xml::escape::escape(value));
+            // Перенос рядка й табуляцію в атрибуті читач XML перетворив би на пробіл: багаторядковий
+            // G-code зливався б в один рядок.
+            for part in quick_xml::escape::escape(value).split_inclusive(['\n', '\r', '\t']) {
+                let (text, end) = match part.as_bytes().last() {
+                    Some(b'\n') => (&part[..part.len() - 1], "&#10;"),
+                    Some(b'\r') => (&part[..part.len() - 1], "&#13;"),
+                    Some(b'\t') => (&part[..part.len() - 1], "&#9;"),
+                    _ => (part, ""),
+                };
+                out.push_str(text);
+                out.push_str(end);
+            }
             out.push('"');
         }
         if self.children.is_empty() {

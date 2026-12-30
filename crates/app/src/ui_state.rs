@@ -107,11 +107,16 @@ impl Workspace {
                 (_, true) => "file",
                 _ => "slice",
             }),
+            // Готовий `.gcode.3mf`: показана пластина й скільки їх у файлі.
+            "file": self.shown_file().map(|(_, plate)| json!([plate.number, self.file_plate_count()])),
             "layer_count": self.preview.as_ref().map(|p| p.toolpath.layer_count()),
             "instant_drawing": self.instant.drawing(),
             // Смуги шарів і ходів: чи розгорнуто, рядок меню, завжди показані блоки.
             "strips": self.strips.state(),
+            "layer_events": self.layer_events_state(),
+            "warnings": self.after_slice_messages(),
             "strip_blocks": self.preferences.strip_blocks,
+            "live": self.cloud.live.state(),
             "photo": self.preview.as_ref().is_some_and(|p| p.photo_on()),
             "sliced": matches!(self.slice_state, crate::workspace::SliceState::Done(_)),
             "modal": self.modal.is_some(),

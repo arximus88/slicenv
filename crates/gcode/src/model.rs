@@ -289,6 +289,8 @@ pub struct GcodeStats {
     /// `; total filament change = N` — кількість змін філаменту (OrcaSlicer).
     pub total_filament_changes: Option<u32>,
     pub max_z_height: Option<f32>,
+    /// Індекси шарів, на яких друк зупиняється паузою.
+    pub pauses: Vec<usize>,
     pub filament_density: Vec<f32>,
     pub filament_diameter: Vec<f32>,
     pub config: HashMap<String, String>,

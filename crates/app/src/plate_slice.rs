@@ -137,6 +137,8 @@ impl SliceWork {
         output.warnings.extend(substitutions);
         if let Some(project) = &snapshot.project {
             mcp::plate_fit::add_warnings(&mut output, project, plate, volume.as_ref());
+            let _s = paths::profile::Span::new("slice::part_ids");
+            mcp::part_ids::attach(&output, project, plate, volume.as_ref());
         }
         cancellation.check()?;
         // Сумісний режим: архів зібрав Slicenv без мініатюр рушія. Принтер і Bambu
