@@ -2414,6 +2414,51 @@ mod tests {
         assert!(corner - wall < 14.0, "кут густіший за стінку: R − G {corner:.1} проти {wall:.1}");
     }
 
+    /// Товстий прозорий не чорніє, як кольорове скло: з глибини повертається молочне світло свого
+    /// кольору (бенчі з Bambu PETG Translucent), а лінії шарів видно на поверхні.
+    #[test]
+    fn photo_thick_clear_is_milky_and_shows_layers() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_thick_clear") else {
+            return;
+        };
+        // Суцільний брусок 10 × 6 мм: лінії впритул уздовж X.
+        let mut g = String::from("M83\n");
+        for layer in 0..15 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            for line in 0..15 {
+                let y = 100.0 + 0.4 * line as f32;
+                let _ = writeln!(g, "G0 X100 Y{y:.1}\nG1 X110 Y{y:.1} E0.3");
+            }
+        }
+        let built = gcode::parse(&g).unwrap().build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let blue = crate::photo::material::parse_hex("#61B0FF").unwrap();
+        let clear = table.resolve(table.index_of("translucent").unwrap(), blue);
+        r.set_photo(Some(PhotoSettings { materials: vec![clear], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.set_angles(-90.0, 5.0);
+        camera.target = glam::Vec3::new(105.0, 100.0, 1.5);
+        camera.distance = 6.0;
+        let (w, h) = (240u32, 200u32);
+        let px = r.render(w, h, &camera);
+        let at = |x: u32, y: u32, c: usize| f64::from(px[((y * w + x) * 4) as usize + c]);
+        let area = || (70..130).flat_map(|y| (60..180).map(move |x| (x, y)));
+        let mean = |c: usize| area().map(|(x, y)| at(x, y, c)).sum::<f64>() / area().count() as f64;
+        let (red, blue) = (mean(2), mean(0));
+        assert!(blue > 80.0, "брусок не в кадрі: синій {blue:.0}");
+        // Було 0.13: насичений темно-синій, як лите скло; тепер ≈ 0.32.
+        assert!(red > 0.2 * blue, "товстий прозорий — темне скло: червоний {red:.0} проти синього {blue:.0}");
+        // Тон рядків різний: лінії шарів не злилися в гладку поверхню.
+        let rows: Vec<f64> = (70..130).map(|y| (60..180).map(|x| at(x, y, 1)).sum::<f64>() / 120.0).collect();
+        let avg = rows.iter().sum::<f64>() / rows.len() as f64;
+        let spread = (rows.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / rows.len() as f64).sqrt();
+        assert!(spread > 1.0, "шарів не видно: {spread:.2}");
+    }
+
     /// Горбик шва посеред прямої стінки, матовий, зблизька спереду. Еліпсоїд горбика вищий
     /// за шар (як усі валики) і звисає в канавку шару нижче; зі справжньою нормаллю
     /// еліпсоїда його низ дивився вниз і під кожним горбиком лягала чорна риска. Тепер у
