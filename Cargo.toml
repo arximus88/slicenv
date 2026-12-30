@@ -34,9 +34,9 @@ gpui = { package = "gpui-pre", version = "=0.3.10" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["wayland", "x11", "font-kit"] }
 image = { version = "0.25", default-features = false }
 pollster = "0.4"
-quick-xml = "0.42"
+quick-xml = "0.43"
 serde_json = { version = "1", features = ["preserve_order"] }
-stl_io = "0.8"
+stl_io = "0.11"
 wgpu = "30.0.1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 viewer = { path = "crates/viewer" }
