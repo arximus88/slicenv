@@ -448,10 +448,15 @@ impl Workspace {
         let repaint = live.look != Some(look);
         live.look = Some(look);
         let (shown, first) = (live.frame_size, live.frame.is_none());
+        let paused = live.progress().is_some_and(|p| !p.is_moving());
         let Some(model) = live.model_mut() else { return };
         if repaint {
             model.renderer.set_light_theme(look.0);
             model.renderer.set_scene_background(look.1);
+            model.dirty = true;
+        }
+        if model.paused != paused {
+            model.paused = paused;
             model.dirty = true;
         }
         if (resized || first) && !model.camera_moved {
@@ -461,6 +466,7 @@ impl Workspace {
         let wanted = model.dirty || first || shown != (size[0], size[1]);
         if matches!(ready, Ok(None)) && wanted && !model.renderer.has_pending_frame() {
             let _span = paths::profile::Span::new("live::frame");
+            model.mark_head((size[0], size[1]), scale);
             ready = model.renderer.submit_frame(size[0], size[1], &model.camera).and_then(|sent| {
                 model.dirty &= !sent;
                 model.renderer.wait_frame(Duration::from_millis(8))
