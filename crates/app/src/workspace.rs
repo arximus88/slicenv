@@ -229,6 +229,7 @@ pub struct Workspace {
     /// Нарізки кожної пластини, черга «Нарізати всі», мініатюри (`plate_strip`).
     pub(crate) plate_slicing: crate::plate_strip::PlateSlicing,
     pub(crate) checks: crate::plate_checks::PlateChecks,
+    pub(crate) scene_labels: crate::scene_labels::SceneLabels,
 
     pub preview: Option<Preview>,
     /// Прочитані «Перегляди» пластин, з яких щойно пішли.
@@ -685,6 +686,7 @@ impl Workspace {
             slice_revision: 0,
             plate_slicing: Default::default(),
             checks: Default::default(),
+            scene_labels: Default::default(),
             preview: None,
             preview_shelf: Default::default(),
             photo_memory: None,

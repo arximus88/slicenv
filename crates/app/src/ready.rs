@@ -16,6 +16,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, Window, div,
 use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 use mcp::plate_fit::NoWork;
+use project::Instability;
 use settings::guard::{Issue, Severity};
 
 use crate::{
@@ -106,6 +107,8 @@ impl Step {
             Step::Fix(Problem::TooBig { .. }) => "too-big",
             Step::Fix(Problem::Outside { .. }) => "outside",
             Step::Fix(Problem::Overlap { .. }) => "overlap",
+            Step::Fix(Problem::Unstable { why: Instability::Tips, .. }) => "tips",
+            Step::Fix(Problem::Unstable { why: Instability::Narrow, .. }) => "narrow",
             Step::Refused => "refused",
             Step::Sending => "sending",
             Step::Print => "print",
@@ -145,7 +148,9 @@ pub(crate) fn step(i: &Inputs) -> Step {
     }
     // Те, чого не буде в друку або що надрукується одне в одному, — і після вдалої нарізки:
     // інакше смуга кликала б друкувати зіпсоване.
-    if let Some(problem) = i.problem {
+    // Нестійкість — порада до нарізки; після неї вона є серед зауважень, а друкувати можна.
+    let advice = matches!(i.problem, Some(Problem::Unstable { .. })) && i.slice == SliceIs::Fresh;
+    if let Some(problem) = i.problem.filter(|_| !advice) {
         return Step::Fix(problem);
     }
     if i.engine == EngineIs::Installing {
@@ -505,6 +510,16 @@ impl Workspace {
                         )
                         .short(format!("{percent} %"))
                     }
+                    Problem::Unstable { key, why: Instability::Narrow, .. } if self.takes_process_brim(key) => {
+                        Button::new(IconName::SquareDashed, tr("Додати кайму"), act(|ws, window, cx| ws.add_auto_brim(window, cx)))
+                            .tip(tr("Увімкнути автоматичну кайму: її ширину вибере рушій"))
+                    }
+                    Problem::Unstable { key, .. } => Button::new(
+                        IconName::ArrowDownToLine,
+                        tr("Покласти на грань"),
+                        act(move |ws, window, cx| ws.lay_unstable(key, window, cx)),
+                    )
+                    .tip(tr("Вибрати деталь і вказати грань, якою вона ляже на стіл")),
                     Problem::Outside { .. } | Problem::Overlap { .. } => {
                         Button::new(IconName::LayoutGrid, tr("Розкласти"), act(|ws, window, cx| ws.arrange_plate(window, cx)))
                             .tip(tr("Розставити об’єкти пластини на вільні місця"))
@@ -1004,6 +1019,18 @@ mod tests {
         assert_eq!(step(&ready()), Step::Print);
         assert_eq!(step(&Inputs { slice: SliceIs::Stale, ..ready() }), Step::Reslice);
         assert_eq!(step(&Inputs { slice: SliceIs::Failed, ..ready() }), Step::Failed);
+    }
+
+    /// Порада про стійкість стоїть перед нарізкою, а готовий файл друкувати не заважає.
+    #[test]
+    fn unstable_parts_are_told_before_slicing_only() {
+        let problem = Some(Problem::Unstable { key: key(1), why: Instability::Tips, more: 0 });
+        for slice in [SliceIs::None, SliceIs::Stale] {
+            assert_eq!(step(&Inputs { problem, slice, ..ready() }).name(), "tips");
+        }
+        assert_eq!(step(&Inputs { problem, ..ready() }), Step::Print);
+        let overlap = Some(Problem::Overlap { a: key(1), b: key(2), more: 0 });
+        assert_eq!(step(&Inputs { problem: overlap, ..ready() }).name(), "overlap");
     }
 
     /// Усі перешкоди разом: кожна наступна видна лише тоді, коли попередню прибрано.

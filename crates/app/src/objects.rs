@@ -202,7 +202,10 @@ impl Workspace {
 
     /// Бліда рамка під курсором; кадр перерендерюється лише коли обʼєкт під курсором змінився.
     pub fn update_hover(&mut self, position: Option<gpui::Point<gpui::Pixels>>) -> bool {
-        let hit = match position.filter(|_| self.page == crate::workspace::Page::Prepare) {
+        let position = position.filter(|_| self.page == crate::workspace::Page::Prepare);
+        let label = position.and_then(|p| self.label_at(p));
+        let hit = match position {
+            Some(_) if label.is_some() => label,
             Some(position) => match self.hover_test(position) {
                 viewer::pick::Pick::Hit(key) => Some(key),
                 viewer::pick::Pick::Miss => None,

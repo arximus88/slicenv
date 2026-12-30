@@ -1,7 +1,7 @@
 //! Camera-synchronized navigation cube: face/edge/corner snapping and orbit drag.
 use crate::{
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, Toggle as _},
     workspace::Workspace,
 };
 use glam::{Vec2, Vec3};
@@ -665,6 +665,19 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                         }),
                     ),
                 )
+                .when(prepare, |d| {
+                    let (labels, balance) = (ws.preferences.object_labels, ws.preferences.balance_marks);
+                    d.child(
+                        ui::icon_button("scene-labels", IconName::Tag, "Назви деталей")
+                            .toggled(labels)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_object_labels(cx))),
+                    )
+                    .child(
+                        ui::icon_button("scene-balance", IconName::Weight, "Центр мас і опора")
+                            .toggled(balance)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_balance_marks(cx))),
+                    )
+                })
         })
         .into_any_element()
 }

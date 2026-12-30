@@ -75,6 +75,12 @@ impl Workspace {
             "navigation_drag": self.navigation_dragging(),
             "navigation_tween": self.navigation_animating(),
         });
+        // Накладки сцени: що ввімкнено, рамки підписів `[x, y, w, h]` і їхні деталі.
+        state["overlays"] = json!({
+            "labels": self.preferences.object_labels,
+            "balance": self.preferences.balance_marks,
+            "label_frames": self.label_frames(),
+        });
         // Окремим об’єктом: `json!` вичерпує ліміт рекурсії макросів на довгому переліку.
         state["shell"] = json!({
             "mode": match self.page {
