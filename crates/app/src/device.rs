@@ -11,7 +11,7 @@ mod klipper_controls;
 mod lan;
 mod live;
 mod pages;
-mod preflight;
+pub(crate) mod preflight;
 pub mod print_paths;
 mod journal;
 mod sliced_facts;
@@ -139,7 +139,9 @@ pub struct CloudState {
     pub sending: bool,
     /// Що надіслано на друк останнім (файл, назва): коли хмара відмовить, показано може бути вже
     /// інший проєкт.
-    sent: Option<(std::path::PathBuf, String)>,
+    sent: Option<HandoffFile>,
+    /// Копія готового файлу, який надсилається: живе, доки не надіслано наступний.
+    sent_copy: Option<Arc<tempfile::TempDir>>,
     /// Хмарний друк плагіном хоч раз пройшов у цьому сеансі. За замовчуванням false:
     /// плагін Bambu відхиляє непідписані програми (-26), і пробувати наосліп не варто.
     pub cloud_print_works: bool,
@@ -220,7 +222,8 @@ impl CloudState {
     /// `via_cloud` — явний вибір «Через хмару»: повз LAN-маршрут збереженого принтера.
     /// Канал хмари закрито (`SLICENV_CLOUD_OFF`, потік завершився) — помилка, а не вічне
     /// «надсилається».
-    pub fn send_print(&self, request: cloud::PrintRequest, via_cloud: bool) -> Result<(), String> {
+    /// `_cleared` — доказ, що файл і принтер звірено ([`preflight::clear`]).
+    pub fn send_print(&self, request: cloud::PrintRequest, via_cloud: bool, _cleared: preflight::Cleared) -> Result<(), String> {
         let cmd = CloudCmd::Print(Box::new(request));
         let cmd = if via_cloud {
             Some(cmd)
@@ -1428,6 +1431,7 @@ fn fake_status(idle: bool) -> PrinterStatus {
         total_layer_num: Some(248),
         nozzle_temper: Some(if idle { 31.0 } else { 219.6 }),
         nozzle_target_temper: Some(if idle { 0.0 } else { 220.0 }),
+        nozzle_diameter: Some(0.4),
         bed_temper: Some(if idle { 27.5 } else { 64.8 }),
         bed_target_temper: Some(if idle { 0.0 } else { 65.0 }),
         print_error: Some(0),
@@ -2617,13 +2621,15 @@ fn bed_code(label: &str) -> &str {
 
 /// Тип пластини із завдання друку ("textured_plate") — так, як його називає вибір пластини на
 /// «Підготовці» (`slicer::BED_TYPES`). Невідомий код показується як є.
-fn bed_type_label(code: &str) -> &str {
+pub(crate) fn bed_type_label(code: &str) -> &str {
     match code {
         "textured_plate" => "Textured PEI Plate",
         "hot_plate" => "High Temp Plate",
         "cool_plate" => "Cool Plate",
         "engineering_plate" => "Engineering Plate",
         "supertack_plate" => "Supertack Plate",
+        "eng_plate" => "Engineering Plate",
+        "textured_cool_plate" => "Textured Cool Plate",
         other => other,
     }
 }
@@ -2699,6 +2705,52 @@ impl ConnectOffer {
     }
 }
 
+/// Рамка з поясненням, чому файл не надсилається.
+fn stop_card(text: String) -> gpui::Div {
+    let z = zed();
+    div()
+        .flex()
+        .items_start()
+        .gap(px(6.))
+        .p(px(8.))
+        .rounded(crate::theme::radius())
+        .border_1()
+        .border_color(z.warning)
+        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
+        .child(div().min_w_0().text_xs().whitespace_normal().child(text))
+}
+
+/// Bambu Connect отримує лише файл: пластину там вибирає людина.
+fn connect_plate_note(plate: u32) -> String {
+    crate::tr_format!("Slicenv не може передати в Bambu Connect номер пластини. Перед друком перевірте, що там вибрано пластину {plate}.")
+}
+
+/// Завдання для принтера. Файл іде як є: змінюється лише те, що сказано про нього в команді.
+fn print_request(
+    dev: DeviceId,
+    subject: &crate::ready_file::PrintSubject,
+    task: &str,
+    bed_type: &str,
+    slots: usize,
+    o: PrintOptions,
+) -> cloud::PrintRequest {
+    let (file, plate) = (&subject.gcode_3mf, subject.plate);
+    let mut req = cloud::PrintRequest::new(dev, file.clone(), file.clone(), task.to_owned());
+    req.project_title = subject.title.clone();
+    req.plate_index = plate as i32;
+    req.preset_name = format!("{}_plate_{plate}", subject.title);
+    req.bed_type = bed_type.to_owned();
+    req.bed_leveling = o.bed_leveling;
+    req.flow_cali = o.flow_cali;
+    req.vibration_cali = o.vibration_cali;
+    req.timelapse = o.timelapse;
+    // A1 без AMS: усі слоти — зовнішня котушка.
+    req.use_ams = false;
+    req.ams_mapping = format!("[{}]", vec!["-1"; slots].join(","));
+    req.ams_mapping2 = format!("[{}]", vec![r#"{"ams_id":255,"slot_id":255}"#; slots].join(","));
+    req
+}
+
 fn quiet_button(id: &'static str, icon: IconName, label: &'static str) -> gpui::Stateful<gpui::Div> {
     ui::ghost_button(id, Some(icon), label).h(px(28.)).border_1().border_color(zed().border_variant)
 }
@@ -2711,21 +2763,24 @@ fn export_button(cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
     }))
 }
 
-/// Передати `file` (шлях, назва) в Bambu Connect або завантажити його — що тут можливо;
+/// Файл для іншої програми: шлях, назва й дозвіл [`preflight::clear`].
+pub(crate) type HandoffFile = (std::path::PathBuf, String, preflight::Cleared);
+
+/// Передати `file` в Bambu Connect або завантажити його — що тут можливо;
 /// `main` — передача є головною дією діалогу.
 fn connect_button(
     offer: ConnectOffer,
-    file: Option<(std::path::PathBuf, String)>,
+    file: Option<HandoffFile>,
     main: bool,
     cx: &mut Context<Workspace>,
 ) -> Option<gpui::Stateful<gpui::Div>> {
     match offer {
         ConnectOffer::Send => {
-            let (sliced, name) = file?;
+            let (sliced, name, cleared) = file?;
             let label = "Надіслати через Bambu Connect";
             let send = cx.listener(move |ws: &mut Workspace, _: &gpui::ClickEvent, _, cx| {
                 ws.close_modal(cx);
-                ws.send_via_bambu_connect(&sliced, &name, cx);
+                ws.send_via_bambu_connect(&sliced, &name, cleared, cx);
             });
             Some(if main {
                 ui::accent_button("handoff-connect", IconName::Send, label, true).on_primary(send)
@@ -2743,30 +2798,23 @@ fn connect_button(
 
 impl Workspace {
     pub fn can_send_print(&self) -> bool {
-        // У готовий файл ще пишеться новий колір: інакше на принтер пішов би старий.
-        if self.slice_recolouring() {
+        // Готовому файлу з диска стан рушія й нарізки проєкту байдужий.
+        let ready = self.shown_file().is_some()
+            // У готовий файл ще пишеться новий колір: інакше на принтер пішов би старий.
+            || (!self.slice_recolouring()
+                && !self.engine_loading
+                && matches!(self.slice_state, crate::workspace::SliceState::Done(_)));
+        if !ready || self.cloud.sending {
             return false;
         }
-        // Klipper: модель не звіряється (профіль користувача), попередження — у діалозі.
-        if self.cloud.selected.as_ref().is_some_and(|d| self.cloud.klipper.has(d)) {
-            return !self.engine_loading
-                && matches!(self.slice_state, crate::workspace::SliceState::Done(_))
-                && !self.cloud.sending;
-        }
         // Без принтера нарізане можна передати далі: Bambu Connect, Bambu Studio, експорт.
-        if self.cloud.selected.is_none() {
-            return !self.engine_loading
-                && matches!(self.slice_state, crate::workspace::SliceState::Done(_))
-                && !self.cloud.sending;
+        let Some(dev) = &self.cloud.selected else { return true };
+        // Klipper: модель не звіряється (профіль користувача), попередження — у діалозі.
+        self.cloud.klipper.has(dev) || {
+            let printer = self.cloud.printers.iter().find(|p| &p.dev_id == dev);
+            // Профіль для іншої моделі не ховає діалог: там видно чому не можна й інші принтери.
+            printer.is_some_and(|printer| !printer.model.is_empty())
         }
-        !self.engine_loading
-            && matches!(self.slice_state, crate::workspace::SliceState::Done(_))
-            && self.cloud.selected.as_ref().is_some_and(|dev| {
-                let printer = self.cloud.printers.iter().find(|p| &p.dev_id == dev);
-                // Профіль для іншої моделі не ховає діалог: там видно чому не можна й інші принтери.
-                printer.is_some_and(|printer| !printer.model.is_empty())
-            })
-            && !self.cloud.sending
     }
 
     /// Чому «Друкувати» неактивна — для підказки на кнопці; `None`, якщо друк доступний.
@@ -2778,11 +2826,13 @@ impl Workspace {
         if self.cloud.sending {
             return why("Попереднє завдання ще надсилається");
         }
-        if self.slice_recolouring() {
-            return why(crate::plate_strip::RECOLOURING);
-        }
-        if !matches!(self.slice_state, crate::workspace::SliceState::Done(_)) {
-            return why("Спершу наріжте модель");
+        if self.shown_file().is_none() {
+            if self.slice_recolouring() {
+                return why(crate::plate_strip::RECOLOURING);
+            }
+            if !matches!(self.slice_state, crate::workspace::SliceState::Done(_)) {
+                return why("Спершу наріжте модель");
+            }
         }
         let dev = self.cloud.selected.as_ref()?;
         let printer = self.cloud.printers.iter().find(|p| &p.dev_id == dev)?;
@@ -2807,6 +2857,7 @@ impl Workspace {
         &mut self,
         gcode_3mf: &std::path::Path,
         name: &str,
+        _cleared: preflight::Cleared,
         cx: &mut Context<Self>,
     ) {
         match crate::bambu_connect::prepare(gcode_3mf, name) {
@@ -2945,18 +2996,30 @@ impl Workspace {
     /// програмі, яка тут справді є, або експортувати. Поради залежать від принтера й ОС:
     /// Bambu Connect для Linux не випускають, а принтерам інших виробників він не підходить.
     fn open_handoff_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let crate::workspace::SliceState::Done(out) = &self.slice_state else {
-            return;
-        };
-        let sliced = out.gcode_3mf.clone();
-        let other = self.other_vendor_printer();
+        let Some(subject) = self.print_subject() else { return };
+        let sliced = subject.gcode_3mf.clone();
+        // Готовий файл уже лежить на диску, тож експорту в діалозі немає.
+        let is_file = subject.file.is_some();
+        let other = !is_file && self.other_vendor_printer();
+        let clearance = subject.clear(None, preflight::Target::Connect { selected: None });
+        let stop = clearance.as_ref().err().map(preflight::Stop::text);
+        let plate_note = (is_file && subject.several).then(|| connect_plate_note(subject.plate));
+        // Тримає копію файлу, доки діалог відкрито.
+        let keep = subject.file.as_ref().map(|f| f.dir.clone());
         let connect = if other { ConnectOffer::Unavailable } else { ConnectOffer::here() };
         let studio = (!other)
             .then(|| slicer::Engine::discover(slicer::EngineKind::Bambu).ok())
             .flatten()
             .map(|engine| engine.path);
-        let name = format!("{} {}", self.print_job_name(), self.plate_to_slice().unwrap_or(1));
-        let text = if other {
+        let name = format!("{} {}", subject.title, subject.plate);
+        let handoff = clearance.ok().map(|cleared| (sliced.clone(), name.clone(), cleared));
+        let text = if is_file {
+            if connect == ConnectOffer::Unavailable {
+                "Під’єднайте принтер, щоб друкувати звідси, або відкрийте файл у Bambu Studio."
+            } else {
+                "Під’єднайте принтер, щоб друкувати звідси, або передайте файл у Bambu Connect — безкоштовну програму Bambu Lab."
+            }
+        } else if other {
             "Під’єднайте принтер із Klipper, щоб друкувати звідси, або збережіть G-code."
         } else if connect != ConnectOffer::Unavailable {
             "Під’єднайте принтер, щоб друкувати звідси, або передайте файл у Bambu Connect — безкоштовну програму Bambu Lab."
@@ -2968,6 +3031,7 @@ impl Workspace {
         let chat = self.chat_list();
         self.open_modal(
             Rc::new(move |ws, _, cx| {
+                let _ = &keep;
                 let studio_button = studio.clone().map(|studio| {
                     let (sliced, name) = (sliced.clone(), name.clone());
                     quiet_button("handoff-studio", IconName::ExternalLink, "Відкрити в Bambu Studio").on_click(cx.listener(
@@ -2981,7 +3045,16 @@ impl Workspace {
                     "Принтер не під’єднано",
                     580.,
                     crate::chat_changes::with_block(
-                        div().p(px(14.)).child(div().max_w(px(552.)).text_sm().whitespace_normal().child(tr(text))),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .p(px(14.))
+                            .child(div().max_w(px(552.)).text_sm().whitespace_normal().child(tr(text)))
+                            .children(stop.clone().filter(|_| connect == ConnectOffer::Send).map(stop_card))
+                            .children(plate_note.clone().filter(|_| connect == ConnectOffer::Send && stop.is_none()).map(|note| {
+                                div().max_w(px(552.)).text_xs().text_color(zed().text_muted).whitespace_normal().child(note)
+                            })),
                         crate::chat_changes::block(ws, chat.as_ref(), cx),
                     ),
                     Some(
@@ -2992,8 +3065,8 @@ impl Workspace {
                             .justify_end()
                             .gap(px(6.))
                             .children(studio_button)
-                            .children(connect_button(connect, Some((sliced.clone(), name.clone())), false, cx))
-                            .child(export_button(cx))
+                            .children(connect_button(connect, handoff.clone(), false, cx))
+                            .when(!is_file, |d| d.child(export_button(cx)))
                             .child(
                                 ui::accent_button("handoff-add-printer", IconName::Wifi, "Під’єднати принтер", true)
                                     .on_primary(cx.listener(|ws, _, window, cx| {
@@ -3029,15 +3102,12 @@ impl Workspace {
         if self.cloud.selected.as_ref().is_some_and(|d| self.cloud.klipper.has(d)) {
             return self.open_klipper_print_dialog(window, cx);
         }
-        let crate::workspace::SliceState::Done(out) = &self.slice_state else {
-            return;
-        };
+        let Some(subject) = self.print_subject() else { return };
         let Some(dev) = self.cloud.selected.clone() else {
             return;
         };
-        let Some(plate) = self.plate_to_slice() else {
-            return;
-        };
+        let plate = subject.plate;
+        let is_file = subject.file.is_some();
         let printer = self
             .cloud
             .printers
@@ -3051,8 +3121,8 @@ impl Workspace {
                 }
             })
             .unwrap_or_else(|| format!("{} {dev}", tr("Принтер")));
-        let gcode_3mf = out.gcode_3mf.clone();
-        let project = self.print_job_name();
+        let gcode_3mf = subject.gcode_3mf.clone();
+        let project = subject.title.clone();
         // `SLICENV_FAKE_PREFLIGHT=1` разом із `SLICENV_FAKE_PRINTER` — діалог з усіма
         // порадами перед відправкою на вигаданих даних (сопло 0.6 проти 0.4, Cool Plate
         // 65 °C, PETG проти котушки PLA). Лише перевірка інтерфейсу, як `+abs` у
@@ -3060,8 +3130,18 @@ impl Workspace {
         let demo_preflight = paths::env("SLICENV_FAKE_PRINTER")
             .and(paths::env("SLICENV_FAKE_PREFLIGHT"))
             .is_some();
-        let facts = sliced_facts::SlicedFacts::read(&gcode_3mf, plate);
-        let bed_type = if demo_preflight { "cool_plate".into() } else { facts.bed_type(&self.selection.bed_type) };
+        let facts = match &subject.file {
+            Some(file) => sliced_facts::SlicedFacts::of(&file.plate),
+            None => sliced_facts::SlicedFacts::read(&gcode_3mf, plate),
+        };
+        let bed_type = if demo_preflight {
+            "cool_plate".into()
+        } else if is_file {
+            // Стіл, вибраний у проєкті, файлу не стосується.
+            facts.bed_type("auto")
+        } else {
+            facts.bed_type(&self.selection.bed_type)
+        };
         let model_id = self
             .cloud
             .printers
@@ -3071,18 +3151,34 @@ impl Workspace {
             .unwrap_or_default();
         let job_name = project.clone();
         // Дві пластини одного проєкту мають різні назви на принтері.
-        let task = prints::job_name(&project, plate, self.plates.len() > 1);
+        let task = prints::job_name(&project, plate, subject.several);
         let plate_label = crate::tr_format!("Пластина {plate}");
         // (іконка, виділене, решта): час і вага — цифри, за якими вирішують, чи друкувати.
-        let job_facts: Vec<(IconName, String, String)> = vec![
-            (IconName::Clock, crate::preview::short_time(out.print_time.as_secs_f32()), String::new()),
-            (
-                IconName::Disc,
-                crate::tr_format!("{grams:.1} г", grams = out.filament_grams),
-                format!("· {}", self.filament_select.read(cx).label_of(&self.selection.filament)),
+        // Для готового файлу все — з нього самого.
+        let (material, bed_label) = match &subject.file {
+            Some(file) => (
+                crate::ready_file::filament_text(&file.plate, file.filaments),
+                crate::ready_file::bed_text(&file.plate),
             ),
-            (IconName::Bed, String::new(), bed_type_label(&bed_type).to_owned()),
+            None => (
+                self.filament_select.read(cx).label_of(&self.selection.filament).to_string(),
+                bed_type_label(&bed_type).to_owned(),
+            ),
+        };
+        let mut job_facts: Vec<(IconName, String, String)> = vec![
+            match subject.time {
+                Some(time) => (IconName::Clock, crate::preview::short_time(time.as_secs_f32()), String::new()),
+                None => (IconName::Clock, String::new(), tr("Час невідомий")),
+            },
+            match subject.grams {
+                Some(grams) => (IconName::Disc, crate::tr_format!("{grams:.1} г", grams = grams), format!("· {material}")),
+                None => (IconName::Disc, String::new(), material),
+            },
+            (IconName::Bed, String::new(), bed_label),
         ];
+        if let Some(file) = &subject.file {
+            job_facts.push((IconName::Printer, String::new(), crate::ready_file::printer_text(&file.plate)));
+        }
         // `SLICENV_FAKE_PRINT_ROUTE=<стан>[+abs]` разом із `SLICENV_FAKE_PRINTER` — діалог у заданому
         // стані маршрутів (`print_paths::demo`), `+abs` — ще й попередження про матеріал. Лише
         // перевірка інтерфейсу: головна кнопка тоді тільки закриває діалог.
@@ -3105,11 +3201,12 @@ impl Workspace {
             .and(paths::env("SLICENV_FAKE_PRINT_MODEL"))
             .and_then(|v| v.to_str().map(str::to_owned))
             .or_else(|| facts.model_id.clone())
-            .or_else(|| self.presets.as_ref().and_then(|s| s.machine_model_id(&self.selection.machine)));
-        let mismatch = sliced_model
-            .as_deref()
-            .filter(|sliced| print_paths::model_mismatch(sliced, &model_id))
-            .map(|sliced| (model_name(sliced).to_owned(), model_name(&model_id).to_owned()));
+            .or_else(|| {
+                // Профіль проєкту готового файлу не стосується: про модель каже лише він сам.
+                self.presets.as_ref().filter(|_| !is_file).and_then(|s| s.machine_model_id(&self.selection.machine))
+            });
+        let several = subject.several;
+        let subject = Rc::new(subject);
         // Поради перед відправкою (IDEAS, «Preflight перед відправкою»): лише поради,
         // «Друкувати» лишається доступною. Дані — лише вже відомі: метадані нарізки,
         // вибір користувача і останній знімок стану принтера, без нових запитів до нього.
@@ -3123,6 +3220,8 @@ impl Workspace {
         };
         let advice_selected_nozzle = if demo_preflight {
             Some("0.4".to_owned())
+        } else if is_file {
+            None
         } else {
             self.presets
                 .as_ref()
@@ -3130,7 +3229,7 @@ impl Workspace {
                 .and_then(|config| crate::create_printer::nozzle_variant(&config))
         };
         let advice_sliced_bed = bed_type.clone();
-        let advice_selected_bed = bed_code(&self.selection.bed_type).to_owned();
+        let advice_selected_bed = if is_file { String::new() } else { bed_code(&self.selection.bed_type).to_owned() };
         let advice_bed_temp = if demo_preflight {
             Some(65.)
         } else {
@@ -3176,45 +3275,50 @@ impl Workspace {
         let open_plugin = crate::open_plugin::active();
         let obn_cloud = open_plugin && cloud::obn::cloud_enabled();
         let env_cloud = std::env::var_os("SLICENV_CLOUD_PRINT").is_some_and(|v| v == "1");
+        // Та сама перевірка під час малювання й перед самим надсиланням: сопло могли замінити,
+        // поки діалог був відкритий.
+        let clearance = {
+            let (subject, sliced_model, model_id) = (subject.clone(), sliced_model.clone(), model_id.clone());
+            let dev = dev.clone();
+            Rc::new(move |ws: &Workspace, route: print_paths::Route| {
+                let status = ws.cloud.status.as_ref().filter(|_| ws.cloud.selected.as_ref() == Some(&dev));
+                let nozzle = status.and_then(|s| s.nozzle_diameter);
+                let to = match route {
+                    print_paths::Route::Connect => preflight::Target::Connect { selected: Some((&model_id, nozzle)) },
+                    _ => preflight::Target::Printer { model: &model_id, nozzle },
+                };
+                subject.clear(sliced_model.as_deref(), to)
+            })
+        };
         let connect_send = {
             let gcode_3mf = gcode_3mf.clone();
             let name = format!("{project} {plate}");
+            let clearance = clearance.clone();
             Rc::new(move |ws: &mut Workspace, cx: &mut Context<Workspace>| {
                 ws.close_modal(cx);
-                ws.send_via_bambu_connect(&gcode_3mf, &name, cx);
+                match clearance(ws, print_paths::Route::Connect) {
+                    Ok(cleared) => ws.send_via_bambu_connect(&gcode_3mf, &name, cleared, cx),
+                    Err(stop) => ws.toast(ToastKind::Error, stop.text(), cx),
+                }
             })
         };
         let route_dev = dev.clone();
+        let send_clearance = clearance.clone();
         let send = Rc::new(move |ws: &mut Workspace, via_cloud: bool, cx: &mut Context<Workspace>| {
-            let o = ws.preferences.print_options_for(dev.as_str());
-            let slots = facts.slots();
-            let mut req = cloud::PrintRequest::new(
-                dev.clone(),
-                gcode_3mf.clone(),
-                gcode_3mf.clone(),
-                task.clone(),
-            );
-            req.project_title = project.clone();
-            let sent = (gcode_3mf.clone(), format!("{project} {plate}"));
-            req.plate_index = plate as i32;
-            req.preset_name = format!("{project}_plate_{plate}");
-            req.bed_type = bed_type.clone();
-            req.bed_leveling = o.bed_leveling;
-            req.flow_cali = o.flow_cali && caps.flow_cali;
-            req.vibration_cali = o.vibration_cali;
-            req.timelapse = o.timelapse;
-            // A1 без AMS: усі слоти — зовнішня котушка.
-            req.use_ams = false;
-            req.ams_mapping = format!("[{}]", vec!["-1"; slots].join(","));
-            req.ams_mapping2 = format!(
-                "[{}]",
-                vec![r#"{"ams_id":255,"slot_id":255}"#; slots].join(",")
-            );
+            let mut o = ws.preferences.print_options_for(dev.as_str());
+            o.flow_cali &= caps.flow_cali;
             ws.close_modal(cx);
-            match ws.cloud.send_print(req, via_cloud) {
+            let route = if via_cloud { print_paths::Route::Cloud } else { print_paths::Route::Lan };
+            let cleared = match send_clearance(ws, route) {
+                Ok(cleared) => cleared,
+                Err(stop) => return ws.toast(ToastKind::Error, stop.text(), cx),
+            };
+            let req = print_request(dev.clone(), &subject, &task, &bed_type, facts.slots(), o);
+            match ws.cloud.send_print(req, via_cloud, cleared) {
                 Ok(()) => {
                     ws.cloud.sending = true;
-                    ws.cloud.sent = Some(sent);
+                    ws.cloud.sent = Some((gcode_3mf.clone(), format!("{project} {plate}"), cleared));
+                    ws.cloud.sent_copy = subject.file.as_ref().map(|f| f.dir.clone());
                     ws.toast(ToastKind::Info, tr("Надсилаю завдання на принтер…"), cx);
                 }
                 Err(text) => ws.toast(ToastKind::Error, text, cx),
@@ -3612,26 +3716,15 @@ impl Workspace {
                         )
                         .with_priority(2))
                     });
-                let mismatch_note = mismatch.clone().map(|(sliced, target)| {
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(6.))
-                        .p(px(8.))
-                        .rounded(crate::theme::radius())
-                        .border_1()
-                        .border_color(z.warning)
-                        .child(ui::lead_icon(IconName::TriangleAlert, z.warning, true))
-                        .child(div().min_w_0().text_xs().whitespace_normal().child(crate::tr_format!(
-                            "Модель нарізано для {sliced}, а вибрано {target}. Виберіть інший принтер або наріжте модель для {target}."
-                        )))
-                });
+                // Пояснення одне на всі маршрути: для готового файлу вони відмовляють однаково.
+                let stop_note = clearance(ws, print_paths::Route::Lan).err().map(|stop| stop_card(stop.text()));
 
                 // Поради перед відправкою — стиль попередження про матеріал: іконка й
                 // текст без рамки; зайнятий принтер — іконка годинника, а не тривоги. Кілька
                 // порад про файл — один блок у спокійній рамці, як повідомлення під «Як надіслати».
                 // Стан принтера береться з останнього знімка при кожному малюванні.
                 let advice_inputs = preflight::Inputs {
+                    file: is_file,
                     status: ws.cloud.status.as_ref(),
                     sliced_model: advice_sliced_model.as_deref(),
                     printer_model: &advice_printer_model,
@@ -3708,24 +3801,25 @@ impl Workspace {
                 // станеться або чого бракує й одна дія. Порядок рядків не змінюється.
                 let options = plan.options();
                 let pick = options.len() > 1;
-                let wrong_model = mismatch.is_some();
                 let rows = options.iter().map(|&r| {
                     let b = print_paths::blocker(&inputs, r);
                     // Маршрут справний, але файл для іншої моделі: напряму не надсилається,
                     // тож «Готово» тут суперечило б вимкненій кнопці.
-                    let other_model = wrong_model
-                        && b.is_none()
-                        && matches!(r, print_paths::Route::Lan | print_paths::Route::Cloud);
+                    let stop = clearance(ws, r).err().filter(|_| b.is_none());
                     let selected = plan.route == Some(r);
                     let open = selected || plan.route.is_none();
                     let (icon, label) = route_name(r);
                     let detail = match b {
-                        None if other_model => "",
-                        None => note_for(r),
-                        Some(b) => reason_for(b),
+                        None if stop.is_some() => String::new(),
+                        // Посилання `import-file` номера пластини не має.
+                        None if r == print_paths::Route::Connect && is_file && several => {
+                            format!("{} {}", tr(note_for(r)), connect_plate_note(plate))
+                        }
+                        None => tr(note_for(r)),
+                        Some(b) => tr(reason_for(b)),
                     };
                     let fix = b.and_then(fix_for).filter(|_| open);
-                    let ok = b.is_none() && !other_model;
+                    let ok = b.is_none() && stop.is_none();
                     let dev = route_dev.clone();
                     let found = found.clone();
                     let id = match r {
@@ -3787,7 +3881,7 @@ impl Workspace {
                                         } else {
                                             IconName::CircleAlert
                                         }).text_color(if ok { z.success } else if selected { z.warning } else { z.text_placeholder }))
-                                        .child(tr(if other_model { "Інша модель" } else { status_for(b) })),
+                                        .child(tr(stop.as_ref().map_or_else(|| status_for(b), preflight::Stop::status))),
                                 ),
                         )
                         .when(open && !detail.is_empty(), |d| {
@@ -3797,7 +3891,7 @@ impl Workspace {
                                     .text_xs()
                                     .text_color(z.text_muted)
                                     .whitespace_normal()
-                                    .child(tr(detail)),
+                                    .child(detail),
                             )
                         })
                         .when_some(fix, |d, (fix_id, fix_label)| {
@@ -3873,12 +3967,10 @@ impl Workspace {
                     _ => (IconName::Printer, "Друкувати"),
                 };
                 // Інша модель: мережею й хмарою не надсилаємо; Bambu Connect сам питає принтер.
-                let direct = matches!(plan.route, Some(print_paths::Route::Lan | print_paths::Route::Cloud));
-                let ready = plan.ready() && !(direct && mismatch.is_some());
-                let waiting = (!ready).then(|| match plan.blocker {
-                    Some(b) => blocked_print_reason(b),
-                    None => "Файл нарізано для іншого принтера",
-                });
+                // Готовий файл, який не підходить, не йде нікуди.
+                let stop = plan.route.and_then(|r| clearance(ws, r).err());
+                let ready = plan.ready() && stop.is_none();
+                let waiting = plan.blocker.map(blocked_print_reason).or(stop.as_ref().map(preflight::Stop::short));
                 // Зайнятий принтер нового завдання не почне: «можна надіслати» суперечило б пораді про це.
                 let note = waiting.or((show_summary && !busy).then_some("Попри ці зауваження, друк можна надіслати."));
                 crate::widgets::modal(
@@ -3894,7 +3986,7 @@ impl Workspace {
                         .child(job)
                         .child(section("Принтер"))
                         .child(target)
-                        .children(mismatch_note)
+                        .children(stop_note)
                         .children(advices)
                         .children(advice_block)
                         .child(section("Як надіслати"))
@@ -3939,7 +4031,8 @@ impl Workspace {
                                     .whitespace_normal()
                                     .child(tr(reason))
                             }))
-                            .child(
+                            // Готовий файл уже лежить на диску.
+                            .when(!is_file, |d| d.child(
                                 // Коротко, щоб ряд кнопок мав запас ширини (довші англійська й шрифти Windows).
                                 ui::ghost_button("print-export", Some(IconName::Download), "Експортувати…").h(px(28.))
                                     .tooltip(|window, cx| {
@@ -3949,7 +4042,7 @@ impl Workspace {
                                         ws.close_modal(cx);
                                         ws.export_now(window, cx);
                                     })),
-                            )
+                            ))
                             .child(div().flex_1())
                             .child(
                                 ui::ghost_button("print-cancel", None, "Скасувати").h(px(28.))
@@ -4191,6 +4284,10 @@ mod dispatch_tests {
 mod flow_tests {
     use super::*;
 
+    fn cleared() -> preflight::Cleared {
+        preflight::Cleared::for_test()
+    }
+
     fn printer(id: &str) -> cloud::Printer {
         cloud::Printer {
             dev_id: DeviceId::new(id),
@@ -4203,6 +4300,95 @@ mod flow_tests {
     fn request(id: &str) -> cloud::PrintRequest {
         let file = std::path::PathBuf::from("/nonexistent/plate.gcode.3mf");
         cloud::PrintRequest::new(DeviceId::new(id), file.clone(), file, "test".into())
+    }
+
+    /// Пластина 2 готового файлу: номер доходить до кожного маршруту, а файл — без змін.
+    #[test]
+    fn the_chosen_plate_of_a_ready_file_reaches_every_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("Дверцята.gcode.3mf");
+        crate::ready_file::two_plates(&original);
+        let bytes = std::fs::read(&original).unwrap();
+        let file = crate::ready_file::ReadyFile::open(&original).unwrap();
+        let subject = file.subject(2, 1).unwrap();
+        // Оригінал уже інший, а надсилається те, що перевірили й показали.
+        std::fs::write(&original, b"changed").unwrap();
+        let cleared = subject.clear(None, preflight::Target::Printer { model: "N2S", nozzle: Some(0.4) }).unwrap();
+
+        let facts = sliced_facts::SlicedFacts::of(&subject.file.as_ref().unwrap().plate);
+        let task = prints::job_name(&subject.title, subject.plate, subject.several);
+        let bed = facts.bed_type("auto");
+        let request = || print_request(DeviceId::new("LAN1"), &subject, &task, &bed, facts.slots(), PrintOptions::default());
+        let req = request();
+        assert_eq!((req.plate_index, req.task_name.as_str()), (2, "Дверцята_plate_2"));
+        assert_eq!((req.bed_type.as_str(), req.ams_mapping.as_str(), req.use_ams), ("textured_plate", "[-1,-1]", false));
+        assert_eq!(std::fs::read(&req.gcode_3mf).unwrap(), bytes);
+        assert_eq!(req.config_3mf, req.gcode_3mf);
+
+        // LAN: команда називає пластину, а сума — саме цього файлу.
+        let mut job = lan::project_file(&req);
+        job.md5 = ::lan::print::md5_file(&req.gcode_3mf).unwrap();
+        let message = job.message(1);
+        assert_eq!(message["print"]["param"], "Metadata/plate_2.gcode");
+        assert_eq!(message["print"]["subtask_name"], "Дверцята_plate_2");
+        std::fs::write(dir.path().join("same"), &bytes).unwrap();
+        assert_eq!(message["print"]["md5"], ::lan::print::md5_file(&dir.path().join("same")).unwrap());
+
+        // Відкритий плагін: LAN у дочірньому процесі й хмара.
+        let printer = ::lan::LanPrinter {
+            serial: "LAN1".into(),
+            ip: "192.0.2.7".parse().unwrap(),
+            access_code: ::lan::AccessCode::new("00000000").unwrap(),
+            name: String::new(),
+            model: "N2S".into(),
+        };
+        let (child, _) = lan::open_plugin_job(&req, &printer).request();
+        assert_eq!((child.plate_index, &child.gcode_3mf), (2, &req.gcode_3mf));
+        let (tx, rx) = mpsc::channel();
+        let state = CloudState { commands: Some(tx), ..CloudState::default() };
+        state.send_print(request(), true, cleared).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(CloudCmd::Print(req)) if req.plate_index == 2));
+
+        // Bambu Connect: лише файл, тож про пластину каже діалог.
+        let (copy, url) = crate::bambu_connect::prepare(&req.gcode_3mf, &format!("{} 2", subject.title)).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+        std::fs::remove_file(copy).unwrap();
+        assert!(!url.contains("plate"), "{url}");
+        assert!(connect_plate_note(2).contains('2'));
+    }
+
+    /// Журнал запам’ятовує файл, пластину й кількість її шарів: за ними живе друк наживо в 3D.
+    #[test]
+    fn a_ready_file_is_recorded_in_the_journal_as_its_own_plate() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("Дверцята.gcode.3mf");
+        crate::ready_file::two_plates(&original);
+        let file = crate::ready_file::ReadyFile::open(&original).unwrap();
+        let subject = file.subject(2, 1).unwrap();
+        let task = prints::job_name(&subject.title, 2, subject.several);
+        let req = print_request(DeviceId::new("LAN1"), &subject, &task, "auto", 1, PrintOptions::default());
+        let root = dir.path().join("prints");
+        let job = prints::NewJob {
+            printer: "LAN1",
+            route: prints::Route::Lan,
+            name: &req.task_name,
+            project: &req.project_title,
+            plate: req.plate_index as u32,
+            source: &req.gcode_3mf,
+        };
+        let md5 = ::lan::print::md5_file(&original).unwrap();
+        prints::prepare(&root, &job, &prints::Limits::default()).unwrap().finish(Some(&md5), 1000).unwrap();
+        let mut journal = prints::Journal::open(&root, prints::Limits::default());
+        let status = PrinterStatus {
+            gcode_state: Some("RUNNING".into()),
+            subtask_name: Some(task),
+            total_layer_num: Some(2),
+            ..Default::default()
+        };
+        let current = journal.observe(&journal::seen(&DeviceId::new("LAN1"), &status, false), 1010).unwrap();
+        assert_eq!((current.record.plate, current.record.layers), (2, Some(2)));
+        assert_eq!((current.record.project.as_str(), &current.record.md5), ("Дверцята", &md5));
+        assert_eq!(std::fs::read(current.record.copy_path().unwrap()).unwrap(), std::fs::read(&original).unwrap());
     }
 
     #[test]
@@ -4244,20 +4430,20 @@ mod flow_tests {
         state.lan.printers = vec![printer("LAN1")];
         state.selected = Some(DeviceId::new("LAN1"));
         // Збережений LAN-принтер: друк іде LAN-робітнику, не в хмару.
-        state.send_print(request("LAN1"), false).unwrap();
+        state.send_print(request("LAN1"), false, cleared()).unwrap();
         assert!(rx.try_recv().is_err());
         // Явне «Через хмару» обходить LAN-маршрут.
-        state.send_print(request("LAN1"), true).unwrap();
+        state.send_print(request("LAN1"), true, cleared()).unwrap();
         assert!(matches!(rx.try_recv(), Ok(CloudCmd::Print(_))));
         // Хмарний принтер.
         state.selected = Some(DeviceId::new("CLD1"));
-        state.send_print(request("CLD1"), false).unwrap();
+        state.send_print(request("CLD1"), false, cleared()).unwrap();
         assert!(matches!(rx.try_recv(), Ok(CloudCmd::Print(_))));
         // Канал закрито (SLICENV_CLOUD_OFF, потік завершився): помилка, а не вічне «надсилається».
         drop(rx);
-        assert!(state.send_print(request("CLD1"), true).is_err());
+        assert!(state.send_print(request("CLD1"), true, cleared()).is_err());
         state.commands = None;
-        assert!(state.send_print(request("CLD1"), false).is_err());
+        assert!(state.send_print(request("CLD1"), false, cleared()).is_err());
     }
 
     #[test]

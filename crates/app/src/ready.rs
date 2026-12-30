@@ -16,6 +16,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, Window, div,
 use crate::ui::Raised as _;
 use crate::ui::Tooltip;
 use mcp::plate_fit::NoWork;
+use project::Instability;
 use settings::guard::{Issue, Severity};
 
 use crate::{
@@ -61,6 +62,8 @@ pub(crate) enum PrintIs {
 pub(crate) struct Inputs {
     /// На екрані готовий G-code з файлу, а не пластина проєкту.
     pub foreign: bool,
+    /// Це пластина готового `.gcode.3mf`, яку можна надіслати на друк.
+    pub file: bool,
     pub slicing: bool,
     pub engine: EngineIs,
     pub no_work: Option<NoWork>,
@@ -104,6 +107,8 @@ impl Step {
             Step::Fix(Problem::TooBig { .. }) => "too-big",
             Step::Fix(Problem::Outside { .. }) => "outside",
             Step::Fix(Problem::Overlap { .. }) => "overlap",
+            Step::Fix(Problem::Unstable { why: Instability::Tips, .. }) => "tips",
+            Step::Fix(Problem::Unstable { why: Instability::Narrow, .. }) => "narrow",
             Step::Refused => "refused",
             Step::Sending => "sending",
             Step::Print => "print",
@@ -123,7 +128,13 @@ pub(crate) fn step(i: &Inputs) -> Step {
         return Step::Slicing;
     }
     if i.foreign {
-        return Step::Foreign;
+        // Рушій, модель і налаштування проєкту готового файлу не стосуються.
+        return match i.print {
+            _ if !i.file => Step::Foreign,
+            PrintIs::Busy => Step::Sending,
+            PrintIs::Refused => Step::Refused,
+            PrintIs::Ready => Step::Print,
+        };
     }
     // Без рушія немає ні профілів, ні нарізки; встановлюється він довго, тож краще почати одразу.
     if i.engine == EngineIs::Missing {
@@ -137,7 +148,9 @@ pub(crate) fn step(i: &Inputs) -> Step {
     }
     // Те, чого не буде в друку або що надрукується одне в одному, — і після вдалої нарізки:
     // інакше смуга кликала б друкувати зіпсоване.
-    if let Some(problem) = i.problem {
+    // Нестійкість — порада до нарізки; після неї вона є серед зауважень, а друкувати можна.
+    let advice = matches!(i.problem, Some(Problem::Unstable { .. })) && i.slice == SliceIs::Fresh;
+    if let Some(problem) = i.problem.filter(|_| !advice) {
         return Step::Fix(problem);
     }
     if i.engine == EngineIs::Installing {
@@ -290,15 +303,17 @@ impl Workspace {
             (_, Some(PlateStatus::Stale)) => SliceIs::Stale,
             _ => SliceIs::None,
         };
+        let file = self.shown_file().is_some();
         let print = if self.can_send_print() {
             PrintIs::Ready
-        } else if self.cloud.sending || self.slice_recolouring() || self.engine_loading {
+        } else if self.cloud.sending || (!file && (self.slice_recolouring() || self.engine_loading)) {
             PrintIs::Busy
         } else {
             PrintIs::Refused
         };
         Inputs {
             foreign: self.page == Page::Preview && self.preview.as_ref().is_some_and(|p| p.foreign),
+            file,
             // Агент ріже іншу пластину — показана живе своїм життям, про агента каже рядок задач.
             slicing: self.slicing() && !self.agent_slicing_other_plate(),
             engine,
@@ -346,6 +361,9 @@ impl Workspace {
 
     /// Час, вага й пластик нарізаної пластини.
     fn sliced_facts(&self) -> String {
+        if let Some(facts) = self.file_facts() {
+            return facts;
+        }
         let SliceState::Done(out) = &self.slice_state else { return String::new() };
         let tools = self.plate_to_slice().and_then(|n| self.plate_tools(n)).unwrap_or_default();
         // Кілька філаментів — кілька котушок: сума грамів ще нічого не каже.
@@ -492,6 +510,16 @@ impl Workspace {
                         )
                         .short(format!("{percent} %"))
                     }
+                    Problem::Unstable { key, why: Instability::Narrow, .. } if self.takes_process_brim(key) => {
+                        Button::new(IconName::SquareDashed, tr("Додати кайму"), act(|ws, window, cx| ws.add_auto_brim(window, cx)))
+                            .tip(tr("Увімкнути автоматичну кайму: її ширину вибере рушій"))
+                    }
+                    Problem::Unstable { key, .. } => Button::new(
+                        IconName::ArrowDownToLine,
+                        tr("Покласти на грань"),
+                        act(move |ws, window, cx| ws.lay_unstable(key, window, cx)),
+                    )
+                    .tip(tr("Вибрати деталь і вказати грань, якою вона ляже на стіл")),
                     Problem::Outside { .. } | Problem::Overlap { .. } => {
                         Button::new(IconName::LayoutGrid, tr("Розкласти"), act(|ws, window, cx| ws.arrange_plate(window, cx)))
                             .tip(tr("Розставити об’єкти пластини на вільні місця"))
@@ -792,7 +820,9 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
     let view = ws.ready_view(step);
     let width = ws.project_bar.window.get();
     let progress = (step == Step::Slicing).then(|| ws.slice_progress()).flatten();
-    let several = ws.can_slice_others();
+    // Поверх готового файлу зауваження й дії проєкту були б не про нього.
+    let file = ws.shown_file().is_some();
+    let several = !file && ws.can_slice_others();
 
     let mark = match (step, view.tone) {
         (Step::Slicing | Step::Loading, _) => Some(ui::spinner("ready-spin")),
@@ -825,7 +855,7 @@ pub(crate) fn strip(ws: &mut Workspace, _: &mut Window, cx: &mut Context<Workspa
         });
     // Єдине зауваження вже сказано реченням: лічильник поруч повторив би його.
     let said = usize::from(step == Step::FixSetting);
-    let counter = (step != Step::Slicing && width >= TINY)
+    let counter = (step != Step::Slicing && !file && width >= TINY)
         .then(|| crate::guard_rails::chips(ws, said, cx))
         .flatten();
 
@@ -935,6 +965,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_ready_file_is_printed_without_the_project_or_an_engine() {
+        let file = Inputs {
+            foreign: true,
+            file: true,
+            engine: EngineIs::Missing,
+            no_work: Some(NoWork::Empty),
+            bad_setting: true,
+            slice: SliceIs::None,
+            ..ready()
+        };
+        assert_eq!(step(&file), Step::Print);
+        assert_eq!(step(&Inputs { print: PrintIs::Busy, ..file }), Step::Sending);
+        assert_eq!(step(&Inputs { print: PrintIs::Refused, ..file }), Step::Refused);
+        // Чистий G-code на принтер Bambu не надсилається; нарізка, що триває, важливіша.
+        assert_eq!(step(&Inputs { file: false, ..file }), Step::Foreign);
+        assert_eq!(step(&Inputs { slicing: true, ..file }), Step::Slicing);
+    }
+
+    #[test]
     fn one_spool_is_not_enough_only_for_a_single_filament() {
         assert!(over_spool(1000.1, 1) && over_spool(1200., 0));
         assert!(!over_spool(1000., 1));
@@ -950,6 +999,7 @@ mod tests {
     fn ready() -> Inputs {
         Inputs {
             foreign: false,
+            file: false,
             slicing: false,
             engine: EngineIs::Ready,
             no_work: None,
@@ -971,11 +1021,24 @@ mod tests {
         assert_eq!(step(&Inputs { slice: SliceIs::Failed, ..ready() }), Step::Failed);
     }
 
+    /// Порада про стійкість стоїть перед нарізкою, а готовий файл друкувати не заважає.
+    #[test]
+    fn unstable_parts_are_told_before_slicing_only() {
+        let problem = Some(Problem::Unstable { key: key(1), why: Instability::Tips, more: 0 });
+        for slice in [SliceIs::None, SliceIs::Stale] {
+            assert_eq!(step(&Inputs { problem, slice, ..ready() }).name(), "tips");
+        }
+        assert_eq!(step(&Inputs { problem, ..ready() }), Step::Print);
+        let overlap = Some(Problem::Overlap { a: key(1), b: key(2), more: 0 });
+        assert_eq!(step(&Inputs { problem: overlap, ..ready() }).name(), "overlap");
+    }
+
     /// Усі перешкоди разом: кожна наступна видна лише тоді, коли попередню прибрано.
     #[test]
     fn obstacles_are_told_one_at_a_time_in_order() {
         let big = Problem::TooBig { key: key(1), percent: 77.0 };
         let mut i = Inputs {
+            file: false,
             foreign: true,
             slicing: true,
             engine: EngineIs::Missing,

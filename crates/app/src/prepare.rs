@@ -494,6 +494,7 @@ fn center(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) 
         .bg(z.editor)
         .child(
             ws.viewport(cx)
+                .children(crate::scene_labels::overlay(ws, window))
                 .children(crate::plate_checks::empty_hint(ws, cx))
                 .child(crate::navigation::cube(ws, cx))
                 .child(crate::tools::toolbar(ws, cx))

@@ -1,13 +1,14 @@
 //! Чого рушій про пластину не каже або каже хибно: «порожня» й «не вміщується» в нього — один
 //! код, а об’єкт за межами столу він мовчки не друкує. Те саме пояснення для вікна й агента.
 use anyhow::{Result, bail, ensure};
-use project::{BuildVolume, Fit, InstanceRef, NothingToPrint, Project};
+use project::{BuildVolume, Fit, InstanceRef, Instability, NothingToPrint, Project};
 use slicer::{NOTHING_TO_SLICE, PATH_CONFLICT, SliceFailure, SliceOutput, SliceWarning};
 
 /// Скільки об’єктів назвати поіменно, перш ніж узагальнити.
 const NAMED: usize = 5;
 
-/// Параметри процесу, від яких залежить, що вміститься: шари, підкладка, спідниця з каймою.
+/// Параметри процесу, від яких залежить, що вміститься й чи встоїть: шари, підкладка, спідниця з
+/// каймою, підтримки.
 pub const PROCESS_KEYS: &[&str] = &[
     "layer_height",
     "initial_layer_print_height",
@@ -18,6 +19,7 @@ pub const PROCESS_KEYS: &[&str] = &[
     "initial_layer_line_width",
     "brim_type",
     "brim_width",
+    "enable_support",
 ];
 
 /// Робоча зона вибраного принтера з вибраним процесом; `overrides` — незбережені правки профілів.
@@ -43,6 +45,13 @@ fn number(config: &Config, key: &str) -> Option<f64> {
     let value = value.as_array().map_or(Some(value), |a| a.first())?;
     let number = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())?;
     number.is_finite().then_some(number)
+}
+
+/// Значення текстом, як у налаштуваннях об’єкта: `"1"`, `true`, `["0.2", …]`.
+fn text(config: &Config, key: &str) -> Option<String> {
+    let value = config.get(key)?;
+    let value = value.as_array().map_or(Some(value), |a| a.first())?;
+    Some(value.as_str().map_or_else(|| value.to_string(), str::to_owned))
 }
 
 /// Точки полігонів ключа `key` по полігонах: рушії пишуть їх і окремими рядками, і одним через кому.
@@ -114,6 +123,7 @@ fn volume_of((lo, hi): ([f64; 2], [f64; 2]), machine: &Config, process: &Config)
         };
         volume.margin = number(process, "skirt_distance").unwrap_or(0.0).max(0.0) + loops * line + brim;
     }
+    volume.grip = project::Grip::read(|key| text(process, key));
     volume
 }
 
@@ -275,7 +285,7 @@ fn name(project: &Project, key: InstanceRef) -> String {
     })
 }
 
-/// Попередження про об’єкти, яких немає в G-code або які надрукуються один в одному.
+/// Попередження про об’єкти, яких немає в G-code, які надрукуються один в одному або можуть упасти.
 fn warnings(project: &Project, plate: u32, overlaps: &[(InstanceRef, InstanceRef)], volume: Option<&BuildVolume>) -> Vec<String> {
     let mut out = Vec::new();
     let left = volume.and_then(|v| project.left_out(plate, v).ok()).unwrap_or_default();
@@ -305,15 +315,35 @@ fn warnings(project: &Project, plate: u32, overlaps: &[(InstanceRef, InstanceRef
     if overlaps.len() > NAMED {
         out.push(format!("Ще пар об’єктів, що перетинаються: {}. Натисніть «Розкласти».", overlaps.len() - NAMED));
     }
+    let unstable = volume
+        .and_then(|v| v.grip)
+        .map(|grip| project.unstable(plate, &grip, &mut Default::default()))
+        .unwrap_or_default();
+    for (key, why) in unstable.iter().take(NAMED) {
+        let name = name(project, *key);
+        out.push(match why {
+            Instability::Tips => format!(
+                "«{name}» може перекинутися: центр мас суцільної деталі за межами опори. Покладіть деталь на іншу грань, додайте кайму або підтримки."
+            ),
+            Instability::Narrow => format!(
+                "«{name}» має малу опору для своєї висоти: сопло може відірвати деталь від столу. Покладіть деталь на іншу грань, додайте кайму або підтримки."
+            ),
+        });
+    }
+    if unstable.len() > NAMED {
+        out.push(format!("Ще нестійких об’єктів: {}. Додайте кайму або підтримки.", unstable.len() - NAMED));
+    }
     out
 }
 
 /// Додає до результату нарізки попередження про об’єкти, яких немає в G-code або які
-/// надрукуються один в одному. Названі пари замінюють загальне «траєкторії перетинаються»: це те
+/// надрукуються один в одному, і про паузи, яких рушій не вставив. Названі пари замінюють загальне «траєкторії перетинаються»: це те
 /// саме, але без імен. Обходить трикутники: не для UI-потоку.
 pub fn add_warnings(out: &mut SliceOutput, project: &Project, plate: u32, volume: Option<&BuildVolume>) {
     let overlaps = project.overlapping_instances(plate).unwrap_or_default();
-    let own = warnings(project, plate, &overlaps, volume);
+    let mut own = warnings(project, plate, &overlaps, volume);
+    let events: Vec<_> = project.layer_events(plate).into_iter().map(|(_, event)| event).collect();
+    own.extend(crate::layer_events::warnings(&events, project.plate_filaments(plate).len() > 1, &out.gcode_3mf.with_file_name(format!("plate_{plate}.gcode"))));
     if !overlaps.is_empty() {
         out.warnings.retain(|w| !matches!(w, SliceWarning::Engine(text) if text == PATH_CONFLICT));
     }
@@ -501,5 +531,30 @@ mod tests {
         let excluded = explain(&project, -64, "m is too close to exclusion area", &zoned);
         assert_eq!(excluded.title, "Модель у зоні, де принтер не друкує");
         assert!(excluded.hint.contains("«Розкласти»"));
+    }
+
+    /// Про падіння — лише коли процес нічим деталь не тримає; налаштування об’єкта важливіші.
+    #[test]
+    fn an_unstable_part_is_warned_about_unless_the_process_holds_it() {
+        let config = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let volume = |brim: &str, support: &str| {
+            let process = config(serde_json::json!({
+                "layer_height": "0.2", "initial_layer_print_height": "0.2", "brim_type": brim, "brim_width": "5",
+                "enable_support": support, "raft_layers": "0",
+            }));
+            volume_of((VOLUME.lo, VOLUME.hi), &Config::new(), &process)
+        };
+        let mut project = Project::default();
+        project.add_plate("").unwrap();
+        let rod = project::IndexedMesh::cylinder(4.0, 100.0, 64);
+        project.add_mesh_object("щогла", rod, 1, [100.0; 2], VOLUME.lo, VOLUME.hi).unwrap();
+        let told = |project: &Project, volume: &BuildVolume| warnings(project, 1, &[], Some(volume));
+        let texts = told(&project, &volume("no_brim", "0"));
+        assert!(matches!(&texts[..], [text] if text.starts_with("«щогла» має малу опору")), "{texts:?}");
+        for held in [volume("auto_brim", "0"), volume("outer_only", "0"), volume("no_brim", "1"), volume("brim_ears", "0"), *VOLUME] {
+            assert_eq!(told(&project, &held), Vec::<String>::new());
+        }
+        project.objects[0].config.insert("brim_type".into(), "no_brim".into());
+        assert_eq!(told(&project, &volume("outer_only", "0")).len(), 1);
     }
 }

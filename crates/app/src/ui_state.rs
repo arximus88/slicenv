@@ -68,12 +68,20 @@ impl Workspace {
             "edited": self.edited,
             "save_confirmed": self.save_target.is_some(),
             "boolean_ready": !self.boolean.is_empty() && self.project.as_ref().is_some_and(|p| self.boolean.is_current(p.objects.iter())),
+            "xray": self.xray,
+            "orthographic": self.camera.orthographic,
             "section": self.cut_enabled,
             "section_axis": self.cut_axis,
             "section_position": self.cut_position.read(cx).values().1,
             "section_ghost": self.cut_ghost,
             "navigation_drag": self.navigation_dragging(),
             "navigation_tween": self.navigation_animating(),
+        });
+        // Накладки сцени: що ввімкнено, рамки підписів `[x, y, w, h]` і їхні деталі.
+        state["overlays"] = json!({
+            "labels": self.preferences.object_labels,
+            "balance": self.preferences.balance_marks,
+            "label_frames": self.label_frames(),
         });
         // Окремим об’єктом: `json!` вичерпує ліміт рекурсії макросів на довгому переліку.
         state["shell"] = json!({
@@ -107,10 +115,14 @@ impl Workspace {
                 (_, true) => "file",
                 _ => "slice",
             }),
+            // Готовий `.gcode.3mf`: показана пластина й скільки їх у файлі.
+            "file": self.shown_file().map(|(_, plate)| json!([plate.number, self.file_plate_count()])),
             "layer_count": self.preview.as_ref().map(|p| p.toolpath.layer_count()),
             "instant_drawing": self.instant.drawing(),
             // Смуги шарів і ходів: чи розгорнуто, рядок меню, завжди показані блоки.
             "strips": self.strips.state(),
+            "layer_events": self.layer_events_state(),
+            "warnings": self.after_slice_messages(),
             "strip_blocks": self.preferences.strip_blocks,
             "live": self.cloud.live.state(),
             "photo": self.preview.as_ref().is_some_and(|p| p.photo_on()),

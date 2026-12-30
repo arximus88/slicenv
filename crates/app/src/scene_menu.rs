@@ -188,6 +188,8 @@ impl Workspace {
                 })
             }),
             reloadable: self.has_reloadable(None),
+            labels: self.preferences.object_labels,
+            balance: self.preferences.balance_marks,
             can_move_left: plate_position.is_some_and(|i| i > 0),
             can_move_right: plate_position.is_some_and(|i| i + 1 < real_plates),
         }
@@ -791,7 +793,7 @@ impl Workspace {
     ) {
         let known: Vec<_> = paths.into_iter().filter(|p| crate::library::is_library_file(p)).collect();
         let (gcode, paths): (Vec<_>, Vec<_>) =
-            known.iter().cloned().partition(|p| crate::workspace::is_gcode(p));
+            known.iter().cloned().partition(|p| crate::workspace::is_gcode(p) || crate::ready_file::is_sliced_name(p));
         if known.is_empty() {
             self.toast(ToastKind::Warning, crate::i18n::tr("Slicenv відкриває STL, OBJ, 3MF і G-code"), cx);
             return;
@@ -1186,6 +1188,9 @@ pub(crate) struct BedMenuState {
     /// Активна пластина не перша / не остання серед справжніх пластин.
     pub can_move_left: bool,
     pub can_move_right: bool,
+    /// Увімкнені накладки сцени (`scene_labels`).
+    pub labels: bool,
+    pub balance: bool,
 }
 
 /// Що потрібно знати меню об’єкта.
@@ -1390,6 +1395,15 @@ pub(crate) fn bed_menu(s: &BedMenuState) -> Vec<Entry> {
             .icon(IconName::SlidersHorizontal)
             .enabled(plate.is_some())
             .on(move |ws, window, cx| ws.plate_settings(index, window, cx))
+            .entry(),
+        Entry::Separator,
+        Item::new("Назви деталей")
+            .checked(s.labels)
+            .on(|ws, _, cx| ws.toggle_object_labels(cx))
+            .entry(),
+        Item::new("Центр мас і опора")
+            .checked(s.balance)
+            .on(|ws, _, cx| ws.toggle_balance_marks(cx))
             .entry(),
         // Окремо й останнім: поруч із «Вибрати все» його натискали помилково.
         Entry::Separator,

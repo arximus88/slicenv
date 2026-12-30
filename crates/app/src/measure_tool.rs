@@ -225,7 +225,7 @@ impl Workspace {
         let offset = self.instance_offset(state.key);
         let mut pen = Pen {
             screen: &screen,
-            eye: self.camera.eye(),
+            eye: self.camera.view_point(),
             offset,
             lines: &mut lines,
         };

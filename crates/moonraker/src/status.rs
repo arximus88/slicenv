@@ -129,7 +129,7 @@ impl JobStatus {
     pub fn remaining_secs(&self) -> Option<f64> {
         let p = self.progress?;
         let spent = self.print_duration?;
-        (self.state.is_active() && p > 0.01 && p < 1.0).then(|| spent / p * (1.0 - p))
+        (self.state.is_active() && p > 0.01 && p < 1.0).then_some(spent / p * (1.0 - p))
     }
 }
 

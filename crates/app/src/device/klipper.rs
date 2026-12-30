@@ -67,6 +67,8 @@ pub struct PrintJob {
     pub remote: String,
     pub project: String,
     pub options: UploadOptions,
+    /// Доказ перевірки файлу й принтера.
+    pub _cleared: super::preflight::Cleared,
 }
 
 /// Що відомо про Moonraker/Klippy вибраного принтера (для сторінки й діалогу друку).
@@ -1219,38 +1221,40 @@ impl Workspace {
 
     /// Діалог друку для Klipper: «Завантажити й друкувати» або «Лише завантажити».
     pub(super) fn open_klipper_print_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let crate::workspace::SliceState::Done(out) = &self.slice_state else {
-            return;
-        };
+        let Some(subject) = self.print_subject() else { return };
         let Some(dev) = self.cloud.selected.clone() else { return };
-        let Some(plate) = self.plate_to_slice() else { return };
+        let plate = subject.plate;
+        let is_file = subject.file.is_some();
         let Some(entry) = self.cloud.klipper.entry(&dev).cloned() else { return };
-        let gcode_3mf = out.gcode_3mf.clone();
-        let project = self
-            .path
-            .as_ref()
-            .and_then(|p| p.file_stem())
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "model".into());
+        let gcode_3mf = subject.gcode_3mf.clone();
+        let project = subject.title.clone();
+        let clearance = subject.clear(None, super::preflight::Target::Klipper);
+        let cleared = clearance.as_ref().ok().copied();
+        let stop = clearance.err().map(|stop| stop.text());
         // Назва файлу на принтері обмежена 120 символами: скорочується проєкт, а не номер пластини.
         let short: String = project.chars().take(100).collect();
         let remote = moonraker::remote_name(&format!("{short}_plate{plate}"));
         let summary = format!(
             "{project} · {} {plate} · {} · {} · {}",
             tr("пластина"),
-            crate::preview::short_time(out.print_time.as_secs_f32()),
-            crate::tr_format!("{grams:.1} г", grams = out.filament_grams),
-            self.selection.filament
+            subject.time.map_or_else(|| tr("Час невідомий"), |t| crate::preview::short_time(t.as_secs_f32())),
+            crate::tr_format!("{grams:.1} г", grams = subject.grams.unwrap_or_default()),
+            match &subject.file {
+                Some(file) => crate::ready_file::filament_text(&file.plate, file.filaments),
+                None => self.selection.filament.clone(),
+            }
         );
         // G-code з профілю Bambu на Klipper-принтері — майже напевно не те, що треба.
         let bambu_profile = self
             .presets
             .as_ref()
+            .filter(|_| !is_file)
             .and_then(|s| s.machine_model_id(&self.selection.machine))
             .is_some_and(|m| ::lan::model_name(&m) != m.as_str());
         let machine = self.selection.machine.clone();
         let file_line = crate::tr_format!("Файл на принтері: {name}", name = remote);
         let send = Rc::new(move |ws: &mut Workspace, start: bool, cx: &mut Context<Workspace>| {
+            let Some(cleared) = cleared else { return };
             let overwrite = ws.cloud.klipper.overwrite;
             ws.cloud.sending = true;
             ws.cloud.klipper.upload = Some(0.0);
@@ -1261,6 +1265,7 @@ impl Workspace {
                 remote: remote.clone(),
                 project: project.clone(),
                 options: UploadOptions { start, overwrite },
+                _cleared: cleared,
             })));
             ws.close_modal(cx);
             ws.toast(ToastKind::Info, tr("Надсилаю файл на принтер Klipper…"), cx);
@@ -1308,6 +1313,7 @@ impl Workspace {
                                 .text_color(z.text_placeholder)
                                 .child(file_line.clone()),
                         )
+                        .children(stop.clone().map(warn))
                         .when(bambu_profile, |d| {
                             d.child(warn(crate::tr_format!(
                                 "Профіль «{machine}» — для принтера Bambu Lab. G-code з нього може не підійти для Klipper: виберіть профіль свого принтера.",
@@ -1346,7 +1352,7 @@ impl Workspace {
                                 ui::ghost_button("klipper-print-cancel", None, "Скасувати").h(px(28.))
                                     .on_click(cx.listener(|ws, _, _, cx| ws.close_modal(cx))),
                             )
-                            .child(
+                            .when(!is_file, |d| d.child(
                                 ui::ghost_button("klipper-print-export", Some(IconName::Download), "Експортувати…").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
@@ -1354,16 +1360,16 @@ impl Workspace {
                                         ws.close_modal(cx);
                                         ws.export_now(window, cx);
                                     })),
-                            )
-                            .child(
+                            ))
+                            .when(cleared.is_some(), |d| d.child(
                                 ui::ghost_button("klipper-upload-only", Some(IconName::Upload), "Лише завантажити").h(px(28.))
                                     .border_1()
                                     .border_color(z.border_variant)
                                     .on_click(cx.listener(move |ws, _, _, cx| send_only(ws, false, cx))),
-                            )
+                            ))
                             .child(
-                                ui::accent_button("klipper-upload-print", IconName::Send, "Завантажити й друкувати", true)
-                                    .on_click(cx.listener(move |ws, _, _, cx| send_print(ws, true, cx))),
+                                ui::accent_button("klipper-upload-print", IconName::Send, "Завантажити й друкувати", cleared.is_some())
+                                    .when(cleared.is_some(), |b| b.on_click(cx.listener(move |ws, _, _, cx| send_print(ws, true, cx)))),
                             )
                             .into_any_element(),
                     ),

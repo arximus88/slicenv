@@ -312,3 +312,19 @@ pub(crate) fn prune(records: &mut Vec<Record>, limits: &Limits, now: u64) {
         let _ = fs::remove_dir_all(gone.dir);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Журнал друків старих версій звіряється з цими самими рядками.
+    #[test]
+    fn hashes_match_known_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, "abc").unwrap();
+        assert_eq!(md5_file(&path).unwrap(), "900150983CD24FB0D6963F7D28E17F72");
+        // Перші 16 байтів SHA-256 від `salt` + `kind` + 0x00 + `value`.
+        assert_eq!(hash(b"a", "b", "c"), "6c032e631d39a14d85aff7e319546af7");
+    }
+}

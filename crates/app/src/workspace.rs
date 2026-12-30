@@ -17,6 +17,7 @@ use crate::{
     library,
     preset_editor::PresetEditor,
     preview::Preview,
+    ready_file::ReadyFile,
     theme::zed,
     ui::{self, IconName, Toggle as _, Tooltip},
     widgets::{Dropdown, DropdownEvent},
@@ -220,14 +221,15 @@ pub struct Workspace {
     pub(crate) bed_look: String,
     /// Файли, що чекають, доки відкриється попередній ([`Workspace::open_many`]).
     open_queue: std::collections::VecDeque<PathBuf>,
-    /// Тека з G-code, розпакованим із `.gcode.3mf` без моделей ([`sliced_only`]).
-    unpacked_gcode: Option<tempfile::TempDir>,
+    /// Готовий нарізаний файл, відкритий останнім; чи його видно — [`Workspace::shown_file`].
+    pub(crate) ready_file: Option<ReadyFile>,
     /// Ревізія входу нарізки: зростає з кожною зміною, після якої G-code застарілий
     /// (значення редакторів, профілі, конфіг об’єктів, пластина, геометрія).
     pub slice_revision: u64,
     /// Нарізки кожної пластини, черга «Нарізати всі», мініатюри (`plate_strip`).
     pub(crate) plate_slicing: crate::plate_strip::PlateSlicing,
     pub(crate) checks: crate::plate_checks::PlateChecks,
+    pub(crate) scene_labels: crate::scene_labels::SceneLabels,
 
     pub preview: Option<Preview>,
     /// Прочитані «Перегляди» пластин, з яких щойно пішли.
@@ -292,6 +294,8 @@ pub struct Workspace {
     pub local_box_cache: std::cell::RefCell<std::collections::HashMap<u64, (glam::DVec3, glam::DVec3)>>,
     pub geometry_error: Option<SharedString>,
     pub cut_enabled: bool,
+    /// Рентген сцени (`crate::view_modes`): діє до закриття вікна.
+    pub(crate) xray: bool,
     pub cut_ghost: bool,
     pub cut_axis: usize,
     pub cut_position: Entity<crate::widgets::Slider>,
@@ -401,32 +405,43 @@ pub(crate) fn is_gcode(path: &std::path::Path) -> bool {
 
 /// Що виявилося у файлі, який відкривають як проєкт.
 enum Opened {
-    Model(Option<Box<project::Project>>, Vec<Plate>),
-    /// Лише нарізка: розпакований G-code і тека, що живе, доки його показують.
-    Gcode((tempfile::TempDir, PathBuf)),
+    Model {
+        project: Option<Box<project::Project>>,
+        plates: Vec<Plate>,
+        /// Файл названо нарізаним, а G-code в ньому немає.
+        no_gcode: bool,
+    },
+    /// Готовий нарізаний файл.
+    Ready(Box<ReadyFile>),
 }
 
-/// Більше з чужого архіву не розпаковуємо: справжні пластини — сотні мегабайтів.
-const MAX_UNPACKED_GCODE: u64 = 2 << 30;
-
-/// `.gcode.3mf` без моделей (так зберігає нарізану пластину Bambu Studio): редагувати нічого, тож
-/// показуємо шари першої нарізаної пластини, а не порожній стіл.
-fn sliced_only(path: &std::path::Path) -> Option<(tempfile::TempDir, PathBuf)> {
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
-    let plate = |name: &str| name.strip_prefix("Metadata/plate_")?.strip_suffix(".gcode")?.parse::<u32>().ok();
-    let number = archive.file_names().filter_map(|name| plate(&name.ok()?)).min()?;
-    let dir = tempfile::tempdir().ok()?;
-    let name = path.file_stem()?.to_string_lossy().into_owned();
-    let name = if is_gcode(std::path::Path::new(&name)) { name } else { format!("{name}.gcode") };
-    let gcode = dir.path().join(name);
-    let mut entry = archive.by_name(&format!("Metadata/plate_{number}.gcode")).ok()?;
-    // Заявленому розміру архіву не віримо: рахуємо розпаковане.
-    let mut unpacked = std::io::Read::take(&mut entry, MAX_UNPACKED_GCODE + 1);
-    let size = std::io::copy(&mut unpacked, &mut std::fs::File::create(&gcode).ok()?).ok()?;
-    if size > MAX_UNPACKED_GCODE {
-        return None;
+/// Що відкрити з файлу. Нарізаний файл (`.gcode.3mf`) показує свої шари; `as_project` — людина
+/// просить саме моделі з нього.
+fn open_document(path: &std::path::Path, as_project: bool) -> Result<Opened, String> {
+    use slicer::sliced::Unreadable;
+    let named_sliced = crate::ready_file::is_sliced_name(path);
+    let mut no_gcode = false;
+    if named_sliced && !as_project {
+        match ReadyFile::open(path) {
+            Ok(file) => return Ok(Opened::Ready(Box::new(file))),
+            Err(Unreadable::NoGcode { has_models: true }) => no_gcode = true,
+            Err(err) => return Err(crate::ready_file::unreadable_text(path, &err)),
+        }
     }
-    Some((dir, gcode))
+    // Редагований проєкт; якщо його формат ще не підтримується — лише перегляд.
+    match crate::objects::load_project(path) {
+        // Нарізана пластина під звичайною назвою: редагувати нічого, тож показуємо шари, а не порожній стіл.
+        Ok((project, plates)) if project.objects.is_empty() && !named_sliced => match ReadyFile::open(path) {
+            Ok(file) => Ok(Opened::Ready(Box::new(file))),
+            Err(_) => Ok(Opened::Model { project: Some(Box::new(project)), plates, no_gcode }),
+        },
+        Ok((project, plates)) => Ok(Opened::Model { project: Some(Box::new(project)), plates, no_gcode }),
+        Err(err) => {
+            eprintln!("проєкт {}: {err:#}; відкриваю лише для перегляду", path.display());
+            let plates = load_model(path).map_err(|err| crate::library::open_error(path, &err))?;
+            Ok(Opened::Model { project: None, plates, no_gcode })
+        }
+    }
 }
 
 /// Черга відкриття без повторів: моделі, тоді один G-code. Друге — скільки файлів не взято.
@@ -668,11 +683,12 @@ impl Workspace {
             slice_state: SliceState::Idle,
             early_preview: None,
             open_queue: Default::default(),
-            unpacked_gcode: None,
+            ready_file: None,
             bed_look: String::new(),
             slice_revision: 0,
             plate_slicing: Default::default(),
             checks: Default::default(),
+            scene_labels: Default::default(),
             preview: None,
             preview_shelf: Default::default(),
             photo_memory: None,
@@ -714,6 +730,7 @@ impl Workspace {
             local_box_cache: Default::default(),
             geometry_error: None,
             cut_enabled: false,
+            xray: false,
             cut_ghost: crate::preferences::Preferences::load()
                 .unwrap_or_default()
                 .section_plane,
@@ -891,10 +908,13 @@ impl Workspace {
                 true
             }
             Page::Preview => {
-                self.preview_key(key, event.keystroke.modifiers.shift, cx) || self.camera_key(key)
+                self.preview_key(key, event.keystroke.modifiers.shift, cx)
+                    || self.camera_key(key)
+                    || self.view_mode_key(key, cx)
             }
             Page::Prepare => {
                 self.camera_key(key)
+                    || self.view_mode_key(key, cx)
                     || self.tool_key(key, window, cx)
                     || (!event.keystroke.modifiers.shift && self.scene_action_key(key, window, cx))
             }
@@ -1036,7 +1056,20 @@ impl Workspace {
             return;
         }
         // Нове відкриття замінює попереднє; документ воно й так замінює повністю.
-        self.load(path, JobTarget::any(), cx);
+        self.load(path, JobTarget::any(), false, cx);
+    }
+
+    /// Моделі з нарізаного файлу — як звичайний проєкт.
+    pub(crate) fn open_models(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.parked_tab(&path) {
+            self.switch_tab(index, cx);
+        } else if self.path.as_deref() == Some(path.as_path()) && !self.untitled {
+            self.enter_page(Page::Prepare, cx);
+        } else if self.can_leave_document(cx) {
+            self.load(path, JobTarget::any(), true, cx);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     /// Перечитати відкритий файл. Перейшли на іншу вкладку, поки він читався, — документ
@@ -1044,43 +1077,27 @@ impl Workspace {
     fn reload(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.cancel_slice();
         let target = self.job_target();
-        self.load(path, target, cx);
+        self.load(path, target, true, cx);
     }
 
-    fn load(&mut self, path: PathBuf, target: JobTarget, cx: &mut Context<Self>) {
+    fn load(&mut self, path: PathBuf, target: JobTarget, as_project: bool, cx: &mut Context<Self>) {
         let load_path = path.clone();
         let subject = path.clone();
-        let failed = path.clone();
         let job = self.spawn_job(
             JobKind::Open,
             target,
-            move || {
-                // Редагований проєкт; якщо його формат ще не підтримується — лише перегляд.
-                match crate::objects::load_project(&load_path) {
-                    Ok((project, _)) if project.objects.is_empty() && let Some(sliced) = sliced_only(&load_path) => {
-                        Ok(Opened::Gcode(sliced))
-                    }
-                    Ok((project, plates)) => Ok(Opened::Model(Some(Box::new(project)), plates)),
-                    Err(err) => {
-                        eprintln!(
-                            "проєкт {}: {err:#}; відкриваю лише для перегляду",
-                            load_path.display()
-                        );
-                        load_model(&load_path).map(|plates| Opened::Model(None, plates))
-                    }
-                }
-            },
+            move || open_document(&load_path, as_project),
             move |this, result, window, cx| match result {
-                Ok(Opened::Model(project, plates)) => {
+                Ok(Opened::Model { project, plates, no_gcode }) => {
                     this.install_with_open_mode(project.map(|p| *p), plates, path, window, cx);
+                    if no_gcode {
+                        let text = crate::i18n::tr("У файлі немає G-code, тому відкрито його моделі. Наріжте їх перед друком.");
+                        this.toast(crate::widgets::ToastKind::Warning, text, cx);
+                    }
                     crate::background::trim_memory_soon(cx);
                 }
-                Ok(Opened::Gcode((dir, gcode))) => {
-                    this.cancel_slice();
-                    this.unpacked_gcode = Some(dir);
-                    this.load_foreign_preview(gcode, cx);
-                }
-                Err(err) => this.error = Some(crate::library::open_error(&failed, &err).into()),
+                Ok(Opened::Ready(file)) => this.show_ready_file(*file, cx),
+                Err(text) => this.error = Some(text.into()),
             },
             cx,
         );
@@ -1721,26 +1738,51 @@ impl Workspace {
 mod open_tests {
     use super::*;
 
-    /// Регресія: `.gcode.3mf` без моделей відкривався порожнім столом.
-    #[test]
-    fn a_sliced_package_without_models_gives_its_gcode() {
+    fn pack(path: &std::path::Path, files: &[(&str, &str)]) {
         use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (name, text) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    const EMPTY: &str = r#"<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources/><build/></model>"#;
+    const CUBE: &str = r#"<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="9" y="0" z="0"/><vertex x="0" y="9" z="0"/><vertex x="0" y="0" z="9"/></vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/></triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#;
+
+    /// Нарізаний файл відкривається шарами, навіть якщо в ньому є моделі; без моделей — і під
+    /// звичайною назвою (раніше це був порожній стіл).
+    #[test]
+    fn a_sliced_file_opens_as_layers() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let gcode = ("Metadata/plate_2.gcode", "G1 X1");
+        for (name, model) in [("ваза.gcode.3mf", EMPTY), ("ваза.GCODE.3MF", CUBE), ("ваза.3mf", EMPTY)] {
+            pack(&at(name), &[("3D/3dmodel.model", model), gcode]);
+            let Ok(Opened::Ready(file)) = open_document(&at(name), false) else { panic!("{name}") };
+            assert_eq!((file.title.as_str(), file.first_plate()), ("ваза", 2));
+        }
+        // Проєкт із нарізкою всередині лишається проєктом; моделі нарізаного файлу — на прохання.
+        pack(&at("проєкт.3mf"), &[("3D/3dmodel.model", CUBE), gcode]);
+        for (name, as_project) in [("проєкт.3mf", false), ("ваза.GCODE.3MF", true)] {
+            let opened = open_document(&at(name), as_project);
+            assert!(matches!(opened, Ok(Opened::Model { project: Some(p), no_gcode: false, .. }) if p.objects.len() == 1), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_sliced_file_without_gcode_or_broken_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ваза.gcode.3mf");
-        let pack = |names: &[&str]| {
-            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-            for name in names {
-                zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
-                zip.write_all(name.as_bytes()).unwrap();
-            }
-            zip.finish().unwrap();
-        };
-        pack(&["Metadata/plate_10.gcode", "Metadata/plate_2.gcode", "Metadata/plate_2.gcode.md5"]);
-        let (_dir, gcode) = sliced_only(&path).unwrap();
-        assert_eq!(gcode.file_name().unwrap(), "ваза.gcode");
-        assert_eq!(std::fs::read_to_string(gcode).unwrap(), "Metadata/plate_2.gcode");
-        pack(&["3D/3dmodel.model"]);
-        assert!(sliced_only(&path).is_none());
+        pack(&path, &[("3D/3dmodel.model", CUBE)]);
+        assert!(matches!(open_document(&path, false), Ok(Opened::Model { no_gcode: true, .. })));
+        let text = |path: &std::path::Path| open_document(path, false).err().unwrap();
+        pack(&path, &[("3D/3dmodel.model", EMPTY)]);
+        let empty = text(&path);
+        assert!(empty.contains("G-code") && empty.contains("ваза.gcode.3mf"), "{empty}");
+        std::fs::write(&path, b"PK\x03\x04 broken").unwrap();
+        assert_ne!(text(&path), empty);
     }
 
     /// Моделі відкриваються всі, G-code — останнім (він показується поверх), повтори й
@@ -1791,7 +1833,6 @@ impl Render for Workspace {
             self.trace_ui_state(cx);
         }
 
-        crate::theme::sync_window_radius();
         crate::theme::sync_bottom_corners(window);
         let overlays = self.overlays(window, cx);
         let bottom = if self.shows_ready_strip() {

@@ -97,25 +97,9 @@ modules:
           versions: {<: '8.0'}
           url-template: https://ffmpeg.org/releases/ffmpeg-$version.tar.xz
 
-  # Clipper2 + manifold для manifold-csg-sys: у пісочниці Flathub немає мережі, тож
-  # build.rs не може клонувати їх сам. Статичні бібліотеки → MANIFOLD_CSG_LIB_DIR.
-  # Версія manifold — та, що зашита в manifold-csg-sys (MANIFOLD_VERSION у build.rs).
-  - name: clipper2
-    buildsystem: cmake-ninja
-    subdir: CPP
-    config-opts:
-      - -DCMAKE_BUILD_TYPE=Release
-      - -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-      - -DBUILD_SHARED_LIBS=OFF
-      - -DCLIPPER2_TESTS=OFF
-      - -DCLIPPER2_EXAMPLES=OFF
-      - -DCLIPPER2_UTILS=OFF
-      - -DCLIPPER2_USINGZ=OFF
-    sources:
-      - type: git
-        url: https://github.com/AngusJohnson/Clipper2.git
-        tag: Clipper2_1.5.4
-        commit: ef88ee97c0e759792e43a2b2d8072def6c9244e8
+  # manifold для manifold3d-sys: у пісочниці Flathub немає мережі, тож build.rs не може
+  # клонувати його сам. Статичні бібліотеки → MANIFOLD3D_LIB_DIR.
+  # Версія manifold — та, що зашита в manifold3d-sys (MANIFOLD_VERSION у build.rs).
   - name: manifold
     buildsystem: cmake-ninja
     config-opts:
@@ -126,15 +110,13 @@ modules:
       - -DMANIFOLD_PYBIND=OFF
       - -DMANIFOLD_JSBIND=OFF
       - -DMANIFOLD_CBIND=ON
-      - -DMANIFOLD_CROSS_SECTION=ON
       - -DMANIFOLD_PAR=OFF
       - -DMANIFOLD_DOWNLOADS=OFF
-      - -DMANIFOLD_USE_BUILTIN_CLIPPER2=OFF
     sources:
       - type: git
         url: https://github.com/elalish/manifold.git
-        tag: v3.5.3
-        commit: 0edd9d54876f3135e431575214dd6d8a72866fee
+        tag: v4.0.0
+        commit: 2800e3b453e4c16b4c28530d8cdaa6451d423369
 
   - name: slicenv
     buildsystem: simple
@@ -143,8 +125,8 @@ modules:
       env:
         CARGO_HOME: /run/build/slicenv/cargo
         CARGO_NET_OFFLINE: 'true'
-        MANIFOLD_CSG_LIB_DIR: /app/lib
-        MANIFOLD_CSG_LIB_KIND: static
+        MANIFOLD3D_LIB_DIR: /app/lib
+        MANIFOLD3D_LIB_KIND: static
     build-commands:
       - cargo --offline build --release --locked -p app -p mcp
       - install -Dm755 -t /app/bin target/release/slicenv target/release/slicenv-mcp

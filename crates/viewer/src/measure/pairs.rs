@@ -39,7 +39,7 @@ fn rank(f: &SurfaceFeature) -> u8 {
 /// `None`, якщо стара відстань нульова/не скінченна чи нова не додатна.
 pub fn scale_factor_for(old_distance: f64, new_distance: f64) -> Option<f64> {
     let ok = old_distance.is_finite() && new_distance.is_finite() && old_distance > 1e-9 && new_distance > 0.0;
-    ok.then(|| new_distance / old_distance)
+    ok.then_some(new_distance / old_distance)
 }
 
 /// Повне вимірювання пари ознак `a`, `b`. `from` у відстанях лежить на `a`, `to` — на `b`,

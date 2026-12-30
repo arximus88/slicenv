@@ -5,7 +5,7 @@ workspace draws its own one-pixel frame and keeps resize hit zones around the
 window. `gpui_component::window_border()` handles those hit zones and respects
 the compositor's tiling edges, allowing the frame to disappear on tiled sides.
 
-In gpui-component 0.8.1, the default Linux client inset is 20 px. That inset is
+In gpui-component 1.1.0, the default Linux client inset is 20 px. That inset is
 intended to provide room for the frame's shadow, but GPUI windows default to an
 opaque native background. The transparent outer gutter therefore appeared as
 a solid system-colored matte. The app now sets
@@ -29,9 +29,8 @@ Linux desktop session.
 The GNOME skin rounds the window corners to 15 px, the `--window-radius` of libadwaita.
 Two parts make this work:
 
-- `vendor/gpui-component` is a patched copy of gpui-component 0.8.1 whose window frame
-  radius is configurable (`set_window_radius`); see `vendor/README.md`. The frame's border
-  and shadow follow the radius.
+- gpui-component draws the frame's border and shadow with `Theme::window_radius`, which
+  `theme::apply_resolved` sets for the skin. The outline keeps a neutral `Theme::window_border`.
 - GPUI clips children to a rectangle only, so the app rounds every background that touches
   a corner itself: the workspace surface, the title bar, the wizard layer (`theme::window_corners`),
   the dimming layer under a dialog, and the strip at the bottom of the window (`theme::window_bottom`). The `Root` surface background is transparent and the window

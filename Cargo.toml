@@ -1,19 +1,17 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Латана копія gpui-component (заокруглені кути вікна) — не член workspace.
-exclude = ["vendor"]
 # `cargo run` / `cargo build` без -p — сам застосунок; тести всього: `cargo test --workspace`.
 default-members = ["crates/app"]
 
 [workspace.package]
 edition = "2024"
-# Найстаріший Rust, що збирає дерево (перевірено `cargo +1.97.1 check --workspace --all-targets`).
+# Найстаріший Rust, що збирає дерево (перевірено `cargo +1.100.0 check --workspace --all-targets`):
+# менше не дає gpui 0.3.0 (std::mem::DropGuard, str::trim_prefix).
 # Не піднімати слідом за rust-toolchain.toml: пакети збираються чужими toolchain — Flatpak
-# (rust-stable 26.08 = 1.98.0 на 2026-11-13), AUR slicenv-git (rust з Arch extra = 1.99.1).
-# API новіші за цю версію (std::mem::DropGuard, str::trim_prefix — 1.100) — лише коли їх
-# дадуть обидва. macOS окремо потребує ≥ 1.99.1 (gpui-pre-macos, docs/PORTING.md).
-rust-version = "1.97"
+# (rust-stable 26.08 = 1.100.1 на 2026-12-30), AUR slicenv-git (rust з Arch extra = 1.101.0).
+# API новіші за цю версію — лише коли їх дадуть обидва.
+rust-version = "1.100"
 version = "0.2.0"
 license = "AGPL-3.0-or-later"
 
@@ -21,23 +19,23 @@ license = "AGPL-3.0-or-later"
 paths = { path = "crates/paths" }
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
-glam = "0.30"
-# Віджети (Select, Input, Tabs, Dialog, TitleBar…) під ту саму gpui-pre 0.3.10.
-gpui-component = "=0.8.1"
-gpui-kit-assets = "=0.8.1"
-# gpui-pre — знімок Zed GPUI з wgpu-рендерером на Linux; wgpu тримаємо тієї ж версії,
+glam = "0.34"
+# Віджети (Select, Input, Tabs, Dialog, TitleBar…) під ту саму gpui 0.3.0.
+gpui-component = "=1.1.0"
+gpui-kit-assets = "=1.1.0"
+# Офіційний GPUI із Zed з wgpu-рендерером на Linux; wgpu тримаємо тієї ж версії,
 # щоб не тягнути дві копії.
-gpui = { package = "gpui-pre", version = "=0.3.10" }
+gpui = "=0.3.0"
 # Без wayland/x11 GPUI мовчки стартує headless: процес живий, вікна немає.
 # font-kit — лише для macOS: без нього gpui_macos не рендерить текст ("compiled without the
 # `font-kit` feature, so no text will be rendered"). На Linux/Windows фіча нічого не вмикає.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
 image = { version = "0.25", default-features = false }
-pollster = "0.4"
-quick-xml = "0.42"
+pollster = "1"
+quick-xml = "0.43"
 serde_json = { version = "1", features = ["preserve_order"] }
-stl_io = "0.8"
-wgpu = "30.0.1"
+stl_io = "0.11"
+wgpu = "31.0.1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 viewer = { path = "crates/viewer" }
 slicer = { path = "crates/slicer" }
@@ -67,8 +65,3 @@ opt-level = 2
 
 [profile.dev.package.project]
 opt-level = 2
-
-# gpui-component 0.8.1 з однією зміною: радіус кутів рамки вікна налаштовується
-# (`window_border::set_window_radius`). Що змінено й як оновлювати — vendor/README.md.
-[patch.crates-io]
-gpui-component = { path = "vendor/gpui-component" }

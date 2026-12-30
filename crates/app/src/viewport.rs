@@ -63,6 +63,8 @@ impl Workspace {
                     // «Фото» доводить нерухомий кадр (накопичення зі зсувом, згладжування).
                     || self.renderer.photo_refining())
             {
+                // Маніпулятори й позначки нижче рахуються вже за камерою цього кадру.
+                self.sync_view_modes(cx);
                 if self.page == crate::workspace::Page::Prepare {
                     let _s = settings::profile::Span::new("viewport::refresh_overlay");
                     self.refresh_overlay();
@@ -207,6 +209,9 @@ impl Workspace {
                             this.drag_from = None;
                         } else if this.begin_gizmo(e.position) {
                             this.moving = None;
+                        } else if let Some(key) = this.label_at(e.position) {
+                            // Вибір — на відпусканні: перетягування з підпису обертає камеру.
+                            this.scene_labels.pressed = Some(key);
                         } else {
                             this.begin_pointer(e.position, e.modifiers, e.click_count, window, cx);
                         }
@@ -220,6 +225,15 @@ impl Workspace {
                         return;
                     }
                     let clicked = this.drag_from.is_some() && !this.drag_moved;
+                    if let Some(key) = this.scene_labels.pressed.take().filter(|_| clicked) {
+                        this.drag_from = None;
+                        if e.modifiers.shift {
+                            this.toggle_instance(key, window, cx);
+                        } else {
+                            this.select_instance(Some(key), window, cx);
+                        }
+                        return;
+                    }
                     // Влучання потрібне лише для кліку: після обертання камери шукати нічого.
                     let was_moving = this.moving.is_some()
                         || (clicked

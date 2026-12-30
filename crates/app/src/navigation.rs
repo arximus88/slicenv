@@ -1,7 +1,8 @@
 //! Camera-synchronized navigation cube: face/edge/corner snapping and orbit drag.
+use crate::ui::Raised as _;
 use crate::{
     theme::zed,
-    ui::{self, IconName},
+    ui::{self, IconName, Toggle as _},
     workspace::Workspace,
 };
 use glam::{Vec2, Vec3};
@@ -64,14 +65,15 @@ pub(crate) fn bed_point((origin, dir): Ray, beds: &[(Vec2, Vec2)]) -> Option<Vec
     beds.iter().any(|(lo, hi)| xy.cmpge(*lo).all() && xy.cmple(*hi).all()).then_some(at)
 }
 
-/// Кути камери для грані, ребра чи кута кубика; рискання — найкоротшим поворотом від `yaw`.
+/// Кути камери для грані, ребра чи кута кубика; рискання — найкоротшим поворотом від теперішнього.
 /// «Верх» і «Низ» стають рівно, як в OrcaSlicer: край X столу — уздовж екрана.
-fn snap_angles(direction: Vec3, yaw: f32) -> (f32, f32) {
+fn snap_angles(direction: Vec3, camera: &viewer::Camera) -> (f32, f32) {
     use std::f32::consts::{FRAC_PI_2, PI, TAU};
     let flat = direction.x.abs() + direction.y.abs() < 0.01;
     let to = if flat { -FRAC_PI_2 } else { direction.y.atan2(direction.x) };
+    let yaw = camera.yaw;
     let delta = (to - yaw + PI).rem_euclid(TAU) - PI;
-    (yaw + delta, direction.z.clamp(-1., 1.).asin().clamp(-1.5603, 1.5603))
+    (yaw + delta, camera.limited(direction.z.clamp(-1., 1.).asin()))
 }
 
 struct Drag {
@@ -97,6 +99,7 @@ fn between(from: &viewer::Camera, to: &viewer::Camera, t: f32) -> viewer::Camera
         pitch: mix(from.pitch, to.pitch),
         distance: mix(from.distance, to.distance),
         fov_deg: to.fov_deg,
+        orthographic: to.orthographic,
     }
 }
 struct Face {
@@ -257,7 +260,7 @@ impl Workspace {
         let pivot = self.navigation.pivot.unwrap_or(self.camera.target);
         self.camera.orbit_around(pivot, f32::from(delta.x), f32::from(delta.y));
     }
-    fn orbit_pivot(&self, cursor: Option<Point<Pixels>>, cx: &gpui::App) -> Vec3 {
+    pub(crate) fn orbit_pivot(&self, cursor: Option<Point<Pixels>>, cx: &gpui::App) -> Vec3 {
         let _profile = settings::profile::Span::new("orbit_pivot");
         let rays: Vec<Ray> =
             [cursor.and_then(|c| self.ray_at(c)), self.center_ray()].into_iter().flatten().collect();
@@ -348,7 +351,7 @@ impl Workspace {
         }
     }
     fn snap_navigation(&mut self, direction: Vec3, cx: &gpui::App) {
-        let (yaw, pitch) = snap_angles(direction, self.camera.yaw);
+        let (yaw, pitch) = snap_angles(direction, &self.camera);
         let mut to = self.camera.clone();
         to.turn_around(self.orbit_pivot(None, cx), |to| (to.yaw, to.pitch) = (yaw, pitch));
         self.fly_to(to, 0.18);
@@ -636,18 +639,22 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
         )
         .child({
             // Студія «Фото» темна в обох темах: іконки світлої теми на ній губилися б.
-            let on_dark = crate::theme::is_light()
-                && ws.page == crate::workspace::Page::Preview
-                && ws.preview.as_ref().is_some_and(|p| p.photo_on());
+            let photo = ws.photo_scene();
+            let on_dark = crate::theme::is_light() && photo;
             let icon_color = if on_dark { gpui::white() } else { crate::theme::zed().text_muted };
             div()
                 .absolute()
-                .bottom_0()
-                .right(px(6.))
+                .bottom(px(-6.))
+                .right(px(0.))
                 .flex()
                 .gap(px(2.))
+                // Без тла значки світлої теми губилися на темному столі.
+                .when(!photo, |d| {
+                    d.p(px(2.)).rounded(px(8.)).border_1().border_color(crate::theme::zed().border).raised(ui::Layer::Bar)
+                })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(crate::view_modes::buttons(ws, icon_color, cx))
                 .child(
                     ui::icon_button("navigation-home", IconName::Box, "Ізометрія (0)").text_color(icon_color).on_click(
                         cx.listener(|this, _, _, cx| {
@@ -665,6 +672,19 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
                         }),
                     ),
                 )
+                .when(prepare, |d| {
+                    let (labels, balance) = (ws.preferences.object_labels, ws.preferences.balance_marks);
+                    d.child(
+                        ui::icon_button("scene-labels", IconName::Tag, "Назви деталей")
+                            .toggled(labels)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_object_labels(cx))),
+                    )
+                    .child(
+                        ui::icon_button("scene-balance", IconName::Weight, "Центр мас і опора")
+                            .toggled(balance)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_balance_marks(cx))),
+                    )
+                })
         })
         .into_any_element()
 }
@@ -702,10 +722,11 @@ mod tests {
     fn top_and_bottom_faces_square_the_bed_by_the_shortest_turn() {
         for degrees in [-100f32, 35., 89., 91., 180., 269., 400., -500.] {
             let yaw = degrees.to_radians();
-            for normal in [Vec3::Z, Vec3::NEG_Z] {
-                let (to, pitch) = snap_angles(normal, yaw);
+            for (normal, orthographic) in [(Vec3::Z, false), (Vec3::NEG_Z, false), (Vec3::Z, true), (Vec3::NEG_Z, true)] {
+                let from = viewer::Camera { yaw, orthographic, ..Default::default() };
+                let (to, pitch) = snap_angles(normal, &from);
                 assert!((to - yaw).abs() <= std::f32::consts::PI + 1e-4);
-                let mut camera = viewer::Camera { yaw: to, pitch, ..Default::default() };
+                let mut camera = viewer::Camera { yaw: to, pitch, ..from };
                 camera.target = Vec3::ZERO;
                 let on = |p: Vec3| camera.project_point(p, 1.).unwrap();
                 // Правий край столу — праворуч і на рівні лівого.
@@ -717,7 +738,7 @@ mod tests {
                 }
             }
             // Бічна грань — як і раніше, за своїм напрямком.
-            let (to, pitch) = snap_angles(Vec3::X, yaw);
+            let (to, pitch) = snap_angles(Vec3::X, &viewer::Camera { yaw, ..Default::default() });
             assert!(to.sin().abs() < 1e-3 && to.cos() > 0. && pitch == 0.);
         }
     }

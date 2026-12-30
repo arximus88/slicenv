@@ -3,11 +3,13 @@
 
 use crate::model::{Layer, Role, Toolpath};
 
-/// Подія, прив’язана до шару. Пауза й власний G-code стануть тут новими варіантами.
+/// Подія, прив’язана до шару.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LayerEvent {
     /// Друк переходить на інший слот філаменту.
     Filament { from: u8, to: u8 },
+    /// Перед цим шаром друк зупиняється.
+    Pause,
     /// Від цього шару інша висота шару, мм.
     Height { from: f32, to: f32 },
 }
@@ -71,6 +73,7 @@ impl LayerRhythm {
         let slowest = slowest(&times, at(0.5), ordinary);
         let typical_max = at(0.99);
         marks.extend(height_marks(&toolpath.layers));
+        marks.extend(toolpath.stats.pauses.iter().map(|layer| LayerMark { layer: *layer, event: LayerEvent::Pause }));
         marks.sort_by_key(|m| m.layer);
         Self { typical_max, slowest, times, ends, marks }
     }
@@ -507,5 +510,13 @@ mod tests {
         let m = LayerMakeup::new(&t, 0, 40);
         assert_eq!(m.bands.last().unwrap().role, Role::TopSolidInfill);
         assert_eq!(m.roles[0].0, Role::ExternalPerimeter);
+    }
+
+    #[test]
+    fn a_pause_in_the_gcode_marks_its_layer() {
+        let layer = |z: &str, more: &str| format!("; CHANGE_LAYER\n; Z_HEIGHT: {z}\n; LAYER_HEIGHT: 0.2\n{more}G1 X9 E1 F600\nG1 X0 E1\n");
+        let text = layer("0.2", "") + &layer("0.4", "; PAUSE_PRINTING\nM400 U1\n") + &layer("0.6", "");
+        let rhythm = LayerRhythm::new(&crate::parse(&text).unwrap());
+        assert_eq!(rhythm.marks, [LayerMark { layer: 1, event: LayerEvent::Pause }]);
     }
 }

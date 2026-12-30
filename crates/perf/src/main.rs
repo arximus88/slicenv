@@ -570,6 +570,73 @@ fn allocated_mb(renderer: &Renderer) -> Option<f64> {
         .map(|r| r.total_allocated_bytes as f64 / 1048576.0)
 }
 
+/// Рентген: ціна кадру моделі 1 М △ і траєкторії (загальний і крупний план), пам’ять цілей.
+fn xray_gpu(report: &mut Report, project: &Project, key: InstanceRef) -> Result<()> {
+    if !report.wants("X-ray") {
+        return Ok(());
+    }
+    let Some(mut renderer) = viewer::test_renderer("perf X-ray budgets") else {
+        report.skipped.push("X-ray GPU: немає wgpu-адаптера".into());
+        return Ok(());
+    };
+    use viewer::ToolpathGpuExt as _;
+    let (w, h) = FRAME;
+    fn frames(report: &mut Report, renderer: &mut Renderer, camera: &Camera, name: &'static str) {
+        let mut camera = camera.clone();
+        report.time(name, 3, 30, || {
+            camera.orbit(3., 0.);
+            timed(|| {
+                assert!(renderer.submit_frame(FRAME.0, FRAME.1, &camera).unwrap());
+                wait(renderer).unwrap();
+            })
+        });
+    }
+    let (local, origin) = viewer::local_mesh(&project.object(key.object)?.volumes[0].mesh);
+    let bounds = project.instance_bounds(key)?.context("сфера без рамки")?;
+    renderer.set_volume_mesh(1, &local);
+    let place = project.instance(key)?.transform * glam::DAffine3::from_translation(origin);
+    renderer.set_scene_items(&[(1, glam::DMat4::from(place).as_mat4())]);
+    let mut camera = Camera::default();
+    camera.frame_tight(bounds.min.as_vec3(), bounds.max.as_vec3());
+    renderer.submit_frame(w, h, &camera)?;
+    wait(&mut renderer)?;
+    let plain_mb = allocated_mb(&renderer);
+    frames(report, &mut renderer, &camera, "X-ray off: model 1M");
+    report.time("X-ray enter: pipelines", 1, 5, || {
+        renderer.set_xray(false);
+        timed(|| renderer.set_xray(true))
+    });
+    frames(report, &mut renderer, &camera, "X-ray on: model 1M");
+    let xray_mb = allocated_mb(&renderer);
+    renderer.set_xray(false);
+    renderer.submit_frame(w, h, &camera)?;
+    wait(&mut renderer)?;
+    if let (Some(plain), Some(on), Some(off)) = (plain_mb, xray_mb, allocated_mb(&renderer)) {
+        eprintln!("perf: X-ray — GPU: без рентгену {plain:.1} МБ, з ним {on:.1} МБ, після вимкнення {off:.1} МБ");
+        report.invariant(format!("вимкнення рентгену звільняє пам’ять: {off:.1} МБ ≤ {plain:.1} МБ + 2"), off <= plain + 2.);
+    }
+
+    let (toolpath, _) = preview_toolpath()?;
+    let (lo, hi) = toolpath.bounds().context("траєкторія без екструзії")?;
+    let built = toolpath.build(renderer.device(), &gcode::ViewOptions::default());
+    renderer.set_scene_items(&[]);
+    renderer.set_toolpath(&built.gpu);
+    camera.frame_scene(lo, hi, w as f32 / h as f32);
+    let mut near = camera.clone();
+    near.target = lo + (hi - lo) * Vec3::new(0.5, 0.5, 1.0);
+    near.pitch = 75f32.to_radians();
+    near.distance = (hi - lo).length() * 0.25;
+    for (on, orbit, close) in [
+        (false, "X-ray off: layers orbit", "X-ray off: layers close-up"),
+        (true, "X-ray on: layers orbit", "X-ray on: layers close-up"),
+    ] {
+        renderer.set_xray(on);
+        frames(report, &mut renderer, &camera, orbit);
+        frames(report, &mut renderer, &near, close);
+    }
+    Ok(())
+}
+
 /// Режим Preview «Фото» (docs/PHOTO-MODE.md): вхід із запіканням IBL, буфер валиків, кадри
 /// орбіти, кадр зі зміною шарів (перемальовуються тіньові карти) і пам’ять.
 fn photo_gpu(report: &mut Report) -> Result<()> {
@@ -800,6 +867,7 @@ fn run() -> Result<bool> {
     if args.gpu {
         gpu(&mut report, &project, key)?;
         preview_gpu(&mut report)?;
+        xray_gpu(&mut report, &project, key)?;
         photo_gpu(&mut report)?;
     } else {
         report.skipped.push("GPU-сценарії: --no-gpu".into());

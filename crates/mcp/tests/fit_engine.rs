@@ -56,6 +56,16 @@ fn cases() -> Vec<Case> {
     out
 }
 
+/// Профілі рушія; OrcaSlicer 2.5 тримає їх лише в `BBL.opc`, тож розпаковує їх у `scratch`.
+fn profiles(engine: &Engine, scratch: &std::path::Path) -> std::path::PathBuf {
+    let own = engine.path.parent().unwrap().join("resources/profiles");
+    if own.join("BBL.json").is_file() {
+        return own;
+    }
+    slicer::opc::import_catalog(&own, scratch, "engine", "fit", &["BBL"]).expect("профілі з .opc");
+    scratch.join("engine/fit")
+}
+
 #[test]
 fn a_model_shrunk_as_advised_always_slices() {
     let Ok(engines) = std::env::var("SLICENV_REGRESSION_ENGINES") else {
@@ -64,6 +74,7 @@ fn a_model_shrunk_as_advised_always_slices() {
     };
     let shard = std::env::var("SLICENV_FIT_SHARD").unwrap_or_else(|_| "0/1".into());
     let (part, parts): (usize, usize) = shard.split_once('/').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
     let mut failed = Vec::new();
     for item in engines.split(';').filter(|s| !s.is_empty()) {
         let (family, path) = item.split_once('=').expect("kind=path");
@@ -73,7 +84,7 @@ fn a_model_shrunk_as_advised_always_slices() {
         };
         let engine = Engine { kind, path: path.into() };
         // SAFETY: єдиний тест у цьому бінарнику.
-        unsafe { std::env::set_var(root, engine.path.parent().unwrap().join("resources/profiles")) };
+        unsafe { std::env::set_var(root, profiles(&engine, scratch.path())) };
         let store = PresetStore::open_for_engine(&engine).unwrap();
         let newer = engine.probe().unwrap().supports_flag("--allow-newer-file");
         for case in cases().into_iter().enumerate().filter(|(i, _)| i % parts == part % parts).map(|(_, c)| c) {

@@ -24,13 +24,13 @@ jobs:
     # зібраний (22.04 → glibc 2.35, працює на Debian 12+, Ubuntu 22.04+, Fedora 36+).
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.101.0
       - name: Системні бібліотеки й інструменти пакування
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config cmake clang libssl-dev libzstd-dev \
+            pkg-config cmake clang libzstd-dev \
             libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
             librsvg2-bin desktop-file-utils appstream rpm file binutils
@@ -59,7 +59,7 @@ jobs:
           rpm -qlp dist/slicenv-*.rpm
           dist/Slicenv-*.AppImage --appimage-extract-and-run --version
           dist/Slicenv-*.AppImage --appimage-extract-and-run mcp --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: slicenv-linux-x86_64
           if-no-files-found: error
@@ -81,8 +81,8 @@ jobs:
       # .git, і `git diff` нижче падає з usage-помилкою, видаючи хибне «.SRCINFO застарів».
       - name: git і python
         run: pacman -Syu --noconfirm --needed git python
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: slicenv-linux-x86_64
           path: dist
@@ -94,7 +94,7 @@ jobs:
           su builder -c "cd '$GITHUB_WORKSPACE' && tools/package.sh aur-bin srcinfo"
           git -C "$GITHUB_WORKSPACE" diff --exit-code packaging/aur || \
             { echo '::warning::.SRCINFO застарів — оновіть tools/package.sh srcinfo'; }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: slicenv-aur
           if-no-files-found: error
@@ -113,7 +113,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: cargo-sources.json і маніфест з локальним джерелом
         run: |
           curl -LsSf https://astral.sh/uv/install.sh | sh

@@ -38,24 +38,24 @@ geometry = { path = "../geometry" }
 mcp = { path = "../mcp" }
 async-channel = "2"
 # Стеження за теками бібліотеки (уже в дереві залежностей через gpui).
-notify = "8.2"
+notify = "9"
 
-sha2 = "0.10"
+sha2 = "0.11"
 # System locale for the language of a first start (already in the tree through gpui).
 sys-locale = "0.3"
 # Системний діалог відкриття з фільтром типів (у gpui PathPromptOptions фільтрів немає).
 # Windows — IFileOpenDialog, macOS — NSOpenPanel, Linux — xdg-desktop-portal через
 # libdbus (dlopen), без GTK і без другої копії ashpd.
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
-sha1 = "0.10"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+sha1 = "0.11"
 
 # Портал оформлення (color-scheme, accent-color). ashpd уже тягне gpui-component з тими ж
 # фічами, тож це не додає нових крейтів.
 [target.'cfg(target_os = "linux")'.dependencies]
 # `background` — автозапуск із пісочниці Flatpak (`background::autostart`).
-ashpd = { version = "0.13", default-features = false, features = ["settings", "background", "async-io"] }
+ashpd = { version = "0.14", default-features = false, features = ["settings", "background", "async-io"] }
 # Іконка в треї (StatusNotifierItem) на тому самому zbus, без GTK.
-ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
+ksni = { version = "0.4", default-features = false, features = ["zruntime", "blocking"] }
 
 [target.'cfg(unix)'.dependencies]
 # Власник сокета єдиного екземпляра (SO_PEERCRED) і malloc_trim у фоні.
@@ -63,7 +63,7 @@ libc = "0.2"
 
 # Трей, канал єдиного екземпляра й автозапуск (уже в дереві через gpui).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization",
     "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes",
     "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",

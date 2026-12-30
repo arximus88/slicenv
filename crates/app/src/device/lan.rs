@@ -332,6 +332,47 @@ struct Worker {
 
 const SEEN_FRESH: Duration = Duration::from_secs(90);
 
+/// Команда `project_file` для завантаженого на принтер файлу.
+pub(super) fn project_file(req: &cloud::PrintRequest) -> lan::PrintJob {
+    lan::PrintJob {
+        plate: req.plate_index.max(1) as u32,
+        remote_name: lan::print::remote_name(&req.project_name),
+        md5: String::new(),
+        subtask_name: req.task_name.clone(),
+        use_ams: req.use_ams,
+        ams_mapping: lan::print::parse_ams_mapping(&req.ams_mapping).unwrap_or(vec![-1]),
+        bed_type: req.bed_type.clone(),
+        bed_leveling: req.bed_leveling,
+        flow_cali: req.flow_cali,
+        vibration_cali: req.vibration_cali,
+        layer_inspect: req.layer_inspect,
+        timelapse: req.timelapse,
+    }
+}
+
+/// Те саме завдання для дочірнього процесу відкритого плагіна.
+pub(super) fn open_plugin_job(req: &cloud::PrintRequest, printer: &LanPrinter) -> cloud::obn::LocalJob {
+    cloud::obn::LocalJob {
+        serial: printer.serial.clone(),
+        ip: printer.ip.to_string(),
+        access_code: printer.access_code.expose().to_owned(),
+        name: printer.name.clone(),
+        gcode_3mf: req.gcode_3mf.clone(),
+        plate: req.plate_index.max(1),
+        task_name: req.task_name.clone(),
+        project_name: req.project_name.clone(),
+        bed_type: req.bed_type.clone(),
+        ams_mapping: req.ams_mapping.clone(),
+        ams_mapping2: req.ams_mapping2.clone(),
+        use_ams: req.use_ams,
+        bed_leveling: req.bed_leveling,
+        flow_cali: req.flow_cali,
+        vibration_cali: req.vibration_cali,
+        layer_inspect: req.layer_inspect,
+        timelapse: req.timelapse,
+    }
+}
+
 impl Worker {
     fn send(&self, msg: CloudMsg) {
         self.ui.unbounded_send(msg).ok();
@@ -589,20 +630,7 @@ impl Worker {
         if crate::open_plugin::active() {
             return self.print_open_plugin(req, printer);
         }
-        let job = lan::PrintJob {
-            plate: req.plate_index.max(1) as u32,
-            remote_name: lan::print::remote_name(&req.project_name),
-            md5: String::new(),
-            subtask_name: req.task_name.clone(),
-            use_ams: req.use_ams,
-            ams_mapping: lan::print::parse_ams_mapping(&req.ams_mapping).unwrap_or(vec![-1]),
-            bed_type: req.bed_type.clone(),
-            bed_leveling: req.bed_leveling,
-            flow_cali: req.flow_cali,
-            vibration_cali: req.vibration_cali,
-            layer_inspect: req.layer_inspect,
-            timelapse: req.timelapse,
-        };
+        let job = project_file(&req);
         let cancel = Arc::new(AtomicBool::new(false));
         self.printing = Some(cancel.clone());
         let client = conn.client.clone();
@@ -640,25 +668,7 @@ impl Worker {
 
     /// Друк по LAN через відкритий плагін у дочірньому процесі (`open_plugin::local_print`).
     fn print_open_plugin(&mut self, req: Box<cloud::PrintRequest>, printer: LanPrinter) {
-        let job = cloud::obn::LocalJob {
-            serial: printer.serial.clone(),
-            ip: printer.ip.to_string(),
-            access_code: printer.access_code.expose().to_owned(),
-            name: printer.name.clone(),
-            gcode_3mf: req.gcode_3mf.clone(),
-            plate: req.plate_index.max(1),
-            task_name: req.task_name.clone(),
-            project_name: req.project_name.clone(),
-            bed_type: req.bed_type.clone(),
-            ams_mapping: req.ams_mapping.clone(),
-            ams_mapping2: req.ams_mapping2.clone(),
-            use_ams: req.use_ams,
-            bed_leveling: req.bed_leveling,
-            flow_cali: req.flow_cali,
-            vibration_cali: req.vibration_cali,
-            layer_inspect: req.layer_inspect,
-            timelapse: req.timelapse,
-        };
+        let job = open_plugin_job(&req, &printer);
         let cancel = Arc::new(AtomicBool::new(false));
         self.printing = Some(cancel.clone());
         let internal = self.internal.clone();

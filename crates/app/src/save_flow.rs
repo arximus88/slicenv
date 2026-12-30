@@ -223,7 +223,8 @@ mod tests {
 
     fn resolved(target: &str, types: &[SaveType]) -> (String, SaveType) {
         let (path, kind) = resolve_target(target.into(), types);
-        (path.to_string_lossy().into_owned(), kind)
+        // Windows ставить перед назвою зворотну риску.
+        (path.to_string_lossy().replace('\\', "/"), kind)
     }
 
     #[test]

@@ -65,7 +65,7 @@ impl Workspace {
         crate::widgets::focus_selected(&field, window, cx);
     }
 
-    fn history_selection(&self) -> Selection {
+    pub(crate) fn history_selection(&self) -> Selection {
         Selection {
             primary: self.selected,
             instances: self.selected_instances.clone(),
@@ -100,6 +100,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.page == Page::Preview && self.modal.is_none() {
+            if crate::layer_actions::undo_here(self) && self.restore_layer_events(redo, cx) {
+                return;
+            }
             self.explain_history(redo, cx);
             return;
         }
@@ -107,6 +110,10 @@ impl Workspace {
             return;
         }
         self.finish_scene_gesture();
+        // Сцени подія шару не міняє: шари нарізки лишаються готовими для «Перегляду».
+        if self.restore_layer_events(redo, cx) {
+            return;
+        }
         let selection = self.history_selection();
         let Some(project) = self.project.as_mut() else {
             return;
@@ -155,7 +162,8 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// «Перегляд» показує готовий G-code, а не проєкт: зміна під ним була б невидимою.
+    /// «Перегляд» показує готовий G-code, а не проєкт: зміна під ним була б невидимою. Події шарів
+    /// видно на смузі, їх скасовує `restore_layer_events`.
     fn explain_history(&mut self, redo: bool, cx: &mut Context<Self>) {
         let waiting = if redo { self.history.redo_label() } else { self.history.undo_label() };
         let text = crate::i18n::tr(match (waiting, redo) {

@@ -39,6 +39,10 @@ pub struct Preferences {
     pub reverse_zoom: bool,
     pub left_drag_moves: bool,
     pub navigation_cube: bool,
+    /// Назви деталей поверх сцени «Підготовки» (`crate::scene_labels`).
+    pub object_labels: bool,
+    /// Центр мас і контур опори там само.
+    pub balance_marks: bool,
     pub section_plane: bool,
     pub arrange_preset: project::ArrangePreset,
     pub remember_scheme: bool,
@@ -89,6 +93,8 @@ pub struct Preferences {
     /// Блоки смуг шарів і ходів, які видно завжди (`crate::strips`); решта — при наведенні.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub strip_blocks: crate::strips::PinnedBlocks,
+    /// Сцена «Підготовки» й «Перегляду» без перспективи (`crate::view_modes`).
+    pub orthographic: bool,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -112,6 +118,8 @@ impl Default for Preferences {
             reverse_zoom: false,
             left_drag_moves: true,
             navigation_cube: true,
+            object_labels: false,
+            balance_marks: false,
             section_plane: true,
             arrange_preset: Default::default(),
             remember_scheme: true,
@@ -135,6 +143,7 @@ impl Default for Preferences {
             fast_preview: false,
             panels: Default::default(),
             strip_blocks: Default::default(),
+            orthographic: false,
             extra: Default::default(),
         }
     }
@@ -245,6 +254,7 @@ impl Preferences {
 }
 #[derive(Clone, Copy)]
 enum Flag {
+    Orthographic,
     ZoomToCursor,
     ReverseZoom,
     LeftDrag,
@@ -728,6 +738,7 @@ impl Workspace {
                     ("zoom-cursor","Масштабувати до курсора","Коліщатко наближає точку під курсором, а не центр вікна.",self.preferences.zoom_to_cursor,Flag::ZoomToCursor),
                     ("reverse-zoom","Зворотний напрямок коліщатка","Прокручування вгору віддаляє модель, як у деяких CAD.",self.preferences.reverse_zoom,Flag::ReverseZoom),
                     ("navigation-cube","Показувати навігаційний куб","Куб у куті вікна для швидкого вибору ракурсу.",self.preferences.navigation_cube,Flag::Cube),
+                    ("orthographic","Вигляд без перспективи","Розмір деталі на екрані не залежить від відстані до неї. У режимі «Фото» перспектива лишається.",self.preferences.orthographic,Flag::Orthographic),
                 ];
                 let edit = vec![
                     ("left-drag","Переміщувати об’єкти лівою кнопкою","Якщо вимкнено, ліва кнопка обертає камеру.",self.preferences.left_drag_moves,Flag::LeftDrag),
@@ -737,7 +748,7 @@ impl Workspace {
                 let rows = |list: Vec<(&'static str,&'static str,&'static str,bool,Flag)>, cx: &mut Context<Self>| {
                     list.into_iter().map(|(id,label,description,value,flag)| {
                         row(label, Some(description), widgets::switch(id,value).on_click(cx.listener(move|this,_,window,cx|{
-                            let field=match flag {Flag::ZoomToCursor=>&mut this.preferences.zoom_to_cursor,Flag::ReverseZoom=>&mut this.preferences.reverse_zoom,Flag::LeftDrag=>&mut this.preferences.left_drag_moves,Flag::Cube=>&mut this.preferences.navigation_cube,Flag::Plane=>&mut this.preferences.section_plane,Flag::Scheme=>&mut this.preferences.remember_scheme};
+                            let field=match flag {Flag::ZoomToCursor=>&mut this.preferences.zoom_to_cursor,Flag::ReverseZoom=>&mut this.preferences.reverse_zoom,Flag::LeftDrag=>&mut this.preferences.left_drag_moves,Flag::Cube=>&mut this.preferences.navigation_cube,Flag::Orthographic=>&mut this.preferences.orthographic,Flag::Plane=>&mut this.preferences.section_plane,Flag::Scheme=>&mut this.preferences.remember_scheme};
                             *field=!*field;this.update_preferences(window,cx);
                         }))).into_any_element()
                     }).collect::<Vec<_>>()

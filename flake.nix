@@ -29,6 +29,26 @@
         freetype
       ];
 
+      # manifold3d-sys чекає C-біндінги Manifold 4.0, а в nixpkgs-unstable ще 3.5.x
+      # (30.12.2026). Коли там з’явиться 4.x — перевизначення прибрати.
+      manifold4 = pkgs: pkgs.manifold.overrideAttrs (_: rec {
+        version = "4.0.0";
+        src = pkgs.fetchFromGitHub {
+          owner = "elalish";
+          repo = "manifold";
+          tag = "v${version}";
+          hash = "sha256-YY23KZNF4xT//RcO8Mp/r7IDf95frtY21TdXU6ClO+g=";
+        };
+        cmakeFlags = [
+          "-DBUILD_SHARED_LIBS=ON"
+          "-DMANIFOLD_CBIND=ON"
+          "-DMANIFOLD_TEST=OFF"
+          "-DMANIFOLD_PAR=OFF"
+          "-DMANIFOLD_DOWNLOADS=OFF"
+        ];
+        doCheck = false;
+      });
+
       unwrapped = pkgs: pkgs.rustPlatform.buildRustPackage {
         pname = "slicenv-unwrapped";
         inherit version;
@@ -47,12 +67,12 @@
         doCheck = false;
 
         nativeBuildInputs = with pkgs; [ pkg-config cmake clang librsvg python3 ];
-        buildInputs = (runtimeLibs pkgs) ++ (with pkgs; [ openssl zstd manifold ]);
+        buildInputs = (runtimeLibs pkgs) ++ (with pkgs; [ zstd ]) ++ [ (manifold4 pkgs) ];
 
-        # manifold-csg-sys інакше клонує manifold3d з GitHub у build.rs — у пісочниці Nix
-        # мережі немає. Потрібна manifold з C-біндінгами (manifoldc) версії 3.5.x.
-        MANIFOLD_CSG_LIB_DIR = "${pkgs.manifold}/lib";
-        MANIFOLD_CSG_LIB_KIND = "dylib";
+        # manifold3d-sys інакше клонує manifold з GitHub у build.rs — у пісочниці Nix
+        # мережі немає. Потрібна manifold з C-біндінгами (manifoldc) версії 4.0.
+        MANIFOLD3D_LIB_DIR = "${manifold4 pkgs}/lib";
+        MANIFOLD3D_LIB_KIND = "dylib";
 
         postInstall = ''
           a=crates/app/assets/app
@@ -144,7 +164,7 @@
           packages = with pkgs; [ cargo rustc clippy rustfmt rust-analyzer ast-grep ripgrep ];
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
           # У devShell manifold3d можна збирати й самим build.rs (мережа є):
-          # unset MANIFOLD_CSG_LIB_DIR MANIFOLD_CSG_LIB_KIND
+          # unset MANIFOLD3D_LIB_DIR MANIFOLD3D_LIB_KIND
         };
       });
     };

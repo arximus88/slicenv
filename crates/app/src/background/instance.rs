@@ -40,6 +40,8 @@ pub struct Display {
     pub wayland: Option<String>,
     pub x11: Option<String>,
     pub runtime_dir: Option<String>,
+    /// `XDG_CURRENT_DESKTOP` сесії, з якої просять вікно.
+    pub desktop: Option<String>,
     /// Дозвіл Wayland узяти фокус; одноразовий.
     pub activation: Option<String>,
 }
@@ -51,6 +53,7 @@ impl Display {
             wayland: read("WAYLAND_DISPLAY"),
             x11: read("DISPLAY"),
             runtime_dir: read("XDG_RUNTIME_DIR"),
+            desktop: read("XDG_CURRENT_DESKTOP"),
             activation: read("XDG_ACTIVATION_TOKEN"),
         }
     }

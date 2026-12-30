@@ -111,12 +111,12 @@ Slicenv 0.2.0, виміри 24 грудня 2026 року на Ryzen 7 7840HS / 
 ## Збірка з вихідного коду
 
 Потрібні:
-- Rust 1.100.0 (зафіксовано в `rust-toolchain.toml`; rustup сам поставить його при першому `cargo`);
+- Rust 1.101.0 (зафіксовано в `rust-toolchain.toml`; rustup сам поставить його при першому `cargo`);
 - CMake 3.18+, компілятор C++17 і git. Перша збірка завантажує й компілює геометричне ядро Manifold, тому потрібна мережа;
 - системні бібліотеки на Linux:
   - **Debian/Ubuntu:**
     ```sh
-    sudo apt-get install pkg-config cmake clang libssl-dev libzstd-dev libfontconfig-dev \
+    sudo apt-get install pkg-config cmake clang libzstd-dev libfontconfig-dev \
       libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
     ```
   - **Arch:**

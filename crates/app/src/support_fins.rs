@@ -91,7 +91,7 @@ pub fn install() -> Result<()> {
         ));
     checked(download)?;
     ensure!(
-        format!("{:x}", Sha256::digest(std::fs::read(&archive)?)) == SHA256,
+        Sha256::digest(std::fs::read(&archive)?).iter().map(|b| format!("{b:02x}")).collect::<String>() == SHA256,
         "Support Fins: SHA-256 не збігається"
     );
     let source = stage.path().join("source");
