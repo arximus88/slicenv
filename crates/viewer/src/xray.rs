@@ -41,8 +41,12 @@ const VERTEX_ENTRY: &str = "@vertex\nfn vs_toolpath(@builtin(vertex_index) verte
 /// `shader.wgsl` разом із `xray.wgsl`. Точку входу WGSL не можна викликати, тож тут
 /// `vs_toolpath` стає функцією; сам `shader.wgsl` через рентген не міняється.
 fn module() -> String {
-    let base = include_str!("shader.wgsl").replacen(VERTEX_ENTRY, "fn toolpath_vertex(vertex: u32)", 1);
-    base + include_str!("xray.wgsl")
+    with_vertex_function(include_str!("shader.wgsl")) + include_str!("xray.wgsl")
+}
+
+/// Git на Windows віддає файли з `\r\n`: без вирівнювання точка входу не знайшлась би.
+fn with_vertex_function(shader: &str) -> String {
+    shader.replace("\r\n", "\n").replacen(VERTEX_ENTRY, "fn toolpath_vertex(vertex: u32)", 1)
 }
 
 impl Xray {
@@ -416,7 +420,10 @@ mod tests {
 
     #[test]
     fn toolpath_vertex_entry_is_found_in_the_shader() {
-        assert_eq!(include_str!("shader.wgsl").matches(super::VERTEX_ENTRY).count(), 1);
+        let unix = include_str!("shader.wgsl").replace("\r\n", "\n");
+        assert_eq!(unix.matches(super::VERTEX_ENTRY).count(), 1);
         assert!(super::module().contains("\nfn toolpath_vertex(vertex: u32) -> ToolpathOut {"));
+        // Той самий файл із кінцями рядків Windows дає той самий шейдер.
+        assert!(super::with_vertex_function(&unix.replace('\n', "\r\n")) == super::with_vertex_function(&unix));
     }
 }
