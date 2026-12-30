@@ -565,6 +565,20 @@ mod tests {
         ] {
             assert_eq!(find(&gcode), None, "{case}");
         }
+        // Номер, чий слід хоч трохи заходить на іншу деталь, не вказує ні на яку: 90 % — це не «та
+        // сама деталь». Краї міток не ідеальні, тож один відсоток чужого сліду — ще ні.
+        let split = |inside: usize| {
+            let lines: String = (0..100)
+                .map(|i| {
+                    let x = if i < inside { 50.4 } else { 80.4 };
+                    let y = 80.4 + f64::from(i as u32) * 0.19;
+                    format!("G1 X{x} Y{y:.3} F9000\nG1 X{} Y{y:.3} E1\n", x + 0.02)
+                })
+                .collect();
+            format!("; start printing object, unique label id: 9\n; FEATURE: Outer wall\n{lines}; stop printing object, unique label id: 9\n")
+        };
+        assert_eq!(find(&format!("{head}{}{right}", split(90))), None, "90 / 10");
+        assert_eq!(find(&format!("{head}{}{right}", split(100))), Some(BTreeMap::from([(1, 2), (9, 1)])));
         for (text, value) in [("12.345", 12.345), ("-.5", -0.5), ("7", 7.0)] {
             assert_eq!(decimal(text.as_bytes()), value);
         }

@@ -1191,6 +1191,10 @@ mod tests {
             ("M109 S220", "M109 S200", "first layer at nozzle"),
             ("M140 S60\n", "", "not 60"),
             ("M104 S0\n", "", "left on"),
+            ("M140 S0\n", "", "left on"),
+            ("M190 S65", "M190 S60", "first layer at bed"),
+            ("Z0.2", "Z0", "outside"),
+            ("Z0.2", "Z-0.2", "outside"),
             ("E1", "", "no plastic"),
         ] {
             let mut said = check(from, to);
@@ -1199,6 +1203,13 @@ mod tests {
             }
             assert!(said.as_ref().is_err_and(|e| e.contains(why)), "{to}: {said:?}");
         }
+        // Абсолютна екструзія: той самий E вдруге — рух без пластику, а більший — уже друк.
+        let absolute = |last: &str| {
+            let gcode = good.replace("M83", "M82").replace("G1 X20 E1", "G1 X20 E2").replace("G1 X30 Z0.6 E1", last);
+            audit(&gcode, &a1())
+        };
+        assert!(absolute("G1 X300 Z0.6 E2").is_ok());
+        assert!(absolute("G1 X300 Z0.6 E3").is_err());
     }
 
     #[test]
