@@ -317,22 +317,27 @@ pub(crate) fn list_releases(channel: &str, limit: usize) -> Result<Vec<Value>> {
         ["stable", "beta", "nightly", "all"].contains(&channel),
         "канал має бути stable, beta, nightly або all"
     );
-    let mut out = Vec::new();
-    for (family, _) in REPOS {
-        out.extend(family_releases(family, channel, limit)?);
-    }
-    Ok(out)
+    // Одночасно: GitHub віддає кожен перелік то за частку секунди, то за двадцять.
+    std::thread::scope(|scope| {
+        let families = REPOS.map(|(family, _)| scope.spawn(move || family_releases(family, channel, limit)));
+        let mut out = Vec::new();
+        for releases in families {
+            out.extend(releases.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))?);
+        }
+        Ok(out)
+    })
 }
 
 /// Випуски однієї родини для цієї системи.
 pub(crate) fn family_releases(family: &str, channel: &str, limit: usize) -> Result<Vec<Value>> {
     let repo = repo(family)?;
     let mut data = Vec::new();
-    let pages = if channel == "stable" { 1 } else { 5 };
+    // Стабільний — кожен другий-третій випуск, і потрібні лише останні: сотня — це 2 МБ JSON.
+    let (pages, size) = if channel == "stable" { (1, 30) } else { (5, 100) };
     for page in 1..=pages {
-        let batch = github(&format!("https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"))?;
+        let batch = github(&format!("https://api.github.com/repos/{repo}/releases?per_page={size}&page={page}"))?;
         let batch = batch.as_array().cloned().unwrap_or_default();
-        let last = batch.len() < 100;
+        let last = batch.len() < size;
         data.extend(batch);
         if last {
             break;
