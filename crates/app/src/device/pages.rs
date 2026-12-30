@@ -272,7 +272,7 @@ fn status_tab(
                 .flex_wrap()
                 .gap(px(12.))
                 .items_start()
-                .child(camera_panel(cloud, cx))
+                .children(super::live::media_panels(cloud, cx))
                 .child(control_panel(cloud, s, window, cx)),
         )
         .child(history_panel(cloud, cx))

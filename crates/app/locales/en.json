@@ -3316,5 +3316,12 @@
   "Смуга шарів": "Layer slider",
   "Смуга ходів": "Move slider",
   "До нарізки відомі лише номер і висота шару.": "Before slicing, only the layer number and height are known.",
-  "Типовий вигляд": "Default view"
+  "Типовий вигляд": "Default view",
+  "Повернути початковий вигляд": "Restore the initial view",
+  "Завантаження моделі…": "Loading the model…",
+  "G-code цього друку займає {size:.0} МБ. Для показу моделі потрібно приблизно {memory:.1} ГБ пам’яті.": "The G-code of this print takes {size:.0} MB. Showing the model needs about {memory:.1} GB of memory.",
+  "Показати модель": "Show the model",
+  "Перший шар ще не почався": "The first layer has not started yet",
+  "Шар {layer} з {total} · місце в шарі приблизне": "Layer {layer} of {total} · position in the layer is approximate",
+  "Номер шару повідомляє принтер. Місце всередині шару Slicenv обчислює за часом із G-code, тому воно приблизне. Рамка показує розмір готової моделі.": "The printer reports the layer number. Slicenv calculates the position within the layer from the G-code timing, so it is approximate. The frame shows the size of the finished model."
 }

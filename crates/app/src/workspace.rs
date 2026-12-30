@@ -800,6 +800,7 @@ impl Workspace {
         // Камера (MJPEG-потік чи знімки) живе лише на сторінці «Пристрій».
         if page != Page::Device {
             self.cloud.hide_camera();
+            self.release_live_later(cx);
         }
         self.page = page;
         // «Перегляд» малює активну пластину в початку координат (див. `solo_plate`): камера

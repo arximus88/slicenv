@@ -3,11 +3,13 @@
 //! `cloud::Client` прив’язаний до свого потоку, тож живе в окремому робочому потоці;
 //! інтерфейс спілкується з ним каналами.
 
+mod fake;
 mod guard;
 mod job;
 mod klipper;
 mod klipper_controls;
 mod lan;
+mod live;
 mod pages;
 mod preflight;
 pub mod print_paths;
@@ -154,6 +156,8 @@ pub struct CloudState {
     /// Файл Slicenv, який зараз друкує принтер (`journal`).
     current: Option<(DeviceId, Box<prints::Current>)>,
     journal: Option<mpsc::Sender<journal::Snapshot>>,
+    /// Модель, що друкується, в 3D.
+    pub live: live::Live,
     pub camera_on: bool,
     pub camera_frame: Option<Arc<gpui::RenderImage>>,
     pub camera_note: Option<SharedString>,
@@ -355,7 +359,7 @@ impl CloudState {
         self.klipper.job = None;
         self.klipper.camera_live = false;
         self.klipper.history.clear();
-        for image in [self.job.clear(), self.camera_frame.take()]
+        for image in [self.job.clear(), self.camera_frame.take(), self.live.clear()]
             .into_iter()
             .flatten()
         {
@@ -1520,7 +1524,10 @@ pub fn spawn_cloud(after: Option<std::thread::JoinHandle<()>>) -> (CloudLink, Cl
             // Правдоподібний знімок — щоб бачити сторінку без справжнього принтера.
             // `SLICENV_FAKE_PRINTER=idle` дає вільний принтер (рух головки доступний).
             let idle = paths::env("SLICENV_FAKE_PRINTER").is_some_and(|v| v == "idle");
-            let status = fake_status(idle);
+            let (status, commands) = match fake::start(&dev, cmd_rx, &ui_tx) {
+                Ok(status) => (status, None),
+                Err(commands) => (fake_status(idle), Some(commands)),
+            };
             ui_tx.unbounded_send(CloudMsg::Link(true)).ok();
             ui_tx
                 .unbounded_send(CloudMsg::Status(dev.clone(), Box::new(status.clone())))
@@ -1552,6 +1559,11 @@ pub fn spawn_cloud(after: Option<std::thread::JoinHandle<()>>) -> (CloudLink, Cl
             // Пульс, як у справжнього робочого потоку: без нього знімок «застаріє».
             let beat = ui_tx.clone();
             std::thread::spawn(move || {
+                // Фіктивний друк (`fake`) повідомляє про себе сам.
+                if commands.is_none() {
+                    return;
+                }
+                drop(commands);
                 loop {
                     std::thread::sleep(Duration::from_secs(5));
                     if beat
@@ -1577,7 +1589,6 @@ pub fn spawn_cloud(after: Option<std::thread::JoinHandle<()>>) -> (CloudLink, Cl
                 ]))
                 .ok();
         }
-        drop(cmd_rx);
         let guard = CloudShutdown {
             commands: cmd_tx.clone(),
             stopping,
@@ -1775,6 +1786,7 @@ impl Workspace {
                         if let Some(dev) = status_for {
                             this.after_status(&dev, window, cx);
                         }
+                        this.observe_live(window, cx);
                         cx.notify();
                     })
                     .is_ok();
@@ -2041,6 +2053,7 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
+    ws.sync_live(cx);
     let left = printers_panel(&ws.cloud, window, cx);
     let center = pages::main_pane(ws, window, cx);
     crate::prepare::docked("device-docks", ws, Some(left), center, None, cx)
@@ -2315,6 +2328,15 @@ fn cloud_source_row(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::An
 
 /// Картка з тонкою межею й заголовком — як групи в налаштуваннях Zed.
 pub(self) fn card(title: &str, trailing: Vec<gpui::AnyElement>) -> gpui::Div {
+    card_with(card_title(title), trailing)
+}
+
+fn card_title(title: &str) -> gpui::AnyElement {
+    div().flex_1().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(tr(title)).into_any_element()
+}
+
+/// Картка з довільним заголовком (назва чи перемикач вмісту).
+fn card_with(title: gpui::AnyElement, trailing: Vec<gpui::AnyElement>) -> gpui::Div {
     let z = zed();
     div()
         .flex()
@@ -2334,13 +2356,7 @@ pub(self) fn card(title: &str, trailing: Vec<gpui::AnyElement>) -> gpui::Div {
                 .pr(px(4.))
                 .border_b_1()
                 .border_color(z.border_variant)
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(tr(title)),
-                )
+                .child(title)
                 .children(trailing),
         )
 }
@@ -2378,7 +2394,8 @@ pub(crate) fn jpeg_to_bgra(jpeg: &[u8], flip: CameraFlip) -> Option<image::RgbaI
     Some(bgra)
 }
 
-pub(self) fn camera_panel(cloud: &CloudState, cx: &mut Context<Workspace>) -> gpui::Div {
+/// `switch` — заголовок із вибором «Камера / Модель», коли картка в них спільна.
+fn camera_panel(cloud: &CloudState, switch: Option<gpui::AnyElement>, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = zed();
     let on = cloud.camera_on;
     let toggle = ui::ghost_button(
@@ -2402,7 +2419,7 @@ pub(self) fn camera_panel(cloud: &CloudState, cx: &mut Context<Workspace>) -> gp
         cx.notify();
     }));
     let frame = cloud.camera_frame.clone().filter(|_| on);
-    card("Камера", vec![toggle.into_any_element()])
+    card_with(switch.unwrap_or_else(|| card_title("Камера")), vec![toggle.into_any_element()])
         .flex_1()
         .min_w(px(360.))
         .child(

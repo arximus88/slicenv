@@ -36,13 +36,13 @@ struct Zoom {
     at: Instant,
 }
 /// Початок і напрямок променя камери.
-type Ray = (Vec3, Vec3);
+pub(crate) type Ray = (Vec3, Vec3);
 
 /// Навколо чого обертати: видима поверхня на промені курсора (перший у `rays`) чи середини
 /// екрана, далі центр моделей `models`, якщо їх видно в кадрі, далі стіл на променях, далі `home`.
 /// Стіл — лише коли моделей не видно: обертання «Підготовки» починають саме з нього, і деталь
 /// перед очима облітала б далеку точку столу й вислизала з кадру.
-fn choose_pivot(
+pub(crate) fn choose_pivot(
     rays: &[Ray],
     surface: impl Fn(Ray) -> Option<Vec3>,
     models: Option<Vec3>,
@@ -54,7 +54,7 @@ fn choose_pivot(
 }
 
 /// Точка столу (Z = 0) на промені, якщо вона в межах одного зі столів.
-fn bed_point((origin, dir): Ray, beds: &[(Vec2, Vec2)]) -> Option<Vec3> {
+pub(crate) fn bed_point((origin, dir): Ray, beds: &[(Vec2, Vec2)]) -> Option<Vec3> {
     let t = -origin.z / dir.z;
     if !t.is_finite() || t <= 0. {
         return None;

@@ -1669,7 +1669,7 @@ pub fn body(cloud: &CloudState, window: &mut Window, cx: &mut Context<Workspace>
                 .flex_wrap()
                 .gap(px(12.))
                 .items_start()
-                .child(super::camera_panel(cloud, cx))
+                .children(super::live::media_panels(cloud, cx))
                 .child(state_card)
                 .child(super::klipper_controls::panel(cloud, window, cx)),
         )
