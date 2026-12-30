@@ -566,7 +566,7 @@ impl Client {
             open_plugin: options.plugin_path.starts_with(paths::open_plugin_root()),
             source_path: options.plugin_path.with_file_name(plugin::SOURCE_LIBRARY),
             started: Cell::new(false),
-            sequence: Cell::new(0),
+            sequence: Cell::new(control::FIRST_SEQUENCE),
             _thread_bound: PhantomData,
         };
         client.call(1, path_string(&client.session.config)?, "", 0)?;

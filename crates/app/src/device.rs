@@ -1118,12 +1118,12 @@ fn session(
                     }
                 }
                 Ok(Event::PrinterMessage { dev_id, payload }) => {
-                    if let Some(reason) = awaited
+                    if let Some((control, reason)) = awaited
                         .as_ref()
                         .filter(|(dev, ..)| *dev == dev_id)
-                        .and_then(|(_, control, _)| control.refusal(payload.as_value()))
+                        .and_then(|(_, control, _)| Some((*control, control.refusal(payload.as_value())?)))
                     {
-                        eprintln!("[cloud] принтер відхилив команду: {reason}");
+                        eprintln!("[cloud] принтер відхилив команду {control:?}: {reason}");
                         awaited = None;
                         send(CloudMsg::Blocked(command_ignored()));
                     }
