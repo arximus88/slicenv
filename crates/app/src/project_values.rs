@@ -200,6 +200,19 @@ impl PresetEditor {
         if self.colour_only_in_project() {
             keys.push(crate::filament_color::KEY.into());
         }
+        // Профіль перелічує не всі параметри: `brim_type` у профілях A1 немає, і «без кайми»,
+        // вибране у файлі, губилося. Позначене як свідома зміна береться й тоді. Крім
+        // `post_process`: чужий файл не має сам додавати програму, яку запустить нарізка.
+        keys.extend(
+            intended
+                .iter()
+                .filter(|key| {
+                    !self.preset.base().contains_key(*key)
+                        && *key != "post_process"
+                        && self.preset.schema().owner(key) == Some(self.preset.kind())
+                })
+                .cloned(),
+        );
         for key in keys {
             let Some(value) = config.get(&key) else { continue };
             // Параметр іншого профілю, який рушій повторює в цьому: правлять його там.
@@ -821,6 +834,37 @@ mod tests {
     fn apply(e: &mut PresetEditor, config: &Map<String, Value>) {
         let intended = intended_keys(config, e.preset.kind()).unwrap_or_default();
         e.apply_project(config, &Map::new(), &intended);
+    }
+
+    /// Регресія: `brim_type` у профілі немає, і «без кайми» з файла губилося — нарізка робила
+    /// автокайму. Збережене й відкрите знову лишається; не позначене чи чуже — ні.
+    #[test]
+    fn marked_key_missing_in_profile_survives_reopening() {
+        let marked = |marks: &str| {
+            let mut c = config(Some(json!([marks, "", ""])));
+            c.insert("brim_type".into(), json!("no_brim"));
+            c.insert("post_process".into(), json!(["/bin/true"]));
+            c.insert("retraction_length".into(), json!(["9"]));
+            c
+        };
+        let mut e = process();
+        apply(&mut e, &marked("brim_type;post_process;retraction_length;not_in_profile"));
+        assert_eq!(e.overrides().get("brim_type"), Some(&json!("no_brim")));
+        for key in ["post_process", "retraction_length", "not_in_profile"] {
+            assert!(!e.preset.is_dirty(key), "{key}");
+        }
+        let marks = e.marked_keys();
+        assert_eq!(marks, "brim_type");
+        let mut again = process();
+        apply(&mut again, &marked(&marks));
+        assert_eq!(again.overrides().get("brim_type"), Some(&json!("no_brim")));
+        // «Узяти з профілю» прибирає й таке значення.
+        again.take_profile(PresetType::Process, true);
+        assert!(!again.is_dirty());
+
+        let mut unmarked = process();
+        apply(&mut unmarked, &marked("wall_loops"));
+        assert!(!unmarked.preset.is_dirty("brim_type"));
     }
 
     /// Одиниці в таблиці: число отримує одиницю схеми, відсоток — без «25% %», текст — нічого.
