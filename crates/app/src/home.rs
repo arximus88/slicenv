@@ -30,7 +30,7 @@ use crate::{
 const RECENT_LIMIT: usize = 8;
 /// Скільки файлів пам’ятає «Нещодавні» і скільки показує: зниклі з диска не лишають дірок.
 const RECENT_FILES: usize = 24;
-const RECENT_SHOWN: usize = 6;
+const RECENT_SHOWN: usize = 12;
 /// Пауза після події файлової системи: копіювання чи розпакування дає їх десятки.
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(500);
 
@@ -252,6 +252,8 @@ impl Workspace {
             this.update(cx, |ws, cx| {
                 if ws.preferences.recent_files == wanted {
                     ws.recent = entries;
+                    // Щойно відкритий файл — перший: показати початок стрічки.
+                    ws.recent_scroll.set_offset(gpui::Point::default());
                     cx.notify();
                 }
             })
@@ -1196,7 +1198,7 @@ fn engine_row(cx: &mut Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
-/// «Нещодавні»: вузькі плитки, клік відкриває файл. Лише те, що є на диску.
+/// «Нещодавні»: один рядок вузьких плиток, що гортається вбік; клік відкриває файл. Лише те, що є на диску.
 fn recent(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     let z = zed();
     let tiles = ws.recent.iter().enumerate().map(|(i, entry)| {
@@ -1209,7 +1211,8 @@ fn recent(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(8.))
-            .w(px(248.))
+            .flex_none()
+            .w(px(224.))
             .p(px(6.))
             .rounded(px(6.))
             .border_1()
@@ -1257,7 +1260,7 @@ fn recent(ws: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
                         .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx))),
                 ),
         )
-        .child(div().flex().flex_wrap().gap(px(8.)).children(tiles))
+        .child(crate::widgets::side_scroll("home-recent-strip", &ws.recent_scroll, div().flex().gap(px(8.)).children(tiles)))
         .into_any_element()
 }
 
@@ -1310,6 +1313,8 @@ fn grid(
             .into_any_element(),
     };
     let empty = ws.library.is_empty();
+    // Поруч із бічними панелями підпис «Відкрити модель…» не вміщується — лишається значок.
+    let narrow = window.viewport_size().width < px(if ws.library_panel { 1180. } else { 880. });
     let searching = !query.trim().is_empty();
     let sort_tip: SharedString =
         crate::tr_format!("Сортування: {}", crate::i18n::tr(sort.label())).into();
@@ -1338,7 +1343,7 @@ fn grid(
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(140.))
+                        .min_w(px(if narrow { 110. } else { 140. }))
                         .max_w(px(320.))
                         .child(crate::widgets::field(
                             &ws.library_search,
@@ -1407,7 +1412,11 @@ fn grid(
                         .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
                 )
                 .child(
-                    ui::ghost_button("home-open", Some(IconName::FolderOpen), "Відкрити модель…")
+                    if narrow {
+                        ui::icon_button("home-open", IconName::FolderOpen, "Відкрити модель…")
+                    } else {
+                        ui::ghost_button("home-open", Some(IconName::FolderOpen), "Відкрити модель…")
+                    }
                         .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                 ),
         ))

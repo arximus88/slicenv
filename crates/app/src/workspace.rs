@@ -130,6 +130,7 @@ pub struct Workspace {
     pub library_panel: bool,
     /// Нещодавні файли, що є на диску: для «Головної» (`crate::home`).
     pub recent: Vec<crate::library::Entry>,
+    pub recent_scroll: gpui::ScrollHandle,
     /// Кеш деталей за шляхом; запис чинний, доки розмір і дата файлу ті самі.
     pub library_details: std::collections::HashMap<PathBuf, crate::home_panel::DetailsSlot>,
     /// Фонове читання деталей вибраної моделі; новий вибір замінює (скасовує) попереднє.
@@ -628,6 +629,7 @@ impl Workspace {
             library_plate: 0,
             library_panel: false,
             recent: Vec::new(),
+            recent_scroll: gpui::ScrollHandle::new(),
             library_details: Default::default(),
             library_details_task: None,
             library_bed: None,
