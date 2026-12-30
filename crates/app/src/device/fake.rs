@@ -133,6 +133,18 @@ impl Print {
         }
     }
 
+    /// Під час підготовки справжній принтер ще звітує відсоток, шари й час попереднього друку.
+    fn report(&self) -> PrinterStatus {
+        let mut status = self.status();
+        if status.is_preparing() {
+            status.mc_percent = Some(100.0);
+            status.mc_remaining_time = Some(0.0);
+            (status.layer_num, status.total_layer_num) = (Some(38), Some(38));
+            status.prepare_percent = Some(40.0);
+        }
+        status
+    }
+
     fn status(&self) -> PrinterStatus {
         let total: f32 = self.times.iter().sum();
         let done = self.times[..self.layer.saturating_sub(1)].iter().fold(0.0, |sum, t| sum + t);
@@ -181,7 +193,7 @@ pub fn start(
             // Як справжній принтер у мережі: щойно щось змінилося, а без змін — раз на кілька секунд.
             if (print.state, print.layer) != (last.0, last.1) || last.2.elapsed() > Duration::from_secs(3) {
                 last = (print.state, print.layer, now);
-                if ui.unbounded_send(CloudMsg::Status(dev.clone(), Box::new(print.status()))).is_err() {
+                if ui.unbounded_send(CloudMsg::Status(dev.clone(), Box::new(print.report()))).is_err() {
                     break;
                 }
             }

@@ -272,3 +272,9 @@ cargo build -p cloud --example open_plugin_probe
 T=$(mktemp -d); HOME=$T XDG_DATA_HOME=$T/d XDG_CONFIG_HOME=$T/c XDG_CACHE_HOME=$T/k TMPDIR=$T \
   unshare -rn target/debug/examples/open_plugin_probe --find /home/<користувач>
 ```
+
+## Камера
+Типово OBN веде відео через хмару (TUTK); автор перевіряв це лише на P2S і X2D, а A1 власника
+відповідав `Bambu_StartStream failed (code -1)`. Slicenv ставить у своєму `obn.conf`
+`prefer_lan_over_tutk = 1`: якщо принтер відповідає в локальній мережі, відео йде напряму (MJPEG, порт
+6000), інакше — через хмару. На справжньому A1 цей шлях ще не перевірено.

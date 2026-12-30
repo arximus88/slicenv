@@ -456,7 +456,9 @@ impl CloudState {
         };
         let state = s.gcode_state.as_deref();
         match state {
-            Some("RUNNING" | "PREPARE") => (
+            // Відсоток під час підготовки — ще від попереднього друку.
+            Some("PREPARE") => (format!("{name} · {}", state_label(state)), z.printer_green, true),
+            Some("RUNNING") => (
                 format!(
                     "{name} · {} {}",
                     state_label(state),
@@ -1740,7 +1742,12 @@ impl Workspace {
                             CloudMsg::Klipper(msg) => klipper::handle(this, msg, window, cx),
                             CloudMsg::Status(dev, status) => {
                                 if cloud.selected.as_ref() == Some(&dev) {
-                                    cloud.status = Some(*status);
+                                    let status = status.without_last_print();
+                                    // Друк почався чи скінчився: історія вже інша.
+                                    if cloud.status.as_ref().is_some_and(|old| old.gcode_state != status.gcode_state) {
+                                        cloud.send(CloudCmd::Tasks);
+                                    }
+                                    cloud.status = Some(status);
                                     cloud.updated = Some(Instant::now());
                                     status_for = Some(dev);
                                 }

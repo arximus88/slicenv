@@ -217,6 +217,9 @@ pub fn required_keys(cloud: bool) -> Vec<(&'static str, &'static str)> {
         ("block_cloud", if cloud { "0" } else { "1" }),
         ("client_name", "BambuStudio"),
         ("cloud_print", "cloud_only"),
+        // Камера: спершу напряму в локальній мережі, інакше через хмару. Типово OBN бере лише хмару,
+        // а її для A1 не перевіряли: `Bambu_StartStream` давав -1.
+        ("prefer_lan_over_tutk", "1"),
     ];
     keys.extend_from_slice(QUIET_KEYS);
     keys

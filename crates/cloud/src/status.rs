@@ -9,6 +9,8 @@ pub struct PrinterStatus {
     pub mc_remaining_time: Option<f64>,
     pub layer_num: Option<u32>,
     pub total_layer_num: Option<u32>,
+    /// Скільки файлу принтер уже отримав, %; має зміст лише під час підготовки.
+    pub prepare_percent: Option<f64>,
     pub nozzle_temper: Option<f64>,
     pub nozzle_target_temper: Option<f64>,
     /// Діаметр установленого сопла, мм; принтери з двома соплами цим полем не користуються.
@@ -222,6 +224,22 @@ impl PrinterStatus {
         Some(flag == 0 || (flag >> axis) & 1 == 1)
     }
 
+    /// Принтер готується: файл ще завантажується чи нарізається.
+    pub fn is_preparing(&self) -> bool {
+        matches!(self.gcode_state.as_deref(), Some("PREPARE" | "SLICING"))
+    }
+
+    /// Поки принтер готується, відсоток, шари й час у його звіті лишаються від попереднього друку.
+    pub fn without_last_print(mut self) -> Self {
+        if self.is_preparing() {
+            self.mc_percent = None;
+            self.mc_remaining_time = None;
+            self.layer_num = None;
+            self.total_layer_num = None;
+        }
+        self
+    }
+
     pub fn from_json(v: &Value) -> Self {
         Self {
             gcode_state: text(&v["gcode_state"]),
@@ -229,6 +247,7 @@ impl PrinterStatus {
             mc_remaining_time: number(&v["mc_remaining_time"]),
             layer_num: uint(&v["layer_num"]),
             total_layer_num: uint(&v["total_layer_num"]),
+            prepare_percent: number(&v["gcode_file_prepare_percent"]),
             nozzle_temper: number(&v["nozzle_temper"]),
             nozzle_target_temper: number(&v["nozzle_target_temper"]),
             nozzle_diameter: number(&v["nozzle_diameter"]).filter(|d| (0.05..3.0).contains(d)),
@@ -366,6 +385,22 @@ pub fn merge(base: &mut Value, patch: &Value) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn preparation_does_not_show_the_previous_print() {
+        let report = |state: &str| {
+            PrinterStatus::from_json(&serde_json::json!({
+                "gcode_state": state, "mc_percent": 100, "mc_remaining_time": 0, "layer_num": 38, "total_layer_num": 38,
+                "gcode_file_prepare_percent": "40", "nozzle_temper": 26.8
+            }))
+            .without_last_print()
+        };
+        let s = report("PREPARE");
+        assert_eq!((s.mc_percent, s.mc_remaining_time, s.layer_num, s.total_layer_num), (None, None, None, None));
+        assert_eq!((s.prepare_percent, s.nozzle_temper), (Some(40.0), Some(26.8)));
+        assert_eq!(report("RUNNING").layer_num, Some(38));
+        assert_eq!(report("FINISH").mc_percent, Some(100.0));
+    }
 
     #[test]
     fn sparse_status_preserves_temperatures_and_other_trays() {
