@@ -77,6 +77,22 @@ fn probe_status_and_controls_succeed() {
     assert!(matches!(c.resume(), Err(MoonrakerError::Http { status: 400, .. })));
 }
 
+/// Незрозумілий стан — не дозвіл на друк: файл навіть не передається. Саме завантаження можливе.
+#[test]
+fn printing_starts_only_on_a_printer_known_to_be_free() {
+    let file = gcode(1000);
+    for (state, sd_active) in [("", None), ("unexpected", None), ("standby", Some(true)), ("complete", Some(true))] {
+        let server = FakeServer::start(FakeState { print_state: state.into(), sd_active, ..Default::default() }).unwrap();
+        let c = client(&server, None);
+        let upload = |start| {
+            c.upload(file.path(), "x.gcode", UploadOptions { start, overwrite: true }, &mut |_, _| {}, &AtomicBool::new(false))
+        };
+        assert_eq!(upload(true), Err(MoonrakerError::StateUnknown), "{state:?}");
+        assert!(server.with(|s| s.uploads.is_empty()), "{state:?}");
+        assert!(!upload(false).unwrap().print_started);
+    }
+}
+
 #[test]
 fn existing_file_is_not_overwritten_unless_asked() {
     let server = FakeServer::start(FakeState { files: vec!["cube.gcode".into()], ..Default::default() }).unwrap();

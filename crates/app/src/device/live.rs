@@ -682,6 +682,30 @@ mod tests {
         Key { dev: DeviceId::new(dev), md5: md5.into(), plate: 1 }
     }
 
+    /// Файл, який за журналом зараз друкує принтер «A».
+    pub(super) fn printed(dir: &std::path::Path, gcode: &str) -> prints::Current {
+        let (source, root) = (dir.join("plate_1.gcode"), dir.join("prints"));
+        std::fs::write(&source, gcode).unwrap();
+        let job = prints::NewJob { printer: "A", route: prints::Route::Klipper, name: "a.gcode", project: "a", plate: 1, source: &source };
+        prints::prepare(&root, &job, &prints::Limits::default()).unwrap().finish(None, 1000).unwrap();
+        let seen = prints::Seen { printer: "A", state: prints::State::Active, name: "a.gcode", gcode_file: None, layers: None, remaining_secs: None, task: None };
+        prints::Journal::open(&root, prints::Limits::default()).observe(&seen, 1010).unwrap()
+    }
+
+    /// Журнал ще пам’ятає файл, а друк уже не йде: моделі не пропонуємо.
+    #[test]
+    fn the_model_is_offered_only_while_the_print_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = DeviceId::new("A");
+        let mut state = CloudState { selected: Some(dev.clone()), ..Default::default() };
+        state.current = Some((dev, Box::new(printed(dir.path(), "G28\n"))));
+        for (gcode, offered) in [(Some("RUNNING"), Some(5)), (Some("FINISH"), None), (Some("PAUSE"), Some(5)), (Some("IDLE"), None), (None, None)] {
+            state.status = Some(PrinterStatus { gcode_state: gcode.map(str::to_owned), layer_num: Some(5), ..Default::default() });
+            state.observe_live(Instant::now());
+            assert_eq!(state.live.offered(), offered, "{gcode:?}");
+        }
+    }
+
     #[test]
     fn nothing_is_offered_without_a_matched_file_or_a_layer() {
         let now = Instant::now();

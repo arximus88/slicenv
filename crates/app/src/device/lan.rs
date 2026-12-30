@@ -1248,6 +1248,37 @@ pub fn context_lines(cloud: &CloudState, cx: &mut Context<Workspace>) -> Vec<gpu
 mod tests {
     use super::*;
 
+    /// Команда принтеру в локальній мережі йде лише її робітникові, а заборонена — нікуди.
+    #[test]
+    fn dispatch_guards_a_lan_printer_and_never_uses_the_cloud() {
+        let (tx, rx) = mpsc::channel();
+        let (cloud_tx, cloud_rx) = mpsc::channel();
+        let dev = DeviceId::new("LAN1");
+        let status = |gcode: &str| PrinterStatus { gcode_state: Some(gcode.into()), home_flag: Some(0b111), ..Default::default() };
+        let mut state = CloudState {
+            commands: Some(cloud_tx),
+            selected: Some(dev.clone()),
+            connected: true,
+            printers: vec![printer("LAN1", true)],
+            updated: Some(Instant::now()),
+            status: Some(status("IDLE")),
+            ..Default::default()
+        };
+        state.lan.commands = Some(tx);
+        state.lan.printers = vec![printer("LAN1", true)];
+        // З’єднання з хмарою є, з принтером — немає.
+        assert_eq!(state.dispatch(Control::Home).unwrap_err(), guard::Blocked::LanDisconnected);
+        state.lan.up.insert(dev.clone());
+        state.dispatch(Control::Home).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(LanCmd::Control(to, Control::Home)) if to == dev));
+        state.status = Some(status("RUNNING"));
+        assert_eq!(state.dispatch(Control::Home).unwrap_err(), guard::Blocked::Busy);
+        assert!(rx.try_recv().is_err());
+        state.dispatch(Control::Pause).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(LanCmd::Control(_, Control::Pause))));
+        assert!(cloud_rx.try_recv().is_err());
+    }
+
     fn printer(serial: &str, online: bool) -> cloud::Printer {
         cloud::Printer {
             dev_id: DeviceId::new(serial),

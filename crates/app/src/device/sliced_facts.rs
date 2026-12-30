@@ -1,5 +1,5 @@
 //! Що діалог друку знає про нарізаний `.gcode.3mf`: архів читається один раз.
-use std::{collections::BTreeMap, io::Read as _, path::Path};
+use std::path::Path;
 
 /// Нечитаний або битий файл — усе порожнє: діалог тоді мовчить, а не вигадує.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -10,16 +10,16 @@ pub(super) struct SlicedFacts {
     pub model_id: Option<String>,
     /// Діаметр сопла (`nozzle_diameters`), напр. `0.4`; у багатосоплових — перше значення рядка.
     pub nozzle: Option<String>,
-    /// Типи філаменту по слотах (`filament_type`).
+    /// Типи філаменту, який витрачає пластина, без повторів.
     pub filament_types: Vec<String>,
-    /// Найвища температура столу за типом; лише для холодних пластин — меж решти не знаємо.
-    bed_temps: BTreeMap<&'static str, f64>,
+    /// Найвища температура столу для цього типу.
+    bed_temp: Option<f64>,
     /// Скільки слотів філаменту в проєкті (довжина `ams_mapping`), щонайменше один.
     slots: usize,
 }
 
 impl SlicedFacts {
-    /// Те, що каже про себе готовий файл.
+    /// Те, що каже про себе нарізана пластина.
     pub fn of(plate: &slicer::sliced::Plate) -> Self {
         let mut types: Vec<String> = Vec::new();
         for kind in plate.filaments.iter().map(|f| &f.kind).filter(|k| !k.is_empty()) {
@@ -32,38 +32,15 @@ impl SlicedFacts {
             model_id: plate.model.clone(),
             nozzle: plate.nozzle.map(|d| d.to_string()),
             filament_types: types,
-            bed_temps: plate.bed_type.zip(plate.bed_temp).into_iter().collect(),
+            bed_temp: plate.bed_temp,
             slots: plate.slots,
         }
     }
 
+    /// Щойно нарізана пластина `plate`; читає її той самий код, що й готові файли.
     pub fn read(gcode_3mf: &Path, plate: u32) -> Self {
-        let Some(mut zip) = std::fs::File::open(gcode_3mf).ok().and_then(|file| zip::ZipArchive::new(file).ok()) else {
-            return Self::default();
-        };
-        let mut entry = |name: &str| {
-            let mut text = String::new();
-            zip.by_name(name).ok()?.read_to_string(&mut text).ok()?;
-            Some(text)
-        };
-        let json = |text: Option<String>| text.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or_default();
-        let plate = json(entry(&format!("Metadata/plate_{plate}.json")));
-        let info = entry("Metadata/slice_info.config").unwrap_or_default();
-        let settings = json(entry("Metadata/project_settings.config"));
-        Self {
-            bed_type: plate["bed_type"].as_str().map(str::to_owned),
-            model_id: slice_info_value(&info, "printer_model_id"),
-            nozzle: slice_info_value(&info, "nozzle_diameters"),
-            filament_types: strings(&settings["filament_type"]),
-            bed_temps: [
-                ("cool_plate", ["cool_plate_temp", "cool_plate_temp_initial_layer"]),
-                ("textured_cool_plate", ["textured_cool_plate_temp", "textured_cool_plate_temp_initial_layer"]),
-            ]
-            .into_iter()
-            .filter_map(|(bed, keys)| Some((bed, keys.iter().filter_map(|key| hottest(&settings[*key])).reduce(f64::max)?)))
-            .collect(),
-            slots: settings["filament_settings_id"].as_array().map_or(0, Vec::len),
-        }
+        let package = slicer::sliced::read(gcode_3mf).ok();
+        package.as_ref().and_then(|p| p.plate(plate)).map(Self::of).unwrap_or_default()
     }
 
     /// Тип столу з файлу; немає — вибраний на «Підготовці» (`bed_code`).
@@ -72,7 +49,7 @@ impl SlicedFacts {
     }
 
     pub fn bed_temp(&self, bed_type: &str) -> Option<f64> {
-        self.bed_temps.get(bed_type).copied()
+        self.bed_temp.filter(|_| self.bed_type.as_deref() == Some(bed_type))
     }
 
     pub fn slots(&self) -> usize {
@@ -80,38 +57,9 @@ impl SlicedFacts {
     }
 }
 
-fn strings(value: &serde_json::Value) -> Vec<String> {
-    value.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
-}
-
-fn hottest(value: &serde_json::Value) -> Option<f64> {
-    let number = |v: &serde_json::Value| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_f64());
-    value.as_array()?.iter().filter_map(number).reduce(f64::max)
-}
-
-/// Значення метаданих `slice_info.config` нарізаної пластини: `key="…" value="…"`,
-/// порожнє — як відсутнє.
-fn slice_info_value(text: &str, key: &str) -> Option<String> {
-    let rest = &text[text.find(&format!(r#"key="{key}""#))?..];
-    let rest = &rest[rest.find("value=\"")? + 7..];
-    let value = rest[..rest.find('"')?].trim();
-    (!value.is_empty()).then(|| value.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn slice_info_value_reads_any_metadata_key() {
-        let text = r#"<config><header/><plate><metadata key="index" value="1"/><metadata key="printer_model_id" value="N2S"/><metadata key="nozzle_diameters" value="0.6"/></plate></config>"#;
-        assert_eq!(slice_info_value(text, "nozzle_diameters").as_deref(), Some("0.6"));
-        assert_eq!(slice_info_value(text, "printer_model_id").as_deref(), Some("N2S"));
-        assert_eq!(slice_info_value(text, "outside"), None);
-        assert_eq!(slice_info_value("<config/>", "printer_model_id"), None);
-        // Порожнє значення — як відсутнє.
-        assert_eq!(slice_info_value(r#"<metadata key="x" value=""/>"#, "x"), None);
-    }
 
     fn archive(path: &Path, files: &[(&str, &str)]) {
         use std::io::Write as _;
@@ -123,34 +71,43 @@ mod tests {
         zip.finish().unwrap();
     }
 
+    /// Дві пластини для різних принтерів: кожна відповідає лише за себе.
     #[test]
-    fn everything_comes_from_one_read() {
+    fn every_fact_is_about_the_chosen_plate() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("plate.gcode.3mf");
+        let plate = |n: u32, model: &str, nozzle: &str, kind: &str| {
+            format!(
+                r#"<plate><metadata key="index" value="{n}"/><metadata key="printer_model_id" value="{model}"/><metadata key="nozzle_diameters" value="{nozzle}"/><filament id="1" type="{kind}"/><filament id="2" type="{kind}"/></plate>"#
+            )
+        };
         archive(&path, &[
+            ("Metadata/plate_1.gcode", "G1"),
+            ("Metadata/plate_2.gcode", "G1"),
+            ("Metadata/plate_1.json", r#"{"bed_type":"textured_plate"}"#),
             ("Metadata/plate_2.json", r#"{"bed_type":"cool_plate"}"#),
-            (
-                "Metadata/slice_info.config",
-                r#"<config><plate><metadata key="printer_model_id" value="N2S"/><metadata key="nozzle_diameters" value="0.4"/></plate></config>"#,
-            ),
+            ("Metadata/slice_info.config", &format!("<config>{}{}</config>", plate(1, "N2S", "0.4", "PLA"), plate(2, "C12", "0.6", "PETG"))),
             (
                 "Metadata/project_settings.config",
                 r#"{"filament_type":["PETG","PLA"],"filament_settings_id":["a","b"],"cool_plate_temp":["65"],"cool_plate_temp_initial_layer":["70"],"textured_plate_temp":["45"]}"#,
             ),
         ]);
-        let facts = SlicedFacts::read(&path, 2);
-        assert_eq!(facts.model_id.as_deref(), Some("N2S"));
-        assert_eq!(facts.nozzle.as_deref(), Some("0.4"));
-        assert_eq!(facts.filament_types, ["PETG", "PLA"]);
-        assert_eq!(facts.slots(), 2);
-        assert_eq!(facts.bed_type("High Temp Plate"), "cool_plate");
-        // Температура Cool Plate — максимум звичайної й першого шару.
-        assert_eq!(facts.bed_temp("cool_plate"), Some(70.));
-        // Не Cool Plate — меж не знаємо, поради про температуру нема.
-        assert_eq!(facts.bed_temp("textured_plate"), None);
-        assert_eq!(facts.bed_temp("supertack_plate"), None);
-        // Іншої пластини у файлі немає — тип столу з вибору людини, решта та сама.
-        assert_eq!(SlicedFacts::read(&path, 1).bed_type("High Temp Plate"), "hot_plate");
+        let facts = |n| {
+            let f = SlicedFacts::read(&path, n);
+            (f.model_id.clone().unwrap(), f.nozzle.clone().unwrap(), f.filament_types.join(","), f.bed_type("High Temp Plate"), f.slots())
+        };
+        assert_eq!(facts(1), ("N2S".into(), "0.4".into(), "PLA".into(), "textured_plate".into(), 2));
+        assert_eq!(facts(2), ("C12".into(), "0.6".into(), "PETG".into(), "cool_plate".into(), 2));
+        // Температура столу — максимум звичайної й першого шару, і лише для столу з файлу.
+        let second = SlicedFacts::read(&path, 2);
+        assert_eq!((second.bed_temp("cool_plate"), second.bed_temp("textured_plate")), (Some(70.), None));
+        // Готовий файл каже те саме.
+        let package = slicer::sliced::read(&path).unwrap();
+        assert_eq!(SlicedFacts::of(package.plate(2).unwrap()), second);
+        // Пластини у файлі немає — чужих фактів вона не отримує.
+        let missing = SlicedFacts::read(&path, 3);
+        assert_eq!(missing, SlicedFacts::default());
+        assert_eq!(missing.bed_type("High Temp Plate"), "hot_plate");
     }
 
     #[test]

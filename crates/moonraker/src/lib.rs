@@ -39,7 +39,7 @@ pub use command::{Axis, Command, HeaterKind, Home};
 pub use mjpeg::MjpegStream;
 pub use error::{MoonrakerError, Result};
 pub use status::{
-    Heater, JobStatus, KlippyState, PrintState, PrinterInfo, ServerInfo, UploadResult, Webcam,
+    Activity, Heater, JobStatus, KlippyState, PrintState, PrinterInfo, ServerInfo, UploadResult, Webcam,
 };
 pub use store::{ApiKey, SavedPrinter};
 
@@ -203,7 +203,7 @@ impl Client {
     }
 
     /// Завантажує G-code у `gcodes`. Перед друком перевіряє, що Klippy `ready` і принтер
-    /// не друкує; без `overwrite` — що файлу з такою назвою ще немає.
+    /// справді вільний (невідомий стан — не вільний); без `overwrite` — що файлу з такою назвою ще немає.
     /// `progress(відправлено, усього)` — байти файлу.
     pub fn upload(
         &self,
@@ -221,8 +221,10 @@ impl Client {
         }
         if options.start {
             self.probe()?.require_ready()?;
-            if self.status()?.state.is_active() {
-                return Err(MoonrakerError::Busy);
+            match self.status()?.activity() {
+                Activity::Idle => {}
+                Activity::Busy => return Err(MoonrakerError::Busy),
+                Activity::Unknown => return Err(MoonrakerError::StateUnknown),
             }
         }
         if !options.overwrite && self.files()?.iter().any(|f| f == remote) {

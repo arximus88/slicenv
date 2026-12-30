@@ -399,6 +399,13 @@ mod tests {
             .collect()
     }
 
+    /// Одна правка моделі, від якої залежить G-code.
+    fn edited(edit: impl FnOnce(&mut Project)) -> u64 {
+        let mut p = model();
+        edit(&mut p);
+        plate_fingerprint(&p, 1)
+    }
+
     fn settings(machine: &[(&str, i64)], process: &[(&str, i64)], filament: &[(&str, i64)], selection_bed: &str, ancestor: Option<&str>, allow: bool) -> u64 {
         settings_fingerprint(
             &slicer::Selection {
@@ -516,12 +523,22 @@ mod tests {
     #[test]
     fn зміна_геометрії_інший_ключ() {
         let base = plate_fingerprint(&model(), 1);
-        let mut p = moved();
-        assert_ne!(base, plate_fingerprint(&p, 1));
-        // Правка сітки на місці: вказівник і довжини ті самі, байти інші.
-        let mesh = Arc::make_mut(&mut p.objects[0].volumes[0].mesh);
-        mesh.positions[0][0] = 5.;
-        assert_ne!(base, plate_fingerprint(&p, 1));
+        assert_ne!(base, plate_fingerprint(&moved(), 1));
+        // Правка сітки на місці: довжини ті самі, інша одна вершина або один трикутник.
+        assert_ne!(base, edited(|p| Arc::make_mut(&mut p.objects[0].volumes[0].mesh).positions[0][0] = 5.));
+        assert_ne!(base, edited(|p| Arc::make_mut(&mut p.objects[0].volumes[0].mesh).triangles[1] = [0, 3, 2]));
+        // Частина: місце в об’єкті й тип.
+        assert_ne!(base, edited(|p| p.objects[0].volumes[0].transform = DAffine3::from_translation(DVec3::X)));
+        assert_ne!(base, edited(|p| p.objects[0].volumes[0].kind = project::VolumeKind::NegativeVolume));
+        // Діапазон висот: межі й налаштування. Порівнюємо проєкти, які вже мають діапазон: перший
+        // додає в архів файл діапазонів, і ключ змінився б уже від цього.
+        let ranged = |max_z: f64, loops: &str| {
+            let config = [("wall_loops".to_owned(), loops.into())].into_iter().collect();
+            let range = project::LayerRange { source_object_id: 7, min_z: 1., max_z, config, ..Default::default() };
+            edited(|p| p.replace_layer_ranges(7, vec![range]).unwrap())
+        };
+        assert_ne!(ranged(2., "2"), ranged(2., "5"));
+        assert_ne!(ranged(2., "2"), ranged(3., "2"));
         // Не для друку.
         let mut p = model();
         p.objects[0].instances[0].printable = false;
@@ -561,23 +578,29 @@ mod tests {
         assert_ne!(base, settings(&[("a", 1)], &[("b", 2)], &[("c", 3)], "Textured PEI Plate", None, false));
         assert_ne!(base, settings(&[("a", 1)], &[("b", 2)], &[("c", 3)], "Textured PEI Plate", Some("BBL A1"), true));
         // Правки редакторів поверх профілів.
-        let mut overrides = slicer::Overrides::default();
-        overrides.process.insert("layer_height".into(), serde_json::json!(0.12));
-        let with_override = settings_fingerprint(
-            &slicer::Selection {
-                machine: "Bambu Lab A1 0.4 nozzle".into(),
-                process: "0.20mm Standard @BBL A1".into(),
-                filament: "Bambu PLA Basic @BBL A1".into(),
-                bed_type: "Textured PEI Plate".into(),
-            },
-            &overrides,
-            &json_map(&[("a", 1)]),
-            &json_map(&[("b", 2)]),
-            &json_map(&[("c", 3)]),
-            Some("BBL A1"),
-            false,
-        );
-        assert_ne!(base, with_override);
+        type Slot = fn(&mut slicer::Overrides) -> &mut Map<String, Value>;
+        let slots: [Slot; 3] = [|o| &mut o.machine, |o| &mut o.process, |o| &mut o.filament];
+        let with_override = |slot: Slot| {
+            let mut overrides = slicer::Overrides::default();
+            slot(&mut overrides).insert("nozzle_temperature".into(), serde_json::json!(["235"]));
+            settings_fingerprint(
+                &slicer::Selection {
+                    machine: "Bambu Lab A1 0.4 nozzle".into(),
+                    process: "0.20mm Standard @BBL A1".into(),
+                    filament: "Bambu PLA Basic @BBL A1".into(),
+                    bed_type: "Textured PEI Plate".into(),
+                },
+                &overrides,
+                &json_map(&[("a", 1)]),
+                &json_map(&[("b", 2)]),
+                &json_map(&[("c", 3)]),
+                Some("BBL A1"),
+                false,
+            )
+        };
+        for (i, slot) in slots.into_iter().enumerate() {
+            assert_ne!(base, with_override(slot), "{i}");
+        }
     }
 
     #[test]

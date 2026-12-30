@@ -57,7 +57,7 @@ def prepare_xray(app):
     assert app.state()['xray'], 'X does not turn the x-ray on'
     on = app.look('on')
     assert same(before, on) > 2000, 'the x-ray changes nothing'
-    app.press(3)
+    app.press(5)
     assert not app.state()['xray'], 'the button does not turn the x-ray off'
     app.away()
     assert same(before, app.look('off-again')) < 50, 'the usual view did not come back'
@@ -109,7 +109,7 @@ def prepare_flat(app):
     app.look('gizmo')
     app.key('Escape')
     app.key('0')
-    app.press(2)
+    app.press(4)
     assert not flat(app), 'the button does not bring the perspective back'
 
 

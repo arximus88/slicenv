@@ -3,7 +3,7 @@
 //! зупинка. Кожна команда проходить `KlipperUi::allow` тут і `command_block` у робітнику.
 use gpui::{AnyElement, Context, Focusable as _, Window, div, prelude::*, px};
 use gpui_component::input::InputState;
-use moonraker::{Axis, Command, HeaterKind, Home, command::JOG_STEPS};
+use moonraker::{Activity, Axis, Command, HeaterKind, Home, JobStatus, command::JOG_STEPS};
 
 use super::{CloudState, card, klipper::KlipperCmd};
 use crate::{
@@ -258,14 +258,8 @@ impl Workspace {
 
     /// Температури: вимкнення нагріву посеред друку — лише після підтвердження.
     fn klipper_heat(&mut self, commands: Vec<Command>, window: &mut Window, cx: &mut Context<Self>) {
-        let printing = self
-            .cloud
-            .selected
-            .as_ref()
-            .and_then(|d| self.cloud.klipper.job_for(d))
-            .is_some_and(|j| j.state.is_active());
-        let turns_off = commands.iter().any(|c| matches!(c, Command::Heater(_, 0)));
-        if printing && turns_off {
+        let job = self.cloud.selected.as_ref().and_then(|d| self.cloud.klipper.job_for(d));
+        if cools_a_print(&commands, job) {
             self.confirm_action(
                 "Вимкнути нагрів під час друку?",
                 "Друк зупиниться з помилкою, коли температура впаде нижче потрібної.",
@@ -691,11 +685,16 @@ pub fn restart_button(cx: &mut Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
+/// Команди вимикають нагрів, а принтер друкує або не сказав, чи він вільний: спершу питаємо.
+fn cools_a_print(commands: &[Command], job: Option<&JobStatus>) -> bool {
+    commands.iter().any(|c| matches!(c, Command::Heater(_, 0))) && job.is_some_and(|j| j.activity() != Activity::Idle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::device::klipper::command_block;
-    use moonraker::{JobStatus, PrintState};
+    use moonraker::PrintState;
 
     #[test]
     fn presets_take_values_from_active_filament() {
@@ -720,7 +719,7 @@ mod tests {
 
     #[test]
     fn printing_allows_only_temperatures_and_jog_needs_home() {
-        let idle = JobStatus { homed_axes: "xy".into(), ..Default::default() };
+        let idle = JobStatus { state: PrintState::Standby, homed_axes: "xy".into(), ..Default::default() };
         let printing = JobStatus { state: PrintState::Printing, homed_axes: "xyz".into(), ..Default::default() };
         let paused = JobStatus { state: PrintState::Paused, ..printing.clone() };
         let ok = |job: &JobStatus, c: Command| command_block(true, true, Some(job), &c);
@@ -735,10 +734,30 @@ mod tests {
             assert!(ok(job, Command::PartFan(50)).is_err());
             assert!(ok(job, Command::Raw("G28".into())).is_err());
         }
+        // Стан невідомий або суперечить сам собі: дозволено те саме, що й під час друку.
+        for (state, sd_active) in [(PrintState::default(), None), (PrintState::Other("weird".into()), None), (PrintState::Standby, Some(true))] {
+            let job = JobStatus { state, sd_active, homed_axes: "xyz".into(), ..Default::default() };
+            assert!(ok(&job, Command::Heater(HeaterKind::Nozzle, 0)).is_ok());
+            for command in [Command::Home(Home::All), Command::Jog(Axis::X, 1.0), Command::PartFan(50), Command::Raw("G28".into())] {
+                let text = ok(&job, command).unwrap_err();
+                assert!(text.contains("не повідомив"), "{text}");
+            }
+        }
         assert!(ok(&idle, Command::Heater(HeaterKind::Nozzle, 999)).is_err());
         assert!(command_block(false, true, Some(&idle), &Command::Home(Home::All)).is_err());
         assert!(command_block(true, false, Some(&idle), &Command::Home(Home::All)).is_err());
         assert!(command_block(true, true, None, &Command::Home(Home::All)).is_err());
+    }
+
+    #[test]
+    fn turning_heat_off_mid_print_is_asked_first() {
+        let job = |state| JobStatus { state, ..Default::default() };
+        let off = [Command::Heater(HeaterKind::Nozzle, 210), Command::Heater(HeaterKind::Bed, 0)];
+        for state in [PrintState::Printing, PrintState::Paused, PrintState::default()] {
+            assert!(cools_a_print(&off, Some(&job(state.clone()))), "{state:?}");
+            assert!(!cools_a_print(&off[..1], Some(&job(state))));
+        }
+        assert!(!cools_a_print(&off, Some(&job(PrintState::Standby))));
     }
 
     #[test]

@@ -360,6 +360,13 @@ impl CloudState {
     /// Вибір (або скидання) принтера: усе, що належало попередньому, зникає. Зображення
     /// повертаються вікну на звільнення.
     pub fn select(&mut self, dev: Option<DeviceId>, window: &mut Window) {
+        for image in self.change_printer(dev) {
+            window.drop_image(image).ok();
+        }
+    }
+
+    /// Повертає зображення попереднього принтера, які ще тримає вікно.
+    fn change_printer(&mut self, dev: Option<DeviceId>) -> Vec<Arc<gpui::RenderImage>> {
         self.selected = dev;
         self.status = None;
         self.updated = None;
@@ -369,12 +376,7 @@ impl CloudState {
         self.klipper.job = None;
         self.klipper.camera_live = false;
         self.klipper.history.clear();
-        for image in [self.job.clear(), self.camera_frame.take(), self.live.clear()]
-            .into_iter()
-            .flatten()
-        {
-            window.drop_image(image).ok();
-        }
+        [self.job.clear(), self.camera_frame.take(), self.live.clear()].into_iter().flatten().collect()
     }
 
     /// Файл Slicenv, який друкує вибраний принтер; `None` — невідомо чи не з цього комп’ютера.
@@ -469,6 +471,8 @@ impl CloudState {
             ),
             Some("PAUSE") => (format!("{name} · {}", tr("пауза")), z.warning, true),
             Some("FAILED") => (format!("{name} · {}", tr("помилка")), z.error, false),
+            // Стану принтер не назвав: про справність це нічого не каже.
+            None => (format!("{name} · {}", state_label(state).to_lowercase()), z.text_muted, false),
             _ => (
                 format!("{name} · {}", state_label(state).to_lowercase()),
                 z.success,
@@ -1972,14 +1976,8 @@ impl Workspace {
             self.toast(ToastKind::Error, tr("Вентилятор: 0–100 %"), cx);
             return;
         };
-        let printing = self
-            .cloud
-            .status
-            .as_ref()
-            .is_some_and(|s| job::is_active(s.gcode_state.as_deref()));
-        match control {
-            // Вимкнення нагріву посеред друку зупиняє його помилкою — питаємо.
-            Control::Nozzle(0) | Control::Bed(0) if printing => self.confirm_action(
+        if cools_a_print(control, self.cloud.status.as_ref()) {
+            self.confirm_action(
                 "Вимкнути нагрів під час друку?",
                 "Друк зупиниться з помилкою, коли температура впаде нижче потрібної.",
                 "Вимкнути",
@@ -1987,8 +1985,9 @@ impl Workspace {
                 move |ws, cx| ws.control(control, cx),
                 window,
                 cx,
-            ),
-            _ => self.control(control, cx),
+            );
+        } else {
+            self.control(control, cx);
         }
     }
 
@@ -2655,30 +2654,15 @@ fn tray_color(tray: &cloud::Tray) -> Option<gpui::Hsla> {
 }
 
 /// Код типу столу з назви вибору пластини на «Підготовці» («Cool Plate» → "cool_plate").
-/// Код лишається собою; невідома назва — текстурований PEI, як і раніше.
-fn bed_code(label: &str) -> &str {
-    match label {
-        "High Temp Plate" => "hot_plate",
-        "Cool Plate" => "cool_plate",
-        "Engineering Plate" => "engineering_plate",
-        "Supertack Plate" => "supertack_plate",
-        _ => "textured_plate",
-    }
+/// Невідома назва — текстурований PEI, як і раніше.
+pub(crate) fn bed_code(label: &str) -> &'static str {
+    slicer::sliced::bed_code(label).unwrap_or("textured_plate")
 }
 
 /// Тип пластини із завдання друку ("textured_plate") — так, як його називає вибір пластини на
 /// «Підготовці» (`slicer::BED_TYPES`). Невідомий код показується як є.
 pub(crate) fn bed_type_label(code: &str) -> &str {
-    match code {
-        "textured_plate" => "Textured PEI Plate",
-        "hot_plate" => "High Temp Plate",
-        "cool_plate" => "Cool Plate",
-        "engineering_plate" => "Engineering Plate",
-        "supertack_plate" => "Supertack Plate",
-        "eng_plate" => "Engineering Plate",
-        "textured_cool_plate" => "Textured Cool Plate",
-        other => other,
-    }
+    slicer::sliced::bed_label(code).unwrap_or(code)
 }
 
 /// Причина невдалого хмарного друку людською мовою з порадою. Коди — `BAMBU_NETWORK_ERR_*`
@@ -2772,6 +2756,18 @@ fn connect_plate_note(plate: u32) -> String {
     crate::tr_format!("Slicenv не може передати в Bambu Connect номер пластини. Перед друком перевірте, що там вибрано пластину {plate}.")
 }
 
+/// Вимкнення нагріву посеред друку зупиняє його помилкою: спершу питаємо.
+fn cools_a_print(control: Control, status: Option<&PrinterStatus>) -> bool {
+    matches!(control, Control::Nozzle(0) | Control::Bed(0))
+        && status.is_some_and(|s| job::is_active(s.gcode_state.as_deref()))
+}
+
+/// Чи є що друкувати. Готовому файлу з диска стан рушія й нарізки проєкту байдужий; у нарізку
+/// проєкту ще може писатися новий колір: інакше на принтер пішов би старий.
+fn can_print(ready_file: bool, sliced: bool, recolouring: bool, engine_loading: bool) -> bool {
+    ready_file || (sliced && !recolouring && !engine_loading)
+}
+
 /// Завдання для принтера. Файл іде як є: змінюється лише те, що сказано про нього в команді.
 fn print_request(
     dev: DeviceId,
@@ -2845,12 +2841,8 @@ fn connect_button(
 
 impl Workspace {
     pub fn can_send_print(&self) -> bool {
-        // Готовому файлу з диска стан рушія й нарізки проєкту байдужий.
-        let ready = self.shown_file().is_some()
-            // У готовий файл ще пишеться новий колір: інакше на принтер пішов би старий.
-            || (!self.slice_recolouring()
-                && !self.engine_loading
-                && matches!(self.slice_state, crate::workspace::SliceState::Done(_)));
+        let sliced = matches!(self.slice_state, crate::workspace::SliceState::Done(_));
+        let ready = can_print(self.shown_file().is_some(), sliced, self.slice_recolouring(), self.engine_loading);
         if !ready || self.cloud.sending {
             return false;
         }
@@ -4139,7 +4131,8 @@ mod print_dialog_tests {
             ("Textured PEI Plate", "textured_plate"),
             ("High Temp Plate", "hot_plate"),
             ("Cool Plate", "cool_plate"),
-            ("Engineering Plate", "engineering_plate"),
+            ("Engineering Plate", "eng_plate"),
+            ("Textured Cool Plate", "textured_cool_plate"),
             ("Supertack Plate", "supertack_plate"),
         ] {
             assert_eq!(bed_code(label), code, "{label}");
@@ -4155,6 +4148,8 @@ mod print_dialog_tests {
             ("textured_plate", "Textured PEI Plate"),
             ("hot_plate", "High Temp Plate"),
             ("cool_plate", "Cool Plate"),
+            ("eng_plate", "Engineering Plate"),
+            // Код старих файлів Slicenv.
             ("engineering_plate", "Engineering Plate"),
             ("supertack_plate", "Supertack Plate"),
         ] {
@@ -4162,6 +4157,72 @@ mod print_dialog_tests {
             assert!(slicer::BED_TYPES.contains(&name), "{name}");
         }
         assert_eq!(bed_type_label("pei_plate_x"), "pei_plate_x");
+    }
+
+    /// Стіл, вибраний у програмі, і той самий стіл у файлі рушія — не розбіжність.
+    #[test]
+    fn the_same_plate_is_never_called_another_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.gcode.3mf");
+        for (label, code) in [("Engineering Plate", "eng_plate"), ("Engineering Plate", "engineering_plate"), ("Textured Cool Plate", "textured_cool_plate")] {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (name, text) in [("Metadata/plate_1.gcode", "G1".to_owned()), ("Metadata/plate_1.json", format!(r#"{{"bed_type":"{code}"}}"#))] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+            assert_eq!(sliced_facts::SlicedFacts::read(&path, 1).bed_type("auto"), bed_code(label), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_file_still_being_written_is_not_printed() {
+        assert!(can_print(false, true, false, false));
+        assert!(!can_print(false, true, true, false), "пишеться новий колір");
+        assert!(!can_print(false, true, false, true), "рушій ще завантажується");
+        assert!(!can_print(false, false, false, false), "не нарізано");
+        // Готового файлу все це не стосується.
+        assert!(can_print(true, false, true, true));
+    }
+
+    #[test]
+    fn turning_heat_off_mid_print_is_asked_first() {
+        let status = |state: &str| PrinterStatus { gcode_state: Some(state.into()), ..Default::default() };
+        for state in ["RUNNING", "PAUSE", "PREPARE"] {
+            let status = status(state);
+            for control in [Control::Nozzle(0), Control::Bed(0)] {
+                assert!(cools_a_print(control, Some(&status)), "{state}");
+            }
+            assert!(!cools_a_print(Control::Nozzle(200), Some(&status)));
+            assert!(!cools_a_print(Control::Bed(60), Some(&status)));
+        }
+        assert!(!cools_a_print(Control::Nozzle(0), Some(&status("IDLE"))));
+        assert!(!cools_a_print(Control::Bed(0), None));
+    }
+
+    /// Кожна галочка діалогу доходить до завдання, і лише вона.
+    #[test]
+    fn every_print_option_reaches_the_job() {
+        let subject = crate::ready_file::PrintSubject {
+            gcode_3mf: "/nonexistent/a.gcode.3mf".into(),
+            plate: 3,
+            several: true,
+            title: "Дверцята".into(),
+            time: None,
+            grams: None,
+            file: None,
+        };
+        let off = PrintOptions { bed_leveling: false, flow_cali: false, vibration_cali: false, timelapse: false };
+        let flags = |o| {
+            let r = print_request(DeviceId::new("A"), &subject, "task", "eng_plate", 2, o);
+            assert_eq!((r.plate_index, r.bed_type.as_str(), r.use_ams, r.ams_mapping.as_str()), (3, "eng_plate", false, "[-1,-1]"));
+            [r.bed_leveling, r.flow_cali, r.vibration_cali, r.timelapse]
+        };
+        assert_eq!(flags(off), [false; 4]);
+        assert_eq!(flags(PrintOptions { bed_leveling: true, ..off }), [true, false, false, false]);
+        assert_eq!(flags(PrintOptions { flow_cali: true, ..off }), [false, true, false, false]);
+        assert_eq!(flags(PrintOptions { vibration_cali: true, ..off }), [false, false, true, false]);
+        assert_eq!(flags(PrintOptions { timelapse: true, ..off }), [false, false, false, true]);
     }
 }
 
@@ -4521,6 +4582,59 @@ mod flow_tests {
         assert!(state.waiting_status());
         state.status = Some(PrinterStatus::default());
         assert!(!state.waiting_status());
+    }
+
+    /// Зеленим — лише справний принтер, а не помилка чи невідомий стан.
+    #[test]
+    fn a_failed_printer_is_not_shown_as_healthy() {
+        let z = zed();
+        let mut state = CloudState::default();
+        state.printers = vec![printer("CLD1")];
+        state.selected = Some(DeviceId::new("CLD1"));
+        for (gcode, color) in [(Some("FAILED"), z.error), (Some("PAUSE"), z.warning), (Some("IDLE"), z.success), (None, z.text_muted)] {
+            state.status = Some(PrinterStatus { gcode_state: gcode.map(str::to_owned), ..Default::default() });
+            assert_eq!(state.summary().1, color, "{gcode:?}");
+        }
+    }
+
+    /// Хмарний маршрут готовий лише для принтера, який хмара бачить у мережі.
+    #[test]
+    fn the_cloud_route_knows_whether_the_printer_is_there() {
+        use print_paths::Cloud;
+        let dev = DeviceId::new("CLD1");
+        let mut state = CloudState::default();
+        state.connected = true;
+        state.source = source::Phase::Connected;
+        let cloud = |state: &CloudState| state.print_inputs(&dev, false, false, true, true).cloud;
+        assert_eq!(cloud(&state), Cloud::NotInAccount);
+        state.lan.set_cloud_list(vec![printer("CLD1")]);
+        assert_eq!(cloud(&state), Cloud::Ready);
+        state.lan.set_cloud_list(vec![cloud::Printer { online: false, ..printer("CLD1") }]);
+        assert_eq!(cloud(&state), Cloud::PrinterOffline);
+        state.connected = false;
+        assert_eq!(cloud(&state), Cloud::NeedsSetup);
+    }
+
+    /// Після вибору іншого принтера від попереднього не лишається нічого.
+    #[test]
+    fn another_printer_starts_with_a_clean_page() {
+        let mut state = CloudState::default();
+        state.selected = Some(DeviceId::new("CLD1"));
+        state.status = Some(PrinterStatus { nozzle_temper: Some(215.), ..Default::default() });
+        state.updated = Some(Instant::now());
+        state.versions = vec![ModuleVersion::default()];
+        state.camera_on = true;
+        state.camera_note = Some("note".into());
+        state.klipper.job = Some((DeviceId::new("CLD1"), Default::default()));
+        state.klipper.camera_live = true;
+        state.klipper.history.push(klipper_controls::ConsoleLine { command: "G28".into(), result: None });
+        let frame = image::Frame::new(image::RgbaImage::new(1, 1));
+        state.camera_frame = Some(Arc::new(gpui::RenderImage::new(vec![frame])));
+        assert_eq!(state.change_printer(Some(DeviceId::new("CLD2"))).len(), 1, "кадр камери повернуто вікну");
+        assert_eq!(state.selected, Some(DeviceId::new("CLD2")));
+        assert!(state.status.is_none() && state.updated.is_none() && state.versions.is_empty());
+        assert!(!state.camera_on && state.camera_note.is_none() && state.camera_frame.is_none());
+        assert!(state.klipper.job.is_none() && !state.klipper.camera_live && state.klipper.history.is_empty());
     }
 }
 

@@ -133,6 +133,43 @@ fn is_3mf(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
 }
 
+/// Позначки документа, що залежать від запису у файл.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SaveMarks {
+    pub edited: bool,
+    pub untitled: bool,
+    pub save_target: Option<PathBuf>,
+}
+
+impl SaveMarks {
+    /// Записано — змін немає і місце відоме. Не вдалося — зміни лишаються незбереженими, а
+    /// наступний Ctrl+S знову спитає шлях.
+    pub(crate) fn after_save(self, saved: bool, target: &Path) -> Self {
+        if saved {
+            Self { edited: false, untitled: false, save_target: Some(target.to_owned()) }
+        } else {
+            Self { save_target: None, ..self }
+        }
+    }
+}
+
+/// Записує в `target` лише пластину `plate`. Файл відкритого проєкту (`opened`) не чіпає: у
+/// ньому загинули б інші пластини.
+pub(crate) fn save_plate(
+    project: &project::Project,
+    plate: u32,
+    opened: &Path,
+    target: &Path,
+    note: impl FnOnce(&project::Project) -> project::SideNote,
+) -> anyhow::Result<()> {
+    if same_file(opened, target) {
+        anyhow::bail!("це файл відкритого проєкту: інші пластини було б втрачено");
+    }
+    let mut plate = project.extract_plate(plate)?;
+    plate.note = note(&plate);
+    plate.save_3mf(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +191,33 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         assert!(same_file(&file, &dir.path().join(".").join("p.3mf")));
         assert!(!same_file(&file, &dir.path().join("q.3mf")));
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_changes_marked() {
+        let target = Path::new("/m/a.3mf");
+        let before = SaveMarks { edited: true, untitled: true, save_target: Some("/m/old.3mf".into()) };
+        assert_eq!(before.clone().after_save(false, target), SaveMarks { save_target: None, ..before.clone() });
+        assert_eq!(before.after_save(true, target), SaveMarks { edited: false, untitled: false, save_target: Some(target.into()) });
+    }
+
+    #[test]
+    fn a_saved_plate_never_replaces_the_open_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let (opened, other) = (dir.path().join("a.3mf"), dir.path().join("b.3mf"));
+        let mut project = project::Project::default();
+        for name in ["перша", "друга"] {
+            let plate = project.add_plate(name).unwrap();
+            let cube = project::Primitive::Cube.mesh();
+            project.add_mesh_object(name, cube, plate, [128.0; 2], [0.0; 2], [256.0; 2]).unwrap();
+        }
+        project.save_3mf(&opened).unwrap();
+        let bytes = std::fs::read(&opened).unwrap();
+        assert!(save_plate(&project, 2, &opened, &dir.path().join(".").join("a.3mf"), |_| Default::default()).is_err());
+        assert_eq!(std::fs::read(&opened).unwrap(), bytes);
+        save_plate(&project, 2, &opened, &other, |_| Default::default()).unwrap();
+        let saved = project::Project::load_3mf(&other).unwrap();
+        assert_eq!(saved.objects.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["друга"]);
     }
 
     #[test]

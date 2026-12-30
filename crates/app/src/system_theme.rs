@@ -293,7 +293,10 @@ fn home() -> Option<PathBuf> {
 
 /// Каталог поточної теми: новий шлях у `~/.local/state`, потім старе посилання в `~/.config`.
 pub fn omarchy_theme_dir() -> Option<PathBuf> {
-    let home = home()?;
+    omarchy_theme_dir_in(&home()?)
+}
+
+fn omarchy_theme_dir_in(home: &Path) -> Option<PathBuf> {
     [
         home.join(".local/state/omarchy/current/theme"),
         home.join(".config/omarchy/current/theme"),
@@ -608,15 +611,7 @@ mod tests {
         std::fs::create_dir_all(&current).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(themes.join("tokyo-night"), current.join("theme")).unwrap();
-        let resolve = |home: &Path| {
-            let dirs = [
-                home.join(".local/state/omarchy/current/theme"),
-                home.join(".config/omarchy/current/theme"),
-            ];
-            dirs.into_iter()
-                .find_map(|p| std::fs::canonicalize(p).ok())
-                .and_then(|d| read_omarchy_theme(&d))
-        };
+        let resolve = |home: &Path| read_omarchy_theme(&omarchy_theme_dir_in(home)?);
         #[cfg(unix)]
         assert_eq!(resolve(home.path()).unwrap().name, "tokyo-night");
         // Новий формат має пріоритет: каталог у ~/.local/state, ім’я з theme.name.

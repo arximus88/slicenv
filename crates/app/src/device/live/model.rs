@@ -270,7 +270,7 @@ pub fn load(
     let path = current.record.copy_path().ok_or_else(|| anyhow::anyhow!("no copy"))?;
     let size = gcode_size(&path, plate)?;
     anyhow::ensure!(size <= MAX_GCODE, "too large");
-    if size > AUTO_LIMIT && !any_size {
+    if asks_first(size, any_size) {
         return Ok(Loaded::Large(size));
     }
     anyhow::ensure!(current.verified_copy().is_some(), "the copy has changed");
@@ -306,6 +306,11 @@ pub fn load(
         lines: Vec::new(),
         paused: false,
     })))
+}
+
+/// Великий файл читаємо лише на прохання.
+fn asks_first(size: u64, any_size: bool) -> bool {
+    size > AUTO_LIMIT && !any_size
 }
 
 fn check_layers(ours: usize, theirs: Option<u32>) -> anyhow::Result<()> {
@@ -386,6 +391,27 @@ mod tests {
             let inside = tenth as f32 / 10.0;
             assert_eq!(track.place(2, inside).1, start + clock.moves_at(inside));
         }
+    }
+
+    #[test]
+    fn a_large_file_waits_for_the_person() {
+        assert!(!asks_first(AUTO_LIMIT, false));
+        assert!(asks_first(AUTO_LIMIT + 1, false));
+        assert!(!asks_first(AUTO_LIMIT + 1, true));
+    }
+
+    /// Копію змінено після надсилання: на принтері друкується не вона.
+    #[test]
+    fn a_changed_copy_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = super::super::tests::printed(dir.path(), "G28\nG1 X1\n");
+        let refused = || match load(&current, None, false, None, &Cancel::default()) {
+            Ok(_) => String::new(),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(!refused().contains("changed"), "{}", refused());
+        std::fs::write(current.record.copy_path().unwrap(), "G28\nG1 X2\n").unwrap();
+        assert_eq!(refused(), "the copy has changed");
     }
 
     #[test]
