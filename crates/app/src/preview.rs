@@ -1736,7 +1736,7 @@ fn estimation(preview: &Preview) -> Vec<gpui::AnyElement> {
         rows.push(stat_row("Філамент моделі", model).into_any_element());
     }
     if let Some(p) = r.prepare {
-        rows.push(stat_row("Підготовка", short_time(p)).into_any_element());
+        rows.push(stat_row("Підготовка до друку", short_time(p)).into_any_element());
     }
     if let Some(t) = r.timelapse {
         // Принтер виконує ці рухи лише з увімкненим таймлапсом, а рушій завжди рахує їх у загальний час.

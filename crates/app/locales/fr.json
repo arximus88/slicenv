@@ -205,7 +205,7 @@
   "Нарізка": "Découpe",
   "{:.2} м": "{:.2} m",
   "Шарів": "Couches",
-  "Схема кольорів": "Palette de couleurs",
+  "Схема кольорів": "Couleurs",
   "Показати всі типи ліній": "Afficher tous les types de lignes",
   "Друк моделі": "Impression du modèle",
   "Загальний час": "Durée totale",
@@ -2254,7 +2254,7 @@
   "Властивості надрукованого": "Propriétés de la pièce imprimée",
   "Умови друку": "Conditions d’impression",
   "до": "jusqu’à",
-  "Обдув": "Ventilation pièce",
+  "Обдув": "Soufflage",
   "Клей": "Colle",
   "Закрита камера": "Caisson fermé",
   "сумісний": "compatible",
@@ -3228,5 +3228,6 @@
   "Ця версія рушія Slicenv друкує на цьому принтері зі зсувом. Оновіть рушій або виберіть OrcaSlicer.": "Cette version du moteur Slicenv imprime avec un décalage sur cette imprimante. Mettez le moteur à jour ou choisissez OrcaSlicer.",
   "Для китайської мови потрібен шрифт із китайськими ієрогліфами, наприклад Noto Sans CJK SC. Встановіть його й перезапустіть Slicenv.": "Le chinois nécessite une police contenant des caractères chinois, par exemple Noto Sans CJK SC. Installez-en une, puis redémarrez Slicenv.",
   "Принтер не повідомив, чи він вільний, тому друк не розпочато. Перевірте стан принтера в Mainsail чи Fluidd і повторіть спробу": "L’imprimante n’a pas indiqué si elle est libre ; l’impression n’a donc pas été lancée. Vérifiez son état dans Mainsail ou Fluidd, puis réessayez",
-  "Принтер не повідомив, чи він вільний. Рух, хоумінг, вентилятор і консоль заблоковано, доки стан не стане відомим. Перевірте його в Mainsail чи Fluidd": "L’imprimante n’a pas indiqué si elle est libre. Les déplacements, le retour à l’origine, le ventilateur et la console sont verrouillés tant que son état est inconnu. Vérifiez-le dans Mainsail ou Fluidd"
+  "Принтер не повідомив, чи він вільний. Рух, хоумінг, вентилятор і консоль заблоковано, доки стан не стане відомим. Перевірте його в Mainsail чи Fluidd": "L’imprimante n’a pas indiqué si elle est libre. Les déplacements, le retour à l’origine, le ventilateur et la console sont verrouillés tant que son état est inconnu. Vérifiez-le dans Mainsail ou Fluidd",
+  "Підготовка до друку": "Préparation"
 }

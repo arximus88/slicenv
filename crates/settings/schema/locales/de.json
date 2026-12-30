@@ -3,15 +3,6 @@
     "adaptive_layer_height": {
       "label": "Adaptive Schichthöhe"
     },
-    "bottom_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Globale monotone Linie"
-      ]
-    },
     "circle_compensation_speed": {
       "tooltip": "Kreiskompensationsgeschwindigkeit"
     },
@@ -35,12 +26,7 @@
     },
     "conformal_pole": {
       "label": "Radiales Zentrum",
-      "tooltip": "Woher das radiale Zentrum stammt. „Jede Schicht“ wählt ein Zentrum auf dieser Schicht. „Achse“ legt eine 3D-Linie durch diese Zentren. „Glatte Kurve“ legt eine Kurve an, damit das Zentrum zwischen den Schichten nicht springt.",
-      "enum_labels": [
-        "Jede Schicht",
-        "",
-        "Glatte Kurve"
-      ]
+      "tooltip": "Woher das radiale Zentrum stammt. „Jede Schicht“ wählt ein Zentrum auf dieser Schicht. „Achse“ legt eine 3D-Linie durch diese Zentren. „Glatte Kurve“ legt eine Kurve an, damit das Zentrum zwischen den Schichten nicht springt."
     },
     "conformal_ray_count": {
       "label": "Anzahl radialer Linien",
@@ -48,11 +34,7 @@
     },
     "conformal_stagger": {
       "label": "Schichtversatz",
-      "tooltip": "Wie benachbarte Schichten versetzt werden. „Aus“ stapelt dasselbe Muster. „Abwechselnd“ behält die Linienrichtungen bei, verbindet jede Linie aber mit der benachbarten auf der gegenüberliegenden Seite, was die Schichthaftung verbessert.",
-      "enum_labels": [
-        "",
-        "Abwechselnd"
-      ]
+      "tooltip": "Wie benachbarte Schichten versetzt werden. „Aus“ stapelt dasselbe Muster. „Abwechselnd“ behält die Linienrichtungen bei, verbindet jede Linie aber mit der benachbarten auf der gegenüberliegenden Seite, was die Schichthaftung verbessert."
     },
     "counter_coef_1": {
       "tooltip": "Konturkoeffizient 1"
@@ -75,12 +57,6 @@
     },
     "diameter_limit": {
       "tooltip": "Durchmessergrenzwert"
-    },
-    "draft_shield": {
-      "enum_labels": [
-        "",
-        "Begrenzt"
-      ]
     },
     "enable_filament_dynamic_map": {
       "tooltip": "Filamentzuordnung zu verschiedenen Düsen unterstützen"
@@ -137,15 +113,6 @@
       "label": "Eigener Filamentindex",
       "tooltip": "Eigener Filamentindex"
     },
-    "gcode_flavor": {
-      "enum_labels": [
-        "Marlin (veraltet)",
-        "",
-        "RepRapFirmware",
-        "Repetier",
-        "Marlin 2"
-      ]
-    },
     "has_filament_switcher": {
       "tooltip": "Ob ein Filamentwechsler am Drucker angeschlossen ist"
     },
@@ -169,15 +136,6 @@
     },
     "inherits": {
       "tooltip": "Name des übergeordneten Profils"
-    },
-    "internal_solid_infill_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Globale monotone Linie"
-      ]
     },
     "layer_time_smoothing": {
       "label": "Glättung der Schichtzeit"
@@ -258,42 +216,8 @@
     "seam_slope_start_height": {
       "sidetext": "mm/%"
     },
-    "sparse_infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "sparse_infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
     "sub_top_surface_pattern": {
-      "tooltip": "Linienmuster der massiven Schicht, die eine sichtbare Oberseite trägt. Ihre Linien können durchdrücken und die Oberseite zeichnen, daher liefert ein monotones Muster das glatteste Ergebnis. Der gesamte massive Bereich, den eine Oberseite erreicht, nutzt dieses Muster, nicht nur der Bereich direkt darunter.",
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Globale monotone Linie"
-      ]
-    },
-    "top_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Globale monotone Linie"
-      ]
+      "tooltip": "Linienmuster der massiven Schicht, die eine sichtbare Oberseite trägt. Ihre Linien können durchdrücken und die Oberseite zeichnen, daher liefert ein monotones Muster das glatteste Ergebnis. Der gesamte massive Bereich, den eine Oberseite erreicht, nutzt dieses Muster, nicht nur der Bereich direkt darunter."
     },
     "wall_infill_order": {
       "label": "Reihenfolge von Wand und Füllung"
@@ -301,33 +225,6 @@
     "extruder_nozzle_stats": {
       "label": "Extruder-Düsenstatistik",
       "tooltip": "Anzahl physischer Düsen pro Extruder, aufgeschlüsselt nach Düsenvolumentyp."
-    },
-    "infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "thumbnails_format": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "ColPic"
-      ]
     }
   },
   "plain": {
@@ -545,5 +442,20 @@
       "effect": "Genauigkeit und Überhänge: Außenwand zuerst ergibt genauere Maße, innere Wand zuerst ergibt sauberere Überhänge."
     }
   },
-  "titles": {}
+  "titles": {
+    "Global monotonic line": "Globale monotone Linie",
+    "Each layer": "Jede Schicht",
+    "Smooth curve": "Glatte Kurve",
+    "Alternate": "Abwechselnd",
+    "Limited": "Begrenzt",
+    "Marlin(legacy)": "Marlin (veraltet)",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
 }

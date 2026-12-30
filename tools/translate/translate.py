@@ -74,9 +74,10 @@ def settings_strings(language):
         for option, d in load(schema / 'options.json').items():
             for field in ('label', 'full_label', 'tooltip', 'sidetext', 'category'):
                 add(f'options/{option}/{field}', d[field])
-            # Назв серверів друку не перекладаємо: у Bambu Studio й OrcaSlicer вони в різному порядку.
-            for i, english in enumerate(d['enum_labels'] if option != 'host_type' else ()):
-                add(f'options/{option}/enum_labels/{i}', english)
+            # Варіанти — за англійським текстом: у Bambu Studio й OrcaSlicer вони в різному порядку. Назви серверів
+            # друку (host_type) не перекладаються.
+            for english in d['enum_labels'] if option != 'host_type' else ():
+                add(f'titles/{english}', english)
         for page in (p for pages in load(schema / 'layout.json').values() for p in pages):
             for title in (page['title'], *(g['title'] for g in page['groups'])):
                 add(f'titles/{title}', title)

@@ -205,7 +205,7 @@
   "Нарізка": "Laminado",
   "{:.2} м": "{:.2} m",
   "Шарів": "Capas",
-  "Схема кольорів": "Esquema de colores",
+  "Схема кольорів": "Colores",
   "Показати всі типи ліній": "Mostrar todos los tipos de línea",
   "Друк моделі": "Impresión del modelo",
   "Загальний час": "Tiempo total",
@@ -293,7 +293,7 @@
   "Інтерфейс підтримки": "Interfaz de soporte",
   "Перехід підтримки": "Transición de soporte",
   "Очисна вежа": "Torre de purga",
-  "Користувацький G-code": "G-code personalizado",
+  "Користувацький G-code": "G-code propio",
   "Змішаний": "Mixto",
   "Витирання сопла": "Limpieza de boquilla",
   "Не визначено": "Desconocido",
@@ -2254,7 +2254,7 @@
   "Властивості надрукованого": "Propiedades de la pieza impresa",
   "Умови друку": "Condiciones de impresión",
   "до": "hasta",
-  "Обдув": "Refrigeración de pieza",
+  "Обдув": "Ventilador",
   "Клей": "Adhesivo",
   "Закрита камера": "Cámara cerrada",
   "сумісний": "compatible",
@@ -3081,7 +3081,7 @@
   "Зміна філаменту на шарі": "Cambio de filamento en capa",
   "Подію шару не змінено: {error}": "No se cambió el evento de capa: {error}",
   "Зміна філаменту": "Cambio de filamento",
-  "Власний G-code": "G-code personalizado",
+  "Власний G-code": "G-code propio",
   "Невідома подія": "Evento desconocido",
   "{title} на висоті {height}. Шару з такою висотою немає.": "{title} a la altura {height}. No hay ninguna capa a esta altura.",
   "{title} на висоті {height}": "{title} a la altura {height}",
@@ -3228,5 +3228,6 @@
   "Ця версія рушія Slicenv друкує на цьому принтері зі зсувом. Оновіть рушій або виберіть OrcaSlicer.": "Esta versión del motor Slicenv imprime con desplazamiento en esta impresora. Actualice el motor o elija OrcaSlicer.",
   "Для китайської мови потрібен шрифт із китайськими ієрогліфами, наприклад Noto Sans CJK SC. Встановіть його й перезапустіть Slicenv.": "Para el chino se necesita una fuente con caracteres chinos, por ejemplo, Noto Sans CJK SC. Instale una y reinicie Slicenv.",
   "Принтер не повідомив, чи він вільний, тому друк не розпочато. Перевірте стан принтера в Mainsail чи Fluidd і повторіть спробу": "La impresora no indicó si está libre, por lo que no se inició la impresión. Compruebe su estado en Mainsail o Fluidd e inténtelo de nuevo",
-  "Принтер не повідомив, чи він вільний. Рух, хоумінг, вентилятор і консоль заблоковано, доки стан не стане відомим. Перевірте його в Mainsail чи Fluidd": "La impresora no indicó si está libre. El movimiento, la vuelta al origen, el ventilador y la consola quedan bloqueados hasta que se conozca su estado. Compruébelo en Mainsail o Fluidd"
+  "Принтер не повідомив, чи він вільний. Рух, хоумінг, вентилятор і консоль заблоковано, доки стан не стане відомим. Перевірте його в Mainsail чи Fluidd": "La impresora no indicó si está libre. El movimiento, la vuelta al origen, el ventilador y la consola quedan bloqueados hasta que se conozca su estado. Compruébelo en Mainsail o Fluidd",
+  "Підготовка до друку": "Preparación"
 }

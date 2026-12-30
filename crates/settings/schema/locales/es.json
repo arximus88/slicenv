@@ -3,15 +3,6 @@
     "adaptive_layer_height": {
       "label": "Altura de capa adaptativa"
     },
-    "bottom_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Línea monotónica global"
-      ]
-    },
     "conformal_hub_radius": {
       "label": "Radio de la región central",
       "tooltip": "Radio de la región central que usa relleno rectilíneo normal; fuera de este círculo el relleno sigue siendo radial. 0 elige el radio automáticamente. Un valor positivo se expresa en milímetros."
@@ -32,12 +23,7 @@
     },
     "conformal_pole": {
       "label": "Centro radial",
-      "tooltip": "Origen del centro radial. «Cada capa» elige un centro en cada capa. «Eje» ajusta una única línea 3D a través de esos centros. «Curva suave» ajusta una curva para que el centro no salte entre capas.",
-      "enum_labels": [
-        "Cada capa",
-        "",
-        "Curva suave"
-      ]
+      "tooltip": "Origen del centro radial. «Cada capa» elige un centro en cada capa. «Eje» ajusta una única línea 3D a través de esos centros. «Curva suave» ajusta una curva para que el centro no salte entre capas."
     },
     "conformal_ray_count": {
       "label": "Número de líneas radiales",
@@ -45,11 +31,7 @@
     },
     "conformal_stagger": {
       "label": "Desfase entre capas",
-      "tooltip": "Cómo se desplazan las capas adyacentes. «Desactivado» apila el mismo trazado. «Alternar» mantiene las mismas direcciones de línea, pero conecta cada línea con la vecina del lado opuesto, lo que mejora la adhesión entre capas.",
-      "enum_labels": [
-        "",
-        "Alternar"
-      ]
+      "tooltip": "Cómo se desplazan las capas adyacentes. «Desactivado» apila el mismo trazado. «Alternar» mantiene las mismas direcciones de línea, pero conecta cada línea con la vecina del lado opuesto, lo que mejora la adhesión entre capas."
     },
     "counter_coef_1": {
       "tooltip": "Coeficiente de contorno 1"
@@ -74,12 +56,6 @@
     },
     "diameter_limit": {
       "tooltip": "Límite de diámetro"
-    },
-    "draft_shield": {
-      "enum_labels": [
-        "",
-        "Limitado"
-      ]
     },
     "enable_filament_dynamic_map": {
       "tooltip": "Admite asignar el filamento a una boquilla distinta"
@@ -136,15 +112,6 @@
       "label": "Índice propio del filamento",
       "tooltip": "Índice propio del filamento"
     },
-    "gcode_flavor": {
-      "enum_labels": [
-        "Marlin (heredado)",
-        "",
-        "RepRapFirmware",
-        "Repetier",
-        "Marlin 2"
-      ]
-    },
     "has_filament_switcher": {
       "tooltip": "Indica si hay un conmutador de filamento conectado a la impresora"
     },
@@ -168,15 +135,6 @@
     },
     "inherits": {
       "tooltip": "Nombre del perfil padre"
-    },
-    "internal_solid_infill_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Línea monotónica global"
-      ]
     },
     "layer_time_smoothing": {
       "label": "Suavizado de tiempo de capa"
@@ -257,42 +215,8 @@
     "seam_slope_start_height": {
       "sidetext": "mm/%"
     },
-    "sparse_infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "sparse_infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
     "sub_top_surface_pattern": {
-      "tooltip": "Patrón de líneas de la capa sólida que sostiene una superficie superior visible. Sus líneas pueden traslucirse y marcar la cara superior, por lo que un patrón monotónico da el resultado más liso. Toda el área sólida que alcanza una superficie superior usa este patrón, no solo la zona justo debajo.",
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Línea monotónica global"
-      ]
-    },
-    "top_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Línea monotónica global"
-      ]
+      "tooltip": "Patrón de líneas de la capa sólida que sostiene una superficie superior visible. Sus líneas pueden traslucirse y marcar la cara superior, por lo que un patrón monotónico da el resultado más liso. Toda el área sólida que alcanza una superficie superior usa este patrón, no solo la zona justo debajo."
     },
     "wall_infill_order": {
       "label": "Orden de perímetros y relleno"
@@ -304,33 +228,6 @@
     "high_precision_gcode": {
       "label": "G-code de alta precisión (experimental)",
       "tooltip": "Escribe X, Y, Z, I y J con 4 decimales en lugar de 3, y E con 6 en lugar de 5, para reducir errores de redondeo en el G-code. Con distancias E relativas, el error de redondeo de cada movimiento se acumula en el siguiente. Los soportes se retiran tras imprimir, por lo que mantienen la precisión estándar. Puede ayudar a estabilizar la extrusión con boquillas pequeñas (p. ej. 0,2 mm) y capas finas (p. ej. 0,08 mm o menos), donde cada movimiento extruye muy poco material y el redondeo influye más. El efecto depende mucho de lo bien calibrado que esté el resto del perfil y puede ser difícil de notar si no está bien ajustado. El archivo G-code crece alrededor de un 10 %, lo que puede ralentizar impresoras que procesan el G-code con lentitud."
-    },
-    "infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "thumbnails_format": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "ColPic"
-      ]
     }
   },
   "plain": {
@@ -548,5 +445,20 @@
       "effect": "Precisión y voladizos: perímetro externo primero da dimensiones más fieles; perímetro interno primero mejora los voladizos."
     }
   },
-  "titles": {}
+  "titles": {
+    "Global monotonic line": "Línea monotónica global",
+    "Each layer": "Cada capa",
+    "Smooth curve": "Curva suave",
+    "Alternate": "Alternar",
+    "Limited": "Limitado",
+    "Marlin(legacy)": "Marlin (heredado)",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
 }

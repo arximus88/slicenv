@@ -3,15 +3,6 @@
     "adaptive_layer_height": {
       "label": "Hauteur de couche adaptative"
     },
-    "bottom_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Ligne monotone globale"
-      ]
-    },
     "conformal_hub_radius": {
       "label": "Rayon de la zone centrale",
       "tooltip": "Rayon de la zone centrale utilisant un remplissage rectiligne ordinaire ; hors de ce cercle, le remplissage reste radial. 0 choisit le rayon automatiquement. Une valeur positive est exprimée en millimètres."
@@ -32,12 +23,7 @@
     },
     "conformal_pole": {
       "label": "Centre radial",
-      "tooltip": "Origine du centre radial. Chaque couche choisit un centre sur cette coupe. Axe ajuste une droite 3D à travers ces centres. Courbe lisse ajuste une courbe afin que le centre ne saute pas d’une couche à l’autre.",
-      "enum_labels": [
-        "Chaque couche",
-        "",
-        "Courbe lisse"
-      ]
+      "tooltip": "Origine du centre radial. Chaque couche choisit un centre sur cette coupe. Axe ajuste une droite 3D à travers ces centres. Courbe lisse ajuste une courbe afin que le centre ne saute pas d’une couche à l’autre."
     },
     "conformal_ray_count": {
       "label": "Nombre de lignes radiales",
@@ -45,11 +31,7 @@
     },
     "conformal_stagger": {
       "label": "Décalage des couches",
-      "tooltip": "Façon dont les couches voisines sont décalées. Désactivé empile la même disposition. Alterner conserve les mêmes directions de lignes mais relie chaque ligne à sa voisine du côté opposé, ce qui améliore l’adhérence entre couches.",
-      "enum_labels": [
-        "",
-        "Alterner"
-      ]
+      "tooltip": "Façon dont les couches voisines sont décalées. Désactivé empile la même disposition. Alterner conserve les mêmes directions de lignes mais relie chaque ligne à sa voisine du côté opposé, ce qui améliore l’adhérence entre couches."
     },
     "counter_coef_1": {
       "tooltip": "Coefficient de contour 1"
@@ -74,12 +56,6 @@
     },
     "diameter_limit": {
       "tooltip": "Limite de diamètre"
-    },
-    "draft_shield": {
-      "enum_labels": [
-        "",
-        "Limité"
-      ]
     },
     "enable_filament_dynamic_map": {
       "tooltip": "Prendre en charge l’affectation de filaments à différentes buses"
@@ -136,15 +112,6 @@
       "label": "Indice propre du filament",
       "tooltip": "Indice propre du filament"
     },
-    "gcode_flavor": {
-      "enum_labels": [
-        "Marlin (ancien)",
-        "",
-        "RepRapFirmware",
-        "Repetier",
-        "Marlin 2"
-      ]
-    },
     "has_filament_switcher": {
       "tooltip": "Indique si un commutateur de filament est connecté à l’imprimante"
     },
@@ -168,15 +135,6 @@
     },
     "inherits": {
       "tooltip": "Nom du profil parent"
-    },
-    "internal_solid_infill_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Ligne monotone globale"
-      ]
     },
     "layer_time_smoothing": {
       "label": "Lissage de durée de couche"
@@ -251,42 +209,8 @@
     "seam_slope_start_height": {
       "sidetext": "mm/%"
     },
-    "sparse_infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "sparse_infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
     "sub_top_surface_pattern": {
-      "tooltip": "Motif de lignes de la couche pleine qui soutient une surface supérieure visible. Ses lignes peuvent transparaître et marquer le dessus ; un motif monotone donne le rendu le plus lisse. Toute la zone pleine atteinte par une surface supérieure utilise ce motif, pas seulement la partie directement dessous.",
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Ligne monotone globale"
-      ]
-    },
-    "top_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Ligne monotone globale"
-      ]
+      "tooltip": "Motif de lignes de la couche pleine qui soutient une surface supérieure visible. Ses lignes peuvent transparaître et marquer le dessus ; un motif monotone donne le rendu le plus lisse. Toute la zone pleine atteinte par une surface supérieure utilise ce motif, pas seulement la partie directement dessous."
     },
     "wall_infill_order": {
       "label": "Ordre parois et remplissage"
@@ -294,33 +218,6 @@
     "extruder_nozzle_stats": {
       "label": "Statistiques des buses de l’extrudeur",
       "tooltip": "Nombre de buses physiques par extrudeur, classé par type de volume de buse."
-    },
-    "infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "thumbnails_format": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "ColPic"
-      ]
     }
   },
   "plain": {
@@ -538,5 +435,20 @@
       "effect": "Précision et surplombs : paroi extérieure d’abord donne des cotes plus justes, paroi intérieure d’abord donne des surplombs plus propres."
     }
   },
-  "titles": {}
+  "titles": {
+    "Global monotonic line": "Ligne monotone globale",
+    "Each layer": "Chaque couche",
+    "Smooth curve": "Courbe lisse",
+    "Alternate": "Alterner",
+    "Limited": "Limité",
+    "Marlin(legacy)": "Marlin (ancien)",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
 }

@@ -512,7 +512,7 @@ fn model_name(code: &str) -> &str {
 fn state_name(state: Option<&str>) -> &'static str {
     match state {
         Some("IDLE") => "Очікує",
-        Some("PREPARE") => "Підготовка",
+        Some("PREPARE") => "Підготовка до друку",
         Some("SLICING") => "Нарізка",
         Some("RUNNING") => "Друкує",
         Some("PAUSE") => "Пауза",

@@ -40,12 +40,6 @@
     "diameter_limit": {
       "tooltip": "直径限制"
     },
-    "draft_shield": {
-      "enum_labels": [
-        "",
-        "有限高度"
-      ]
-    },
     "enable_filament_dynamic_map": {
       "tooltip": "支持将耗材丝映射到不同喷嘴"
     },
@@ -94,15 +88,6 @@
     "filament_self_index": {
       "label": "耗材丝自身索引",
       "tooltip": "耗材丝自身索引"
-    },
-    "gcode_flavor": {
-      "enum_labels": [
-        "Marlin（旧版）",
-        "",
-        "RepRapFirmware",
-        "Repetier",
-        "Marlin 2"
-      ]
     },
     "has_filament_switcher": {
       "tooltip": "打印机是否连接了耗材丝切换器"
@@ -184,57 +169,12 @@
     "process_notes": {
       "label": "工艺备注"
     },
-    "sparse_infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "sparse_infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
     "wall_infill_order": {
       "label": "墙与填充顺序"
     },
     "extruder_nozzle_stats": {
       "label": "挤出机喷嘴统计",
       "tooltip": "每个挤出机按喷嘴流量类型分类的物理喷嘴数量。"
-    },
-    "infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "thumbnails_format": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "ColPic"
-      ]
     }
   },
   "plain": {
@@ -452,5 +392,16 @@
       "effect": "精度与悬垂：外墙优先尺寸更精准，内墙优先悬垂效果更干净。"
     }
   },
-  "titles": {}
+  "titles": {
+    "Limited": "有限高度",
+    "Marlin(legacy)": "Marlin（旧版）",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
 }

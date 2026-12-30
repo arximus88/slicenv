@@ -3,15 +3,6 @@
     "adaptive_layer_height": {
       "label": "Altura de camada adaptativa"
     },
-    "bottom_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Linha monotônica global"
-      ]
-    },
     "conformal_hub_radius": {
       "label": "Raio da região central",
       "tooltip": "Raio da região central que usa preenchimento retilíneo comum; fora desse círculo, o preenchimento permanece radial. 0 escolhe o raio automaticamente. Um valor positivo é em milímetros."
@@ -32,12 +23,7 @@
     },
     "conformal_pole": {
       "label": "Centro radial",
-      "tooltip": "De onde vem o centro radial. Cada camada escolhe um centro naquela fatia. Eixo ajusta uma linha 3D por esses centros. Curva suave ajusta uma curva para que o centro não salte entre camadas.",
-      "enum_labels": [
-        "Cada camada",
-        "",
-        "Curva suave"
-      ]
+      "tooltip": "De onde vem o centro radial. Cada camada escolhe um centro naquela fatia. Eixo ajusta uma linha 3D por esses centros. Curva suave ajusta uma curva para que o centro não salte entre camadas."
     },
     "conformal_ray_count": {
       "label": "Número de linhas radiais",
@@ -45,11 +31,7 @@
     },
     "conformal_stagger": {
       "label": "Alternância de camadas",
-      "tooltip": "Como camadas vizinhas são deslocadas. Desligado empilha o mesmo padrão. Alternar mantém as mesmas direções de linha, mas conecta cada linha à vizinha do lado oposto, melhorando a adesão entre camadas.",
-      "enum_labels": [
-        "",
-        "Alternar"
-      ]
+      "tooltip": "Como camadas vizinhas são deslocadas. Desligado empilha o mesmo padrão. Alternar mantém as mesmas direções de linha, mas conecta cada linha à vizinha do lado oposto, melhorando a adesão entre camadas."
     },
     "counter_coef_1": {
       "tooltip": "counter_coef_1"
@@ -72,12 +54,6 @@
     },
     "diameter_limit": {
       "tooltip": "diameter_limit"
-    },
-    "draft_shield": {
-      "enum_labels": [
-        "",
-        "Limitado"
-      ]
     },
     "enable_filament_dynamic_map": {
       "tooltip": "Suportar mapeamento de filamento para bico diferente"
@@ -135,15 +111,6 @@
       "label": "Índice próprio do filamento",
       "tooltip": "Índice próprio do filamento"
     },
-    "gcode_flavor": {
-      "enum_labels": [
-        "Marlin (legado)",
-        "",
-        "RepRapFirmware",
-        "Repetier",
-        "Marlin 2"
-      ]
-    },
     "has_filament_switcher": {
       "tooltip": "Se há um seletor de filamento conectado à impressora"
     },
@@ -167,15 +134,6 @@
     },
     "inherits": {
       "tooltip": "Nome do perfil pai"
-    },
-    "internal_solid_infill_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Linha monotônica global"
-      ]
     },
     "layer_time_smoothing": {
       "label": "Suavização do tempo de camada"
@@ -251,42 +209,8 @@
       "tooltip": "Este valor pode ser especificado em milímetros ou como porcentagem da altura da camada atual.",
       "sidetext": "mm/%"
     },
-    "sparse_infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "sparse_infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
     "sub_top_surface_pattern": {
-      "tooltip": "Padrão de linha da camada sólida que sustenta uma superfície superior visível. Suas linhas podem transparecer e marcar o topo, por isso um padrão monotônico dá o resultado mais liso. Toda a área sólida alcançada por uma superfície superior usa este padrão, não apenas a parte diretamente abaixo dela.",
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Linha monotônica global"
-      ]
-    },
-    "top_surface_pattern": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "Linha monotônica global"
-      ]
+      "tooltip": "Padrão de linha da camada sólida que sustenta uma superfície superior visível. Suas linhas podem transparecer e marcar o topo, por isso um padrão monotônico dá o resultado mais liso. Toda a área sólida alcançada por uma superfície superior usa este padrão, não apenas a parte diretamente abaixo dela."
     },
     "wall_infill_order": {
       "label": "Ordem de paredes e preenchimento"
@@ -298,33 +222,6 @@
     "high_precision_gcode": {
       "label": "G-code de alta precisão (experimental)",
       "tooltip": "Grava X, Y, Z, I e J com 4 casas decimais em vez de 3, e E com 6 em vez de 5, para reduzir erros de arredondamento no G-code. Com distâncias E relativas, o erro de arredondamento de cada movimento também é compensado no movimento seguinte. Suportes são removidos após a impressão, então mantêm a precisão padrão. Isso pode ajudar a estabilizar a extrusão com bicos pequenos (ex.: 0,2 mm) e camadas finas (ex.: 0,08 mm ou menos), onde cada movimento extruda tão pouco material que os erros de arredondamento pesam mais. O efeito depende muito de quão bem o restante das configurações está ajustado e pode ser difícil de notar sem um perfil bem calibrado. O arquivo G-code fica cerca de 10% maior, o que pode deixar mais lentas impressoras que interpretam G-code devagar."
-    },
-    "infill_anchor": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "infill_anchor_max": {
-      "enum_labels": [
-        "",
-        "1 mm",
-        "2 mm",
-        "5 mm",
-        "10 mm"
-      ]
-    },
-    "thumbnails_format": {
-      "enum_labels": [
-        "",
-        "",
-        "",
-        "",
-        "ColPic"
-      ]
     }
   },
   "plain": {
@@ -542,5 +439,20 @@
       "effect": "Precisão e saliências: parede externa primeiro dá dimensões mais exatas; parede interna primeiro dá saliências mais limpas."
     }
   },
-  "titles": {}
+  "titles": {
+    "Global monotonic line": "Linha monotônica global",
+    "Each layer": "Cada camada",
+    "Smooth curve": "Curva suave",
+    "Alternate": "Alternar",
+    "Limited": "Limitado",
+    "Marlin(legacy)": "Marlin (legado)",
+    "RepRapFirmware": "RepRapFirmware",
+    "Repetier": "Repetier",
+    "Marlin 2": "Marlin 2",
+    "1 mm": "1 mm",
+    "2 mm": "2 mm",
+    "5 mm": "5 mm",
+    "10 mm": "10 mm",
+    "ColPic": "ColPic"
+  }
 }

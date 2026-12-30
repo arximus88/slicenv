@@ -28,7 +28,7 @@ pub struct Own {
     pub options: BTreeMap<String, LocalizedOption>,
     /// Як `plain.json`: коротший підпис і «на що впливає».
     pub plain: BTreeMap<String, Plain>,
-    /// Назви сторінок і груп, яких немає в перекладах рушіїв: англійська → переклад.
+    /// Назви сторінок, груп і варіантів, яких немає в перекладах рушіїв: англійська → переклад.
     pub titles: HashMap<String, String>,
 }
 
@@ -201,15 +201,8 @@ mod tests {
             for key in own.options.keys().chain(own.plain.keys()) {
                 assert!(bambu.options.contains_key(key) || orca.options.contains_key(key), "{locale:?}: {key}");
             }
-            // Назви значень беруться за номером, тож у схемах обох рушіїв під ним має бути те саме.
-            for (key, own) in &own.options {
-                let (Some(a), Some(b)) = (bambu.options.get(key), orca.options.get(key)) else { continue };
-                for i in (0..own.enum_labels.len()).filter(|i| !own.enum_labels[*i].is_empty()) {
-                    if let (Some(a), Some(b)) = (a.enum_labels.get(i), b.enum_labels.get(i)) {
-                        assert!(a.eq_ignore_ascii_case(b), "{locale:?}: {key}/{i}: {a} — {b}");
-                    }
-                }
-            }
+            // Варіанти рушії перелічують у різному порядку, тож їхні назви — у `titles`, а не за номером.
+            assert!(own.options.values().all(|o| o.enum_labels.is_empty()), "{locale:?}");
         }
     }
 }
