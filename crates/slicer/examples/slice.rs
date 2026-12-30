@@ -1,4 +1,4 @@
-//! `cargo run -p slicer --example slice -- model.3mf [пластина] [принтер] [bambu|orca]
+//! `cargo run -p slicer --example slice -- model.3mf [пластина] [принтер] [bambu|orca|slicenv]
 //!     [--allow-newer-file] [--process НАЗВА] [--filament НАЗВА] [--set розділ.ключ=значення]…
 //!     [--out файл.gcode.3mf] [--recolour СЛОТ=#RRGGBB]` — нарізка без GUI.
 //! Профілі: з проєкту (якщо 3MF і вони сумісні), інакше вибрані в Bambu Studio; з принтером —
@@ -50,6 +50,7 @@ fn main() -> anyhow::Result<()> {
     let machine = positional.next();
     let kind = match positional.next().as_deref() {
         Some("orca") => slicer::EngineKind::Orca,
+        Some("slicenv") => slicer::EngineKind::Slicenv,
         Some("bambu") | None => slicer::EngineKind::Bambu,
         Some(other) => anyhow::bail!("невідомий рушій {other}"),
     };

@@ -98,7 +98,7 @@ pub(crate) fn open_reasons(ws: &Workspace, project: &project::Project) -> Vec<St
     };
     if let (Some(file), Some(engine)) = (
         family(&application),
-        ws.engine.as_ref().map(|e| e.kind.name()),
+        ws.engine.as_ref().map(|e| e.kind.profiles().name()),
     ) && file != engine
     {
         reasons.push(crate::tr_format!(

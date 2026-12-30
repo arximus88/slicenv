@@ -3236,6 +3236,7 @@ impl Workspace {
             facts.bed_temp(&bed_type)
         };
         let advice_filament_types = types.clone();
+        let advice_own_engine = !is_file && self.on_own_engine();
         let caps = print_paths::caps(&model_id);
         // Кілька принтерів — велике поле з фото, що розкривається списком таких самих карток
         // (Klipper має власний діалог). Фото моделі — з профілів рушія; немає файла — іконка.
@@ -3734,6 +3735,7 @@ impl Workspace {
                     selected_bed: &advice_selected_bed,
                     bed_temp: advice_bed_temp,
                     filament_types: &advice_filament_types,
+                    own_engine: advice_own_engine,
                 };
                 let found_advices = preflight::preflight(&advice_inputs);
                 let rows = preflight::block(&found_advices);

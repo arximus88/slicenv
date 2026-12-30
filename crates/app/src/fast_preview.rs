@@ -6,7 +6,6 @@
 //! лише для показу. Друк і збереження з нього неможливі: вони чекають на справжню нарізку.
 //! Немає рушія, він упав чи не встиг — «Перегляд» працює, як без нього.
 use std::{
-    io::Write as _,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -77,8 +76,9 @@ pub(crate) fn executable() -> Option<PathBuf> {
     executable_in(&engine_manager::Dirs::default())
 }
 
-pub(crate) fn installed_version() -> Option<String> {
-    newest_in(&engine_manager::Dirs::default()).map(|(version, _)| version)
+/// Найновіша встановлена версія: номер і виконуваний файл.
+pub(crate) fn newest() -> Option<(String, PathBuf)> {
+    newest_in(&engine_manager::Dirs::default())
 }
 
 fn executable_in(dirs: &engine_manager::Dirs) -> Option<PathBuf> {
@@ -139,23 +139,6 @@ pub(crate) fn settings(value: impl Fn(&str) -> Option<serde_json::Value>) -> Opt
     })
 }
 
-/// Бінарний STL трикутників у координатах пластини.
-fn write_stl(mesh: &project::TriangleSoup, path: &Path) -> Result<()> {
-    let count = u32::try_from(mesh.positions.len() / 3)?;
-    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
-    out.write_all(&[0; 80])?;
-    out.write_all(&count.to_le_bytes())?;
-    for triangle in mesh.positions.as_chunks::<3>().0 {
-        let mut record = [0u8; 50];
-        for (slot, v) in record[12..48].as_chunks_mut::<4>().0.iter_mut().zip(triangle.iter().flatten()) {
-            *slot = v.to_le_bytes();
-        }
-        out.write_all(&record)?;
-    }
-    out.flush()?;
-    Ok(())
-}
-
 /// Малює шари пластини; `stop` перевіряється, поки рушій працює, і вбиває його.
 pub(crate) fn draw(mut input: Input, stop: impl Fn() -> bool) -> Result<Output> {
     // Як у нарізці: екземпляри, вимкнені для друку, не показуються.
@@ -173,7 +156,7 @@ pub(crate) fn draw(mut input: Input, stop: impl Fn() -> bool) -> Result<Output> 
     ensure!(!mesh.positions.is_empty(), "пластина порожня");
     let dir = tempfile::tempdir()?;
     let (stl, gcode) = (dir.path().join("plate.stl"), dir.path().join("fast.gcode"));
-    write_stl(&mesh, &stl)?;
+    slicer::own_engine::write_stl(&mesh.positions, &stl)?;
     drop(mesh);
     ensure!(!stop(), "{}", cancelled());
     let viewer = viewer(&input.executable);
@@ -310,6 +293,29 @@ impl Workspace {
                         crate::tr_format!("Швидкий перегляд не ввімкнено: {error}", error = crate::i18n::tr_error(&e)),
                         cx,
                     );
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// «Оновити» у списку версій: новіша версія рушія, перемикач перегляду лишається як був.
+    pub(crate) fn update_own_engine(&mut self, cx: &mut Context<Self>) {
+        if self.fast_preview_installing {
+            return;
+        }
+        self.fast_preview_installing = true;
+        cx.notify();
+        let work = cx.background_executor().spawn(async { install() });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.fast_preview_installing = false;
+                this.instant = Default::default();
+                if let Err(e) = result {
+                    this.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx);
                 }
                 cx.notify();
             })

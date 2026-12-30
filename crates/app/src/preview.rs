@@ -2116,7 +2116,7 @@ fn failure_card(
                 if cfg!(windows) { format!("0x{:08X}", s as u32) } else { crate::tr_format!("сигнал {}", s) }
             })),
             f.details.clone(),
-            Some(f.log.clone()),
+            Some(f.log.clone()).filter(|log| log.is_file()),
             match f.engine.as_str() {
                 "bambu" => "Bambu Studio".to_owned(),
                 "orca" => "OrcaSlicer".to_owned(),

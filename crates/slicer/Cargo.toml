@@ -14,6 +14,7 @@ zip.workspace = true
 tempfile.workspace = true
 quick-xml.workspace = true
 gcode.workspace = true
+project.workspace = true
 md-5 = "0.11"
 memchr = "2"
 png = "0.18"
