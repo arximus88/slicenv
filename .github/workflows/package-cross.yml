@@ -45,7 +45,7 @@ jobs:
         timeout-minutes: 15
         run: |
           command -v cmake || brew install cmake
-          cargo install resvg --version 0.46.0 --locked
+          cargo install resvg --version 0.49.0 --locked
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: macos-${{ matrix.target }}

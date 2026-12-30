@@ -1,7 +1,7 @@
 //! StatusNotifierItem через `ksni` (zbus, без GTK).
 use super::{Badge, Command, Shown, View, icon};
 use ksni::{
-    MenuItem, OfflineReason, ToolTip,
+    MenuItem, ToolTip,
     blocking::TrayMethods as _,
     menu::{CheckmarkItem, StandardItem},
 };
@@ -37,7 +37,7 @@ impl Tray {
                         return;
                     }
                 };
-                // Панелі не було від початку — `Shown::No` уже надіслав `watcher_offline`.
+                // Панелі не було від початку — `Shown::No` уже надіслав `tray_unavailable`.
                 if !offline.load(Ordering::Acquire) {
                     let _ = commands.send_blocking(Command::Shown(Shown::Yes));
                 }
@@ -83,13 +83,8 @@ struct Item {
 }
 
 impl Item {
-    fn send(&self, command: impl FnOnce(Option<String>) -> Command) {
-        // KDE надсилає дозвіл поруч із подією, інколи на мить пізніше.
-        let token = ksni::current_xdg_activation_token().or_else(|| {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            ksni::current_xdg_activation_token()
-        });
-        let _ = self.commands.try_send(command(token));
+    fn send(&self, command: Command) {
+        let _ = self.commands.try_send(command);
     }
 }
 
@@ -106,13 +101,14 @@ impl ksni::Tray for Item {
     fn tool_tip(&self) -> ToolTip {
         ToolTip { title: "Slicenv".into(), description: self.view.status.clone(), ..Default::default() }
     }
-    fn activate(&mut self, _: i32, _: i32) {
-        self.send(Command::Open);
+    // Дозвіл на передній план KDE надсилає поруч із подією — `ksni` чекає на нього до 20 мс.
+    fn activate(&mut self, _: i32, _: i32, token: Option<String>) {
+        self.send(Command::Open(token));
     }
-    fn watcher_online(&self) {
+    fn tray_available(&self) {
         let _ = self.commands.try_send(Command::Shown(Shown::Yes));
     }
-    fn watcher_offline(&self, reason: OfflineReason) -> bool {
+    fn tray_unavailable(&self, reason: ksni::Error) -> bool {
         eprintln!("[tray] no StatusNotifierWatcher: {reason:?}");
         self.offline.store(true, Ordering::Release);
         let _ = self.commands.try_send(Command::Shown(Shown::No));
@@ -120,23 +116,23 @@ impl ksni::Tray for Item {
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let v = &self.view;
-        let item = |label: &str, run: fn(&mut Self)| {
+        let item = |label: &str, run: fn(&mut Self, Option<String>)| {
             StandardItem { label: label.into(), activate: Box::new(run), ..Default::default() }.into()
         };
         vec![
             StandardItem { label: v.status.clone(), enabled: false, ..Default::default() }.into(),
             MenuItem::Separator,
-            item(&v.open, |t| t.send(Command::Open)),
-            item(&v.new_project, |t| t.send(Command::NewProject)),
+            item(&v.open, |t, token| t.send(Command::Open(token))),
+            item(&v.new_project, |t, token| t.send(Command::NewProject(token))),
             CheckmarkItem {
                 label: v.relay.clone(),
                 checked: v.relay_on,
-                activate: Box::new(|t: &mut Self| t.send(Command::ToggleRelay)),
+                activate: Box::new(|t: &mut Self, token| t.send(Command::ToggleRelay(token))),
                 ..Default::default()
             }
             .into(),
             MenuItem::Separator,
-            item(&v.quit, |t| t.send(|_| Command::Quit)),
+            item(&v.quit, |t, _| t.send(Command::Quit)),
         ]
     }
 }
