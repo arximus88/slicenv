@@ -2268,7 +2268,6 @@
   "Спершу виберіть принтер": "Selecione uma impressora primeiro",
   "Рушій не має профілю цього філаменту для {machine}": "O motor não tem perfil deste filamento para {machine}",
   "Вибрати філамент": "Usar este filamento",
-  "Філамент: {profile}": "Filamento: {profile}",
   "колір: назва й щонайменше один hex": "cor: um nome e pelo menos um hex",
   "інструмент недоступний": "a ferramenta não está disponível",
   "Підключення…": "Conectando…",

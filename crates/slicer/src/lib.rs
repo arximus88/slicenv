@@ -11,7 +11,7 @@ pub mod own_engine;
 pub mod opc;
 mod recolour;
 mod guide;
-pub use guide::{Glue, GuideColor, GuideFilament, filament_guide};
+pub use guide::{BAMBU, Glue, GuideColor, GuideFilament, filament_guide};
 mod presets;
 mod safe_mode;
 mod studio_mark;

@@ -199,6 +199,8 @@ pub struct Workspace {
     pub process_select: PresetSelect,
     /// Каталог профілів, принтер і процеси, для яких пораховано пояснення (`process_hints`).
     process_hints_for: (usize, String, Vec<SharedString>),
+    /// Матеріал, вибраний у каталозі філаментів (індекс): загальний профіль не каже, чий він.
+    pub(crate) guide_pick: Option<usize>,
     pub filament_select: PresetSelect,
     pub process_editor: Option<PresetEditor>,
     /// Рушій, виділений у вікні рушіїв, але ще не активний.
@@ -676,6 +678,7 @@ impl Workspace {
             bed_select,
             process_select,
             process_hints_for: Default::default(),
+            guide_pick: None,
             filament_select,
             process_editor: None,
             engine_choice: None,

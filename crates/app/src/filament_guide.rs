@@ -1,4 +1,4 @@
-//! Каталог філаментів Bambu Lab: картки матеріалів зі знімком зразка у вибраному кольорі,
+//! Каталог філаментів Bambu Lab і українських виробників: картки матеріалів зі знімком зразка у вибраному кольорі,
 //! властивості, умови друку й дія «взяти для друку» — профіль під поточний принтер і колір.
 //!
 //! Дані — [`slicer::filament_guide`]. Знімки рендеряться на місці (`viewer::specimen`, той
@@ -23,14 +23,16 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
 };
-use slicer::{Glue, GuideColor, GuideFilament, filament_guide};
+use serde_json::Value;
+use settings::PresetType;
+use slicer::{BAMBU, Glue, GuideColor, GuideFilament, filament_guide};
 
 use crate::{
     filament_color::hex_rgb,
     i18n::tr,
     theme::zed,
     ui::{self, IconName, PrimaryAction as _, Tooltip},
-    widgets::{self, ToastKind},
+    widgets::{self, Dropdown, DropdownEvent, ToastKind},
     workspace::Workspace,
 };
 
@@ -51,7 +53,7 @@ const GROUPS: [(&str, &[&str]); 7] = [
     ("PETG", &["PETG"]),
     ("ABS / ASA", &["ABS", "ASA"]),
     ("TPU", &["TPU"]),
-    ("Інженерні", &["PC", "PET", "PAHT", "PA6", "PPS", "PPA"]),
+    ("Інженерні", &["PC", "PET", "PAHT", "PA6", "PPS", "PPA", "PA"]),
     ("Підтримки", &["Support"]),
 ];
 
@@ -84,11 +86,41 @@ enum Job {
     Ahead(usize, usize),
 }
 
+/// Що взяти для друку: матеріал каталогу (індекс), профіль рушія й колір.
+#[derive(Clone)]
+struct Choice {
+    index: usize,
+    profile: String,
+    color: Option<String>,
+}
+
+/// Температури профілю `value`, зведені в межі виробника; `None` — вони вже в межах (або не
+/// числа). Значення загального профілю перевірене рушієм, тож без потреби не змінюється.
+fn within(value: &Value, [lo, hi]: [u16; 2]) -> Option<Value> {
+    let fix = |v: &Value| {
+        let old: f64 = v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())?;
+        let new = old.clamp(lo.into(), hi.into());
+        (new != old).then(|| Value::from(new.to_string()))
+    };
+    match value {
+        Value::Array(items) => {
+            let fixed: Vec<_> = items.iter().map(fix).collect();
+            fixed
+                .iter()
+                .any(Option::is_some)
+                .then(|| fixed.into_iter().zip(items).map(|(new, old)| new.unwrap_or_else(|| old.clone())).collect())
+        }
+        v => fix(v),
+    }
+}
+
 /// Профіль поточного принтера для кожного матеріалу каталогу (за індексом).
 type Profiles = Vec<Option<String>>;
 
 pub struct FilamentGuide {
     group: usize,
+    /// Виробник: перший пункт — усі.
+    brand: Entity<Dropdown>,
     query: Entity<InputState>,
     selected: usize,
     /// Вибраний колір кожного матеріалу.
@@ -114,7 +146,7 @@ pub struct FilamentGuide {
     card: f32,
     scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 fn color_of(f: &GuideFilament, index: usize) -> Option<&GuideColor> {
@@ -128,10 +160,44 @@ fn first_hex(f: &GuideFilament, index: usize) -> &str {
 /// Пресет «Фото»: за назвою матеріалу, як для профілю; прозорий колір — «Напівпрозорий».
 fn photo_preset(table: &viewer::MaterialTable, f: &GuideFilament, index: usize) -> usize {
     let clear = color_of(f, index).is_some_and(GuideColor::is_clear);
+    let finish = color_of(f, index).and_then(|c| c.finish.as_deref()).map(|id| if id == "duo" { "silk" } else { id });
+    if let Some(preset) = finish.filter(|_| !clear).and_then(|id| table.index_of(id)) {
+        return preset;
+    }
     clear
         .then(|| table.index_of("translucent"))
         .flatten()
         .unwrap_or_else(|| table.select(&f.material, &format!("Bambu {}", f.name)))
+}
+
+/// Виробники в порядку даних: спершу Bambu Lab, далі за абеткою.
+fn brands() -> Vec<SharedString> {
+    let mut out: Vec<SharedString> = Vec::new();
+    for f in filament_guide() {
+        if !out.iter().any(|b| b.as_ref() == f.brand) {
+            out.push(f.brand.clone().into());
+        }
+    }
+    out[1..].sort();
+    out
+}
+
+/// Колір обкладинки. Bambu Lab дає свій порядок; в інших він за абеткою і починається з білого,
+/// тож береться найнасиченіший.
+fn cover_color(f: &GuideFilament) -> usize {
+    if f.brand == BAMBU {
+        return 0;
+    }
+    let chroma = |i: usize| {
+        let c = hex_rgb(first_hex(f, i)).unwrap_or_default();
+        c.into_iter().fold(0., f32::max) - c.into_iter().fold(1., f32::min)
+    };
+    (0..f.colors.len()).max_by(|&a, &b| chroma(a).total_cmp(&chroma(b))).unwrap_or(0)
+}
+
+/// Повна назва: «Bambu PLA Basic», «LBL PLA».
+fn full_name(f: &GuideFilament) -> String {
+    format!("{} {}", if f.brand == BAMBU { "Bambu" } else { f.brand.as_str() }, f.name)
 }
 
 /// Матеріал «Фото» для філаменту в кольорі `index`.
@@ -151,7 +217,7 @@ fn photo_material(f: &GuideFilament, index: usize) -> viewer::PhotoMaterial {
 type Studio = Mutex<Option<(viewer::Renderer, viewer::specimen::Specimen)>>;
 
 /// Знімки на диску: `<кеш>/catalog/<відбиток рендера>/<матеріал>.jpg`, 640 px, ~30 КБ кожен
-/// (усі 290 кольорів — до 10 МБ). Відбиток — [`viewer::specimen::LOOK`].
+/// (усі 900 кольорів — до 30 МБ). Відбиток — [`viewer::specimen::LOOK`].
 #[derive(Clone)]
 struct ShotStore {
     root: PathBuf,
@@ -245,15 +311,32 @@ impl FilamentGuide {
                 cx.notify();
             }
         });
-        let mut colors = vec![0; guide.len()];
+        let mut colors: Vec<usize> = guide.iter().map(cover_color).collect();
         let mut selected = 0;
         if let Some((index, hex)) = current {
             selected = index;
             let same = |c: &GuideColor| hex.as_deref().is_some_and(|h| c.hex.len() == 1 && c.hex[0][..7].eq_ignore_ascii_case(h));
-            colors[index] = guide[index].colors.iter().position(same).unwrap_or(0);
+            colors[index] = guide[index].colors.iter().position(same).unwrap_or(colors[index]);
         }
+        let items: Vec<SharedString> = std::iter::once(tr("Усі виробники").into()).chain(brands()).collect();
+        let at = items.iter().position(|b| b.as_ref() == guide[selected].brand);
+        let brand = cx.new(|cx| Dropdown::new(items, at, cx).menu_min_width(200.));
+        let picked = cx.subscribe(&brand, |this: &mut Self, _, _: &DropdownEvent, cx| {
+            this.scroll.set_offset(gpui::Point::default());
+            if !this.has_group(this.group, cx) {
+                this.group = 0;
+            }
+            let shown = this.shown(cx);
+            (this.busy, this.warming) = (true, true);
+            this.warm(&shown, cx);
+            if let Some(&first) = shown.first().filter(|_| !shown.contains(&this.selected)) {
+                this.select(first, None, cx);
+            }
+            cx.notify();
+        });
         let guide = Self {
             group: 0,
+            brand,
             query,
             selected,
             colors,
@@ -272,20 +355,21 @@ impl FilamentGuide {
             card: CARD_MIN,
             scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
-            _sub: sub,
+            _subs: [sub, picked],
         };
-        guide.warm(cx);
+        let shown = guide.shown(cx);
+        guide.warm(&shown, cx);
         guide
     }
 
-    /// Збережені знімки всіх карток — разом, на всіх ядрах: по одному за кадр картки
+    /// Збережені знімки карток `shown` — разом, на всіх ядрах: по одному за кадр картки
     /// з’являлися б чергою.
-    fn warm(&self, cx: &mut Context<Self>) {
-        let loads: Vec<_> = self
-            .colors
+    fn warm(&self, shown: &[usize], cx: &mut Context<Self>) {
+        let loads: Vec<_> = shown
             .iter()
-            .enumerate()
-            .map(|(index, &color)| {
+            .map(|&index| (index, self.colors[index]))
+            .filter(|&(index, color)| !self.shots.contains_key(&(index, color, COVER_PX)))
+            .map(|(index, color)| {
                 let (store, selected) = (self.store.clone(), index == self.selected);
                 cx.background_executor().spawn(async move {
                     let shot = store.load(&photo_material(&filament_guide()[index], color))?;
@@ -312,16 +396,33 @@ impl FilamentGuide {
         .detach();
     }
 
+    /// Вибраний виробник; `None` — усі.
+    fn brand(&self, cx: &Context<Self>) -> Option<SharedString> {
+        let index = self.brand.read(cx).selected_index().filter(|i| *i > 0)?;
+        brands().get(index - 1).cloned()
+    }
+
+    /// Чи має вибраний виробник матеріали групи.
+    fn has_group(&self, group: usize, cx: &Context<Self>) -> bool {
+        let (brand, materials) = (self.brand(cx), GROUPS[group].1);
+        materials.is_empty()
+            || filament_guide()
+                .iter()
+                .any(|f| brand.as_ref().is_none_or(|b| b.as_ref() == f.brand) && materials.contains(&f.material.as_str()))
+    }
+
     fn shown(&self, cx: &Context<Self>) -> Vec<usize> {
         let query = self.query.read(cx).value().trim().to_lowercase();
         let materials = GROUPS[self.group].1;
+        let brand = self.brand(cx);
         filament_guide()
             .iter()
             .enumerate()
             .filter(|(_, f)| materials.is_empty() || materials.contains(&f.material.as_str()))
+            .filter(|(_, f)| brand.as_ref().is_none_or(|b| b.as_ref() == f.brand))
             .filter(|(_, f)| {
                 query.is_empty()
-                    || f.name.to_lowercase().contains(&query)
+                    || full_name(f).to_lowercase().contains(&query)
                     || f.colors.iter().any(|c| c.name.to_lowercase().contains(&query))
             })
             .map(|(i, _)| i)
@@ -418,11 +519,18 @@ impl FilamentGuide {
         cx.notify();
     }
 
+    /// Температура сопла виробника, коли профіль — загальний.
+    fn maker_temp(&self) -> Option<String> {
+        let f = &filament_guide()[self.selected];
+        f.generic.as_ref()?;
+        f.nozzle_temp.map(|t| range(t, "°C"))
+    }
+
     /// Профіль і колір, якими друкуватиме головна кнопка.
-    fn choice(&self) -> Option<(String, Option<String>)> {
+    fn choice(&self) -> Option<Choice> {
         let profile = self.profiles[self.selected].clone()?;
         let color = color_of(&filament_guide()[self.selected], self.colors[self.selected]).map(|c| c.hex[0][..7].to_owned());
-        Some((profile, color))
+        Some(Choice { index: self.selected, profile, color })
     }
 
     /// Знімок; поки нового кольору немає — попередній, а як не було жодного — плитка кольору
@@ -534,12 +642,14 @@ impl FilamentGuide {
                     .p(px(8.))
                     .child(
                         div()
+                            .flex()
+                            .flex_col()
                             .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(z.text)
-                            .child(f.name.clone()),
+                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(z.text).child(f.name.clone()))
+                            // Серед усіх виробників «PLA» є у десятьох.
+                            .when(self.brand(cx).is_none(), |d| {
+                                d.child(div().truncate().text_xs().text_color(z.text_muted).child(f.brand.clone()))
+                            }),
                     )
                     // Два рядки кольорів — однакова висота карток.
                     .child(div().flex().flex_wrap().items_center().h(px(36.)).children(self.swatches(index, dot_limit(self.card, f.colors.len()), 12., "guide-dot", cx))),
@@ -596,33 +706,43 @@ impl FilamentGuide {
         let plates = f
             .plates
             .iter()
-            .map(|(name, lo, hi)| format!("{name}: {}", range([*lo, *hi], "°C")))
+            .map(|(name, lo, hi)| {
+                let temp = range([*lo, *hi], "°C");
+                if name.is_empty() { temp } else { format!("{name}: {temp}") }
+            })
             .collect::<Vec<_>>()
             .join("\n");
-        let fan = match f.fan {
+        let fan = f.fan.map(|fan| match fan {
             [0, 0] => tr("вимкнено"),
             [100, 100] => tr("увімкнено"),
             [lo, hi] => format!("{lo}–{}", crate::i18n::percent(hi)),
-        };
-        let hours = range([f.drying[2], f.drying[3]], &tr("год"));
-        let drying = format!(
-            "{} · {hours}{}",
-            range([f.drying[0], f.drying[1]], "°C"),
-            if f.dry_first { tr(", обов’язково перед друком") } else { String::new() }
-        );
-        let nozzle = format!(
-            "{} {} {}{}",
-            tr("від"),
-            crate::i18n::decimal(&f.min_nozzle.to_string()),
-            tr("мм"),
-            if f.hardened_nozzle { tr(", загартована сталь") } else { String::new() }
-        );
-        let glue = tr(match f.glue {
-            Glue::None => "не потрібен",
-            Glue::Recommended => "радять",
-            Glue::Required => "потрібен",
-            Glue::Avoid => "не радять",
         });
+        let drying = f.drying.map(|[lo, hi, from, to]| {
+            format!(
+                "{} · {}{}",
+                range([lo, hi], "°C"),
+                range([from, to], &tr("год")),
+                if f.dry_first { tr(", обов’язково перед друком") } else { String::new() }
+            )
+        });
+        let nozzle = f.min_nozzle.map(|min| {
+            format!(
+                "{} {} {}{}",
+                tr("від"),
+                crate::i18n::decimal(&min.to_string()),
+                tr("мм"),
+                if f.hardened_nozzle { tr(", загартована сталь") } else { String::new() }
+            )
+        });
+        let glue = f.glue.map(|glue| {
+            tr(match glue {
+                Glue::None => "не потрібен",
+                Glue::Recommended => "радять",
+                Glue::Required => "потрібен",
+                Glue::Avoid => "не радять",
+            })
+        });
+        let specs = f.nozzle_temp.is_some() || !f.plates.is_empty() || f.max_speed.is_some();
         let need = |on: bool| tr(if on { "потрібна" } else { "не потрібна" });
         let name = color.map(|c| {
             let hex = c.hex.iter().map(|h| &h[..7]).collect::<Vec<_>>().join(" + ");
@@ -645,7 +765,7 @@ impl FilamentGuide {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(z.text).child(format!("Bambu {}", f.name)))
+                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(z.text).child(full_name(f)))
                     .children(name.map(|n| div().text_sm().text_color(z.text_muted).child(n))),
             )
             .child(div().flex().flex_wrap().children(self.swatches(self.selected, usize::MAX, 18., "guide-color", cx)))
@@ -658,15 +778,24 @@ impl FilamentGuide {
                     .flex_col()
                     .gap(px(6.))
                     .child(label("Умови друку"))
-                    .child(row("Температура", range(f.nozzle_temp, "°C")))
-                    .child(row("Сопло", nozzle))
-                    .child(row("Стіл", plates))
-                    .child(row("Швидкість", format!("{} {} {}", tr("до"), f.max_speed, tr("мм/с"))))
-                    .child(row("Обдув", fan))
-                    .child(row("Клей", glue))
-                    .child(row("Закрита камера", need(f.enclosure)))
-                    .child(row("AMS", tr(if f.ams { "сумісний" } else { "несумісний" })))
-                    .child(row("Сушіння", drying))
+                    .when(!specs, |d| {
+                        d.child(
+                            div()
+                                .text_sm()
+                                .text_color(z.text_muted)
+                                .whitespace_normal()
+                                .child(tr("Виробник не публікує режимів друку для цього матеріалу.")),
+                        )
+                    })
+                    .children(f.nozzle_temp.map(|t| row("Температура", range(t, "°C"))))
+                    .children(nozzle.map(|v| row("Сопло", v)))
+                    .when(!plates.is_empty(), |d| d.child(row("Стіл", plates)))
+                    .children(f.max_speed.map(|v| row("Швидкість", format!("{} {v} {}", tr("до"), tr("мм/с")))))
+                    .children(fan.map(|v| row("Обдув", v)))
+                    .children(glue.map(|v| row("Клей", v)))
+                    .children(f.enclosure.map(|v| row("Закрита камера", need(v))))
+                    .children(f.ams.map(|v| row("AMS", tr(if v { "сумісний" } else { "несумісний" }))))
+                    .children(drying.map(|v| row("Сушіння", v)))
                     .when(f.dry_box, |d| d.child(row("Зберігання", tr("друкувати з осушувачем"))))
                     .children(f.water.map(|w| row("Вбирає води", crate::i18n::percent(w))))
                     .children(f.shore.clone().map(|s| row("Твердість (Шор)", s))),
@@ -676,7 +805,13 @@ impl FilamentGuide {
                     .text_xs()
                     .text_color(z.text_placeholder)
                     .whitespace_normal()
-                    .child(tr("Дані Bambu Lab, листопад 2026. Зразок намальовано в Slicenv: справжній відтінок може трохи відрізнятися.")),
+                    .child(tr(if !specs {
+                        "Колір визначено за фото з магазину, тому справжній відтінок може відрізнятися."
+                    } else if f.brand == BAMBU {
+                        "Дані Bambu Lab, листопад 2026. Зразок намальовано в Slicenv: справжній відтінок може трохи відрізнятися."
+                    } else {
+                        "Режими — зі сторінки виробника, грудень 2026. Колір визначено за фото з магазину, тому справжній відтінок може відрізнятися."
+                    })),
             )
             .into_any_element()
     }
@@ -707,7 +842,7 @@ impl Render for FilamentGuide {
         let z = zed();
         let shown = self.shown(cx);
         self.pump(&shown, cx);
-        let groups = GROUPS.iter().enumerate().map(|(i, (name, _))| {
+        let groups = GROUPS.iter().enumerate().filter(|(i, _)| self.has_group(*i, cx)).collect::<Vec<_>>().into_iter().map(|(i, (name, _))| {
             let on = i == self.group;
             div()
                 .id(("guide-group", i))
@@ -732,6 +867,7 @@ impl Render for FilamentGuide {
             .flex_none()
             .items_center()
             .gap(px(4.))
+            .child(div().w(px(170.)).flex_none().mr(px(6.)).child(self.brand.clone()))
             .children(groups)
             .child(div().flex_1())
             .child(div().w(px(220.)).flex_none().child(widgets::field(&self.query, Input::new(&self.query), window, cx).h(px(28.))));
@@ -782,9 +918,11 @@ impl Workspace {
             .map(|s| s.compatible(slicer::Kind::Filament, &machine).into_iter().map(|p| p.name.clone()).collect())
             .unwrap_or_default();
         let profiles = guide.iter().map(|f| names.iter().find(|n| f.matches(n)).cloned()).collect();
-        let current = guide
-            .iter()
-            .position(|f| f.matches(&self.selection.filament))
+        // Загальний профіль спільний для всіх виробників: чий він — відомо лише з вибору в каталозі.
+        let current = self
+            .guide_pick
+            .filter(|&i| guide[i].matches(&self.selection.filament))
+            .or_else(|| guide.iter().position(|f| f.generic.is_none() && f.matches(&self.selection.filament)))
             .map(|i| (i, self.filament_slot_hex(0)));
         let panel = cx.new(|cx| FilamentGuide::new(profiles, machine.into(), current, window, cx));
         self.open_modal(
@@ -799,7 +937,10 @@ impl Workspace {
                 };
                 let z = zed();
                 let note = match &choice {
-                    Some((profile, _)) => profile.clone(),
+                    Some(Choice { profile, .. }) => match panel.read(cx).maker_temp() {
+                        Some(temp) => crate::tr_format!("Профіль {profile}, температура виробника: {temp}"),
+                        None => profile.clone(),
+                    },
                     None if machine.is_empty() => tr("Спершу виберіть принтер"),
                     None => crate::tr_format!("Рушій не має профілю цього філаменту для {machine}"),
                 };
@@ -822,9 +963,9 @@ impl Workspace {
                             )
                             .child(ui::accent_button("guide-use", IconName::Check, "Вибрати філамент", ready).when_some(
                                 choice,
-                                |d, (profile, color)| {
+                                |d, choice| {
                                     d.on_primary(cx.listener(move |ws, _, window, cx| {
-                                        ws.use_guide_filament(&profile, color.as_deref(), window, cx);
+                                        ws.use_guide_filament(&choice, window, cx);
                                         ws.close_modal(cx);
                                     }))
                                 },
@@ -838,17 +979,30 @@ impl Workspace {
         );
     }
 
-    /// Профіль `profile` і колір `color` — у слот філаменту.
-    fn use_guide_filament(&mut self, profile: &str, color: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selection.filament != profile {
+    /// Профіль і колір — у слот філаменту; температура сопла загального профілю — в межах виробника.
+    fn use_guide_filament(&mut self, choice: &Choice, window: &mut Window, cx: &mut Context<Self>) {
+        let f = &filament_guide()[choice.index];
+        self.guide_pick = Some(choice.index);
+        if self.selection.filament != choice.profile {
             let mut selection = self.selection.clone();
-            selection.filament = profile.to_owned();
+            selection.filament = choice.profile.clone();
             self.set_selection(selection, cx);
         }
-        if let Some(color) = color {
+        if let Some(color) = &choice.color {
             self.set_filament_colour(0, color, window, cx);
         }
-        self.toast(ToastKind::Success, crate::tr_format!("Філамент: {profile}"), cx);
+        if f.generic.is_some() {
+            for key in ["nozzle_temperature", "nozzle_temperature_initial_layer"] {
+                // Від значення профілю, а не від того, що лишив попередній виробник.
+                self.reset_value(PresetType::Filament, key, window, cx);
+                let value = self.filament_editor.as_ref().and_then(|e| e.preset.value(key));
+                if let Some(value) = value.zip(f.nozzle_temp).and_then(|(v, range)| within(v, range)) {
+                    self.commit_json(PresetType::Filament, key, value, window, cx);
+                }
+            }
+        }
+        let name = if f.generic.is_some() { full_name(f) } else { choice.profile.clone() };
+        self.toast(ToastKind::Success, crate::tr_format!("Філамент: {name}"), cx);
     }
 }
 
@@ -866,6 +1020,50 @@ mod tests {
             let groups = GROUPS[1..].iter().filter(|(_, m)| m.contains(&f.material.as_str())).count();
             assert_eq!(groups, 1, "{}", f.name);
         }
+    }
+
+    #[test]
+    fn generic_temperature_stays_within_the_maker_range() {
+        let v = |json: &str| serde_json::from_str::<Value>(json).unwrap();
+        // LBL PLA 190–230: 220 профілю підходить.
+        assert_eq!(within(&v(r#"["220"]"#), [190, 230]), None);
+        // Polydream ABS 225–240 проти 270; Армія Друк PETG 250–270 проти 245.
+        assert_eq!(within(&v(r#"["270"]"#), [225, 240]), Some(v(r#"["240"]"#)));
+        assert_eq!(within(&v(r#"["245", "nil"]"#), [250, 270]), Some(v(r#"["250", "nil"]"#)));
+        assert_eq!(within(&v(r#""200""#), [205, 220]), Some(v(r#""205""#)));
+    }
+
+    #[test]
+    fn covers_of_other_makers_are_not_the_first_white() {
+        let lbl = filament_guide().iter().find(|f| f.brand == "LBL" && f.name == "PLA").unwrap();
+        assert_eq!(lbl.colors[cover_color(lbl)].name, "Жовтий");
+        assert_eq!(cover_color(&filament_guide()[index("PLA Basic")]), 0);
+        assert_eq!((brands()[0].as_ref(), brands().len()), (BAMBU, 11));
+    }
+
+    /// Поверхня з даних: кожна позначка — справжній пресет «Фото».
+    #[test]
+    fn finish_picks_the_photo_preset() {
+        let table = viewer::MaterialTable::builtin();
+        let mut seen = HashSet::new();
+        for f in filament_guide() {
+            for (i, c) in f.colors.iter().enumerate() {
+                let id = table.presets[photo_preset(&table, f, i)].id.clone();
+                match c.finish.as_deref() {
+                    _ if c.is_clear() => assert_eq!(id, "translucent", "{} {}", full_name(f), c.name),
+                    Some("duo") => assert!(photo_material(f, i).color2.is_some(), "{} {}", full_name(f), c.name),
+                    Some(finish) if table.index_of(finish).is_some() => assert_eq!(id, finish),
+                    Some(finish) => {
+                        seen.insert(finish);
+                    }
+                    None => {}
+                }
+            }
+        }
+        // Окремого вигляду ще не мають — малюються як звичайний пластик.
+        let mut plain: Vec<_> = seen.into_iter().collect();
+        plain.sort_unstable();
+        assert_eq!(plain, ["chameleon", "gradient", "neon", "photochromic", "thermochromic"]);
     }
 
     #[test]
@@ -915,7 +1113,7 @@ mod tests {
                 assert!(other.is_none_or(|o| o == m), "{} {c}", f.name);
             }
         }
-        assert!(seen.len() > 200, "{}", seen.len());
+        assert!(seen.len() > 700, "{}", seen.len());
     }
 
     #[test]

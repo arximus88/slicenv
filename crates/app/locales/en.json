@@ -2267,7 +2267,6 @@
   "Спершу виберіть принтер": "Select a printer first",
   "Рушій не має профілю цього філаменту для {machine}": "The engine has no profile of this filament for {machine}",
   "Вибрати філамент": "Use this filament",
-  "Філамент: {profile}": "Filament: {profile}",
   "колір: назва й щонайменше один hex": "color: a name and at least one hex",
   "інструмент недоступний": "the tool is not available",
   "Підключення…": "Connecting…",
@@ -3228,5 +3227,11 @@
   "Для китайської мови потрібен шрифт із китайськими ієрогліфами, наприклад Noto Sans CJK SC. Встановіть його й перезапустіть Slicenv.": "Chinese requires a font with Chinese characters, for example Noto Sans CJK SC. Install one and restart Slicenv.",
   "Принтер не повідомив, чи він вільний, тому друк не розпочато. Перевірте стан принтера в Mainsail чи Fluidd і повторіть спробу": "The printer did not report whether it is free, so the print was not started. Check the printer state in Mainsail or Fluidd and try again",
   "Принтер не повідомив, чи він вільний. Рух, хоумінг, вентилятор і консоль заблоковано, доки стан не стане відомим. Перевірте його в Mainsail чи Fluidd": "The printer did not report whether it is free. Movement, homing, the fan and the console are blocked until its state is known. Check it in Mainsail or Fluidd",
-  "Підготовка до друку": "Preparation"
+  "Підготовка до друку": "Preparation",
+  "Виробник не публікує режимів друку для цього матеріалу.": "The maker does not publish print settings for this material.",
+  "Колір визначено за фото з магазину, тому справжній відтінок може відрізнятися.": "The color was taken from a store photo, so the real shade may differ.",
+  "Режими — зі сторінки виробника, грудень 2026. Колір визначено за фото з магазину, тому справжній відтінок може відрізнятися.": "Print settings come from the maker’s page, December 2026. The color was taken from a store photo, so the real shade may differ.",
+  "Профіль {profile}, температура виробника: {temp}": "Profile {profile}, maker’s temperature: {temp}",
+  "Філамент: {name}": "Filament: {name}",
+  "колір без hex": "color without hex"
 }
