@@ -19,7 +19,7 @@ env:
   CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
   # Headless-крейти (без GPU), як у ci.yml → job headless.
-  TEST_CRATES: -p paths -p project -p settings -p slicer -p gcode -p geometry -p mcp -p cloud -p lan
+  TEST_CRATES: -p paths -p project -p settings -p slicer -p gcode -p geometry -p mcp -p cloud -p lan -p moonraker -p prints
 
 jobs:
   macos:
