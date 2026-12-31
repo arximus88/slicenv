@@ -11,6 +11,9 @@ use serde::Deserialize;
 
 use crate::filament_key;
 
+/// Виробник, чиї дані каталог має повністю.
+pub const BAMBU: &str = "Bambu Lab";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Glue {
@@ -27,6 +30,8 @@ pub enum Glue {
 pub struct GuideColor {
     pub name: String,
     pub hex: Vec<String>,
+    /// Пресет «Фото», коли поверхня інша, ніж випливає з назви матеріалу (`@metal` у даних).
+    pub finish: Option<String>,
 }
 
 impl GuideColor {
@@ -41,7 +46,11 @@ impl<'de> Deserialize<'de> for GuideColor {
         if parts.len() < 2 {
             return Err(serde::de::Error::custom("колір: назва й щонайменше один hex"));
         }
-        Ok(Self { name: parts.remove(0), hex: parts })
+        let finish = parts.pop_if(|p| p.starts_with('@')).map(|p| p[1..].to_owned());
+        if parts.len() < 2 {
+            return Err(serde::de::Error::custom("колір без hex"));
+        }
+        Ok(Self { name: parts.remove(0), hex: parts, finish })
     }
 }
 
@@ -49,6 +58,11 @@ impl<'de> Deserialize<'de> for GuideColor {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuideFilament {
+    /// Виробник; у даних Bambu Lab поля немає.
+    #[serde(default = "bambu")]
+    pub brand: String,
+    /// Загальний профіль рушія («Generic PLA») для виробників, чиїх профілів рушії не мають.
+    pub generic: Option<String>,
     pub name: String,
     /// PLA, PETG, ABS…; `Support` — матеріали підтримок.
     pub material: String,
@@ -66,26 +80,30 @@ pub struct GuideFilament {
     pub water: Option<f32>,
     /// Твердість за Шором.
     pub shore: Option<String>,
-    pub nozzle_temp: [u16; 2],
-    pub max_speed: u16,
+    pub nozzle_temp: Option<[u16; 2]>,
+    pub max_speed: Option<u16>,
     /// Обдув деталі, %.
-    pub fan: [u8; 2],
+    pub fan: Option<[u8; 2]>,
     /// Пластина й межі температури столу, °C.
+    #[serde(default)]
     pub plates: Vec<(String, u16, u16)>,
-    pub glue: Glue,
+    pub glue: Option<Glue>,
     /// Сушильна шафа: °C від–до, годин від–до.
-    pub drying: [u16; 4],
+    pub drying: Option<[u16; 4]>,
     /// Сушити перед друком обов’язково.
+    #[serde(default)]
     pub dry_first: bool,
     /// Потрібна закрита камера.
-    pub enclosure: bool,
+    pub enclosure: Option<bool>,
     /// Друкувати з осушувачем.
+    #[serde(default)]
     pub dry_box: bool,
-    pub ams: bool,
+    pub ams: Option<bool>,
     /// Лише загартоване сопло.
+    #[serde(default)]
     pub hardened_nozzle: bool,
     /// Найменше сопло, мм.
-    pub min_nozzle: f32,
+    pub min_nozzle: Option<f32>,
     pub colors: Vec<GuideColor>,
 }
 
@@ -93,8 +111,16 @@ impl GuideFilament {
     /// Чи профіль `preset` («Bambu PLA Basic @BBL A1») — цей матеріал. Рушії пишуть назви
     /// трохи по-різному: «ASA-Aero», «Support For PLA».
     pub fn matches(&self, preset: &str) -> bool {
-        filament_key(preset).strip_prefix("Bambu ").is_some_and(|key| plain(key) == plain(&self.name))
+        let key = filament_key(preset);
+        if let Some(generic) = &self.generic {
+            return key == generic;
+        }
+        key.strip_prefix("Bambu ").is_some_and(|key| plain(key) == plain(&self.name))
     }
+}
+
+fn bambu() -> String {
+    BAMBU.to_owned()
 }
 
 fn plain(name: &str) -> String {
@@ -104,7 +130,12 @@ fn plain(name: &str) -> String {
 /// Каталог у порядку довідника.
 pub fn filament_guide() -> &'static [GuideFilament] {
     static GUIDE: LazyLock<Vec<GuideFilament>> =
-        LazyLock::new(|| serde_json::from_str(include_str!("../assets/filament-guide.json")).expect("вшитий каталог філаментів"));
+        LazyLock::new(|| {
+            [include_str!("../assets/filament-guide.json"), include_str!("../assets/filament-ua.json")]
+                .iter()
+                .flat_map(|json| serde_json::from_str::<Vec<GuideFilament>>(json).expect("вшитий каталог філаментів"))
+                .collect()
+        });
     &GUIDE
 }
 
