@@ -302,21 +302,21 @@ impl Project {
                 continue;
             }
             let transform = instance.transform * volume.transform;
-            for point in &volume.mesh.positions {
+            let Some((first, rest)) = volume.mesh.positions.split_first() else {
+                continue;
+            };
+            // Без розгалужень усередині циклу: на мільйоні вершин він працює на кожен рух миші.
+            let first = transform.transform_point3(DVec3::from(*first));
+            let (mut min, mut max) = (first, first);
+            for point in rest {
                 let point = transform.transform_point3(DVec3::from(*point));
-                match &mut bounds {
-                    Some(b) => {
-                        b.min = b.min.min(point);
-                        b.max = b.max.max(point);
-                    }
-                    None => {
-                        bounds = Some(Bounds {
-                            min: point,
-                            max: point,
-                        })
-                    }
-                }
+                min = min.min(point);
+                max = max.max(point);
             }
+            bounds = Some(match bounds {
+                Some(b) => Bounds { min: b.min.min(min), max: b.max.max(max) },
+                None => Bounds { min, max },
+            });
         }
         Ok(bounds)
     }
