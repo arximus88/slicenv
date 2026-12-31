@@ -89,7 +89,7 @@ if [ $run_tests = 1 ]; then
 fi
 
 relay() {
-  cd relay && bun install --frozen-lockfile && bun run check && bun test
+  (cd relay && bun install --frozen-lockfile && bun run check && bun test)
 }
 if [ $run_relay = 1 ]; then step relay relay; else echo "==> relay: пропущено, relay/ не змінено (--relay — перевірити)"; fi
 
