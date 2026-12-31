@@ -46,7 +46,7 @@ impl LanError {
             }
             Self::UnknownCa(state) => match state {
                 UserCa::Missing => {
-                    "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Якщо це віртуальний принтер, наприклад Bambuddy, збережіть його сертифікат CA у файл lan-ca.pem і спробуйте ще раз"
+                    "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Якщо це віртуальний принтер, наприклад Bambuddy, додайте його сертифікат CA"
                 }
                 UserCa::Loaded => {
                     "Сертифікат принтера не від Bambu Lab — з’єднання розірвано (можлива підміна). Файл lan-ca.pem прочитано, але сертифіката CA цього принтера в ньому немає"
@@ -81,6 +81,8 @@ impl LanError {
     pub fn detail(&self) -> String {
         match self {
             Self::Unreachable { port, detail } => format!("порт {port}: {detail}"),
+            // Файлу ще немає: шлях до нього нічого не пояснює.
+            Self::UnknownCa(UserCa::Missing) => String::new(),
             Self::UnknownCa(state) => {
                 let path = crate::tls::user_ca_path();
                 match state {

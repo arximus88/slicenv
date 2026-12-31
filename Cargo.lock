@@ -3531,6 +3531,7 @@ dependencies = [
 name = "lan"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "cloud",
  "md-5",
  "paths",
@@ -3539,6 +3540,7 @@ dependencies = [
  "rustls-webpki 0.103.17",
  "serde",
  "serde_json",
+ "sha2",
  "socket2",
  "tempfile",
  "x509-parser",

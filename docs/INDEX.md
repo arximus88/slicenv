@@ -54,6 +54,7 @@
 |---|---|
 | [LAN.md](LAN.md) | Bambu Lab у локальній мережі без плагіна: протоколи, TLS |
 | [research/bambuddy-live-check.md](research/bambuddy-live-check.md) | Віртуальний принтер Bambuddy наживо: `lan-ca.pem`, пошук, надсилання файлу, знахідки |
+| [research/skip-objects.md](research/skip-objects.md) | Пропуск об’єктів під час друку: протокол, вади номерів у файлах, план |
 | [CLOUD.md](CLOUD.md) | Bambu Cloud: плагін за згодою, сесії, вхід через браузер |
 | [CURRENT-PRINT.md](CURRENT-PRINT.md) | Журнал надісланих файлів: як Slicenv знає, що зараз друкується, де лежать записи й копії, як їх видалити |
 | [READY-FILE.md](READY-FILE.md) | Друк готового `.gcode.3mf`: що читається з файлу, як передається пластина, що зупиняє друк |

@@ -104,7 +104,7 @@ struct Anchor {
     key: Vec<u8>,
 }
 
-fn parse_pem(pem: &[u8]) -> Vec<CertificateDer<'static>> {
+pub(crate) fn parse_pem(pem: &[u8]) -> Vec<CertificateDer<'static>> {
     CertificateDer::pem_slice_iter(pem)
         .filter_map(Result::ok)
         .collect()
@@ -254,7 +254,7 @@ fn check_time(cert: &X509Certificate<'_>, now: i64) -> Result<(), TlsProblem> {
     Ok(())
 }
 
-fn is_ca(cert: &X509Certificate<'_>) -> bool {
+pub(crate) fn is_ca(cert: &X509Certificate<'_>) -> bool {
     matches!(cert.basic_constraints(), Ok(Some(bc)) if bc.value.ca)
 }
 

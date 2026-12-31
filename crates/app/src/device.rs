@@ -19,7 +19,7 @@ mod journal;
 mod sliced_facts;
 pub mod source;
 
-pub use lan::{LanCmd, error_text as lan_error_text};
+pub use lan::{LanCmd, ca_card, error_text as lan_error_text, is_unknown_ca};
 
 use std::{
     rc::Rc,

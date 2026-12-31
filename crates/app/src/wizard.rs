@@ -879,6 +879,7 @@ impl Workspace {
                 w.lan.saved = None;
                 self.cloud.lan.adding = true;
                 self.cloud.lan.add_error = None;
+                self.cloud.lan.ca = None;
                 self.cloud.lan.send(crate::device::LanCmd::Add(Box::new(printer)));
             }
             Err(error) => w.lan.error = Some(crate::device::lan_error_text(&error).into()),
@@ -2976,6 +2977,7 @@ fn lan_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
                     }),
             );
         let error = w.lan.error.clone().or_else(|| lan.add_error.clone().filter(|_| !testing));
+        let ca = lan.ca.clone();
         if w.lan.saved.is_some() {
             body = body.child(note(
                 IconName::CircleCheck,
@@ -2985,9 +2987,11 @@ fn lan_form(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>
         } else if let Some(error) = error {
             // Невірний код: принтер після кількох спроб поспіль може тимчасово блокувати вхід.
             let bad_code = error.contains(&tr(lan::LanError::BadAccessCode.key()));
+            let certificate = crate::device::is_unknown_ca(&error)
+                .then(|| crate::device::ca_card(&ca, |ws, _, cx| ws.wizard_test_lan(cx), cx));
             body = body.child(note(IconName::CircleX, z.error, error)).when(bad_code, |d| {
                 d.child(small("Кілька невдалих спроб поспіль принтер може тимчасово блокувати — звірте код з екраном, перш ніж пробувати знову."))
-            });
+            }).children(certificate);
         }
     }
     body.into_any_element()
