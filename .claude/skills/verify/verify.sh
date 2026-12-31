@@ -76,10 +76,14 @@ if [ $run_tests = 1 ]; then
   rm -rf "$T"
 fi
 
+# Стара збірка сама не зникає; понад ліміт — прибрати (на результат перевірки не впливає).
+bash tools/clean-builds.sh || true
+
 echo
 echo "Підсумок:"
 for name in translations hygiene clippy tests; do
   [ -n "${result[$name]:-}" ] && printf '  %-12s %s\n' "$name" "${result[$name]}"
 done
-if [ $status = 0 ]; then echo "VERIFY: passed"; else echo "VERIFY: failed (логи: $LOG)"; fi
+# /tmp часто лежить у RAM: логи потрібні лише після провалу.
+if [ $status = 0 ]; then rm -rf "$LOG"; echo "VERIFY: passed"; else echo "VERIFY: failed (логи: $LOG)"; fi
 exit $status
