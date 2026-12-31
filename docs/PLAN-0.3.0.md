@@ -74,7 +74,7 @@ Wayland, Windows, macOS, Rust 1.97.1, швидкість, clippy.
 
 **Стан на 30.12.2026.** Усе зроблено й злито в `t3/v030`. GPUI 0.3 збирається лише з Rust ≥ 1.100, тож `rust-version` піднято до
 1.100: Flatpak (26.08) має 1.100.1, Arch — 1.101.0. На Windows-машині
-зібрано zip, тести: 1277 пройшли, 3 падали через риску в шляху в самих тестах (виправлено). Лишилися вікно на Windows, Mac, справжній Wayland, TLS до принтера в LAN і GitHub Actions.
+31.12.2026 зібрано zip з `53acac2`, тести: 1386 пройшли, жодного падіння. Лишилися вікно на Windows, Mac, справжній Wayland, TLS до принтера в LAN і GitHub Actions.
 
 Почекають: rustls ≥ 0.23.48 (`ring::default_provider()` застаріла), gpui-component 1.2.0 і reqwest 0.13.6 (молодші за 3 дні).
 
