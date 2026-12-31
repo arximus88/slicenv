@@ -870,6 +870,27 @@ struct BeadShading {
     turn: vec2<f32>,
 }
 
+// Горбик шва (`photo::bead::SEAM_SWELL`) — куля, трохи ширша за стінку: вона виходить зі стінки
+// під кутом ~20°, і з власною нормаллю кожен шар закінчувався пласкою «монеткою» з різким краєм.
+// Справжній наплив виростає зі стінки плавно: на межі нормаль — самої стінки, між нею й вершиною —
+// схил. `level` — горизонтальна нормаль кулі; `dirs` — половинні кути напрямку стінки перед швом і
+// після нього (`photo::bead::seam_directions`).
+const SEAM_EDGE: f32 = 0.3317; // √(1 − 1 / SEAM_SWELL²)
+const SEAM_SLOPE: f32 = 0.2;
+fn seam_normal(level: vec3<f32>, dirs: vec2<f32>) -> vec3<f32> {
+    let a = vec2<f32>(cos(2.0 * dirs.x), sin(2.0 * dirs.x));
+    let b = vec2<f32>(cos(2.0 * dirs.y), sin(2.0 * dirs.y));
+    let x = dot(level.xy, normalize(a + b + a * 1e-3));
+    let t = normalize(mix(a, b, smoothstep(-SEAM_EDGE, SEAM_EDGE, x)) + a * 1e-3);
+    let q = abs(x) / SEAM_EDGE;
+    // Трохи за межею (ріг поруч зі швом) нормаль плавно повертається до кулі.
+    let s = select(dot(level.xy, t) * smoothstep(1.0, 2.0, q), sign(x) * SEAM_SLOPE * sin(PI * q), q < 1.0);
+    let out = vec2<f32>(t.y, -t.x);
+    let grown = out * (sign(dot(level.xy, out)) * sqrt(1.0 - s * s)) + t * s;
+    // Шов на гострому ребрі (злам від 30° до 50°): горбик огинає його, як торець лінії.
+    return vec3<f32>(normalize(mix(level.xy, grown, smoothstep(0.64, 0.87, dot(a, b)))), 0.0);
+}
+
 // `clear` — прохід прозорих: лише найближчий прозорий валик у пікселі.
 fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     // Потрібне ще для профілю — одне число матеріалу: `p5.y` = relief, знак «−» —
@@ -937,6 +958,9 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     let ring = wall && in.up.z > 0.9 && dot(level, level) > 1e-6;
     if ring {
         o = level * inverseSqrt(dot(level, level));
+        if seam && in.wall_depth.y < TILT_UNKNOWN {
+            o = seam_normal(o, in.wall_depth.yz);
+        }
         across = vec3<f32>(0.0, 0.0, 1.0);
     }
     // Положення поперек валика: −1…1 від стику до стику (стінка — у півшарах від осі).
@@ -1052,7 +1076,9 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
     // p3.a у прозорих — розсіяння σs, у непрозорих — пелюстка ключового світла (`lobe`).
     s.lobe = select(0.0, m.p3.w, m.p2.w <= 0.0);
     s.translucency = m.base.a;
-    s.tangent = turn_z(fwd, turn);
+    // На заокругленому кінці й горбику шва нитка огинає торець разом із боком `o`: інакше дві кулі
+    // в одній точці стику мали різний напрямок, і на Silk по них ішло зерно.
+    s.tangent = turn_z(select(fwd, vec3<f32>(-o.y, o.x, 0.0), ring && (seam || abs(hit.local.x) > 0.0)), turn);
     // Двоколірна нитка (Dual / Multi-Color Silk): дві половини видавлені поруч, нитка в соплі
     // не обертається, тож назовні дивиться то одна, то друга — колір залежить від азимуту
     // зовнішньої нормалі стінки в плані. Бік — неперервний уздовж полілінії й поперек валика

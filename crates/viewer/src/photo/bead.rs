@@ -196,6 +196,50 @@ fn finish_instances(toolpath: &gcode::Toolpath, out: &mut PhotoInstances, closed
         *flag = matches!(role, gcode::Role::ExternalPerimeter | gcode::Role::OverhangPerimeter) && i.from != i.to;
     });
     surface_tilts(&mut out.instances, &out.layer_ranges, &outer);
+    seam_directions(&mut out.instances, closed);
+}
+
+/// Напрямок стінки по обидва боки кожного горбика шва (кінець петлі й її початок): шейдер
+/// вирощує нормаль горбика з нормалі стінки (`seam_normal` у photo.wgsl). Горбик без осі свого
+/// напрямку не має, а нахил поверхні ([`ToolpathInstance::set_tilts`]) йому не потрібен, тож кут
+/// напрямку лежить у тих самих бітах, удвічі меншим: ±1.59 рад вміщають повне коло.
+fn seam_directions(instances: &mut [ToolpathInstance], closed: &[(usize, usize)]) {
+    // Напрямок стінки там, де горбик у неї входить: від шва вздовж ланцюжка, з кожним зламом на
+    // відстані `at` (у півширинах). Біля шва рушій ставить сегменти 0.02 мм, повернуті на 10–20°, а
+    // ріг деталі може стояти впритул: горбик тоді входить у його заокруглений торець — кулю, чия
+    // нормаль на межі ще не дійшла до напрямку наступної лінії.
+    let bulge = SEAM_SWELL * SEAM_SWELL - 1.0;
+    let edge = |instances: &[ToolpathInstance], seam: usize, start: usize, back: bool| {
+        let ends = |k: usize| {
+            let (a, b) = (Vec3::from(instances[k].from), Vec3::from(instances[k].to));
+            if back { (b, a) } else { (a, b) }
+        };
+        let hw = instances[start].width.max(0.02) * 0.5;
+        // Шов стоїть посередині проміжку між кінцем і початком петлі.
+        let mut at = ends(start).0.distance(Vec3::from(instances[seam].from)) / hw;
+        let mut k = start;
+        let step = |k: usize| (ends(k).1 - ends(k).0).truncate();
+        let mut dir = step(start).normalize_or_zero();
+        while let Some(n) = if back { k.checked_sub(1) } else { Some(k + 1).filter(|&n| n < instances.len()) } {
+            at += step(k).length() / hw;
+            if at * at >= bulge || start.abs_diff(n) > 16 || ends(n).0.distance_squared(ends(k).1) > 1e-6 || !same_bead(&instances[n], &instances[start]) {
+                break;
+            }
+            let turn = dir.angle_to(step(n).normalize_or(dir));
+            let reach = ((bulge - at * at) / (2.0 * at.max(1e-3))).min(1.0).asin();
+            dir = Vec2::from_angle(turn.clamp(-reach, reach)).rotate(dir);
+            k = n;
+        }
+        if back { -dir } else { dir }
+    };
+    for k in 1..instances.len() {
+        if decode(instances[k].color).1 & FLAG_SEAM == 0 {
+            continue;
+        }
+        let before = edge(instances, k, k - 1, true);
+        let after = closed.binary_search_by_key(&(k - 1), |c| c.0).map_or(before, |c| edge(instances, k, closed[c].1, false));
+        instances[k].set_tilts([before, after].map(|d| 0.5 * d.y.atan2(d.x)));
+    }
 }
 
 /// Найбільший зсув контуру між сусідніми шарами, за яким це ще та сама поверхня, мм.
@@ -1238,6 +1282,58 @@ mod tests {
         let walls: Vec<_> = instances(&t).instances.into_iter().filter(|i| decode(i.color).1 == 0).collect();
         assert!((Vec3::from(walls[3].to) - Vec3::new(0.0, 1.0, 0.2)).length() < 1e-5);
         assert!(walls[3].caps & ToolpathInstance::CAP_END != 0);
+    }
+
+    /// Напрямок стінки по обидва боки горбика шва (`seam_directions`): шейдер вирощує з нього
+    /// нормаль горбика, тож хибний кут — це видимий перелом на кожному шарі.
+    #[test]
+    fn seam_bump_knows_the_wall_direction_on_both_sides() {
+        // Петля зовнішньої стінки з точок; повертає кути стінки перед швом і після нього, градуси.
+        let angles = |points: &[(f32, f32)]| -> [f32; 2] {
+            let mut g = String::from(concat!(
+                "M83\n; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.2\nG1 Z0.2\n",
+                "; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\n",
+            ));
+            for (i, (x, y)) in points.iter().enumerate() {
+                g += &if i == 0 { format!("G0 X{x} Y{y}\n") } else { format!("G1 X{x} Y{y} E1\n") };
+            }
+            // Шов парсер ставить на першому переміщенні після петлі.
+            g += "G0 X20 Y20\n";
+            let built = instances(&parse(&g));
+            let seams: Vec<_> = built.instances.iter().filter(|i| decode(i.color).1 & FLAG_SEAM != 0).collect();
+            assert_eq!(seams.len(), 1);
+            seams[0].tilts().expect("напрямок записано").map(|a| 2.0 * a.to_degrees())
+        };
+        let near = |got: [f32; 2], want: [f32; 2]| {
+            // Крок коду — 0.0125 рад половинного кута, тобто 1.4°.
+            let off = |a: f32, b: f32| ((a - b + 540.0).rem_euclid(360.0) - 180.0).abs();
+            assert!(off(got[0], want[0]) < 1.5 && off(got[1], want[1]) < 1.5, "{got:?} проти {want:?}");
+        };
+        // Посеред прямої сторони, у кожному з чотирьох напрямків (180° — край діапазону коду).
+        near(angles(&[(5.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0), (4.95, 0.0)]), [0.0, 0.0]);
+        near(angles(&[(5.0, 10.0), (0.0, 10.0), (0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (5.05, 10.0)]), [180.0, 180.0]);
+        near(angles(&[(10.0, 5.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0), (10.0, 0.0), (10.0, 4.95)]), [90.0, 90.0]);
+        near(angles(&[(0.0, 5.0), (0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 5.05)]), [-90.0, -90.0]);
+        // Шов на прямому розі: з одного боку — кінець петлі, з другого — її початок.
+        near(angles(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.03)]), [-90.0, 0.0]);
+        // Мікросегмент рушія 0.02 мм, повернутий на 20°: на краю горбика (0.35 півширини) стінка
+        // вже майже йде за наступною лінією, решту повороту робить заокруглений стик.
+        let bent = angles(&[
+            (5.0, 0.0), (5.0188, 0.0068), (10.0, 0.0068), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0), (4.97, 0.0),
+        ]);
+        near([bent[0], 0.0], [0.0, 0.0]);
+        assert!(bent[1] > -1.5 && bent[1] < 11.0, "{bent:?}");
+        // Проміжок ширший за `CLOSE_GAP` — петля відкрита: напрямок лише її кінця, з обох боків.
+        near(angles(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.23)]), [-90.0, -90.0]);
+    }
+
+    /// Межа горбика в шейдері — та сама куля, що й у геометрії.
+    #[test]
+    fn seam_edge_matches_the_bump_width() {
+        let src = include_str!("photo.wgsl");
+        let edge = src.split("const SEAM_EDGE: f32 = ").nth(1).and_then(|s| s.split(';').next()).unwrap();
+        let want = (1.0 - 1.0 / (SEAM_SWELL * SEAM_SWELL)).sqrt();
+        assert!((edge.parse::<f32>().unwrap() - want).abs() < 1e-3, "{edge} проти {want}");
     }
 
     #[test]
