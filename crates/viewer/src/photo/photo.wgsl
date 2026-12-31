@@ -463,12 +463,19 @@ const LOBE_ACROSS: f32 = 1.0;
 // ВЗДОВЖ (`PEARL_ALONG` × шорсткість). Смуга відблиску йде там, де азимут стінки — посередині
 // між оком і світлом: на скрученій вазі — поперек грані вздовж шарів, на циліндрі — вертикально.
 const PEARL_ACROSS: f32 = 0.6;
-const PEARL_ALONG: f32 = 0.9;
+const PEARL_ALONG: f32 = 0.55;
 // Колір відблиску: (основа / max)^PEARL_TINT — світліший і жовтіший (Gold) за пластик.
 const PEARL_TINT: f32 = 0.45;
 // Слабкий ореол довкола смуги: сила й ширина вздовж лінії.
 const PEARL_HALO: f32 = 0.22;
 const PEARL_HALO_ALONG: f32 = 0.13;
+// Рисочки відблиску: лусочки лежать за круглим боком кожного валика, тож до світла повернута
+// лише середина шару, а біля стику відблиск гасне (`PEARL_DASH` — наскільки). Кінці рисочок
+// нерівні: азимут лусочок у кожному шарі свій (`PEARL_JAG`, рад). Фото eSUN ePLA-Silk.
+const PEARL_DASH: f32 = 1.0;
+const PEARL_JAG: f32 = 0.07;
+// Світло кімнати, яке лусочки повертають з усіх боків: без нього бік від світла — темна сталь.
+const PEARL_FILL: f32 = 0.17;
 // Silk у білій студії каталогу. Ключове світло там вужче, тож смуга тонша (на фото Gold — 9 px
 // з 325, ±3° азимуту) і яскравіша, майже світло-жовта; решта — каталожний колір без
 // поглиблення: світлий папір підсвічує з усіх боків (тінь на фото лише трохи помаранчевіша —
@@ -1219,7 +1226,15 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         var gain = s.specular * LOBE_GAIN * s.lobe;
         if s.anisotropy > 0.01 || catalog {
             let t = normalize(s.tangent - n * dot(n, s.tangent));
-            let ta = dot(h, t) * inv;
+            var ta = dot(h, t) * inv;
+            if metal > 0.0 && wall && !catalog {
+                // Здалеку (lod → 0) рисочки зливаються в рівну смугу тієї самої яскравості.
+                // Висота шару — з точки на осі, а не з `in.a.z`: той жив би крізь увесь шейдер (72
+                // регістри замість 64 — дорожче всім непрозорим).
+                let near = min(2.0 * lod, 1.0);
+                gain *= 1.0 + near * PEARL_DASH * (1.0 - 1.9 * smoothstep(0.1, 0.75, abs(hit.local.z) / hh_layer));
+                ta += near * PEARL_JAG * (fract(floor((hit.pos.z - hit.local.z) * 37.0 + 0.5) * 0.61803) - 0.5);
+            }
             var sa = m.p0.x * select(PEARL_ALONG, CATALOG_PEARL_ALONG, catalog);
             // Верх і заповнення (anisotropy 0.5) — уп’ятеро слабше: рівна площина ловить пелюстку
             // вся одразу й біліла б (зразок Gold згори на фото — рівно кольоровий).
@@ -1237,7 +1252,8 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         }
         let cover = gain * (1.0 / (1.0 + 0.125 * q * q * q) + halo) * select(0.0, 1.0, hn > 0.0);
         let peak = max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
-        var spec = s.base;
+        let raw = s.base;
+        var spec = raw;
         if metal > 0.0 {
             spec = pow(s.base / peak, vec3<f32>(select(PEARL_TINT, CATALOG_PEARL_TINT, catalog))) * max(peak, METAL_F0_FLOOR);
             s.base *= select(sqrt(s.base / peak), vec3<f32>(CATALOG_PEARL_BASE * max(1.0, CATALOG_PEARL_FLOOR / peak)), catalog);
@@ -1251,6 +1267,9 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         if catalog && metal > 0.0 {
             let own = s.base / max(max(s.base.r, s.base.g), max(s.base.b, 1e-4));
             sparkle = sparkle * CATALOG_PEARL_GAIN + s.base * sqrt(own) * (CATALOG_PEARL_FILL * (1.0 - area_nl(dot(n, l)) * shadow) * s.ao);
+        } else if metal > 0.0 {
+            // Слабше на краях силуету, інакше форма ставала пласкою.
+            sparkle += raw * (PEARL_FILL * (1.0 - lit) * s.ao * dot(n, v) * dot(n, v));
         }
     }
 
