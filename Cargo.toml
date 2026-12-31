@@ -53,8 +53,15 @@ tempfile = "3"
 libc = "0.2"
 futures = "0.3"
 
+# Повні налагоджувальні дані — 95 % тестового бінарника: збірка тестів займала 27,5 ГБ, так — 8,2.
+# Номери рядків у backtrace власного коду лишаються. Для gdb/lldb — разово:
+# CARGO_PROFILE_DEV_DEBUG=full cargo build
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 # Парсинг 3MF на сотні мегабайт XML у debug без оптимізацій іде хвилинами.
 [profile.dev.package.viewer]

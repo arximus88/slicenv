@@ -2422,6 +2422,178 @@ mod tests {
         assert!(corner - wall < 14.0, "кут густіший за стінку: R − G {corner:.1} проти {wall:.1}");
     }
 
+    /// Відблиск Silk — окремі рисочки, по одній на шар (фото eSUN ePLA-Silk): середина шару яскрава,
+    /// стик темніший.
+    #[test]
+    fn photo_silk_highlight_breaks_into_layers() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_silk_dashes") else {
+            return;
+        };
+        // Циліндр радіусом 8 мм: смуга відблиску вертикальна, шари йдуть поперек неї.
+        let mut g = String::from("M83\n");
+        for layer in 0..20 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            for i in 0..=120 {
+                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 120.0).sin_cos();
+                let cmd = if i == 0 { "G0" } else { "G1" };
+                let _ = writeln!(g, "{cmd} X{:.3} Y{:.3}{}", 100.0 + 8.0 * cos, 100.0 + 8.0 * sin, if i == 0 { "" } else { " E0.02" });
+            }
+        }
+        let built = gcode::parse(&g).unwrap().build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let gray = crate::photo::material::parse_hex("#8A8E92").unwrap();
+        let silk = table.resolve(table.index_of("silk").unwrap(), gray);
+        r.set_photo(Some(PhotoSettings { materials: vec![silk], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.set_angles(-90.0, 6.0);
+        camera.target = glam::Vec3::new(100.0, 100.0, 2.0);
+        camera.distance = 26.0;
+        let (w, h) = (900u32, 600u32);
+        let px = r.render(w, h, &camera);
+        let at = |x: u32, y: u32| f64::from(px[((y * w + x) * 4 + 1) as usize]);
+        let rows = h / 2 - 40..h / 2 + 40;
+        // Стовпчик посеред смуги — найяскравіший у середньому.
+        let mean = |x: u32| rows.clone().map(|y| at(x, y)).sum::<f64>() / f64::from(rows.end - rows.start);
+        let x = (w / 5..w * 4 / 5).max_by(|a, b| mean(*a).total_cmp(&mean(*b))).unwrap();
+        let mut column: Vec<f64> = rows.clone().map(|y| at(x, y)).collect();
+        column.sort_by(f64::total_cmp);
+        let (dark, bright) = (column[column.len() / 10], column[column.len() * 9 / 10]);
+        assert!(bright > 150.0, "смуги відблиску немає: {bright:.0}");
+        // Було 0.63 (сам лише рельєф шару), тепер 0.42.
+        assert!(dark < 0.52 * bright, "смуга суцільна: стик {dark:.0}, середина {bright:.0}");
+    }
+
+    /// Двоколірний Silk, чорний із зеленим (бенчі користувача з Sunlu Silk): чорний криє більше
+    /// половини обводу — зелений лише навпроти своєї осі, а стінки під 90° до неї вже чорні.
+    #[test]
+    fn photo_dual_silk_dark_half_covers_more() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_dual_silk") else {
+            return;
+        };
+        let mut g = String::from("M83\n");
+        for layer in 0..20 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            for i in 0..=120 {
+                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 120.0).sin_cos();
+                let cmd = if i == 0 { "G0" } else { "G1" };
+                let _ = writeln!(g, "{cmd} X{:.3} Y{:.3}{}", 100.0 + 8.0 * cos, 100.0 + 8.0 * sin, if i == 0 { "" } else { " E0.02" });
+            }
+        }
+        let built = gcode::parse(&g).unwrap().build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let hex = |c| crate::photo::material::parse_hex(c).unwrap();
+        let mut silk = table.resolve(table.index_of("silk").unwrap(), hex("#1A1919"));
+        silk.color2 = Some(hex("#5A8468"));
+        r.set_photo(Some(PhotoSettings { materials: vec![silk], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.target = glam::Vec3::new(100.0, 100.0, 2.0);
+        camera.distance = 26.0;
+        let (w, h) = (300u32, 200u32);
+        // Зелений мінус червоний посередині циліндра — стінка з азимутом камери.
+        let green = [190.0, 100.0, 280.0].map(|yaw| {
+            camera.set_angles(yaw, 6.0);
+            let px = r.render(w, h, &camera);
+            let area = || (90..110).flat_map(|y| (145..155).map(move |x| ((y * w + x) * 4) as usize));
+            area().map(|i| f64::from(px[i + 1]) - f64::from(px[i + 2])).sum::<f64>() / area().count() as f64
+        });
+        assert!(green[0] > 20.0, "зеленого боку немає: {green:.0?}");
+        assert!(green[1].max(green[2]) < 0.25 * green[0], "зелений заходить на бічні стінки: {green:.0?}");
+    }
+
+    /// Тінь світлого PLA — тепла й свого кольору, а не бордово-чорна (бенчі з LBL PLA, рожевий):
+    /// світло, що блукає в пластику, лишає канал пігменту.
+    #[test]
+    fn photo_pink_pla_shade_stays_pink() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_pink_shade") else {
+            return;
+        };
+        let mut g = String::from("M83\n");
+        for layer in 0..40 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            for line in 0..20 {
+                let y = 100.0 + 0.4 * line as f32;
+                let _ = writeln!(g, "G0 X100 Y{y:.1}\nG1 X110 Y{y:.1} E0.3");
+            }
+        }
+        let built = gcode::parse(&g).unwrap().build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let pink = crate::photo::material::parse_hex("#F58AA8").unwrap();
+        let basic = table.resolve(table.index_of("basic").unwrap(), pink);
+        r.set_photo(Some(PhotoSettings { materials: vec![basic], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.target = glam::Vec3::new(105.0, 104.0, 4.0);
+        camera.distance = 30.0;
+        let (w, h) = (200u32, 160u32);
+        // Середній червоний найтемнішого з чотирьох боків — того, що від світла.
+        let mut sides = [-90.0, 0.0, 90.0, 180.0].map(|yaw| {
+            camera.set_angles(yaw, 5.0);
+            let px = r.render(w, h, &camera);
+            let area = || (75..85).flat_map(|y| (90..110).map(move |x| ((y * w + x) * 4) as usize));
+            [2usize, 1].map(|c| area().map(|i| f64::from(px[i + c])).sum::<f64>() / area().count() as f64)
+        });
+        sides.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let [red, green] = sides[0];
+        assert!(red > 160.0, "тінь рожевого темна: червоний {red:.0}");
+        assert!(green < 0.55 * red, "тінь рожевого сіра: {red:.0}, {green:.0}");
+    }
+
+    /// Товстий прозорий не чорніє, як кольорове скло: з глибини повертається молочне світло свого
+    /// кольору (бенчі з Bambu PETG Translucent), а лінії шарів видно на поверхні.
+    #[test]
+    fn photo_thick_clear_is_milky_and_shows_layers() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_thick_clear") else {
+            return;
+        };
+        // Суцільний брусок 10 × 6 мм: лінії впритул уздовж X.
+        let mut g = String::from("M83\n");
+        for layer in 0..15 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            for line in 0..15 {
+                let y = 100.0 + 0.4 * line as f32;
+                let _ = writeln!(g, "G0 X100 Y{y:.1}\nG1 X110 Y{y:.1} E0.3");
+            }
+        }
+        let built = gcode::parse(&g).unwrap().build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let blue = crate::photo::material::parse_hex("#61B0FF").unwrap();
+        let clear = table.resolve(table.index_of("translucent").unwrap(), blue);
+        r.set_photo(Some(PhotoSettings { materials: vec![clear], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.set_angles(-90.0, 5.0);
+        camera.target = glam::Vec3::new(105.0, 100.0, 1.5);
+        camera.distance = 6.0;
+        let (w, h) = (240u32, 200u32);
+        let px = r.render(w, h, &camera);
+        let at = |x: u32, y: u32, c: usize| f64::from(px[((y * w + x) * 4) as usize + c]);
+        let area = || (70..130).flat_map(|y| (60..180).map(move |x| (x, y)));
+        let mean = |c: usize| area().map(|(x, y)| at(x, y, c)).sum::<f64>() / area().count() as f64;
+        let (red, blue) = (mean(2), mean(0));
+        assert!(blue > 80.0, "брусок не в кадрі: синій {blue:.0}");
+        // Було 0.13: насичений темно-синій, як лите скло; тепер ≈ 0.32.
+        assert!(red > 0.2 * blue, "товстий прозорий — темне скло: червоний {red:.0} проти синього {blue:.0}");
+        // Тон рядків різний: лінії шарів не злилися в гладку поверхню.
+        let rows: Vec<f64> = (70..130).map(|y| (60..180).map(|x| at(x, y, 1)).sum::<f64>() / 120.0).collect();
+        let avg = rows.iter().sum::<f64>() / rows.len() as f64;
+        let spread = (rows.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / rows.len() as f64).sqrt();
+        assert!(spread > 1.0, "шарів не видно: {spread:.2}");
+    }
+
     /// Горбик шва посеред прямої стінки, матовий, зблизька спереду. Еліпсоїд горбика вищий
     /// за шар (як усі валики) і звисає в канавку шару нижче; зі справжньою нормаллю
     /// еліпсоїда його низ дивився вниз і під кожним горбиком лягала чорна риска. Тепер у
