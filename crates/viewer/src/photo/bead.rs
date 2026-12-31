@@ -403,11 +403,11 @@ const DEPTH_SMOOTH_ALONG: f32 = 2.0;
 /// Радіус пошуку сусідів у сусідніх шарах (середина осі), мм: шари стінки лежать один
 /// на одному, контур змінюється повільно (у скрученої вази — ≈ 0.1 мм на шар).
 const DEPTH_SMOOTH_ACROSS: f32 = 0.8;
-/// Брама згладжування, мм: сусіди з товщиною, далекою за стільки, до середнього не
-/// беруться — справжній перепад (тонкий край клина → товща частина, одинарна стінка →
-/// подвійна, стінка → заповнення) лишається стрибком, а не розмазується. Крок шуму
-/// сітки — до 0.25 мм, крок «одинарна → подвійна» — ≈ 0.45.
-const DEPTH_SMOOTH_GATE: f32 = 0.3;
+/// Проходів згладжування між сусідніми шарами: кожен розносить світло на шар угору й униз,
+/// чотири — приблизно на міліметр (шар 0.2 мм), як воно й розходиться в пластику.
+const DEPTH_SMOOTH_PASSES: usize = 4;
+/// Глибина, на якій світло слабне в e разів, мм: та сама, що `THIN_PATH_MM` у photo.wgsl.
+const THIN_PATH_MM: f32 = 0.6;
 /// Стеля сусідів у вікні вздовж полілінії на бік: рушій біля кутів і швів дає сегменти
 /// по 0.005–0.05 мм — стеля тримає вікно лінійним за кількістю, а не за довжиною дуги.
 const DEPTH_SMOOTH_STEPS: u32 = 32;
@@ -564,9 +564,8 @@ impl LineStarts {
 /// суцільне тіло — [`DEPTH_MAX`]; напрямок шва (нульовий валик) — найближчої лінії шару.
 ///
 /// Сира товщина шумить (крок променя 0.1 мм, фаза сітки, різна кількість сусідів), тож
-/// перед квантуванням вона згладжується середнім вздовж полілінії (вікно
-/// [`DEPTH_SMOOTH_ALONG`]) і між сусідніми шарами ([`DEPTH_SMOOTH_ACROSS`]) з брамою
-/// [`DEPTH_SMOOTH_GATE`] — стрибок на справжній межі товщини зберігається.
+/// перед квантуванням вона згладжується вздовж полілінії (вікно [`DEPTH_SMOOTH_ALONG`]) і між
+/// сусідніми шарами ([`DEPTH_SMOOTH_ACROSS`]).
 pub fn wall_depths(instances: &mut [ToolpathInstance], layer_ranges: &[Range<u32>]) {
     if instances.is_empty() {
         return;
@@ -672,16 +671,19 @@ fn raw_wall_depths(
 
 /// Згладжені товщини: середнє сирої з сусідами вздовж полілінії (вікно
 /// [`DEPTH_SMOOTH_ALONG`] мм дуги; замкнені петлі — вікно обходить стик) і з сусідами
-/// сусідніх шарів (середина осі в радіусі [`DEPTH_SMOOTH_ACROSS`]). Обидва проходи — з
-/// брамою [`DEPTH_SMOOTH_GATE`] за різницею товщини: сусіди з іншою товщиною (справжня
-/// межа) до середнього не беруться, стрибок лишається стрибком. Нульові валики (шви,
-/// маркери) — прозорі стики в ланцюжку, їх товщину призначає `wall_depths`.
+/// сусідніх шарів (середина осі в радіусі [`DEPTH_SMOOTH_ACROSS`], [`DEPTH_SMOOTH_PASSES`] проходів).
+/// Усереднюються не міліметри, а світло, що проходить крізь стінку (e^(−d / [`THIN_PATH_MM`])): лінія
+/// заповнення, що торкається стінки зсередини, для променя — «товсто», і з середнім лише подібних
+/// товщин (колишня брама 0.3 мм) корпус бенчі у дві стінки був смугастий, як дерево. Нульові валики
+/// (шви, маркери) — прозорі стики в ланцюжку, їх товщину призначає `wall_depths`.
 fn smooth_wall_depths(
     raw: &[f32],
     instances: &[ToolpathInstance],
     layer_ranges: &[Range<u32>],
 ) -> Vec<f32> {
-    let mut out = raw.to_vec();
+    // Далі — світло, що пройшло б крізь стінку, а не міліметри.
+    let raw: Vec<f32> = raw.iter().map(|d| (-d / THIN_PATH_MM).exp()).collect();
+    let mut out = raw.clone();
     // 1. Вздовж полілінії: сусідні сегменти стінки, у тому числі спіраль vase-режиму, що
     //    переходить із шару в шар. Різати можна лише там, де ланцюжок обірвано: лінія
     //    (не нульовий валик) не торкається наступної.
@@ -710,61 +712,48 @@ fn smooth_wall_depths(
             ((m.x.floor() as i64 as u64) << 32) | (m.y.floor() as i64 as u64 & 0xffff_ffff)
         };
         // Клітинки шару відсортовані за ключем: діапазон власної — бінарним пошуком.
-        let cells_of = |range: &Range<u32>| -> Vec<(u64, u32)> {
-            let mut cells: Vec<(u64, u32)> = range
-                .clone()
-                .filter(|k| !zero(*k as usize))
-                .map(|k| (key(mids[k as usize]), k))
-                .collect();
-            cells.sort_unstable();
-            cells
-        };
+        let groups = par::groups(layer_ranges.len(), |k| layer_ranges[k].end as usize);
+        let cells = par::map(groups, |g| {
+            let sorted = |range: &Range<u32>| {
+                let own = range.clone().filter(|k| !zero(*k as usize));
+                let mut cells: Vec<_> = own.map(|k| (key(mids[k as usize]), k)).collect();
+                cells.sort_unstable();
+                cells
+            };
+            layer_ranges[g].iter().map(sorted).collect::<Vec<_>>()
+        });
+        let cells: Vec<Vec<(u64, u32)>> = cells.into_iter().flatten().collect();
         let r2 = DEPTH_SMOOTH_ACROSS * DEPTH_SMOOTH_ACROSS;
-        // Читання — з результату проходу вздовж, запис — в окремий буфер: значення шару
-        // не впливає на сусідів, які згладжуються ним же.
-        let mut across = out.clone();
-        par::map(par::layer_slices(&mut across, layer_ranges), |(group, base, across)| {
-            let mut prev = (group.start > 0).then(|| cells_of(&layer_ranges[group.start - 1]));
-            let mut cur = Some(cells_of(&layer_ranges[group.start]));
-            for li in group {
-                let range = &layer_ranges[li];
-                let next = if li + 1 < layer_ranges.len() {
-                    Some(cells_of(&layer_ranges[li + 1]))
-                } else {
-                    None
-                };
-                for k in range.clone() {
-                    if zero(k as usize) {
-                        continue;
-                    }
-                    let m = mids[k as usize];
-                    let own = key(m);
-                    let mut sum = out[k as usize];
-                    let mut cnt = 1.0f32;
-                    for cells in [&prev, &next] {
-                        let Some(cells) = cells else { continue };
-                        let lo = cells.partition_point(|&(c, _)| c < own);
-                        for &(c, j) in &cells[lo..] {
-                            if c != own {
-                                break;
-                            }
-                            if m.distance_squared(mids[j as usize]) <= r2
-                                && (out[j as usize] - out[k as usize]).abs() <= DEPTH_SMOOTH_GATE
-                            {
-                                sum += out[j as usize];
-                                cnt += 1.0;
+        for _ in 0..DEPTH_SMOOTH_PASSES {
+            // Читання — з попереднього проходу, запис — в окремий буфер: значення шару
+            // не впливає на сусідів, які згладжуються ним же.
+            let mut across = out.clone();
+            par::map(par::layer_slices(&mut across, layer_ranges), |(group, base, across)| {
+                for li in group {
+                    for k in layer_ranges[li].clone().map(|k| k as usize) {
+                        if zero(k) {
+                            continue;
+                        }
+                        let own = key(mids[k]);
+                        let (mut sum, mut cnt) = (out[k], 1.0f32);
+                        for next in [li.checked_sub(1), Some(li + 1)] {
+                            let Some(cells) = next.and_then(|l| cells.get(l)) else { continue };
+                            let lo = cells.partition_point(|&(c, _)| c < own);
+                            for &(_, j) in cells[lo..].iter().take_while(|&&(c, _)| c == own) {
+                                if mids[k].distance_squared(mids[j as usize]) <= r2 {
+                                    sum += out[j as usize];
+                                    cnt += 1.0;
+                                }
                             }
                         }
+                        across[k - base] = sum / cnt;
                     }
-                    across[k as usize - base] = sum / cnt;
                 }
-                prev = cur.take();
-                cur = next;
-            }
-        });
-        out = across;
+            });
+            out = across;
+        }
     }
-    out
+    out.iter().map(|g| -g.max(1e-6).ln() * THIN_PATH_MM).collect()
 }
 
 /// Перший прохід [`smooth_wall_depths`]: `out` — середнє `raw` із сусідами вздовж полілінії.
@@ -800,10 +789,8 @@ fn smooth_along(raw: &[f32], instances: &[ToolpathInstance], out: &mut [f32]) {
                     }
                     steps += 1;
                     let x = chain[next];
-                    if (raw[x] - raw[i]).abs() <= DEPTH_SMOOTH_GATE {
-                        sum += raw[x];
-                        cnt += 1.0;
-                    }
+                    sum += raw[x];
+                    cnt += 1.0;
                     j = next;
                     if closed && j == k {
                         break;
@@ -1614,7 +1601,7 @@ mod tests {
 
     /// Справжній перепад товщини згладжування не розмазує: бігун по стінці, де над
     /// другою половиною лежить паралельна лінія (0.42 мм), — подвійна товщина проти
-    /// одинарної першої половини; брама не пустила сусідів різної товщини в середнє.
+    /// одинарної першої половини (сегмент довший за вікно згладжування).
     #[test]
     fn wall_depth_smoothing_keeps_a_real_step_between_walls() {
         let text = concat!(
@@ -1635,9 +1622,43 @@ mod tests {
         assert!(thin < 0.6, "одинарна: {thin}");
         assert!(double > 0.7, "подвійна: {double}");
         assert!(
-            double - thin >= DEPTH_SMOOTH_GATE,
+            double - thin >= 0.3,
             "стрибок розмазано: {thin} → {double}"
         );
+    }
+
+    /// Лінія заповнення, що через шар торкається стінки зсередини, не робить стінку смугастою:
+    /// товщина (тобто світіння) сусідніх шарів майже однакова.
+    #[test]
+    fn wall_depth_ignores_infill_touching_every_other_layer() {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for layer in 0..12 {
+            let z = 0.2 + 0.2 * layer as f32;
+            write!(text, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.1}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.1}\n").unwrap();
+            // Дві стінки; у парних шарах за ними впритул ще три лінії заповнення.
+            for line in 0..if layer % 2 == 0 { 5 } else { 2 } {
+                let feature = ["Outer wall", "Inner wall", "Sparse infill"][line.min(2)];
+                let y = 0.42 * line as f32;
+                writeln!(text, "; FEATURE: {feature}\n; LINE_WIDTH: 0.42\nG0 X0 Y{y:.2}").unwrap();
+                for x in 1..=20 {
+                    writeln!(text, "G1 X{x} E{}", layer * 100 + line * 20 + x).unwrap();
+                }
+            }
+        }
+        let built = instances(&parse(&text));
+        // Зовнішня стінка посередині висоти, x = 10…11.
+        let glow: Vec<f32> = built.layer_ranges[4..8]
+            .iter()
+            .map(|r| {
+                let layer = &built.instances[r.start as usize..r.end as usize];
+                let wall = layer.iter().find(|i| i.from[1].abs() < 0.01 && (i.from[0] - 10.0).abs() < 0.01).unwrap();
+                (-wall.wall_depth() / THIN_PATH_MM).exp()
+            })
+            .collect();
+        let (lo, hi) = glow.iter().fold((f32::MAX, 0.0f32), |(lo, hi), &g| (lo.min(g), hi.max(g)));
+        // Без спільного згладжування: 0.03 проти 0.2.
+        assert!(hi < 1.35 * lo, "стінка смугаста: {glow:?}");
     }
 
     #[test]
