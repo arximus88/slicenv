@@ -2459,6 +2459,47 @@ mod tests {
         assert!(dark < 0.52 * bright, "смуга суцільна: стик {dark:.0}, середина {bright:.0}");
     }
 
+    /// Тінь світлого PLA — тепла й свого кольору, а не бордово-чорна (бенчі з LBL PLA, рожевий):
+    /// світло, що блукає в пластику, лишає канал пігменту.
+    #[test]
+    fn photo_pink_pla_shade_stays_pink() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_pink_shade") else {
+            return;
+        };
+        let mut g = String::from("M83\n");
+        for layer in 0..40 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            for line in 0..20 {
+                let y = 100.0 + 0.4 * line as f32;
+                let _ = writeln!(g, "G0 X100 Y{y:.1}\nG1 X110 Y{y:.1} E0.3");
+            }
+        }
+        let built = gcode::parse(&g).unwrap().build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let pink = crate::photo::material::parse_hex("#F58AA8").unwrap();
+        let basic = table.resolve(table.index_of("basic").unwrap(), pink);
+        r.set_photo(Some(PhotoSettings { materials: vec![basic], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.target = glam::Vec3::new(105.0, 104.0, 4.0);
+        camera.distance = 30.0;
+        let (w, h) = (200u32, 160u32);
+        // Середній червоний найтемнішого з чотирьох боків — того, що від світла.
+        let mut sides = [-90.0, 0.0, 90.0, 180.0].map(|yaw| {
+            camera.set_angles(yaw, 5.0);
+            let px = r.render(w, h, &camera);
+            let area = || (75..85).flat_map(|y| (90..110).map(move |x| ((y * w + x) * 4) as usize));
+            [2usize, 1].map(|c| area().map(|i| f64::from(px[i + c])).sum::<f64>() / area().count() as f64)
+        });
+        sides.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let [red, green] = sides[0];
+        assert!(red > 160.0, "тінь рожевого темна: червоний {red:.0}");
+        assert!(green < 0.55 * red, "тінь рожевого сіра: {red:.0}, {green:.0}");
+    }
+
     /// Товстий прозорий не чорніє, як кольорове скло: з глибини повертається молочне світло свого
     /// кольору (бенчі з Bambu PETG Translucent), а лінії шарів видно на поверхні.
     #[test]
