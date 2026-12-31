@@ -301,13 +301,13 @@ pub fn marble_speck(color: [f32; 3]) -> [f32; 3] {
 }
 
 /// Видовженість вкраплень мармуру (довжина / ширина): на фото White Marble — тонкі штрихи
-/// вздовж ліній (медіана ≈ 3.5–4 на вирізці 30 px/мм), Red Granite — майже круглі зерна
+/// вздовж ліній (медіана ≈ 3.5–4 на вирізці 30 px/мм, 2.2–2.6 на бенчі 20 px/мм), Red Granite — майже круглі зерна
 /// (≈ 1.7 разом із розмиттям фото; 1.3 у рендері дає ту саму медіану). Плавно за «білизною»
 /// (найменший лінійний канал) 0.3…0.6.
 pub fn marble_stretch(color: [f32; 3]) -> f32 {
     let white = color.map(srgb_to_linear).iter().copied().fold(1.0, f32::min);
     let t = ((white - 0.3) / 0.3).clamp(0.0, 1.0);
-    1.3 + (4.0 - 1.3) * t * t * (3.0 - 2.0 * t)
+    1.3 + (3.1 - 1.3) * t * t * (3.0 - 2.0 * t)
 }
 
 /// Тон основи: кут відтінку (°, 0…360), насиченість і світлота HSV.
@@ -1032,7 +1032,9 @@ mod tests {
         }
         // Мармур: White — довгі штрихи, Red Granite — майже круглі зерна; кольори з фото.
         let (white, red) = (t.resolve(marble, parse_hex("#F7F3F0").unwrap()), t.resolve(marble, parse_hex("#AD4E38").unwrap()));
-        assert!(white.pattern_stretch > 3.5 && red.pattern_stretch < 1.6, "{} {}", white.pattern_stretch, red.pattern_stretch);
+        // Світлий мармур — той самий білий PLA: тінь біла, а не сіра.
+        assert!(white.thin_glow > 0.4 && red.thin_glow < 0.05, "{} {}", white.thin_glow, red.thin_glow);
+        assert!(white.pattern_stretch > 2.8 && red.pattern_stretch < 1.6, "{} {}", white.pattern_stretch, red.pattern_stretch);
         assert!(white.pattern_color[2] > white.pattern_color[0] && white.pattern_color[0] > 0.5, "сіро-фіолетові");
         assert!(sum(red.pattern_color) < 0.6 && red.pattern_color[2] > red.pattern_color[0], "темно-сині");
         // Блискітки Sparkle: на червоному — золоті, на зеленому — срібло-шампань (фото), не

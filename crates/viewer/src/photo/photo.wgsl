@@ -113,22 +113,29 @@ fn fbm(p: vec3<f32>) -> f32 {
     return sum;
 }
 
+// Наскільки бліднуть найглибші вкраплення (фото Marble White: медіана — 11 % темніше за тло,
+// найрізкіші — 29 %).
+const SPECK_PALE: f32 = 0.7;
+
 // Вкраплення: у кожній комірці з імовірністю `density` — куля радіуса r_lo…r_hi (частки
 // комірки), зміщена так, щоб не виходити за комірку (сусідів перевіряти не треба). Край
 // м’який (розмитий на 60 % радіуса — пляма «під поверхнею»); `fw` — розмір пікселя в комірках:
 // дрібні плями плавно стають середнім покриттям (частка площі зрізу кулі,
 // ∫π(r²−z²)dz = 4πr³/3 на комірку).
-fn speckle(q: vec3<f32>, density: f32, r_lo: f32, r_hi: f32, fw: f32) -> f32 {
+// `veil` — наскільки пластик над плямою її ховає (мармур: 1): глибина в кожної своя, глибша —
+// більша, розмита й бліда.
+fn speckle(q: vec3<f32>, density: f32, r_lo: f32, r_hi: f32, fw: f32, veil: f32) -> f32 {
     let cell = floor(q);
     let h = hash33(cell);
     let center = vec3<f32>(0.5) + (h - 0.5) * (1.0 - 2.0 * r_hi);
     let r = mix(r_lo, r_hi, hash31(cell + vec3<f32>(11.0, 3.0, 7.0)));
     let on = select(0.0, 1.0, hash31(cell + vec3<f32>(5.0, 19.0, 2.0)) < density);
     let d = length(fract(q) - center);
-    let edge = max(r * 0.6, fw);
-    let cover = on * (1.0 - smoothstep(r - edge * 0.5, r + edge * 0.5, d));
+    let deep = veil * smoothstep(0.1, 0.6, fract(h.x * 7.13 + h.y * 3.7));
+    let edge = max(r * (0.6 + 1.2 * deep), fw);
+    let cover = on * (1.0 - SPECK_PALE * deep) * (1.0 - smoothstep(r - edge * 0.5, r + edge * 0.5, d));
     let r_mid = 0.5 * (r_lo + r_hi);
-    let mean = density * 4.18879 * r_mid * r_mid * r_mid;
+    let mean = density * (1.0 - 0.65 * SPECK_PALE * veil) * 4.18879 * r_mid * r_mid * r_mid;
     return mix(cover, mean, smoothstep(0.2, 0.55, fw));
 }
 
@@ -136,11 +143,11 @@ fn speckle(q: vec3<f32>, density: f32, r_lo: f32, r_hi: f32, fw: f32) -> f32 {
 // в `stretch` раз (довжина / ширина) за тієї самої площі: комірка й радіус поперек менші в
 // √stretch, уздовж — більші в √stretch. `cell` — комірка в мм (для stretch = 1), `fw` —
 // піксель у мм: поперек плями він порівнюється з її шириною.
-fn fiber_specks(along: f32, local: vec3<f32>, layer: vec3<f32>, cell: f32, stretch: f32, density: f32, fw: f32) -> f32 {
+fn fiber_specks(along: f32, local: vec3<f32>, layer: vec3<f32>, cell: f32, stretch: f32, density: f32, fw: f32, veil: f32) -> f32 {
     let k = sqrt(max(stretch, 1.0));
     let c = cell / k;
     let q = vec3<f32>(along / (c * k * k), local.y / c, local.z / c) + layer;
-    return speckle(q, density, 0.08, 0.26, fw / c);
+    return speckle(q, density, 0.08, mix(0.26, 0.36, veil), fw / c, veil);
 }
 
 // Довжина нитки в точці (мм; байти B і A кольору інстансу, неперервна через стики) і зерно
@@ -1123,7 +1130,7 @@ fn bead_shading(in: BeadOut, clear: bool) -> BeadShading {
         let cell = select(select(FIBER_CELL, WOOD_CELL, pattern == PATTERN_WOOD), MARBLE_CELL, pattern == PATTERN_MARBLE);
         // Волокна стирчать переважно по контуру: на верху вдвічі рідші.
         let density = m.p5.z * select(1.0, select(0.5, 1.0, wall), pattern == PATTERN_CARBON);
-        specks = fiber_specks(thread_along(in, hit.pos, fwd), hit.local, thread_seed(in), cell / scale, m.p5.w, density, world_fw);
+        specks = fiber_specks(thread_along(in, hit.pos, fwd), hit.local, thread_seed(in), cell / scale, m.p5.w, density, world_fw, select(0.0, 1.0, pattern == PATTERN_MARBLE));
     }
     if pattern == PATTERN_MARBLE {
         // Bambu PLA Marble — однотонний матовий пластик із рідкими вкрапленнями по всій

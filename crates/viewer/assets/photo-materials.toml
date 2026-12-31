@@ -113,14 +113,17 @@ keywords = ["marble", "stone", "granite"]
 # Bambu PLA Marble (colors/SEEN.md, pla/SEEN.md; вирізки зразків 30 px/мм): однотонний матовий
 # пластик із рідкими вкрапленнями по всій площі, без прожилок; ≈ 0.45 плями на мм², 2–3 %
 # площі, рівновеликий діаметр ≈ 0.2 мм. White Marble — тонкі сіро-фіолетові штрихи вздовж
-# ліній (довжина / ширина ≈ 4), Red Granite — темно-сині зерна, майже круглі (≈ 1.7): колір і
-# видовженість — від кольору філаменту (`material::marble_speck`, `marble_stretch`).
+# ліній (довжина / ширина ≈ 3), Red Granite — темно-сині зерна, майже круглі (≈ 1.7): колір і
+# видовженість — від кольору філаменту (`material::marble_speck`, `marble_stretch`). Більшість
+# вкраплень лежить у глибині: бліді й розмиті, різких — третина (фото бенчі White Marble).
 roughness = 0.72
 specular = 0.4
 pattern = "marble"
 pattern_scale = 1.0
 pattern_strength = 1.0
-pattern_density = 0.4
+pattern_density = 0.6
+# Основа — той самий світлий PLA, що й Basic: тінь білого світла, а не сіра.
+thin_glow = 0.5
 
 [[preset]]
 id = "galaxy"
