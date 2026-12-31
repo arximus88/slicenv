@@ -2414,6 +2414,51 @@ mod tests {
         assert!(corner - wall < 14.0, "кут густіший за стінку: R − G {corner:.1} проти {wall:.1}");
     }
 
+    /// Відблиск Silk — окремі рисочки, по одній на шар (фото eSUN ePLA-Silk): середина шару яскрава,
+    /// стик темніший.
+    #[test]
+    fn photo_silk_highlight_breaks_into_layers() {
+        use crate::ToolpathGpuExt as _;
+        use std::fmt::Write as _;
+        let Some(mut r) = crate::test_renderer("photo_silk_dashes") else {
+            return;
+        };
+        // Циліндр радіусом 8 мм: смуга відблиску вертикальна, шари йдуть поперек неї.
+        let mut g = String::from("M83\n");
+        for layer in 0..20 {
+            let z = 0.2 * (layer + 1) as f32;
+            let _ = writeln!(g, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: 0.2\nG1 Z{z:.2}\n; FEATURE: Outer wall\n; LINE_WIDTH: 0.42");
+            for i in 0..=120 {
+                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 120.0).sin_cos();
+                let cmd = if i == 0 { "G0" } else { "G1" };
+                let _ = writeln!(g, "{cmd} X{:.3} Y{:.3}{}", 100.0 + 8.0 * cos, 100.0 + 8.0 * sin, if i == 0 { "" } else { " E0.02" });
+            }
+        }
+        let built = gcode::parse(&g).unwrap().build_photo(r.device());
+        r.set_toolpath(&built.gpu);
+        let table = MaterialTable::builtin();
+        let gray = crate::photo::material::parse_hex("#8A8E92").unwrap();
+        let silk = table.resolve(table.index_of("silk").unwrap(), gray);
+        r.set_photo(Some(PhotoSettings { materials: vec![silk], ..Default::default() }));
+        let mut camera = Camera::default();
+        camera.set_angles(-90.0, 6.0);
+        camera.target = glam::Vec3::new(100.0, 100.0, 2.0);
+        camera.distance = 26.0;
+        let (w, h) = (900u32, 600u32);
+        let px = r.render(w, h, &camera);
+        let at = |x: u32, y: u32| f64::from(px[((y * w + x) * 4 + 1) as usize]);
+        let rows = h / 2 - 40..h / 2 + 40;
+        // Стовпчик посеред смуги — найяскравіший у середньому.
+        let mean = |x: u32| rows.clone().map(|y| at(x, y)).sum::<f64>() / f64::from(rows.end - rows.start);
+        let x = (w / 5..w * 4 / 5).max_by(|a, b| mean(*a).total_cmp(&mean(*b))).unwrap();
+        let mut column: Vec<f64> = rows.clone().map(|y| at(x, y)).collect();
+        column.sort_by(f64::total_cmp);
+        let (dark, bright) = (column[column.len() / 10], column[column.len() * 9 / 10]);
+        assert!(bright > 150.0, "смуги відблиску немає: {bright:.0}");
+        // Було 0.63 (сам лише рельєф шару), тепер 0.42.
+        assert!(dark < 0.52 * bright, "смуга суцільна: стик {dark:.0}, середина {bright:.0}");
+    }
+
     /// Товстий прозорий не чорніє, як кольорове скло: з глибини повертається молочне світло свого
     /// кольору (бенчі з Bambu PETG Translucent), а лінії шарів видно на поверхні.
     #[test]
