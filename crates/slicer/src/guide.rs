@@ -1,9 +1,14 @@
-//! Каталог філаментів Bambu Lab: властивості матеріалів, умови друку й кольори.
+//! Каталог філаментів Bambu Lab і українських виробників: властивості матеріалів, умови друку
+//! й кольори.
 //!
 //! Властивості — «Bambu Filament Guide» (PDF на сторінках філаментів, редакція листопада 2026),
 //! кольори — `filaments_color_codes.json` Bambu Studio 2.7.1 і сторінка магазину (порядок
 //! кольорів та кілька новіших без назви). Дані вшиті (`assets/filament-guide.json`): каталог
 //! працює без мережі й без рушія Bambu.
+//!
+//! Українські виробники — `assets/filament-ua.json`, збирає `tools/ua_filaments.py` з бази
+//! github.com/arximus88/3d-filament. Власних профілів рушії для них не мають, тож друк — із
+//! загальним (`GuideFilament::generic`).
 
 use std::sync::LazyLock;
 
@@ -146,17 +151,26 @@ mod tests {
     #[test]
     fn guide_is_complete_and_plausible() {
         let guide = filament_guide();
-        assert_eq!(guide.len(), 42);
+        assert_eq!(guide.iter().filter(|f| f.brand == BAMBU).count(), 42);
+        assert_eq!(guide.iter().filter(|f| f.generic.is_some()).count(), guide.len() - 42);
         for f in guide {
-            assert!(f.nozzle_temp[0] < f.nozzle_temp[1] && f.nozzle_temp[1] <= 340, "{}", f.name);
-            assert!(!f.plates.is_empty() && f.plates.iter().all(|p| p.1 <= p.2 && p.2 <= 120), "{}", f.name);
-            assert!(f.fan[0] <= f.fan[1] && f.fan[1] <= 100 && f.drying[0] >= 50, "{}", f.name);
+            let name = format!("{} {}", f.brand, f.name);
+            if f.brand == BAMBU {
+                assert!(f.nozzle_temp.is_some() && !f.plates.is_empty() && f.fan.is_some() && f.drying.is_some(), "{name}");
+                assert!(f.max_speed.is_some() && f.glue.is_some() && f.ams.is_some() && f.min_nozzle.is_some(), "{name}");
+            } else {
+                assert!(!f.colors.is_empty(), "{name}");
+            }
+            assert!(f.nozzle_temp.is_none_or(|t| 180 <= t[0] && t[0] < t[1] && t[1] <= 340), "{name}");
+            assert!(f.plates.iter().all(|p| p.1 <= p.2 && p.2 <= 120), "{name}");
+            assert!(f.fan.is_none_or(|v| v[0] <= v[1] && v[1] <= 100), "{name}");
+            assert!(f.drying.is_none_or(|d| d[0] >= 50 && d[0] <= d[1] && d[2] <= d[3]), "{name}");
             for c in &f.colors {
                 assert!(c.hex.iter().all(|h| h.starts_with('#') && matches!(h.len(), 7 | 9)), "{}: {c:?}", f.name);
             }
         }
         let petg = guide.iter().find(|f| f.name == "PETG Basic").unwrap();
-        assert_eq!((petg.toughness, petg.heat, petg.nozzle_temp), (Some(34.2), Some(71.0), [230, 260]));
+        assert_eq!((petg.toughness, petg.heat, petg.nozzle_temp), (Some(34.2), Some(71.0), Some([230, 260])));
         assert_eq!((petg.colors[0].name.as_str(), petg.colors[0].hex[0].as_str()), ("Orange", "#FF671F"));
     }
 
@@ -167,6 +181,9 @@ mod tests {
         assert_eq!(find("Bambu PLA Silk @BBL A1"), Some("PLA Silk"));
         assert_eq!(find("Bambu ASA-Aero @BBL X1C"), Some("ASA Aero"));
         assert_eq!(find("Bambu Support For PLA-PETG @BBL A1"), Some("Support for PLA/PETG"));
-        assert_eq!(find("Generic PLA @BBL A1"), None);
+        // Загальний профіль — для виробників без власного, а не для матеріалів Bambu.
+        let generic = |preset: &str| filament_guide().iter().filter(|f| f.matches(preset)).all(|f| f.brand != BAMBU);
+        assert!(generic("Generic PLA @BBL A1") && find("Generic PLA @BBL A1").is_some());
+        assert_eq!(find("Generic PLA High Speed @BBL A1"), None);
     }
 }

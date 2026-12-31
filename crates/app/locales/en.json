@@ -2514,7 +2514,6 @@
   "Спершу виберіть принтер": "Select a printer first",
   "Рушій не має профілю цього філаменту для {machine}": "The engine has no profile of this filament for {machine}",
   "Вибрати філамент": "Use this filament",
-  "Філамент: {profile}": "Filament: {profile}",
   "колір: назва й щонайменше один hex": "color: a name and at least one hex",
   "інструмент недоступний": "the tool is not available",
   "Підключення…": "Connecting…",
@@ -3262,5 +3261,11 @@
   "Відкритий плагін {version} застарів: принтер із новою прошивкою може відхилити друк без повідомлення. Оновіть плагін.": "Open plugin {version} is out of date: a printer with newer firmware may reject the print without a message. Update the plugin.",
   "Оновити плагін": "Update plugin",
   "Принтер не виконав команду. Виконайте її на екрані принтера.": "The printer did not carry out the command. Use the printer’s screen instead.",
-  "Відкритий плагін {version} застарів: оновіть його в налаштуваннях.": "Open plugin {version} is out of date: update it in the settings."
+  "Відкритий плагін {version} застарів: оновіть його в налаштуваннях.": "Open plugin {version} is out of date: update it in the settings.",
+  "Виробник не публікує режимів друку для цього матеріалу.": "The maker does not publish print settings for this material.",
+  "Колір визначено за фото з магазину, тому справжній відтінок може відрізнятися.": "The color was taken from a store photo, so the real shade may differ.",
+  "Режими — зі сторінки виробника, грудень 2026. Колір визначено за фото з магазину, тому справжній відтінок може відрізнятися.": "Print settings come from the maker’s page, December 2026. The color was taken from a store photo, so the real shade may differ.",
+  "Профіль {profile}, температура виробника: {temp}": "Profile {profile}, maker’s temperature: {temp}",
+  "Філамент: {name}": "Filament: {name}",
+  "колір без hex": "color without hex"
 }
