@@ -181,10 +181,10 @@ function cloud() {
 /** Головний `home` із приєднаним `member`; `claude` — чи є на головному чинний вхід. */
 function joined(claude: boolean) {
   const get = cloud();
-  const [home, member, grant] = [hex(16), hex(16), hex(16)];
-  new Computers(get(home).kv).add({ device: member, grant, name: "Windows" });
-  new Computers(get(member).kv).settle({ home, grant, name: "Linux" });
-  const refresh = () => get(home).kv.put("grants", [{ id: hex(16), client: "", resource: "", refreshed: Date.now(), refresh: new Uint8Array(32), access: [] }]);
+  const [home, member, grant, by] = [hex(16), hex(16), hex(16), hex(16)];
+  new Computers(get(home).kv).add({ device: member, by, grant, name: "Windows" });
+  new Computers(get(member).kv).settle({ home, by, grant, name: "Linux" });
+  const refresh = () => get(home).kv.put("grants", [{ id: by, client: "", resource: "", refreshed: Date.now(), refresh: new Uint8Array(32), access: [] }]);
   if (claude) refresh();
   return { home: get(home), member: get(member), refresh };
 }
@@ -226,11 +226,9 @@ test("покинутий приєднаний зникає і з перелік�
 
 test("запит на приєднання діє п’ять хвилин", async () => {
   const computers = new Computers(store());
-  const from = { device: hex(16), grant: hex(16), name: "Windows" };
-  const asking = computers.ask(from, null);
-  computers.want(from.device, from.grant);
+  const asking = computers.ask(hex(16), hex(16), "Linux");
   pass(TTL.loginMs - 1);
-  expect([computers.asking(), computers.wanted()?.grant]).toEqual([asking as any, from.grant]);
+  expect(computers.asking()).toEqual(asking);
   pass(1);
-  expect([computers.asking(), computers.wanted()]).toEqual([null, null]);
+  expect(computers.asking()).toBeNull();
 });

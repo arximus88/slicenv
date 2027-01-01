@@ -35,9 +35,10 @@ export type ToApp =
   /** Усі чинні дозволи пристрою, разом із дозволами комп’ютерів, до яких його приєднано. */
   | { t: "grants"; ids: string[] }
   // Далі — лише для застосунку, що назвав `computers` у `hello`.
-  /** Що з приєднанням цього комп’ютера до іншого. `name` — назва іншого, коли приєднано. */
-  | { t: "join"; grant: string; state: JoinState; number?: number; expires_in?: number; name?: string }
-  /** Інший комп’ютер увів код цього: спитати людину. Відповідь запізнилася — теж `auth_gone`. */
+  /**
+   * Claude, підключений до комп’ютера `name`, просить доступ і до цього: у чаті назвали його код.
+   * Відповідь запізнилася — теж `auth_gone`.
+   */
   | { t: "join_request"; id: string; name: string; number: number; expires_in: number }
   /** Комп’ютери, приєднані до цього, і ті, до яких приєднано цей. `name` — назва цього в чаті. */
   | {
@@ -46,9 +47,6 @@ export type ToApp =
       members: { device: string; name: string; online: boolean }[];
       homes: { grant: string; name: string }[];
     };
-
-export type JoinState =
-  | "waiting" | "joined" | "denied" | "expired" | "wrong" | "limited" | "offline" | "outdated" | "self" | "already" | "full";
 
 export type FromApp =
   /** Готові відповіді на час, коли застосунок не підключено. */
@@ -68,9 +66,8 @@ export type FromApp =
   /** `grant` — ідентифікатор нового дозволу, який вигадав застосунок; `null` — відмова. */
   | { t: "auth_reply"; id: string; grant: string | null }
   | { t: "revoke"; ids: string[] }
-  /** SHA-256 коду іншого комп’ютера й новий дозвіл для нього; `null` — більше не чекати. */
-  | { t: "join"; hash: string | null; grant?: string }
-  | { t: "join_reply"; id: string; allow: boolean }
+  /** Відповідь на `join_request`; `grant` — як в `auth_reply`. */
+  | { t: "join_reply"; id: string; grant: string | null }
   /** Прибрати приєднаний комп’ютер. */
   | { t: "remove"; device: string }
   | { t: "name"; name: string };
@@ -97,9 +94,12 @@ export const LIMITS = {
   badKeyRate: 30,
   /** Нових кодів для входу. */
   codeRate: 6,
-  joinRate: 10,
-  /** Комп’ютерів в одному конекторі, разом із головним; стільки ж — до скількох приєднано один. */
+  /** Викликів `add_computer`: коди ще й рахує `Hub`. */
+  addRate: 5,
+  /** Комп’ютерів в одному підключенні Claude, разом із головним. */
   computers: 5,
+  /** До скількох підключень Claude приєднано один комп’ютер. */
+  homes: 10,
 } as const;
 
 export const TIMES = {

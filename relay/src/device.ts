@@ -1,14 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { budget, CODE_MS, type Refusal, tier, today, type Usage, within } from "./access";
 import {
-  choose, type Computer, Computers, find, groupReplies, type Member, ranOn, type Refused, type Status, turnedOff, unknown,
+  asked as askedText, choose, type Computer, Computers, find, groupReplies, type Member, ranOn, REFUSALS, type Refused, type Status, turnedOff,
+  unknown,
 } from "./computers";
 import { Grants, type LoginRequest, type Poll, type Tokens } from "./grants";
 import { bearerHash, declaredLength, fail, fromHex, Rate, readText, refuse, sameHash, sealed, sha256, Signal, toHex } from "./http";
-import { resourceOf, sourceOf, unauthorized } from "./oauth";
-import type { Source } from "./hub";
-import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, type JoinState, LIMITS, MB, PROTOCOL, TIMES, type ToApp } from "./protocol";
-import { LOST, OFFLINE, offlineReply, parseRpc, REFUSED, REVOKED, type Rpc, TIMEOUT } from "./rpc";
+import { ALPHABET, resourceOf, sourceOf, unauthorized } from "./oauth";
+import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, MB, PROTOCOL, TIMES, type ToApp } from "./protocol";
+import { isStateless, LOST, OFFLINE, offlineReply, parseRpc, REFUSED, REVOKED, type Rpc, textReply, TIMEOUT } from "./rpc";
 
 interface Head {
   status: number;
@@ -34,15 +34,10 @@ interface Call {
 /** Запит, який цей об’єкт передав приєднаному комп’ютеру. */
 interface Forward {
   device: string;
-  grant: string;
+  /** Дозвіл Claude тут, від імені якого йде запит. */
+  by: string;
   /** Обриває запит і каже клієнтові чому. */
   stop: (why: string) => void;
-}
-
-/** Що пам’ятає сокет; `source` — звідки він, для лічильників хибних кодів. Живе, доки є з’єднання. */
-interface Attachment {
-  link: string;
-  source?: Source;
 }
 
 interface Upload {
@@ -104,7 +99,7 @@ export class Device extends DurableObject<Env> {
   #device = this.ctx.id.name ?? "";
   #grants = new Grants(this.ctx.storage.kv, this.#device);
   #computers = new Computers(this.ctx.storage.kv);
-  #joins = new Rate(LIMITS.joinRate);
+  #adds = new Rate(LIMITS.addRate);
   #forwards = new Set<Forward>();
   /** Номер останнього переліку комп’ютерів: пізніший не перекриє давніший. */
   #told = 0;
@@ -155,7 +150,7 @@ export class Device extends DurableObject<Env> {
     if (refusal) return refuse(refusal);
     // Хто закріпив цей ідентифікатор без доказу, нічого по собі не лишає.
     if (pinned && !known) await this.ctx.storage.deleteAll();
-    const reply = this.#connect(request, device, await sourceOf(request));
+    const reply = this.#connect(request, device);
     if (reply.status === 101) kv.put("oauth", true);
     return reply;
   }
@@ -175,16 +170,13 @@ export class Device extends DurableObject<Env> {
    */
   async alarm(): Promise<void> {
     if (tier(this.env, this.#device) === "owner") return;
-    const needed = this.#computers.members().length > 0 && this.#grants.ids().length > 0;
-    if (needed || this.ctx.getWebSockets().length > 0) {
+    this.#prune();
+    if (this.#computers.members().length > 0 || this.ctx.getWebSockets().length > 0) {
       await this.ctx.storage.setAlarm(Date.now() + TIMES.abandonedMs);
       return;
     }
     // Не дійшло — інший бік прибере свій запис сам, щойно звернеться.
-    await Promise.allSettled([
-      ...this.#computers.homes().map((h) => this.#peerOf(h.home).memberLeft(this.#device, h.grant)),
-      ...this.#computers.members().map((m) => this.#peerOf(m.device).evict(this.#device, m.grant)),
-    ]);
+    await Promise.allSettled(this.#computers.homes().map((h) => this.#peerOf(h.home).memberLeft(this.#device, h.grant)));
     await this.ctx.storage.deleteAll();
   }
 
@@ -284,7 +276,8 @@ export class Device extends DurableObject<Env> {
       call.finish(REVOKED);
       this.#send(call.link, { t: "cancel", id });
     }
-    for (const forward of this.#forwards) if (gone.includes(forward.grant)) forward.stop(REVOKED);
+    for (const forward of this.#forwards) if (gone.includes(forward.by)) forward.stop(REVOKED);
+    this.#prune();
     if (gone.length > 0 || now.length !== before.length) this.#tell({ t: "grants", ids: now });
   }
 
@@ -306,7 +299,6 @@ export class Device extends DurableObject<Env> {
         this.#tell({ t: "grants", ids: this.#ids() });
         this.#ask();
         this.#askJoin();
-        this.#tellWaiting();
         return this.#sync();
       case "code": {
         const { hash } = frame;
@@ -324,10 +316,11 @@ export class Device extends DurableObject<Env> {
       case "revoke":
         if (Array.isArray(frame.ids)) this.#revoke(frame.ids.map(String));
         return;
-      case "join":
-        return this.#join(frame.hash, frame.grant);
-      case "join_reply":
-        return this.#joinReply(String(frame.id), frame.allow === true);
+      case "join_reply": {
+        const { id, grant } = frame;
+        if (grant !== null && !/^[0-9a-f]{32}$/.test(String(grant))) return;
+        return this.#joinReply(String(id), grant);
+      }
       case "remove":
         return this.#remove(String(frame.device));
       case "name":
@@ -343,59 +336,36 @@ export class Device extends DurableObject<Env> {
 
   /** Справа, на яку відповідь не чекає; невдача не страшна — записи звіряються під час підключення. */
   #later(work: () => Promise<unknown>): void {
-    this.ctx.waitUntil(work().catch(() => {}));
+    this.ctx.waitUntil(Promise.resolve().then(work).catch(() => {}));
   }
 
-  /** Людина ввела на цьому комп’ютері код іншого. Дозвіл `grant` уже вигадав застосунок. */
-  async #join(hash: string | null, grant: string | undefined): Promise<void> {
-    const earlier = this.#computers.stopWanting();
-    if (earlier) this.#later(() => this.#peerOf(earlier.home).joinDropped(this.#device, earlier.grant));
-    if (hash === null) return;
-    if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) || !/^[0-9a-f]{32}$/.test(String(grant))) return;
-    if (!this.#computers.capable || this.#ids().includes(grant!)) return;
-    const say = (state: JoinState) => this.#tell({ t: "join", grant: grant!, state });
-    const source = this.#socket()?.source;
-    if (!source || !this.#joins.hit()) return say("limited");
-    if (this.#computers.homes().length >= LIMITS.computers) return say("full");
-    const found = await this.#hub().redeem(hash, `join:${this.#device}`, source);
-    if ("error" in found) return say(found.error === "wrong" ? "wrong" : "limited");
-    const home = found.device;
-    if (home === this.#device) return say("self");
-    // До запиту: головний може відповісти раніше, ніж повернеться його відповідь.
-    this.#computers.want(home, grant!);
-    const known = this.#computers.homes().find((h) => h.home === home)?.grant ?? null;
-    const me = { device: this.#device, grant: grant!, name: this.#computers.name };
-    const asked = await this.#peerOf(home).joinAsked(me, known).catch((): Refused => "offline");
-    if (typeof asked === "string") {
-      if (this.#computers.wanted()?.grant !== grant) return;
-      this.#computers.stopWanting();
-      return say(asked);
-    }
-    if (this.#computers.waiting(grant!, asked.number, asked.expires)) return this.#tellWaiting();
-    // Тим часом приєднано, відмовлено або людина передумала: в останньому разі питати вже нема чого.
-    if (!this.#computers.allows(home, grant!)) this.#later(() => this.#peerOf(home).joinDropped(this.#device, grant!));
+  /** `add_computer` на головному: код показує комп’ютер, який додають, і там само питають людину. */
+  async #add(by: string, code: unknown): Promise<Refused | { number: number }> {
+    if (!this.#adds.hit()) return "limited";
+    if (this.#computers.members(by).length >= LIMITS.computers - 1) return "full";
+    const typed = typeof code === "string" ? code.slice(0, 100).toUpperCase().replace(/[\s-]/g, "") : "";
+    if (typed.length !== 8 || [...typed].some((c) => !ALPHABET.includes(c))) return "wrong";
+    // Адреса тут — Claude, спільна для всіх людей: хибні коди рахуються самому пристрою.
+    const source = { ip: `device:${this.#device}`, net: `device:${this.#device}` };
+    const found = await this.#hub().redeem(toHex(await sha256(`slicenv-code:${typed}`)), `add:${this.#device}`, source);
+    if ("error" in found) return found.error === "wrong" ? "wrong" : "limited";
+    if (found.device === this.#device) return "self";
+    const known = this.#computers.members(by).find((m) => m.device === found.device)?.grant ?? null;
+    return this.#peerOf(found.device).joinAsked(this.#device, by, this.#computers.name, known);
   }
 
-  #tellWaiting(): void {
-    const wanted = this.#computers.wanted();
-    if (!wanted?.number) return;
-    const expires_in = Math.max(0, Math.round((wanted.expires - Date.now()) / 1000));
-    this.#tell({ t: "join", grant: wanted.grant, state: "waiting", number: wanted.number, expires_in });
-  }
-
-  /** На головному: код був його. Питає людину або каже, чому не можна. */
-  async joinAsked(from: Member, known: string | null): Promise<Refused | { number: number; expires: number }> {
+  /** На комп’ютері, який додають: код був його. Питає людину або каже, чому не можна. */
+  joinAsked(home: string, by: string, name: string, known: string | null): Refused | { number: number } {
     if (!this.#socket() || !this.ctx.storage.kv.get("oauth") || tier(this.env, this.#device) === "denied") return "offline";
     if (!this.#computers.capable) return "outdated";
+    // Головний міг свій запис забути: тоді додають наново, і новий замінить тутешній.
+    if (known !== null && this.#computers.allows(home, by, known)) return "already";
+    if (this.#computers.homes().filter((h) => h.home !== home || h.by !== by).length >= LIMITS.homes) return "full";
     const earlier = this.#computers.asking();
-    const asking = this.#computers.ask(from, known);
-    if (typeof asking === "string") return asking;
-    if (earlier && earlier.device !== from.device) {
-      this.#tell({ t: "auth_gone", id: earlier.id });
-      this.#later(() => this.#peerOf(earlier.device).joinRefused(this.#device, earlier.grant, "expired"));
-    }
+    if (earlier) this.#tell({ t: "auth_gone", id: earlier.id });
+    const { number } = this.#computers.ask(home, by, name);
     this.#askJoin();
-    return { number: asking.number, expires: asking.expires };
+    return { number };
   }
 
   #askJoin(): void {
@@ -405,64 +375,57 @@ export class Device extends DurableObject<Env> {
     this.#tell({ t: "join_request", id, name, number, expires_in: Math.max(0, Math.round((expires - Date.now()) / 1000)) });
   }
 
-  /** На приєднуваному комп’ютері передумали. */
-  joinDropped(device: string, grant: string): void {
+  /** Людина відповіла; `grant` вигадав застосунок. */
+  async #joinReply(id: string, grant: string | null): Promise<void> {
     const asking = this.#computers.asking();
-    if (asking?.device !== device || asking.grant !== grant) return;
+    if (asking?.id !== id || (grant !== null && this.#ids().includes(grant))) return this.#tell({ t: "auth_gone", id });
     this.#computers.stopAsking();
-    this.#tell({ t: "auth_gone", id: asking.id });
-  }
-
-  async #joinReply(id: string, allow: boolean): Promise<void> {
-    const asking = this.#computers.asking();
-    if (asking?.id !== id) return this.#tell({ t: "auth_gone", id });
-    this.#computers.stopAsking();
-    const { device, grant, name } = asking;
-    if (!allow) return this.#peerOf(device).joinRefused(this.#device, grant, "denied").catch(() => {});
-    // Спершу запис приєднаного: доступ дає лише він, тож обрив посередині доступу не лишає.
-    const settled = await this.#peerOf(device).joined(this.#device, grant, this.#computers.name).catch(() => false);
-    if (!settled) return this.#tell({ t: "auth_gone", id });
-    this.#computers.add({ device, grant, name });
+    if (grant === null) return;
+    const { home, by, name } = asking;
+    // Спершу запис тут: доступ дає лише він. Головний відмовив чи мовчить — запису немає.
+    const before = this.#ids();
+    this.#computers.settle({ home, by, grant, name });
+    const added = await this.#peerOf(home).memberAdded({ device: this.#device, by, grant, name: this.#computers.name }).catch(() => false);
+    if (!added) this.#computers.leave((h) => h.grant === grant);
+    this.#changed(before);
+    if (!added) this.#tell({ t: "auth_gone", id });
     await this.#tellComputers();
   }
 
-  joinRefused(home: string, grant: string, state: "denied" | "expired"): void {
-    const wanted = this.#computers.wanted();
-    if (wanted?.home !== home || wanted.grant !== grant) return;
-    this.#computers.stopWanting();
-    this.#tell({ t: "join", grant, state });
-  }
-
-  /** Людина погодилася на головному. `false` — цей комп’ютер уже не чекає. */
-  async joined(home: string, grant: string, name: string): Promise<boolean> {
-    const wanted = this.#computers.wanted();
-    if (wanted?.home !== home || wanted.grant !== grant) return false;
-    const before = this.#ids();
-    this.#computers.stopWanting();
-    this.#computers.settle({ home, grant, name });
-    this.#changed(before);
-    this.#tell({ t: "join", grant, state: "joined", name });
+  /** На головному: людина погодилася на тому комп’ютері. `false` — дозволу Claude вже немає або місця зайнято. */
+  memberAdded(member: Member): boolean {
+    const others = this.#computers.members(member.by).filter((m) => m.device !== member.device);
+    if (!this.#grants.ids().includes(member.by) || others.length >= LIMITS.computers - 1) return false;
+    this.#computers.add(member);
     this.#later(() => this.#tellComputers());
     return true;
   }
 
-  /** На головному прибрали приєднаний комп’ютер. */
+  /** Людина прибрала приєднаний комп’ютер: з усіх підключень Claude до цього. */
   async #remove(device: string): Promise<void> {
-    const member = this.#computers.remove(device);
-    if (member) {
-      this.#cut(device);
-      // Не дійшло — той комп’ютер дізнається, коли підключиться; звідси до нього вже не звернутися.
-      await this.#peerOf(device).evict(this.#device, member.grant).catch(() => {});
-    }
+    this.#evict(this.#computers.remove((m) => m.device === device));
     await this.#tellComputers();
   }
 
-  #cut(device: string): void {
-    for (const forward of this.#forwards) if (forward.device === device) forward.stop(REVOKED);
+  /** Прибирає комп’ютери, додані дозволом, якого вже немає: відкликаним, витісненим чи покинутим. */
+  #prune(): void {
+    const grants = this.#grants.ids();
+    const gone = this.#computers.remove((m) => !grants.includes(m.by));
+    if (gone.length === 0) return;
+    this.#evict(gone);
+    this.#later(() => this.#tellComputers());
   }
 
-  /** Головний прибрав цей комп’ютер або забув про нього. */
-  evict(home: string, grant: string): void {
+  #evict(gone: Member[]): void {
+    for (const { device, by, grant } of gone) {
+      for (const forward of this.#forwards) if (forward.device === device && forward.by === by) forward.stop(REVOKED);
+      // Не дійшло — той комп’ютер дізнається, коли підключиться; звідси до нього вже не звернутися.
+      this.#later(() => this.#peerOf(device).evicted(this.#device, grant));
+    }
+  }
+
+  /** Головний прибрав цей комп’ютер. */
+  evicted(home: string, grant: string): void {
     this.#dropHomes((h) => h.home === home && h.grant === grant);
   }
 
@@ -476,36 +439,47 @@ export class Device extends DurableObject<Env> {
   /** Приєднаний комп’ютер відключився від цього назавжди. */
   async memberLeft(device: string, grant: string): Promise<void> {
     // Виклики, що тривали, той комп’ютер уже завершив сам і назвав причину.
-    if (this.#computers.remove(device, grant)) await this.#tellComputers();
+    if (this.#computers.remove((m) => m.device === device && m.grant === grant).length > 0) await this.#tellComputers();
   }
 
-  /** Приєднаний вітається: підключився, зник зі зв’язку чи змінив назву. `null` — тут його не знають. */
-  greet(device: string, grant: string, name: string): string | null {
-    const known = this.#computers.renameMember(device, grant, name);
-    if (known) this.#later(() => this.#tellComputers());
-    return known ? this.#computers.name : null;
+  /**
+   * Приєднаний вітається: підключився, зник зі зв’язку чи змінив назву. Відповідь — назва цього комп’ютера
+   * й ті з `grants`, які тут знають.
+   */
+  greet(device: string, grants: string[], name: string): { name: string; known: string[] } {
+    this.#prune();
+    const known = this.#computers.members().filter((m) => m.device === device && grants.includes(m.grant)).map((m) => m.grant);
+    if (known.length > 0) {
+      this.#computers.renameMember(device, name);
+      this.#later(() => this.#tellComputers());
+    }
+    return { name: this.#computers.name, known };
   }
 
-  /** Стан для головного. `null` — доступу звідси немає, хай прибере запис. */
-  status(home: string, grant: string, name: string): Status | null {
-    if (!this.#computers.allows(home, grant)) return null;
-    if (this.#computers.renameHome(home, grant, name)) this.#later(() => this.#tellComputers());
+  /** Стан для головного; `grants` — ті з названих, які тут чинні: решту записів він прибирає. */
+  status(home: string, grants: string[], name: string): Status & { grants: string[] } {
+    const known = this.#computers.homes().filter((h) => h.home === home && grants.includes(h.grant)).map((h) => h.grant);
+    if (known.length === 0) return { grants: [], name: "", online: false, offline: "{}" };
+    if (this.#computers.renameHome(home, name)) this.#later(() => this.#tellComputers());
     return {
+      grants: known,
       name: this.#computers.name,
       online: this.#socket() !== null,
       offline: this.ctx.storage.kv.get<string>("offline") ?? "{}",
     };
   }
 
-  /** Стан учасників за ідентифікатором. Хто цього комп’ютера вже не знає, зникає з переліку. */
-  async #statuses(): Promise<Map<string, Status>> {
+  /** Стан приєднаних за пристроєм. Хто цього комп’ютера вже не знає, зникає з переліку. */
+  async #statuses(members: Member[]): Promise<Map<string, Status>> {
     const found = new Map<string, Status>();
     await Promise.all(
-      this.#computers.members().map(async ({ device, grant }) => {
-        const status = await this.#peerOf(device).status(this.#device, grant, this.#computers.name).catch(() => undefined);
-        if (status === null) this.#computers.remove(device, grant);
+      [...new Set(members.map((m) => m.device))].map(async (device) => {
+        const grants = members.filter((m) => m.device === device).map((m) => m.grant);
+        const status = await this.#peerOf(device).status(this.#device, grants, this.#computers.name).catch(() => null);
         if (!status) return;
-        this.#computers.renameMember(device, grant, status.name);
+        this.#computers.remove((m) => m.device === device && grants.includes(m.grant) && !status.grants.includes(m.grant));
+        if (status.grants.length === 0) return;
+        this.#computers.renameMember(device, status.name);
         found.set(device, status);
       }),
     );
@@ -519,11 +493,14 @@ export class Device extends DurableObject<Env> {
   }
 
   async #greetHomes(): Promise<void> {
+    const homes = this.#computers.homes();
     await Promise.all(
-      this.#computers.homes().map(async ({ home, grant }) => {
-        const name = await this.#peerOf(home).greet(this.#device, grant, this.#computers.name).catch(() => undefined);
-        if (name === null) this.#dropHomes((h) => h.home === home && h.grant === grant);
-        else if (name !== undefined) this.#computers.renameHome(home, grant, name);
+      [...new Set(homes.map((h) => h.home))].map(async (home) => {
+        const grants = homes.filter((h) => h.home === home).map((h) => h.grant);
+        const reply = await this.#peerOf(home).greet(this.#device, grants, this.#computers.name).catch(() => null);
+        if (!reply) return;
+        this.#dropHomes((h) => h.home === home && grants.includes(h.grant) && !reply.known.includes(h.grant));
+        this.#computers.renameHome(home, reply.name);
       }),
     );
   }
@@ -531,13 +508,15 @@ export class Device extends DurableObject<Env> {
   async #tellComputers(): Promise<void> {
     if (!this.#computers.capable || !this.#socket()) return;
     const turn = ++this.#told;
-    const statuses = await this.#statuses();
+    const statuses = await this.#statuses(this.#computers.members());
     if (turn !== this.#told) return;
-    const [own, ...members] = this.#computers.list();
+    // Один комп’ютер могли додати кілька чатів: людині він один.
+    const members = this.#computers.members().filter((m, i, all) => all.findIndex((o) => o.device === m.device) === i);
+    const [own, ...others] = this.#computers.list(members);
     this.#tell({
       t: "computers",
       name: own!.name,
-      members: members.map(({ name, member }) => ({ device: member!.device, name, online: statuses.get(member!.device)?.online ?? false })),
+      members: others.map(({ name, member }) => ({ device: member!.device, name, online: statuses.get(member!.device)?.online ?? false })),
       homes: this.#computers.homes().map(({ grant, name }) => ({ grant, name })),
     });
   }
@@ -548,7 +527,7 @@ export class Device extends DurableObject<Env> {
   async #peer(request: Request): Promise<Response> {
     const header = (name: string) => request.headers.get(`x-slicenv-${name}`) ?? "";
     const grant = header("grant");
-    if (tier(this.env, this.#device) === "denied" || !this.#computers.allows(header("home"), grant)) return fail(410, "gone");
+    if (tier(this.env, this.#device) === "denied" || !this.#computers.allows(header("home"), header("by"), grant)) return fail(410, "gone");
     const read = await this.#read(request);
     if (read instanceof Response) return read;
     // Сповіщення йде всім: вимкнений комп’ютер на нього не витрачається.
@@ -556,18 +535,22 @@ export class Device extends DurableObject<Env> {
     return this.#local(request, read.rpc, read.body, grant, decodeURIComponent(header("computer")));
   }
 
-  /** Запит до групи комп’ютерів; `null` — виконати тут, як без неї. */
+  /**
+   * Запит від Claude, чий головний — цей пристрій, коли застосунок підтримує кілька комп’ютерів або їх
+   * уже кілька. `null` — виконати тут, як завжди.
+   */
   async #group(request: Request, rpc: Rpc, body: string, grant: string): Promise<Response | null> {
     const version = request.headers.get("mcp-protocol-version");
     const headers: Record<string, string> = { "cache-control": "no-store" };
     const json = (reply: object) => Response.json(reply, { headers });
     const problem = (why: string, computer?: string) => json(offlineReply(rpc, version, {}, why, computer));
-    const members = this.#computers.members();
+    const members = this.#computers.members(grant);
+    const able = this.#computers.capable;
 
     if (rpc.id === undefined) {
       if (members.length === 0) return null;
       // Чий це номер запиту, знає лише той, хто його виконує: сповіщення отримують усі.
-      const [own, ...others] = this.#computers.list();
+      const [own, ...others] = this.#computers.list(members);
       await Promise.all([
         this.#socket() && this.#local(request, rpc, body, grant, own!.name),
         ...others.map((c) => this.#forward(request, rpc, body, grant, c.member!, c.name)),
@@ -578,36 +561,51 @@ export class Device extends DurableObject<Env> {
     const args = rpc.params?.["arguments"] as Record<string, unknown> | null | undefined;
     const asked = typeof args === "object" && args !== null ? (args["computer"] ?? "") : "";
     const call = rpc.method === "tools/call";
-    const listing = call && rpc.params?.["name"] === "list_computers";
-    // Останній комп’ютер прибрано, а Claude ще пам’ятає інструменти групи.
-    if (members.length === 0 && !listing && !(call && asked !== "")) return null;
+    const own = call && ["list_computers", ...(able ? ["add_computer"] : [])].find((name) => name === rpc.params?.["name"]);
+    const listing = ["initialize", "tools/list", "server/discover"].includes(rpc.method);
+    if (members.length === 0) {
+      // Останній комп’ютер прибрано, а Claude ще пам’ятає інструменти групи.
+      const ours = own || (call && asked !== "") || (able && listing);
+      if (!ours) return null;
+    }
 
     const statuses = async () => {
-      const known = await this.#statuses();
+      const known = await this.#statuses(members);
       const on = (c: Computer) => (c.member ? (known.get(c.member.device)?.online ?? false) : this.#socket() !== null);
-      return { known, list: this.#computers.list().map((c) => ({ ...c, online: on(c) })) };
+      return { known, list: this.#computers.list(this.#computers.members(grant)).map((c) => ({ ...c, online: on(c) })) };
     };
 
-    if (rpc.method === "ping" || listing || ["initialize", "tools/list", "server/discover"].includes(rpc.method)) {
+    if (own || listing || rpc.method === "ping") {
       const refusal = await this.#spend({ requests: 1 });
       // Денна межа головного не стосується приєднаних: у них свої.
-      if (listing && refusal && refusal !== "device-limit") return problem(REFUSED[refusal]);
-      if (rpc.method === "initialize") headers["mcp-session-id"] = crypto.randomUUID();
+      if (own && refusal && (refusal !== "device-limit" || own === "add_computer")) return problem(REFUSED[refusal]);
       if (rpc.method === "ping") return json(offlineReply(rpc, version, {}, ""));
-      const { known, list } = await statuses();
-      if (listing) {
-        const computers = list.map(({ name, online }) => ({ name, online }));
-        const reply = offlineReply(rpc, version, {}, JSON.stringify({ computers })) as { result: Record<string, unknown> };
-        return json({ ...reply, result: { ...reply.result, isError: false, structuredContent: { computers } } });
+      if (own === "add_computer") {
+        const added = await this.#add(grant, args?.["code"]);
+        return typeof added === "string" ? problem(REFUSALS[added]) : json(textReply(rpc, version, askedText(added.number)));
       }
+      const { known, list } = await statuses();
+      if (own) {
+        const computers = list.map(({ name, online }) => ({ name, online }));
+        const reply = textReply(rpc, version, JSON.stringify({ computers }), { computers });
+        // Потоку подій поза запитом тут немає, тож про нові інструменти каже ця відповідь. Клієнт 2026-07-28
+        // таких сповіщень поза підпискою не чекає: його переліки й так мають `ttlMs: 0`.
+        const notify = this.#computers.isStale(grant) && !isStateless(version) && request.headers.get("accept")?.includes("text/event-stream");
+        if (!notify) return json(reply);
+        const text = event({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) + event(reply);
+        return new Response(text, { headers: { ...headers, "content-type": "text/event-stream" } });
+      }
+      if (rpc.method === "initialize") headers["mcp-session-id"] = crypto.randomUUID();
+      if (rpc.method === "tools/list") this.#computers.listRead(grant);
       const saved = list.map((c) => (c.member ? known.get(c.member.device)?.offline : this.ctx.storage.kv.get<string>("offline")) ?? "{}");
-      return json(offlineReply(rpc, version, groupReplies(list, saved), OFFLINE));
+      return json(offlineReply(rpc, version, groupReplies(list, saved, able), OFFLINE));
     }
 
     let target: Computer | undefined;
     if (call && asked !== "") {
-      target = find(this.#computers.list(), asked);
-      if (!target) return problem(unknown(this.#computers.list()));
+      const list = this.#computers.list(members);
+      target = find(list, asked);
+      if (!target) return problem(unknown(list));
     } else {
       const on = (await statuses()).list.filter((c) => c.online);
       if (call && on.length > 1) return problem(choose(on));
@@ -626,7 +624,7 @@ export class Device extends DurableObject<Env> {
   }
 
   /** Передає запит приєднаному комп’ютеру. Рахує й обмежує його той, хто виконує. */
-  async #forward(request: Request, rpc: Rpc, body: string, grant: string, member: Member, name: string): Promise<Response> {
+  async #forward(request: Request, rpc: Rpc, body: string, by: string, member: Member, name: string): Promise<Response> {
     const version = request.headers.get("mcp-protocol-version");
     const answer = (why: string) =>
       rpc.id === undefined
@@ -635,6 +633,7 @@ export class Device extends DurableObject<Env> {
     // Заголовки клієнта сюди не потрапляють, крім `mcp-*`: підробити `x-slicenv-*` не можна.
     const headers = new Headers([...request.headers].filter(([k]) => k.startsWith("mcp-")));
     headers.set("x-slicenv-home", this.#device);
+    headers.set("x-slicenv-by", by);
     headers.set("x-slicenv-grant", member.grant);
     headers.set("x-slicenv-computer", encodeURIComponent(name));
 
@@ -643,7 +642,7 @@ export class Device extends DurableObject<Env> {
     let close: (why?: string) => void = () => {};
     const forward: Forward = {
       device: member.device,
-      grant,
+      by,
       stop: (why) => {
         stopped = why;
         close(why);
@@ -665,9 +664,9 @@ export class Device extends DurableObject<Env> {
     }
     if (response.status === 410) {
       done();
-      this.#computers.remove(member.device, member.grant);
+      this.#computers.remove((m) => m.device === member.device && m.grant === member.grant);
       this.#later(() => this.#tellComputers());
-      return answer(unknown(this.#computers.list()));
+      return answer(unknown(this.#computers.list(this.#computers.members(by))));
     }
     if (!response.body || rpc.id === undefined) {
       done();
@@ -711,7 +710,7 @@ export class Device extends DurableObject<Env> {
 
   // ---------- застосунок ----------
 
-  #connect(request: Request, device: Uint8Array, source?: Source): Response {
+  #connect(request: Request, device: Uint8Array): Response {
     const client = clientHash(request)!;
     const { kv } = this.ctx.storage;
     const pinned = kv.get<Uint8Array>("device");
@@ -723,19 +722,19 @@ export class Device extends DurableObject<Env> {
     if (!previous || !sameHash(previous, client)) kv.put("client", client);
 
     for (const old of this.ctx.getWebSockets()) {
-      const { link } = old.deserializeAttachment() as Attachment;
+      const { link } = old.deserializeAttachment() as { link: string };
       this.#drop(link);
       old.close(CLOSE_REPLACED, "replaced");
     }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ link: crypto.randomUUID(), source } satisfies Attachment);
+    pair[1].serializeAttachment({ link: crypto.randomUUID() });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  #socket(): ({ ws: WebSocket } & Attachment) | null {
+  #socket(): { ws: WebSocket; link: string } | null {
     const ws = this.ctx.getWebSockets().find((s) => s.readyState === WebSocket.OPEN);
-    return ws ? { ws, ...(ws.deserializeAttachment() as Attachment) } : null;
+    return ws ? { ws, link: (ws.deserializeAttachment() as { link: string }).link } : null;
   }
 
   #send(link: string, frame: ToApp | Uint8Array): boolean {
@@ -750,7 +749,7 @@ export class Device extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    const { link } = ws.deserializeAttachment() as Attachment;
+    const { link } = ws.deserializeAttachment() as { link: string };
     let frame: FromApp;
     try {
       if (typeof message !== "string") throw new Error();
@@ -777,7 +776,7 @@ export class Device extends DurableObject<Env> {
   }
 
   webSocketClose(ws: WebSocket, code: number): void {
-    this.#drop((ws.deserializeAttachment() as Attachment).link);
+    this.#drop((ws.deserializeAttachment() as { link: string }).link);
     // 1005, 1006 і 1015 лише описують обрив, надсилати їх не можна.
     if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code);
     else ws.close();
@@ -785,7 +784,7 @@ export class Device extends DurableObject<Env> {
   }
 
   webSocketError(ws: WebSocket): void {
-    this.#drop((ws.deserializeAttachment() as Attachment).link);
+    this.#drop((ws.deserializeAttachment() as { link: string }).link);
     this.#parted();
   }
 
@@ -825,7 +824,7 @@ export class Device extends DurableObject<Env> {
     const read = await this.#read(request);
     if (read instanceof Response) return read;
     const { rpc, body } = read;
-    if (grant !== undefined && this.#computers.grouped) {
+    if (grant !== undefined && (this.#computers.capable || this.#computers.grouped)) {
       const reply = await this.#group(request, rpc, body, grant);
       if (reply) return reply;
     }

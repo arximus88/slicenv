@@ -1,12 +1,11 @@
 //! Кілька комп’ютерів в одному конекторі: приєднання, вибір, відкликання. Застосунки удавані, workerd
 //! справжній.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { HUB } from "../src/access";
-import { choose, ranOn, turnedOff, unknown } from "../src/computers";
+import { asked as askedText, choose, ranOn, REFUSALS, turnedOff, unknown } from "../src/computers";
 import { LIMITS } from "../src/protocol";
 import { OFFLINE, REFUSED, REVOKED } from "../src/rpc";
 import { closeApps, eventData, hex, serve, type Server, sha, until } from "./harness";
-import { BASE, connect, freshIp, newCode, PORT, Shared, startClients, VARS } from "./shared";
+import { BASE, connect, newCode, PORT, refresh, Shared, startClients, VARS } from "./shared";
 
 let server: Server;
 const clients = startClients();
@@ -39,7 +38,7 @@ class Computer extends Shared {
     const login = this.onFrame;
     this.onFrame = (f) => {
       login(f, this);
-      if (f.t === "join_request" && this.joinWith !== "silence") this.send({ t: "join_reply", id: f.id, allow: this.joinWith === "allow" });
+      if (f.t === "join_request" && this.joinWith !== "silence") this.reply(f.id, this.joinWith === "allow");
     };
   }
 
@@ -47,28 +46,39 @@ class Computer extends Shared {
     return (await new Computer(name, extra).connect()) as Computer;
   }
 
-  /** Вводить код іншого комп’ютера й чекає остаточної відповіді. */
-  async enter(code: string): Promise<any> {
-    const grant = hex(16);
-    this.send({ t: "join", hash: sha(`slicenv-code:${code}`), grant });
-    await until(() => this.frames.some((f) => f.t === "join" && f.grant === grant && f.state !== "waiting"));
-    return this.frames.findLast((f) => f.t === "join" && f.grant === grant);
+  reply(id: string, allow: boolean) {
+    this.send({ t: "join_reply", id, grant: allow ? hex(16) : null });
+  }
+
+  async close() {
+    this.ws!.close();
+    await until(() => this.closed !== undefined);
   }
 
   /** Вимикає й чекає, доки головний це побачить. */
   async off(home: Computer) {
     this.ws!.close();
-    await until(() => home.last("computers")?.members.some((m: any) => m.device === this.id && !m.online));
+    await until(() => home.members().some((m: any) => m.device === this.id && !m.online));
   }
 
   members = () => this.last("computers")?.members ?? [];
+  joined = () => this.last("computers")?.homes ?? [];
 }
 
-/** Головний із Claude і приєднані до нього. */
+const add = async (token: string, code: string) => (await tool(token, { code }, "add_computer")) as { content: { text: string }[]; isError: boolean };
+const refusal = async (token: string, code: string) => {
+  const { content, isError } = await add(token, code);
+  return isError ? Object.entries(REFUSALS).find(([, text]) => text === content[0]!.text)?.[0] : "asked";
+};
+
+/** Головний із Claude і додані через чат. */
 async function group(...names: string[]) {
   const [home, ...rest] = await Promise.all(names.map((name) => Computer.on(name)));
   const { access } = await connect(home!);
-  for (const one of rest) expect((await one.enter(await home!.code())).state).toBe("joined");
+  for (const one of rest) {
+    expect(await refusal(access, await one.code())).toBe("asked");
+    await until(() => one.joined().length === 1);
+  }
   await until(() => home!.members().filter((m: any) => m.online).length === rest.length);
   return { home: home!, rest, access };
 }
@@ -82,144 +92,197 @@ const rpc = (token: string, method: string, params: object = {}, init: { signal?
   });
 async function result(reply: Promise<Response>): Promise<any> {
   const text = await (await reply).text();
-  return (text.startsWith("{") ? JSON.parse(text) : eventData(text)[0]).result;
+  return (text.startsWith("{") ? JSON.parse(text) : eventData(text).at(-1)).result;
 }
 const tool = (token: string, args?: object, name = "project_summary") => result(rpc(token, "tools/call", { name, arguments: args }));
 
-test("приєднання: те саме число з обох боків, дозвіл і назви знають обидва", async () => {
+test("додавання через чат, коли головний вимкнений: число в чаті й у вікні, згода лише на новому", async () => {
   const home = await Computer.on("Linux");
-  home.joinWith = "silence";
+  const { access } = await connect(home);
+  await home.close();
   const other = await Computer.on("Windows");
-  const grant = hex(16);
-  other.send({ t: "join", hash: sha(`slicenv-code:${await home.code()}`), grant });
-  await until(() => other.last("join") && home.last("join_request"));
-  const [waiting, asked] = [other.last("join"), home.last("join_request")];
-  expect(waiting).toMatchObject({ grant, state: "waiting", number: asked.number });
-  expect(asked).toMatchObject({ name: "Windows" });
+  other.joinWith = "silence";
+  const code = await other.code();
+  const { content, isError } = await add(access, ` ${code.slice(0, 4).toLowerCase()}-${code.slice(4)}`);
+  await until(() => other.last("join_request"));
+  const asked = other.last("join_request");
+  expect([content[0]!.text, isError]).toEqual([askedText(asked.number), false]);
+  expect(asked.name).toBe("Linux");
   expect(asked.number).toBeWithin(10, 100);
   expect(asked.expires_in).toBeWithin(290, 301);
-  // До згоди — жодних записів.
-  expect(home.members()).toEqual([]);
+  // До згоди доступу немає.
   expect(other.last("grants").ids).toEqual([]);
+  expect((await tool(access, {}, "list_computers")).structuredContent.computers).toEqual([{ name: "Linux", online: false }]);
+  // Запит переживає обрив зв’язку.
+  other.frames = [];
+  await other.close();
+  await other.connect();
+  await until(() => other.last("join_request"));
+  expect(other.last("join_request").id).toBe(asked.id);
 
-  // Обидва перепідключилися: запит і чекання повертаються.
-  for (const app of [home, other]) {
-    app.frames = [];
-    app.ws!.close();
-    await app.connect();
-  }
-  await until(() => home.last("join_request") && other.last("join"));
-  expect([home.last("join_request").id, other.last("join").number]).toEqual([asked.id, asked.number]);
-
-  home.send({ t: "join_reply", id: asked.id, allow: true });
-  await until(() => other.last("join").state === "joined" && home.members().length === 1);
-  expect(other.last("join").name).toBe("Linux");
-  expect(other.last("grants").ids).toEqual([grant]);
-  await until(() => other.last("computers").homes.length === 1);
-  expect(other.last("computers").homes).toEqual([{ grant, name: "Linux" }]);
-  expect(home.members()).toEqual([{ device: other.id, name: "Windows", online: true }]);
+  other.reply(asked.id, true);
+  await until(() => other.joined().length === 1);
+  expect(other.last("grants").ids).toEqual([other.joined()[0].grant]);
+  expect((await tool(access)).from).toBe(other.id);
   // Повторна відповідь уже нічого не робить.
-  home.send({ t: "join_reply", id: asked.id, allow: true });
-  await until(() => home.last("auth_gone"));
+  other.reply(asked.id, true);
+  await until(() => other.last("auth_gone"));
+  expect(other.last("grants").ids.length).toBe(1);
+
+  // Головний дізнається, щойно підключиться.
+  home.frames = [];
+  await home.connect();
+  await until(() => home.members().length === 1);
+  expect(home.members()).toEqual([{ device: other.id, name: "Windows", online: true }]);
+  expect(home.frames.some((f) => f.t === "join_request")).toBe(false);
 });
 
-test("відмова, хибний код, свій код, повторне приєднання, вимкнений і застарілий головний", async () => {
-  const home = await Computer.on("Linux");
-  const other = await Computer.on("Windows");
-  home.joinWith = "deny";
-  expect((await other.enter(await home.code())).state).toBe("denied");
-  expect([home.members(), other.last("grants").ids]).toEqual([[], []]);
+test("відмова, хибний, використаний і свій код, повтор, вимкнений і застарілий комп’ютер", async () => {
+  const [home, other] = [await Computer.on("Linux"), await Computer.on("Windows")];
+  const { access } = await connect(home);
+  other.joinWith = "deny";
+  const code = await other.code();
+  expect(await refusal(access, code)).toBe("asked");
+  await until(() => other.last("join_request"));
+  await Bun.sleep(300);
+  expect([home.members(), other.joined(), other.last("grants").ids]).toEqual([[], [], []]);
+  expect((await tool(access, { computer: "Windows" })).content[0].text).toBe(unknown([{ name: "Linux" }]));
+  // Використаний код — те саме, що хибний.
+  expect(await refusal(access, code)).toBe("wrong");
+  expect(await refusal(access, await home.code())).toBe("self");
 
-  expect((await other.enter(newCode())).state).toBe("wrong");
-  expect((await other.enter(await other.code())).state).toBe("self");
-
-  home.joinWith = "allow";
-  const code = await home.code();
-  expect((await other.enter(code)).state).toBe("joined");
-  expect((await other.enter(code)).state).toBe("wrong");
-  expect((await other.enter(await home.code())).state).toBe("already");
-
-  const gone = await Computer.on("Mac");
+  const again = await connect(await Computer.on("Mac"));
+  other.joinWith = "allow";
+  expect(await refusal(again.access, await other.code())).toBe("asked");
+  await until(() => other.joined().length === 1);
+  expect(await refusal(again.access, await other.code())).toBe("already");
+  const gone = await Computer.on("Інший");
   const late = await gone.code();
-  gone.ws!.close();
-  await until(() => gone.closed !== undefined);
-  expect((await other.enter(late)).state).toBe("offline");
-
+  await gone.close();
+  expect(await refusal(again.access, late)).toBe("offline");
   // Застосунок без приєднання нічого про нього не дізнається.
   const old = (await new Shared().connect()) as Shared;
-  expect((await other.enter(await old.code())).state).toBe("outdated");
+  const third = await connect(await Computer.on("Третій"));
+  expect(await refusal(third.access, await old.code())).toBe("outdated");
   expect(old.frames.filter((f) => ["join_request", "computers"].includes(f.t))).toEqual([]);
 });
 
-test("хибні коди рахуються тими самими лічильниками", async () => {
+test("новий запит замінює попередній", async () => {
   const other = await Computer.on("Windows");
-  const states = [];
-  for (let n = 0; n < HUB.perAttempt; n++) states.push((await other.enter(newCode())).state);
-  expect(states).toEqual([...Array(HUB.perAttempt - 1).fill("wrong"), "limited"]);
-  // І справжній код уже не допоможе: межа — на комп’ютер і на адресу.
-  const home = await Computer.on("Linux");
-  expect((await other.enter(await home.code())).state).toBe("limited");
-});
-
-test("людина передумала: вікно на головному зникає, пізня згода нічого не дає", async () => {
-  const [home, other] = [await Computer.on("Linux"), await Computer.on("Windows")];
-  home.joinWith = "silence";
-  other.send({ t: "join", hash: sha(`slicenv-code:${await home.code()}`), grant: hex(16) });
-  await until(() => other.last("join")?.state === "waiting");
-  const { id } = home.last("join_request");
-  other.send({ t: "join", hash: null });
-  await until(() => home.last("auth_gone")?.id === id);
-  home.frames = [];
-  home.send({ t: "join_reply", id, allow: true });
-  await until(() => home.last("auth_gone"));
+  other.joinWith = "silence";
+  const [first, second] = [await connect(await Computer.on("A")), await connect(await Computer.on("B"))];
+  await add(first.access, await other.code());
+  await until(() => other.last("join_request")?.name === "A");
+  const { id } = other.last("join_request");
+  await add(second.access, await other.code());
+  await until(() => other.last("join_request").name === "B" && other.last("auth_gone")?.id === id);
+  other.reply(id, true);
+  await until(() => other.frames.filter((f) => f.t === "auth_gone").length === 2);
   expect(other.last("grants").ids).toEqual([]);
 });
 
-test("не більше п’яти комп’ютерів", async () => {
-  const home = await Computer.on("1");
-  for (let n = 2; n <= LIMITS.computers; n++) expect((await (await Computer.on(String(n))).enter(await home.code())).state).toBe("joined");
-  expect((await (await Computer.on("6")).enter(await home.code())).state).toBe("full");
-}, 60_000);
-
-test("без приєднаних — ті самі відповіді й кадри, що й без цієї можливості", async () => {
-  const plain = (await new Shared().connect()) as Shared;
-  const able = await Computer.on("Linux");
-  able.offline = plain.offline;
-  able.send({ t: "hello", offline: plain.offline, computers: true, name: "Linux" });
-  const answers = [];
-  for (const app of [plain, able]) {
-    const { access } = await connect(app);
-    app.onFrame = (f) => f.t === "req" && app.answer(f, { body: f.body, keys: Object.keys(f) });
-    const online = [];
-    for (const [method, params] of [
-      ["tools/list", {}], ["initialize", {}], ["ping", {}],
-      ["tools/call", { name: "project_summary", arguments: { computer: "Linux" } }], ["tools/call", { name: "list_computers" }],
-    ] as const) online.push(await (await rpc(access, method, params)).text());
-    app.ws!.close();
-    await until(() => app.closed !== undefined);
-    const off = [];
-    for (const method of ["tools/list", "initialize", "tools/call"]) off.push(await (await rpc(access, method)).text());
-    answers.push({ online, off });
-  }
-  expect(answers[1]).toEqual(answers[0]!);
-  expect(JSON.parse(answers[0]!.off[2]!).result.content).toEqual([{ type: "text", text: OFFLINE }]);
+test("межа спроб add_computer: хибні коди рахуються пристрою, далі не діє й справжній", async () => {
+  const [home, other] = [await Computer.on("Linux"), await Computer.on("Windows")];
+  const { access } = await connect(home);
+  const second = await connect(home);
+  // Без коду чи з неможливим кодом Hub не турбують, але частоту це витрачає.
+  expect(await refusal(access, "0000-0000")).toBe("wrong");
+  const states = [];
+  for (let n = 0; n < LIMITS.addRate - 1; n++) states.push(await refusal(n % 2 ? access : second.access, newCode()));
+  expect(states).toEqual(Array(LIMITS.addRate - 1).fill("wrong"));
+  expect(await refusal(second.access, await other.code())).toBe("limited");
+  expect(other.last("join_request")).toBeUndefined();
+  // Інших людей ця межа не зачіпає.
+  const { access: free } = await connect(await Computer.on("Mac"));
+  expect(await refusal(free, await other.code())).toBe("asked");
 });
 
-test("перелік інструментів групи: аргумент computer, list_computers, пояснення", async () => {
+test("другий дозвіл головного приєднаного комп’ютера не бачить; відкликання свого — прибирає", async () => {
+  const { home, rest: [other], access } = await group("Linux", "Windows");
+  const login = await connect(home);
+  expect((await tool(login.access, {}, "list_computers")).structuredContent.computers).toEqual([{ name: "Linux", online: true }]);
+  expect((await tool(login.access, { computer: "Windows" })).content[0].text).toBe(unknown([{ name: "Linux" }]));
+  expect((await tool(login.access)).from).toBe(home.id);
+  expect((await result(rpc(login.access, "tools/list"))).tools[0].inputSchema.properties).toEqual({});
+
+  // Оновлення токена зв’язку не рве.
+  const next = (await (await refresh(login.login, login.refresh)).json()) as any;
+  expect(await refusal(next.access_token, await other!.code())).toBe("asked");
+  await until(() => other!.joined().length === 2);
+  const renewed = (await (await refresh(login.login, next.refresh_token)).json()) as any;
+  expect((await tool(renewed.access_token, { computer: "Windows" })).from).toBe(other!.id);
+  const grant = other!.last("req").grant;
+  // Людині це один комп’ютер.
+  expect(home.members().length).toBe(1);
+
+  // Відкликання другого входу першого не зачіпає.
+  await login.login.request("/revoke", { method: "POST", body: new URLSearchParams({ token: renewed.access_token }) });
+  await until(() => other!.last("grants").ids.length === 1);
+  expect(other!.last("grants").ids).not.toContain(grant);
+  expect((await tool(access, { computer: "Windows" })).from).toBe(other!.id);
+});
+
+test("не більше п’яти комп’ютерів", async () => {
+  const names = Array.from({ length: LIMITS.computers }, (_, n) => String(n + 1));
+  const { access } = await group(...names);
+  // Частота викликів — на хвилину, а чотири вже були.
+  expect(await refusal(access, await (await Computer.on("6")).code())).toBe("full");
+}, 60_000);
+
+test("старий застосунок: відповіді й кадри ті самі, що й були", async () => {
+  const app = (await new Shared().connect()) as Shared;
+  const { access } = await connect(app);
+  app.onFrame = (f) => f.t === "req" && app.answer(f, { frame: { ...f, id: 0, session: "" } });
+  const body = (method: string, params: object) => JSON.stringify({ jsonrpc: "2.0", id: 7, method, params });
+  for (const [method, params] of [
+    ["tools/list", {}], ["initialize", {}], ["ping", {}], ["tools/call", { name: "project_summary", arguments: { computer: "Linux" } }],
+    ["tools/call", { name: "list_computers" }], ["tools/call", { name: "add_computer", arguments: { code: "ACDE-FGHJ" } }],
+  ] as const) {
+    const [grant] = app.grants;
+    expect((await result(rpc(access, method, params))).frame).toEqual({ t: "req", id: 0, session: "", headers: {}, body: body(method, params), grant });
+  }
+  app.ws!.close();
+  await until(() => app.closed !== undefined);
+  expect(await (await rpc(access, "tools/list")).json()).toEqual({ jsonrpc: "2.0", id: 7, result: app.offline["tools/list"] });
+  expect((await tool(access)).content).toEqual([{ type: "text", text: OFFLINE }]);
+});
+
+test("без приєднаних: нові інструменти є, решта схем і викликів не змінена", async () => {
+  const home = await Computer.on("Linux");
+  const { access } = await connect(home);
+  const { tools } = await result(rpc(access, "tools/list"));
+  expect(tools.slice(0, 2)).toEqual(TOOLS);
+  expect(tools.slice(2).map((t: any) => [t.name, t.annotations.readOnlyHint, t.annotations.destructiveHint])).toEqual([
+    ["list_computers", true, undefined], ["add_computer", false, true],
+  ]);
+  const { instructions, capabilities } = await result(rpc(access, "initialize", { protocolVersion: "2025-06-18" }));
+  expect([instructions, capabilities]).toEqual(["Start.", { tools: { listChanged: true } }]);
+  await tool(access, { plate: 1 });
+  const { computer, body } = home.last("req");
+  expect([computer, JSON.parse(body).params.arguments]).toEqual([undefined, { plate: 1 }]);
+});
+
+test("перелік інструментів групи: аргумент computer, пояснення, сповіщення про зміну", async () => {
   const home = await Computer.on("Linux");
   const other = await Computer.on("Windows", [{ name: "newer_tool", inputSchema: { type: "object", properties: { x: {} }, required: ["x"] } }]);
   const { access } = await connect(home);
-  await other.enter(await home.code());
+  await add(access, await other.code());
   await until(() => home.members().length === 1);
+
+  // Чат зі старим переліком: відповідь каже перечитати його, доки він цього не зробив.
+  const fresh = eventData(await (await rpc(access, "tools/call", { name: "list_computers" })).text());
+  expect(fresh.map((m) => m.method ?? m.id)).toEqual(["notifications/tools/list_changed", 7]);
+  expect((await rpc(access, "tools/call", { name: "list_computers" }, { headers: { "mcp-protocol-version": "2026-07-28" } })).headers.get("content-type")).toContain("json");
+
   const { tools } = await result(rpc(access, "tools/list"));
-  expect(tools.map((t: any) => t.name)).toEqual(["project_summary", "create_upload", "newer_tool", "list_computers"]);
+  expect(tools.map((t: any) => t.name)).toEqual(["project_summary", "create_upload", "newer_tool", "list_computers", "add_computer"]);
   for (const t of tools.slice(0, 3)) {
     expect(t.inputSchema.properties.computer.type).toBe("string");
     expect(t.inputSchema.properties.computer.description).toContain('"Linux", "Windows"');
   }
   expect(tools[2].inputSchema).toMatchObject({ properties: { x: {} }, required: ["x"] });
   expect(tools[1].description).toContain("only on the computer that created them");
-  expect(tools[3].annotations.readOnlyHint).toBe(true);
+  expect((await rpc(access, "tools/call", { name: "list_computers" })).headers.get("content-type")).toContain("json");
 
   const hello = await rpc(access, "initialize", { protocolVersion: "2025-06-18" });
   expect(hello.headers.get("mcp-session-id")).toBeString();
@@ -232,7 +295,7 @@ test("перелік інструментів групи: аргумент compu
   expect(listed.structuredContent).toEqual({ computers: [{ name: "Linux", online: true }, { name: "Windows", online: false }] });
   expect(JSON.parse(listed.content[0].text)).toEqual(listed.structuredContent);
   // Інструмент вимкненого комп’ютера лишається в переліку.
-  expect((await result(rpc(access, "tools/list"))).tools.length).toBe(4);
+  expect((await result(rpc(access, "tools/list"))).tools.length).toBe(5);
 });
 
 test("без computer: один увімкнений — він, кілька — питання, жодного — порада", async () => {
@@ -264,10 +327,10 @@ test("вибір за назвою: без регістру, аргумент д
     expect((await tool(access, { computer })).content[0].text).toBe(unknown([{ name: "Linux" }, { name: "Windows" }]));
   }
   await other!.off(home);
-  const before = home.frames.length;
+  const before = home.frames.filter((f) => f.t === "req").length;
   const off = await tool(access, { computer: "Windows" });
   expect(off).toEqual({ content: [turnedOff("Windows"), ranOn("Windows")].map((text) => ({ type: "text", text })), isError: true });
-  expect(home.frames.length).toBe(before);
+  expect(home.frames.filter((f) => f.t === "req").length).toBe(before);
   // Один увімкнений лишився — він і працює.
   expect((await tool(access)).from).toBe(home.id);
 });
@@ -285,7 +348,7 @@ test("назва — чужий текст: чиститься, однакові
   expect(tools[0].inputSchema.properties.computer.description).toContain(JSON.stringify(name));
   // Назва головного доходить до приєднаних.
   home.send({ t: "name", name: "Майстерня" });
-  await until(() => third!.last("computers").homes[0].name === "Майстерня");
+  await until(() => third!.joined()[0].name === "Майстерня");
 });
 
 /** Застосунок бере виклик і не завершує його. */
@@ -313,17 +376,14 @@ test("відкликання посеред виклику: з боку приє
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += new TextDecoder().decode(chunk.value);
     expect(eventData(text).map((m) => m.result.content[0].text)).toEqual([REVOKED]);
     await until(() => other!.frames.some((f) => f.t === "cancel" && f.id === id));
-    if (by === "claude") {
-      expect((await rpc(access, "tools/call")).status).toBe(401);
-      expect(home.members().length).toBe(1);
-      continue;
-    }
-    await until(() => home.members().length === 0 && other!.last("grants").ids.length === 0 && other!.last("computers").homes.length === 0);
+    if (by === "claude") expect((await rpc(access, "tools/call")).status).toBe(401);
+    await until(() => home.members().length === 0 && other!.last("grants").ids.length === 0 && other!.joined().length === 0);
+    if (by === "claude") continue;
     // Claude ще пам’ятає інструменти групи: назва головного далі працює, іншого — ні.
     expect((await tool(access, { computer: "Linux" })).from).toBe(home.id);
     expect((await tool(access, { computer: "Windows" })).content[0].text).toBe(unknown([{ name: "Linux" }]));
     expect((await tool(access, {}, "list_computers")).structuredContent.computers).toEqual([{ name: "Linux", online: true }]);
-    expect((await result(rpc(access, "tools/list"))).from).toBe(home.id);
+    expect((await result(rpc(access, "tools/list"))).tools[0]).toEqual(TOOLS[0]);
   }
 }, 60_000);
 
@@ -340,8 +400,8 @@ test("відключення без зв’язку: записи звіряют
   expect((await tool(access, { computer: "Windows" })).isError).toBe(true);
 
   // Застосунок забув дозвіл сам і відкликає його, щойно побачить у переліку сервера.
-  expect((await other!.enter(await home.code())).state).toBe("joined");
-  await until(() => home.members().length === 1);
+  expect(await refusal(access, await other!.code())).toBe("asked");
+  await until(() => home.members().length === 1 && other!.last("grants").ids.length === 1);
   other!.send({ t: "revoke", ids: [other!.last("grants").ids[0], grant] });
   await until(() => home.members().length === 0);
 });
@@ -351,7 +411,7 @@ test("до приєднаного не дістатися ззовні: внут
   const [grant] = other!.last("grants").ids;
   const stranger = await Computer.on("Чужий");
   const { access: foreign } = await connect(stranger);
-  const forged = { "x-slicenv-home": home.id, "x-slicenv-grant": grant, "x-slicenv-computer": "Windows" };
+  const forged = { "x-slicenv-home": home.id, "x-slicenv-by": [...home.grants][0], "x-slicenv-grant": grant, "x-slicenv-computer": "Windows" };
   for (const path of ["/peer", `/peer/${other!.id}`, `/peer/${other!.id}/x`, "//peer", "/mcp/../peer"]) {
     for (const token of [access, foreign]) expect((await rpc(token, "tools/call", {}, { headers: forged, path })).status).toBe(404);
   }
@@ -360,7 +420,7 @@ test("до приєднаного не дістатися ззовні: внут
   // Чужий застосунок не прибере й не приєднає нічого від імені інших.
   stranger.send({ t: "remove", device: other!.id });
   stranger.send({ t: "revoke", ids: [grant] });
-  stranger.send({ t: "join_reply", id: hex(16), allow: true });
+  stranger.reply(hex(16), true);
   await until(() => stranger.last("auth_gone"));
   expect((await tool(access, { computer: "Windows" })).from).toBe(other!.id);
 });
