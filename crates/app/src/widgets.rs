@@ -1384,6 +1384,8 @@ pub enum ToastAction {
     ShowSlice { epoch: u64, plate: u32 },
     /// «Перезавантажити»: змінені на диску вихідні файли об’єктів.
     ReloadSources,
+    /// «Прибрати»: комп’ютер, який чат щойно додав до конектора Claude.
+    RemoveComputer { device: u128, news: u64 },
     /// «Розкласти» пластину, на якій забракло місця (документ — за його епохою).
     Arrange { epoch: u64, plate: u32 },
     /// «Скасувати» видалення всіх об’єктів, доки після нього нічого не змінено.
@@ -1398,6 +1400,7 @@ impl ToastAction {
             Self::SliceWarnings => "Показати",
             Self::ShowSlice { .. } => "Переглянути",
             Self::ReloadSources => "Перезавантажити",
+            Self::RemoveComputer { .. } => "Прибрати",
             Self::Arrange { .. } => "Розкласти",
             Self::UndoDeleteAll { .. } => "Скасувати",
             Self::UpdatePlugin => "Оновити плагін",
@@ -1410,6 +1413,22 @@ pub struct Toast {
     pub kind: ToastKind,
     pub text: SharedString,
     pub action: Option<ToastAction>,
+}
+
+impl Toast {
+    /// Сповіщення про доступ чекає на людину: його не витісняють інші, а клік повз кнопку нічого не робить.
+    fn waits(&self) -> bool {
+        matches!(self.action, Some(ToastAction::RemoveComputer { .. }))
+    }
+}
+
+/// Лишає чотири сповіщення: найстаріше з решти зникає. Ті, що чекають на людину, і щойно додане лишаються завжди.
+fn trim_toasts(toasts: &mut Vec<Toast>) {
+    while toasts.len() > 4 {
+        let old = &toasts[..toasts.len() - 1];
+        let Some(index) = old.iter().position(|t| !t.waits()) else { return };
+        toasts.remove(index);
+    }
 }
 
 impl crate::workspace::Workspace {
@@ -1428,6 +1447,11 @@ impl crate::workspace::Workspace {
         self.add_toast(kind, text, None, cx);
     }
 
+    /// Те саме з кнопкою дії.
+    pub(crate) fn toast_with_action_until_closed(&mut self, kind: ToastKind, text: SharedString, action: ToastAction, cx: &mut Context<Self>) {
+        self.add_toast(kind, text, Some(action), cx);
+    }
+
     /// Сповіщення з кнопкою дії; живе довше, щоб її встигнути натиснути.
     pub fn toast_with_action(
         &mut self,
@@ -1443,9 +1467,7 @@ impl crate::workspace::Workspace {
         self.next_toast += 1;
         let id = self.next_toast;
         self.toasts.push(Toast { id, kind, text, action });
-        if self.toasts.len() > 4 {
-            self.toasts.remove(0);
-        }
+        trim_toasts(&mut self.toasts);
         cx.notify();
         id
     }
@@ -1466,6 +1488,14 @@ impl crate::workspace::Workspace {
         .detach();
     }
 
+    fn close_toast(&mut self, id: usize, cx: &mut Context<Self>) {
+        let Some(index) = self.toasts.iter().position(|t| t.id == id) else { return };
+        if let Some(ToastAction::RemoveComputer { device, news }) = self.toasts.remove(index).action {
+            self.saw_computer(&format!("{device:032x}"), news, cx);
+        }
+        cx.notify();
+    }
+
     /// Дія сповіщення `id`: її дають і кнопка, і вся картка. Удруге (клік по кнопці доходить і до
     /// картки) сповіщення вже немає.
     fn run_toast_action(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1474,6 +1504,7 @@ impl crate::workspace::Workspace {
             Some(ToastAction::SliceWarnings) => self.show_after_slice_warnings(window, cx),
             Some(ToastAction::ShowSlice { epoch, plate }) => self.show_sliced_plate(epoch, plate, cx),
             Some(ToastAction::ReloadSources) => self.reload_pending_sources(cx),
+            Some(ToastAction::RemoveComputer { device, .. }) => self.remove_computer(&format!("{device:032x}"), cx),
             Some(ToastAction::UpdatePlugin) => {
                 self.enter_page(crate::workspace::Page::Device, cx);
                 self.obn_update(window, cx);
@@ -1739,7 +1770,7 @@ impl crate::workspace::Workspace {
                     .text_sm()
                     .child(div().pt(px(3.)).child(ui::icon(icon).text_color(color)))
                     .child(div().flex_1().min_w_0().pt(px(1.)).child(t.text.clone()))
-                    .when(t.action.is_some(), |d| {
+                    .when(t.action.is_some() && !t.waits(), |d| {
                         d.cursor_pointer().on_click(
                             cx.listener(move |this, _, window, cx| this.run_toast_action(id, window, cx)),
                         )
@@ -1758,8 +1789,7 @@ impl crate::workspace::Workspace {
                         ui::icon_button(("toast-close", id), IconName::X, "Закрити").on_click(
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.toasts.retain(|t| t.id != id);
-                                cx.notify();
+                                this.close_toast(id, cx);
                             }),
                         ),
                     )
@@ -1822,5 +1852,32 @@ mod preset_label_tests {
                 "Generic PLA @System",
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_toast_about_access_is_not_pushed_out_by_others() {
+        let toast = |id, action| Toast { id, kind: ToastKind::Info, text: "".into(), action };
+        let mut toasts = Vec::new();
+        let mut add = |id, action| {
+            toasts.push(toast(id, action));
+            trim_toasts(&mut toasts);
+            toasts.iter().map(|t| t.id).collect::<Vec<_>>()
+        };
+        add(0, Some(ToastAction::RemoveComputer { device: 1, news: 0 }));
+        for id in 1..9 {
+            add(id, None);
+        }
+        assert_eq!(add(9, Some(ToastAction::SliceWarnings)), [0, 7, 8, 9]);
+        // Таких сповіщень буває й більше за межу, а нове звичайне все одно видно.
+        for id in 10..14 {
+            add(id, Some(ToastAction::RemoveComputer { device: id as u128, news: 0 }));
+        }
+        assert_eq!(add(14, None), [0, 10, 11, 12, 13, 14]);
+        assert_eq!(add(15, None), [0, 10, 11, 12, 13, 15]);
     }
 }

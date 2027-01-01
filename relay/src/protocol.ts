@@ -9,7 +9,8 @@ export const PROTOCOL = "1";
 export type ToApp =
   /** HTTP-запит MCP: тіло — один JSON-RPC, `headers` — лише `mcp-*`. */
   /** `grant` — який дозвіл OAuth звертається; без нього — токен клієнта власного воркера. */
-  | { t: "req"; id: number; session: string; headers: Record<string, string>; body: string; grant?: string }
+  /** `computer` — назва цього комп’ютера в групі: застосунок дописує її до результату інструмента. */
+  | { t: "req"; id: number; session: string; headers: Record<string, string>; body: string; grant?: string; computer?: string }
   /** Клієнт пішов або час вийшов: зупинити роботу. */
   | { t: "cancel"; id: number }
   | { t: "up_begin"; id: number; key: string; size: number | null }
@@ -31,12 +32,29 @@ export type ToApp =
     }
   /** Відповідь запізнилася: входу вже немає. */
   | { t: "auth_gone"; id: string }
-  /** Усі чинні дозволи пристрою. */
-  | { t: "grants"; ids: string[] };
+  /** Усі чинні дозволи пристрою, разом із дозволами комп’ютерів, до яких його приєднано. */
+  | { t: "grants"; ids: string[] }
+  // Далі — лише для застосунку, що назвав `computers` у `hello`.
+  /**
+   * Claude, підключений до комп’ютера `name`, просить доступ і до цього: у чаті назвали його код.
+   * Відповідь запізнилася — теж `auth_gone`.
+   */
+  | { t: "join_request"; id: string; name: string; number: number; expires_in: number }
+  /**
+   * Комп’ютери, приєднані до цього, і ті, до яких приєднано цей. Усі назви — як у чаті: `name` — цього комп’ютера,
+   * `label` — його ж у чаті того комп’ютера. `online: null` — невідомо. `bonds` — зв’язки з комп’ютером, по одному на чат.
+   */
+  | {
+      t: "computers";
+      name: string;
+      members: { device: string; name: string; online: boolean | null; bonds: string[] }[];
+      homes: { grant: string; name: string; label: string }[];
+    };
 
 export type FromApp =
   /** Готові відповіді на час, коли застосунок не підключено. */
-  | { t: "hello"; offline: Record<string, unknown> }
+  /** `computers` — застосунок уміє приєднання; `name` — назва цього комп’ютера. */
+  | { t: "hello"; offline: Record<string, unknown>; computers?: boolean; name?: string }
   | { t: "ack"; id: number }
   | { t: "head"; id: number; status: number; type: string }
   | { t: "data"; id: number; text: string }
@@ -50,7 +68,12 @@ export type FromApp =
   | { t: "code"; hash: string | null }
   /** `grant` — ідентифікатор нового дозволу, який вигадав застосунок; `null` — відмова. */
   | { t: "auth_reply"; id: string; grant: string | null }
-  | { t: "revoke"; ids: string[] };
+  | { t: "revoke"; ids: string[] }
+  /** Відповідь на `join_request`; `grant` — як в `auth_reply`. */
+  | { t: "join_reply"; id: string; grant: string | null }
+  /** Прибрати приєднаний комп’ютер. Підтвердження — `computers` без цих зв’язків, хоч би їх уже й не було. */
+  | { t: "remove"; bonds: string[] }
+  | { t: "name"; name: string };
 
 export const MB = 1024 * 1024;
 export const LIMITS = {
@@ -74,6 +97,12 @@ export const LIMITS = {
   badKeyRate: 30,
   /** Нових кодів для входу. */
   codeRate: 6,
+  /** Викликів `add_computer`: коди ще й рахує `Hub`. */
+  addRate: 5,
+  /** Комп’ютерів в одному підключенні Claude, разом із головним. */
+  computers: 5,
+  /** До скількох підключень Claude приєднано один комп’ютер. */
+  homes: 10,
 } as const;
 
 export const TIMES = {
@@ -83,6 +112,10 @@ export const TIMES = {
   headMs: 15_000,
   /** workerd помічає, що клієнт пішов, лише під час запису: пінг визначає, як швидко зупиниться нарізка. */
   pingMs: 5_000,
+  /** Відповідь іншого об’єкта на коротке запитання. Мовчить — стан невідомий. */
+  peerMs: 3_000,
+  /** Початок відповіді на пересланий виклик: той об’єкт сам чекає застосунок `ackMs` і `headMs`. */
+  forwardMs: 40_000,
   /** Claude чекає інструмент 240 с. */
   requestMs: 230_000,
   uploadIdleMs: 60_000,

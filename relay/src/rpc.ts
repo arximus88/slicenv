@@ -46,9 +46,12 @@ export function parseRpc(text: string): Rpc | null {
   }
 }
 
-/** `offline` — відповіді, які застосунок надіслав під час останнього підключення. */
-export function offlineReply(rpc: Rpc, version: string | null, offline: Record<string, unknown>, why: string): object {
-  const stateless = version !== null && version >= STATELESS;
+/**
+ * `offline` — відповіді, які застосунок надіслав під час останнього підключення. `computer` — рядок про
+ * комп’ютер, якого стосується відмова, коли їх кілька.
+ */
+export function offlineReply(rpc: Rpc, version: string | null, offline: Record<string, unknown>, why: string, computer?: string): object {
+  const stateless = isStateless(version);
   const extra = stateless ? { resultType: "complete" } : {};
   const reply = (result: object) => ({ jsonrpc: "2.0", id: rpc.id, result: { ...result, ...extra } });
   const known = offline[rpc.method];
@@ -71,7 +74,15 @@ export function offlineReply(rpc: Rpc, version: string | null, offline: Record<s
       if (known) return reply(known as object);
       break;
     case "tools/call":
-      return reply({ content: [{ type: "text", text: why }], isError: true });
+      return reply({ content: [why, ...(computer ? [computer] : [])].map((text) => ({ type: "text", text })), isError: true });
   }
   return { jsonrpc: "2.0", id: rpc.id, error: { code: -32000, message: why } };
+}
+
+export const isStateless = (version: string | null) => version !== null && version >= STATELESS;
+
+/** Успішний результат інструмента, який виконує сам сервер. */
+export function textReply(rpc: Rpc, version: string | null, text: string, structuredContent?: object): object {
+  const reply = offlineReply(rpc, version, {}, text) as { result: object };
+  return { ...reply, result: { ...reply.result, isError: false, ...(structuredContent && { structuredContent }) } };
 }

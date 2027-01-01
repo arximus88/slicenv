@@ -1,19 +1,13 @@
 //! Строки: токени, коди й дозволи зі справжнього коду воркера, але з підставним годинником — чекати
 //! годину чи дев’яносто днів у workerd неможливо.
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { CODE_MS } from "../src/access";
+import { Computers, MAX_LABELS } from "../src/computers";
 import { Grants, TTL } from "../src/grants";
+import { TIMES } from "../src/protocol";
+import { cloud, Hub, open, store } from "./cloud";
 import { hex, sha } from "./harness";
-
-// `timingSafeEqual` є лише в workerd.
-(crypto.subtle as any).timingSafeEqual ??= (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b));
-mock.module("cloudflare:workers", () => ({
-  DurableObject: class {
-    constructor(readonly ctx: unknown, readonly env: unknown) {}
-  },
-}));
-const { Hub } = await import("../src/hub");
 
 const RESOURCE = "https://relay.example/mcp";
 const REDIRECT = "https://client.example/callback";
@@ -23,16 +17,6 @@ let now = START;
 const pass = (ms: number) => setSystemTime((now += ms));
 beforeEach(() => void setSystemTime((now = START)));
 afterEach(() => void setSystemTime());
-
-/** Сховище одного пристрою: значення копіюються, як у справжньому. */
-function store() {
-  const data = new Map<string, unknown>();
-  return {
-    get: (key: string) => structuredClone(data.get(key)),
-    put: (key: string, value: unknown) => void data.set(key, structuredClone(value)),
-    delete: (key: string) => data.delete(key),
-  } as any;
-}
 
 /** Вхід до коду OAuth включно. */
 async function approved() {
@@ -145,4 +129,95 @@ test("код входу діє п’ять хвилин", async () => {
     pass(wait);
     expect(await shared.redeem(code, "attempt", from)).toEqual(works ? { device } : { error: "wrong" });
   }
+});
+
+// ---------- кілька комп’ютерів ----------
+
+/** Головний `home` із приєднаним `member`; `claude` — чи є на головному чинний вхід. */
+function joined(claude: boolean) {
+  const get = cloud();
+  const [home, member, grant, by] = [hex(16), hex(16), hex(16), hex(16)];
+  const [session, bond] = [hex(16), hex(16)];
+  new Computers(get(home).kv).add({ device: member, by: session, grant, bond, name: "Windows" });
+  new Computers(get(member).kv).settle({ home, by: session, grant, bond, name: "Linux", label: "Windows" });
+  const refresh = () => get(home).kv.put("grants", [{ id: by, session, client: "", resource: "", refreshed: Date.now(), refresh: new Uint8Array(32), access: [] }]);
+  if (claude) refresh();
+  return { home: get(home), member: get(member), refresh };
+}
+
+test("головний, який 90 днів не вмикали, лишається, доки Claude ходить через нього до інших", async () => {
+  const { home, member, refresh } = joined(true);
+  pass(TIMES.abandonedMs - 1000);
+  refresh();
+  pass(1000);
+  await home.device.alarm();
+  expect([home.wiped, home.alarm]).toEqual([false, now + TIMES.abandonedMs]);
+  // Claude більше не звертається: дозвіл скінчився, і головний зникає, попередивши приєднаного.
+  pass(TIMES.abandonedMs);
+  await home.device.alarm();
+  expect(home.wiped).toBe(true);
+  expect(new Computers(member.kv).homes()).toEqual([]);
+});
+
+test("без входу Claude головний забувається у звичайний строк, а без приєднаних вхід його не рятує", async () => {
+  const { home } = joined(false);
+  await home.device.alarm();
+  expect(home.wiped).toBe(true);
+  const get = cloud();
+  const alone = get(hex(16));
+  alone.kv.put("grants", [{ id: "a", refreshed: now, access: [] }]);
+  await alone.device.alarm();
+  expect(alone.wiped).toBe(true);
+});
+
+test("покинутий приєднаний зникає і з переліку головного; ввімкнений лишається", async () => {
+  const { home, member } = joined(true);
+  open(member);
+  await member.device.alarm();
+  expect([member.wiped, new Computers(home.kv).members().length]).toEqual([false, 1]);
+  member.sockets.pop();
+  await member.device.alarm();
+  expect([member.wiped, new Computers(home.kv).members().length]).toEqual([true, 0]);
+});
+
+test("запит на приєднання діє п’ять хвилин", async () => {
+  const computers = new Computers(store());
+  const asking = computers.ask(hex(16), hex(16), "Linux");
+  pass(TTL.loginMs - 1);
+  expect(computers.asking()).toEqual(asking);
+  pass(1);
+  expect(computers.asking()).toBeNull();
+});
+
+test("історія назв має межу, а звільнена назва не дістається іншому й за нею", () => {
+  const kv = store();
+  const computers = new Computers(kv);
+  const [by, first, second] = [hex(16), hex(16), hex(16)];
+  for (const device of [first, second]) computers.add({ device, by, grant: hex(16), bond: hex(16), name: "PC" });
+  /** Кому коли належала назва. */
+  const owners = new Map<string, string>();
+  const look = () => {
+    for (const { name, member } of computers.list(computers.members())) {
+      const owner = member?.device ?? "";
+      expect(owners.get(name.toLowerCase()) ?? owner).toBe(owner);
+      owners.set(name.toLowerCase(), owner);
+    }
+  };
+  look();
+  for (let n = 0; n < MAX_LABELS * 2; n++) {
+    // Один комп’ютер перебирає назви, зокрема схожі на лічильник, інший бере щойно звільнені.
+    computers.renameMember(first, n % 3 ? `PC ${n}` : `PC ~${n}`);
+    look();
+    computers.renameMember(second, n % 3 ? `PC ${n - 1}` : `PC ~${n + 1}`);
+    look();
+  }
+  expect(kv.get("labels").length).toBeLessThanOrEqual(MAX_LABELS + 3);
+  // Прибраний і доданий знову теж не отримує чужого.
+  for (let n = 0; n < 20; n++) {
+    computers.remove((m) => m.device === (n % 2 ? first : second));
+    look();
+    computers.add({ device: n % 2 ? first : second, by, grant: hex(16), bond: hex(16), name: "PC" });
+    look();
+  }
+  expect(kv.get("labels").length).toBeLessThanOrEqual(MAX_LABELS + 3);
 });

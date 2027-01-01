@@ -6,7 +6,7 @@
 use crate::{
     background,
     claude_view::{self, plain_button, step_button, surface},
-    mcp_preferences::{Details, Mark, Page, copy_button},
+    mcp_preferences::{Ask, Details, Mark, Page, copy_button},
     preferences::{hint, pref_title},
     theme,
     ui::{self, IconName},
@@ -14,7 +14,8 @@ use crate::{
     workspace::Workspace,
 };
 use gpui::{Context, FontWeight, Task, Window, div, prelude::*, px};
-use mcp::oauth::{AccessRequest, Account, Answer, Code, Grant};
+use gpui_component::input::Input;
+use mcp::oauth::{AccessRequest, Account, Answer, Code, Computer, Grant};
 use std::{
     rc::Rc,
     sync::Arc,
@@ -91,7 +92,27 @@ fn receiver(request: &AccessRequest) -> String {
 
 /// Назва застосунку — його власні слова, тож поруч завжди домен.
 fn app_name(client: &str, host: &str) -> String {
+    if host.is_empty() {
+        return client.to_owned();
+    }
     if client.is_empty() || client == host { host.to_owned() } else { format!("{client} ({host})") }
+}
+
+/// Чат у списку підключених: звідки він приходить.
+fn grant_name(grant: &Grant) -> String {
+    match &grant.via {
+        Some(name) => crate::tr_format!("Claude через комп’ютер «{name}»"),
+        None => app_name(&grant.client, &grant.host),
+    }
+}
+
+/// Де людина введе код: від цього залежать пояснення й що копіювати.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodeFor {
+    /// Сторінка входу нового конектора. `aside` — код показано ще й нижче, для чату: головна кнопка там.
+    Login { aside: bool },
+    /// Чат, що вже працює з іншим комп’ютером.
+    Chat,
 }
 
 impl Workspace {
@@ -117,6 +138,28 @@ impl Workspace {
             if request.is_none() {
                 self.toast(ToastKind::Info, crate::i18n::tr("Запит на доступ застарів. Почніть підключення ще раз"), cx);
             }
+        }
+        // Сповіщення є, доки людина не закриє його чи не прибере комп’ютер: зникло інакше — з’явиться знову.
+        let added = account.as_ref().map(|a| a.added()).unwrap_or_default();
+        // Доданий знову — інша новина: старе сповіщення про той самий комп’ютер змінює нове.
+        let action = |c: &Computer| {
+            let device = u128::from_str_radix(&c.device, 16).ok()?;
+            Some(widgets::ToastAction::RemoveComputer { device, news: c.news() })
+        };
+        self.toasts.retain(|t| {
+            !matches!(t.action, Some(widgets::ToastAction::RemoveComputer { .. })) || added.iter().any(|c| action(c) == t.action)
+        });
+        for computer in &added {
+            let Some(action) = action(computer) else { continue };
+            if self.toasts.iter().any(|t| t.action == Some(action)) {
+                continue;
+            }
+            let name = &computer.name;
+            let text = crate::tr_format!("До Claude додано комп’ютер «{name}». Якщо ви цього не робили, приберіть його.");
+            self.toast_with_action_until_closed(ToastKind::Info, text.into(), action, cx);
+        }
+        for name in account.as_ref().map(|a| a.take_removed()).unwrap_or_default() {
+            self.toast(ToastKind::Success, crate::tr_format!("Комп’ютер «{name}» прибрано: Claude більше не має до нього доступу"), cx);
         }
         // Діалог незбережених проєктів важливіший: запит почекає.
         if let Some(request) = &request
@@ -206,9 +249,16 @@ impl Workspace {
 
     fn disconnect_claude(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(account) = self.claude_account(cx) else { return };
+        // Цей комп’ютер відмовляє Claude сам, а про додані знає лише сервер.
+        let waits = !account.online() && !account.computers().is_empty();
         let result = account.disconnect(id);
         self.apply_rights(cx);
         match result {
+            Ok(()) if waits => self.toast(
+                ToastKind::Warning,
+                crate::i18n::tr("Claude відключено від цього комп’ютера. До доданих комп’ютерів доступ зникне, щойно Slicenv підключиться до сервера"),
+                cx,
+            ),
             Ok(()) => self.toast(ToastKind::Success, crate::i18n::tr("Claude відключено: доступу більше немає"), cx),
             Err(err) => {
                 let err = crate::i18n::tr_error(&err);
@@ -218,8 +268,154 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn remove_computer(&mut self, device: &str, cx: &mut Context<Self>) {
+        let Some(account) = self.claude_account(cx) else { return };
+        // Про успіх скаже `watch_access`, коли його підтвердить сервер; доти комп’ютер у списку «прибирається».
+        match account.remove_computer(device) {
+            Ok(true) => {}
+            Ok(false) => self.toast(
+                ToastKind::Warning,
+                crate::i18n::tr("Комп’ютер ще не прибрано: немає зв’язку із сервером. Slicenv повторить це після підключення"),
+                cx,
+            ),
+            Err(err) => {
+                let err = crate::i18n::tr_error(&err);
+                self.toast(ToastKind::Error, crate::tr_format!("Після перезапуску Slicenv видалення комп’ютера не повториться: {err}"), cx);
+            }
+        }
+        // Сповіщення про те, що його додано, більше нема чого пропонувати.
+        let gone = u128::from_str_radix(device, 16).ok();
+        self.toasts.retain(|t| !matches!(t.action, Some(widgets::ToastAction::RemoveComputer { device, .. }) if Some(device) == gone));
+        cx.notify();
+    }
+
+    /// Людина закрила сповіщення про доданий комп’ютер: він їй знайомий.
+    pub(crate) fn saw_computer(&self, device: &str, news: u64, cx: &Context<Self>) {
+        if let Some(account) = self.claude_account(cx) {
+            account.saw(device, news);
+        }
+    }
+
+    pub(crate) fn rename_computer(&mut self, page: &Page, cx: &mut Context<Self>) {
+        let Some(account) = self.claude_account(cx) else { return };
+        match account.set_name(&page.name_input().read(cx).value()) {
+            Ok(()) => page.set_open(Details::RenameComputer, false),
+            Err(err) => {
+                let err = crate::i18n::tr_error(&err);
+                self.toast(ToastKind::Error, crate::tr_format!("Назву не збережено: {err}"), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Комп’ютери, з якими працює Claude через цей: сам цей і додані з чату.
+    fn computers(&self, page: &Page, account: &Account, connected: bool, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let name = account.name();
+        let own = if page.is_open(Details::RenameComputer) {
+            let (save, cancel, enter) = (page.clone(), page.clone(), page.clone());
+            div()
+                // Enter тут зберігає назву, а не закриває налаштування головною дією вікна.
+                .on_action(cx.listener(move |ws, _: &crate::DialogAccept, _, cx| ws.rename_computer(&enter, cx)))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .py(px(4.))
+                .child(div().flex_1().min_w_0().child(widgets::field(page.name_input(), Input::new(page.name_input()), window, cx)))
+                .child(ui::ghost_button("computer-name-cancel", None, "Скасувати").on_click(cx.listener(move |_, _, _, cx| {
+                    cancel.set_open(Details::RenameComputer, false);
+                    cx.notify();
+                })))
+                .child(
+                    plain_button("computer-name-save", Some(IconName::Check), "Зберегти")
+                        .on_click(cx.listener(move |ws, _, _, cx| ws.rename_computer(&save, cx))),
+                )
+        } else {
+            let (page, text) = (page.clone(), name.clone());
+            computer_line(account.label(), crate::i18n::tr("Цей комп’ютер"), connected).child(
+                plain_button("computer-rename", None, "Перейменувати").on_click(cx.listener(move |_, _, window, cx| {
+                    page.name_input().update(cx, |input, cx| {
+                        input.set_value(text.clone(), window, cx);
+                        input.focus(window, cx);
+                    });
+                    page.set_open(Details::RenameComputer, true);
+                    cx.notify();
+                })),
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(pref_title("Комп’ютери"))
+            .child(
+                hint("Один конектор Claude може працювати з кількома комп’ютерами. Назви зі списку бачить Claude. Якщо увімкнено кілька комп’ютерів, чат запитає, з яким із них працювати.")
+                    .whitespace_normal(),
+            )
+            .child(own)
+            .when(account.label() != account.name(), |d| {
+                let (name, label) = (account.name(), account.label());
+                let text = crate::tr_format!("У Claude цей комп’ютер називається «{label}», хоча вказано назву «{name}». Сервер додає номер до назви, яку має або раніше мав інший комп’ютер, а про нову назву дізнається після підключення.");
+                d.child(explained(text).pl(px(24.)))
+            })
+            .children(account.computers().into_iter().enumerate().map(|(i, computer)| {
+                let ask = Ask::RemoveComputer(computer.device.clone());
+                let Computer { device, name, online, removing, .. } = computer;
+                let status = if removing && connected {
+                    "Прибирається"
+                } else if removing {
+                    "Прибирається: Slicenv завершить це після підключення до сервера"
+                } else if !connected {
+                    "Стан невідомий: немає зв’язку із сервером"
+                } else {
+                    match online {
+                        Some(true) => "Увімкнено",
+                        Some(false) => "Вимкнено",
+                        None => "Стан невідомий: сервер не зміг його перевірити",
+                    }
+                };
+                let (open, asked) = (page.clone(), ask.clone());
+                let question = (page.asks(&ask) && !removing).then(|| {
+                    confirm_here(
+                        page,
+                        crate::tr_format!("Прибрати комп’ютер «{name}»?"),
+                        "Claude втратить доступ до нього через цей конектор. Щоб повернути доступ, комп’ютер потрібно буде додати знову.",
+                        "Прибрати",
+                        move |ws, cx| ws.remove_computer(&device, cx),
+                        cx,
+                    )
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(computer_line(name.clone(), crate::i18n::tr(status), online == Some(true) && !removing).when(!removing, |line| {
+                        line.child(
+                            ui::ghost_button(("computer-remove", i), Some(IconName::Unplug), "Прибрати")
+                                .border_1()
+                                .border_color(theme::zed().border_variant)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    open.set_ask(Some(asked.clone()));
+                                    cx.notify();
+                                })),
+                        )
+                    }))
+                    .children(question)
+            }))
+    }
+
+    /// Як додати цей комп’ютер до Claude, який уже працює з іншим.
+    fn join_chat(&self, page: &Page, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
+        let content = div().id("computers-code").flex().flex_col().gap(px(6.)).pl(px(20.));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(page.disclosure("claude-join-chat", "Claude вже працює з іншим комп’ютером", Details::JoinChat, cx))
+            .when(page.is_open(Details::JoinChat), |d| {
+                d.child(content.child(self.code_step(div().flex().flex_col().gap(px(6.)), connected, true, code, CodeFor::Chat, cx)))
+            })
+    }
+
     /// Сторінка «Claude 3D Builds» для спільного сервера.
-    pub(crate) fn shared_relay_preferences(&mut self, page: &Page, cx: &mut Context<Self>) -> gpui::Div {
+    pub(crate) fn shared_relay_preferences(&mut self, page: &Page, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let account = self.claude_account(cx);
         let grants = account.as_ref().map(|a| a.grants()).unwrap_or_default();
         let code = account.as_ref().and_then(|a| a.code());
@@ -227,19 +423,27 @@ impl Workspace {
         facts.chats = grants.len();
         facts.step = current_step(page.marked(Mark::AddressTaken));
         let view = claude_view::view(facts);
+        let login = CodeFor::Login { aside: page.is_open(Details::JoinChat) };
 
         let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
         let body = match view.step {
             // Сервер нікого не приймає: кроки нікуди не приведуть.
             Some(_) if facts.refused => body,
-            Some(current) => body.child(self.shared_steps(page, current, facts.connected, code, cx)),
+            Some(current) => body
+                .child(self.shared_steps(page, current, facts.connected, code.clone(), cx))
+                .child(self.join_chat(page, facts.connected, code, cx)),
             None => body
                 .child(pref_title("Підключені чати"))
                 .child(
                     hint("Дозвіл «Редагувати» дає чату змогу додавати моделі, переміщувати об’єкти та змінювати числові параметри. Без цього дозволу чат може лише переглядати проєкт і запускати нарізку. Розпочати друк із чату неможливо.")
                         .whitespace_normal(),
                 )
-                .children(grants.iter().enumerate().map(|(i, grant)| grant_row(i, grant, facts.connected, cx)))
+                .children(grants.iter().enumerate().map(|(i, grant)| {
+                    // Разом із цим чатом зникнуть і комп’ютери, які він додав.
+                    let warn = grant.via.is_none() && account.as_ref().is_some_and(|a| !a.computers().is_empty());
+                    let own = account.as_ref().map(|a| a.name()).unwrap_or_default();
+                    grant_row(page, i, grant, &own, facts.connected, warn, cx)
+                }))
                 .child(page.disclosure("claude-add-chat", "Підключити ще один чат", Details::AddChat, cx))
                 .when(page.is_open(Details::AddChat), |d| {
                     let url = mcp::oauth::shared_server().connector_url();
@@ -258,9 +462,11 @@ impl Workspace {
                                             .on_click(|_, _, cx| cx.open_url(&add_connector_url())),
                                     ),
                             )
-                            .child(self.code_step(div().flex().flex_col().gap(px(6.)), facts.connected, true, code, cx)),
+                            .child(self.code_step(div().flex().flex_col().gap(px(6.)), facts.connected, true, code.clone(), login, cx)),
                     )
-                }),
+                })
+                .children(account.as_ref().map(|a| self.computers(page, a, facts.connected, window, cx)))
+                .child(self.join_chat(page, facts.connected, code, cx)),
         };
         body.child(self.advanced(page, Vec::new(), cx))
     }
@@ -296,18 +502,30 @@ impl Workspace {
 
         // 2. Код.
         let (step, content) = Self::step(2, current, "Введіть код на сторінці входу");
-        steps.child(step.child(self.code_step(content, connected, current == 2, code, cx)))
+        let login = CodeFor::Login { aside: page.is_open(Details::JoinChat) };
+        steps.child(step.child(self.code_step(content, connected, current == 2, code, login, cx)))
     }
 
-    fn code_step(&self, content: gpui::Div, connected: bool, main: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
+    fn code_step(
+        &self,
+        content: gpui::Div,
+        connected: bool,
+        main: bool,
+        code: Option<Code>,
+        purpose: CodeFor,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let z = theme::zed();
         let request = |label, icon, main| {
             step_button("relay-code", icon, label, main)
                 .on_click(cx.listener(|ws, _, window, cx| ws.request_access_code(window, cx)))
         };
         let content = content.child(
-            hint("Під час підключення Claude відкриє сторінку входу, на якій потрібно ввести код. Код одноразовий і діє 5 хвилин. Не вводьте його в чаті й не передавайте іншим людям.")
-                .whitespace_normal(),
+            hint(match purpose {
+                CodeFor::Login { .. } => "Під час підключення Claude відкриє сторінку входу, на якій потрібно ввести код. Код одноразовий і діє 5 хвилин. Не передавайте його іншим людям.",
+                CodeFor::Chat => "Цей комп’ютер можна додати до конектора, через який Claude працює з іншим комп’ютером. Отримайте код і надішліть його в той чат разом із проханням додати комп’ютер. Після цього тут з’явиться запит на доступ. Код одноразовий і діє 5 хвилин. Не передавайте його іншим людям.",
+            })
+            .whitespace_normal(),
         );
         match code {
             _ if !connected => content.child(
@@ -330,7 +548,13 @@ impl Workspace {
                 .child(div().flex().child(request("Отримати код", IconName::KeyRound, main))),
             Some(Code::Ready { text, until }) => {
                 let left = countdown(until);
-                let copied = text.clone();
+                let (label, copied) = match purpose {
+                    CodeFor::Login { .. } => ("Копіювати код", text.clone()),
+                    CodeFor::Chat => (
+                        "Копіювати повідомлення для чату",
+                        crate::tr_format!("Прошу додати до конектора Slicenv ще один мій комп’ютер. Його код: {text}"),
+                    ),
+                };
                 content
                     .child(
                         div()
@@ -350,7 +574,7 @@ impl Workspace {
                                     .child(text),
                             )
                             .child(
-                                step_button("relay-copy-code", IconName::Copy, "Копіювати код", true).on_click(move |_, _, cx| {
+                                step_button("relay-copy-code", IconName::Copy, label, purpose != CodeFor::Login { aside: true }).on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()));
                                 }),
                             )
@@ -396,13 +620,27 @@ fn value_line(value: String) -> gpui::Div {
 }
 
 /// Підключений чат в один рядок. Що дає «Редагувати», сказано над списком.
-fn grant_row(index: usize, grant: &Grant, connected: bool, cx: &mut Context<Workspace>) -> gpui::Div {
+/// `own` — назва, яку цьому комп’ютеру дала людина, `warn` — спершу перепитати.
+fn grant_row(page: &Page, index: usize, grant: &Grant, own: &str, connected: bool, warn: bool, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = theme::zed();
     let (id, for_edit) = (grant.id.clone(), grant.id.clone());
     let edit = grant.edit;
     let date = crate::library::format_date(UNIX_EPOCH + Duration::from_secs(grant.created));
     let used = last_used(grant.used);
-    div()
+    let ask = Ask::Disconnect(id.clone());
+    let question = page.asks(&ask).then(|| {
+        let id = id.clone();
+        confirm_here(
+            page,
+            crate::i18n::tr("Відключити Claude?"),
+            "Claude втратить доступ і до комп’ютерів, доданих через це підключення. Після повторного входу їх потрібно буде додати знову.",
+            "Відключити",
+            move |ws, cx| ws.disconnect_claude(&id, cx),
+            cx,
+        )
+    });
+    let page = page.clone();
+    let row = div()
         .flex()
         .items_center()
         .gap(px(10.))
@@ -415,7 +653,7 @@ fn grant_row(index: usize, grant: &Grant, connected: bool, cx: &mut Context<Work
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().child(app_name(&grant.client, &grant.host)))
+                .child(div().truncate().child(grant_name(grant)))
                 .child(div().text_xs().text_color(z.text_muted).truncate().child(crate::tr_format!("Підключено {date}, {used}"))),
         )
         .child(
@@ -427,7 +665,77 @@ fn grant_row(index: usize, grant: &Grant, connected: bool, cx: &mut Context<Work
             ui::ghost_button(("claude-disconnect", index), Some(IconName::Unplug), "Відключити")
                 .border_1()
                 .border_color(z.border_variant)
-                .on_click(cx.listener(move |ws, _, _, cx| ws.disconnect_claude(&id, cx))),
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    if warn {
+                        page.set_ask(Some(ask.clone()));
+                        cx.notify();
+                    } else {
+                        ws.disconnect_claude(&id, cx);
+                    }
+                })),
+        );
+    let label = grant.label.as_deref().filter(|label| *label != own);
+    let label = label.map(|label| explained(crate::tr_format!("У цьому чаті цей комп’ютер називається «{label}».")).pl(px(24.)));
+    div().flex().flex_col().child(row).children(label).children(question)
+}
+
+/// Пояснення з підставленими значеннями: вигляд — як у `hint`.
+fn explained(text: String) -> gpui::Div {
+    div().text_xs().text_color(theme::zed().text_muted).whitespace_normal().child(text)
+}
+
+/// Комп’ютер в один рядок: назва, стан і, коли є, дія.
+fn computer_line(name: String, status: String, on: bool) -> gpui::Div {
+    let z = theme::zed();
+    let (icon, color) = if on { (IconName::CircleCheck, z.success) } else { (IconName::Circle, z.text_muted) };
+    div().flex().items_center().gap(px(10.)).py(px(4.)).child(ui::icon(icon).flex_none().text_color(color)).child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(div().truncate().child(name))
+            .child(div().text_xs().text_color(z.text_muted).truncate().child(status)),
+    )
+}
+
+/// Питання просто під рядком, якого воно стосується; вигляд — як у зміні сервера (`mcp_relay`).
+fn confirm_here(
+    page: &Page,
+    title: String,
+    text: &'static str,
+    go_label: &'static str,
+    go: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static,
+    cx: &mut Context<Workspace>,
+) -> gpui::Div {
+    let z = theme::zed();
+    let (cancel, done) = (page.clone(), page.clone());
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .my(px(4.))
+        .p(px(12.))
+        .rounded(px(6.))
+        .bg(z.warning.opacity(0.12))
+        .child(div().font_weight(FontWeight::SEMIBOLD).whitespace_normal().child(title))
+        .child(hint(text).text_color(z.text).whitespace_normal())
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .pt(px(4.))
+                .child(ui::ghost_button("claude-ask-cancel", None, "Скасувати").on_click(cx.listener(move |_, _, _, cx| {
+                    cancel.set_ask(None);
+                    cx.notify();
+                })))
+                .child(plain_button("claude-ask-go", None, go_label).border_color(z.text_muted.opacity(0.5)).on_click(cx.listener(
+                    move |ws, _, _, cx| {
+                        done.set_ask(None);
+                        go(ws, cx);
+                    },
+                ))),
         )
 }
 
@@ -497,7 +805,10 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
         .gap(px(12.))
         .p(px(20.))
         .text_sm()
-        .child(div().whitespace_normal().child(crate::tr_format!("{app} хоче працювати зі Slicenv на цьому комп’ютері.")))
+        .child(div().whitespace_normal().child(match &request.computer {
+            Some(name) => crate::tr_format!("Claude, підключений до комп’ютера «{name}», просить доступ до Slicenv на цьому комп’ютері."),
+            None => crate::tr_format!("{app} хоче працювати зі Slicenv на цьому комп’ютері."),
+        }))
         .child(
             div()
                 .flex()
@@ -519,7 +830,11 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                         .flex_1()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(crate::i18n::tr("Це число має збігатися з числом на сторінці, де ви ввели код.")),
+                        .child(crate::i18n::tr(if request.computer.is_some() {
+                            "Це число має збігатися з числом, яке Claude назвав у чаті."
+                        } else {
+                            "Це число має збігатися з числом на сторінці, де ви ввели код."
+                        })),
                 ),
         )
         .child(access_choice(edit, cx))
@@ -528,7 +843,7 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(fact("Дозвіл отримає", receiver(request)))
+                .when(request.computer.is_none(), |d| d.child(fact("Дозвіл отримає", receiver(request))))
                 .when(!request.country.is_empty(), |d| d.child(fact("Сторінку відкрито", request.country.clone())))
                 .child(fact("Запит діє ще", left)),
         )
@@ -538,9 +853,11 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                 .items_start()
                 .gap(px(8.))
                 .child(div().flex_none().pt(px(3.)).child(ui::icon(IconName::TriangleAlert).text_color(z.warning)))
-                .child(div().flex_1().min_w_0().whitespace_normal().child(crate::i18n::tr(
-                    "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не вводили код або якщо його у вас попросила інша людина.",
-                ))),
+                .child(div().flex_1().min_w_0().whitespace_normal().child(crate::i18n::tr(if request.computer.is_some() {
+                    "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не надсилали код у чат або якщо його у вас попросила інша людина."
+                } else {
+                    "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не вводили код або якщо його у вас попросила інша людина."
+                }))),
         );
     let id = request.id.clone();
     // Без головної дії для Enter: доступ дають лише свідомим кліком.
@@ -573,6 +890,8 @@ mod tests {
         assert_eq!(app_name("Claude", "claude.ai"), "Claude (claude.ai)");
         assert_eq!(app_name("claude.ai", "claude.ai"), "claude.ai");
         assert_eq!(app_name("", "claude.ai"), "claude.ai");
+        // Через інший комп’ютер: домену немає, є назва комп’ютера.
+        assert_eq!(app_name("Claude", ""), "Claude");
         assert_eq!(countdown(Instant::now()), "0:00");
     }
 

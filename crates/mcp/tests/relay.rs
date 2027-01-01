@@ -654,6 +654,57 @@ async fn the_shared_server_reaches_only_confirmed_chats() {
     assert_eq!(worker.frame().await["status"], 403);
 }
 
+/// Кілька комп’ютерів: застосунок каже про себе в `hello`, питає людину й підписує результати.
+#[tokio::test]
+async fn a_joined_computer_signs_its_results() {
+    use mcp::{
+        oauth::{Account, Answer},
+        relay::{Address, start_shared},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+    let account = Arc::new(Account::open(&dir.path().join("mcp-claude.json"), &address).unwrap());
+    account.set_name("Майстерня").unwrap();
+    let link = start_shared(address, account.clone(), host(dir.path(), true), &dir.path().join("u"), || {}).unwrap();
+    let (mut socket, headers) = accept(&listener).await;
+    use futures_util::StreamExt as _;
+    let hello: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!((&hello["computers"], &hello["name"]), (&json!(true), &json!("Майстерня")));
+    // Ці слова воркер каже кожному чатові, зокрема й тому, якому дозволено лише дивитися.
+    for method in ["initialize", "server/discover"] {
+        let text = hello["offline"][method]["instructions"].as_str().unwrap();
+        assert!(text.contains("may have allowed only viewing") && text.contains("To send a model: create_upload"), "{method}: {text}");
+    }
+    let credentials = mcp::relay::Credentials::load_or_create(&dir.path().join("own"), &Address::parse("wss://x.example").unwrap()).unwrap();
+    let mut worker = Worker::after_hello(listener, socket, headers, credentials, link);
+
+    worker.send(json!({"t": "join_request", "id": "j", "name": "Linux", "number": 17, "expires_in": 300})).await;
+    wait(|| account.request().is_some_and(|r| r.computer.as_deref() == Some("Linux") && r.number == 17)).await;
+    account.answer("j", Answer::View).unwrap();
+    let reply = worker.frame().await;
+    let grant = reply["grant"].clone();
+    assert_eq!(reply, json!({"t": "join_reply", "id": "j", "grant": grant}));
+    worker.send(json!({"t": "grants", "ids": [grant]})).await;
+    worker.send(json!({"t": "computers", "name": "Майстерня 2", "members": [{"device": "d", "name": "Mac", "online": null, "bonds": ["b"]}],
+        "homes": [{"grant": grant, "name": "Linux 2", "label": "Майстерня 3"}]})).await;
+    wait(|| account.grants().iter().any(|g| g.via.as_deref() == Some("Linux 2")) && account.computers().len() == 1).await;
+    assert_eq!((account.label().as_str(), account.grants()[0].label.as_deref()), ("Майстерня 2", Some("Майстерня 3")));
+    assert_eq!(account.computers()[0].online, None);
+
+    let call = |name: &str, computer: Value| json!({"t": "req", "id": 9, "session": "", "headers": {}, "grant": grant, "computer": computer,
+        "body": json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}}).to_string()});
+    for (name, computer, signed) in [
+        ("project_summary", json!("Linux \"2\""), true), ("new_project", json!("Linux \"2\""), true), ("project_summary", Value::Null, false),
+    ] {
+        worker.send(call(name, computer)).await;
+        assert_eq!(worker.frame().await["t"], "ack");
+        let reply = worker.finish(9).await.pop().unwrap();
+        let last = reply["result"]["content"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().to_owned();
+        assert_eq!(last == r#"Computer: "Linux \"2\"""#, signed, "{reply}");
+    }
+}
+
 /// Вимкнений чи вичерпаний спільний сервер називає причину, а застосунок не стукає щохвилини.
 #[tokio::test]
 async fn the_shared_server_explains_a_refusal() {

@@ -49,7 +49,13 @@ interface Login extends LoginRequest {
 }
 
 interface Grant {
+  /** Вигадав застосунок. */
   id: string;
+  /**
+   * Вигадав сервер під час обміну коду; оновлення токена його не змінює. До нього прив’язано додані комп’ютери:
+   * `id` підміняє той, хто керує застосунком. Немає в дозволах, виданих до 0.3.0, — див. `session`.
+   */
+  session?: string;
   client: string;
   resource: string;
   refreshed: number;
@@ -92,6 +98,8 @@ export class Grants {
   constructor(
     readonly kv: SyncKvStorage,
     readonly device: string,
+    /** Ідентифікатори, зайняті поза цим переліком: дозволи комп’ютерів, до яких приєднано цей. */
+    readonly taken: () => string[] = () => [],
   ) {}
 
   #grants(): Grant[] {
@@ -111,6 +119,27 @@ export class Grants {
 
   ids(): string[] {
     return this.#grants().map((g) => g.id);
+  }
+
+  /** Вхід, якому належить дозвіл; `undefined` — дозволу вже немає. Давнім дозволам дає його тут. */
+  session(id: string): string | undefined {
+    const grants = this.#grants();
+    const grant = grants.find((g) => g.id === id);
+    if (grant && grant.session === undefined) {
+      grant.session = randomHex(16);
+      this.#save(grants);
+    }
+    return grant?.session;
+  }
+
+  /** Чи чинний ще вхід із таким `session`. */
+  lives(session: string): boolean {
+    return this.#grants().some((g) => g.session === session);
+  }
+
+  /** Чинний дозвіл удруге не видається: новий вхід успадкував би все, що дозволено старому. */
+  #isTaken(id: string): boolean {
+    return this.ids().includes(id) || this.taken().includes(id);
   }
 
   // ---------- вхід ----------
@@ -136,10 +165,10 @@ export class Grants {
     };
   }
 
-  /** `false` — такого входу вже немає. */
+  /** `false` — такого входу вже немає або ідентифікатор дозволу зайнято. */
   decide(id: string, grant: string | null): boolean {
     const login = this.#login();
-    if (!login || login.id !== id || login.grant !== undefined) return false;
+    if (!login || login.id !== id || login.grant !== undefined || (grant !== null && this.#isTaken(grant))) return false;
     this.kv.put("login", { ...login, grant });
     return true;
   }
@@ -182,6 +211,11 @@ export class Grants {
       this.revoke([login.grant]);
       return null;
     }
+    // Схвалили вільний ідентифікатор, а зайняли його вже потім.
+    if (this.#isTaken(login.grant)) {
+      this.kv.delete("login");
+      return null;
+    }
     this.kv.put("login", { ...login, code: { ...login.code, spent: true } });
     const same = (key: string, value: string) => form[key] === undefined || form[key] === value;
     if (
@@ -191,9 +225,11 @@ export class Grants {
     ) return null;
     const { reply, access, refresh } = minted;
     const now = Date.now();
-    const grant: Grant = { id: login.grant, client: login.client.id, resource: login.resource, refreshed: now, refresh, access: [access] };
+    const grant: Grant = {
+      id: login.grant, session: randomHex(16), client: login.client.id, resource: login.resource, refreshed: now, refresh, access: [access],
+    };
     // Понад межу зникає дозвіл, яким найдовше не користувались.
-    const rest = this.#grants().filter((g) => g.id !== grant.id).sort((a, b) => b.refreshed - a.refreshed);
+    const rest = this.#grants().sort((a, b) => b.refreshed - a.refreshed);
     this.#save([grant, ...rest.slice(0, MAX_GRANTS - 1)]);
     return reply;
   }
@@ -237,10 +273,14 @@ export class Grants {
     return grant && grant.resource === resource ? grant.id : null;
   }
 
-  /** Дозвіл, якому належить токен: відкликати може лише той, хто його має. */
+  /**
+   * Дозвіл, якому належить токен: відкликати може лише той, хто його має. Замінений токен оновлення — теж: його
+   * ще можна обміняти, а ідентифікатор дозволу знає лише той, хто мав один із токенів (як у `refresh`).
+   */
   async owner(token: string): Promise<string | null> {
     const hash = await sha256(token);
-    const mine = (g: Grant) => sameHash(g.refresh, hash) || g.access.some((a) => sameHash(a.hash, hash));
+    const id = REFRESH.exec(token)?.[2];
+    const mine = (g: Grant) => g.id === id || g.access.some((a) => sameHash(a.hash, hash));
     return this.#grants().find(mine)?.id ?? null;
   }
 
