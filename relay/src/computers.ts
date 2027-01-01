@@ -2,7 +2,7 @@
 //!
 //! «Головний» — пристрій, чий id вшито в токен Claude. Інший комп’ютер додає чат інструментом
 //! `add_computer` за кодом, який той показує, а згоду дає людина на ньому. Зв’язок належить одному
-//! дозволу головного (`by`): інший чат того самого головного приєднаного комп’ютера не бачить.
+//! входові Claude на головному (`by`): інший чат того самого головного приєднаного комп’ютера не бачить.
 //! Головний пам’ятає учасників, приєднаний — свої «домівки». Доступ дає лише запис приєднаного:
 //! головний без нього нічого не доб’ється, а зайвий запис на будь-якому боці прибирається, щойно це
 //! помічено.
@@ -13,7 +13,7 @@ import { LIMITS } from "./protocol";
 
 /** Зв’язок двох комп’ютерів, однаковий на обох боках. */
 interface Bond {
-  /** Дозвіл Claude на головному, від імені якого додано комп’ютер. */
+  /** Вхід Claude на головному (`session` у grants.ts), від імені якого додано комп’ютер. */
   by: string;
   /** Дозвіл, який вигадав застосунок приєднаного комп’ютера. */
   grant: string;
@@ -45,6 +45,14 @@ export interface Status {
   /** Готові відповіді, як їх зберіг `hello`. */
   offline: string;
 }
+/** Назва, яку вже бачив чат. Останній запис пристрою — чинна, попередні зайнято назавжди. */
+interface Label {
+  /** Порожньо — сам головний. */
+  device: string;
+  /** Назва, як її задав комп’ютер; `label` — вона ж або з номером. */
+  name: string;
+  label: string;
+}
 /** Комп’ютер групи так, як його бачить чат. `member` немає в самого головного. */
 export interface Computer {
   name: string;
@@ -52,6 +60,8 @@ export interface Computer {
 }
 
 const JOIN_MS = 5 * 60_000;
+/** Стільки назв може змінити один комп’ютер; далі чат бачить останню з них. */
+const MAX_LABELS = 30;
 
 /** Назва — чужий текст: один рядок без керівних і невидимих символів, до 40 знаків. */
 export function cleanName(value: unknown): string {
@@ -87,7 +97,7 @@ export class Computers {
 
   // ---------- головний ----------
 
-  /** Приєднані комп’ютери; `by` — лише додані від імені цього дозволу. */
+  /** Приєднані комп’ютери; `by` — лише додані від імені цього входу. */
   members(by?: string): Member[] {
     const all = this.kv.get<Member[]>("members") ?? [];
     return by === undefined ? all : all.filter((m) => m.by === by);
@@ -125,7 +135,7 @@ export class Computers {
     this.kv.put("members", members.map((m) => (m.device === device ? { ...m, name } : m)));
   }
 
-  /** Дозволи, чий Claude ще не перечитував інструментів після зміни групи. */
+  /** Входи, чий Claude ще не перечитував інструментів після зміни групи. */
   #stale(add: string[], read: string[] = []): void {
     const old = this.kv.get<string[]>("stale") ?? [];
     this.kv.put("stale", [...new Set([...old, ...add])].filter((by) => !read.includes(by)).slice(-10));
@@ -139,16 +149,31 @@ export class Computers {
     if (this.isStale(by)) this.#stale([], [by]);
   }
 
-  /** Сам головний і приєднані; однакові назви розрізняє номер. */
+  /**
+   * Сам головний і приєднані; однакові назви розрізняє номер. Назва належить комп’ютеру, доки є хоч один вхід
+   * Claude: звільнену (комп’ютер прибрали чи перейменували) інший не отримає, інакше чат, що її пам’ятає, мовчки
+   * працював би не з тим комп’ютером.
+   */
   list(members: Member[]): Computer[] {
-    const taken = new Set<string>();
-    const unique = (name: string) => {
+    const before = this.kv.get<Label[]>("labels") ?? [];
+    let labels = before;
+    const label = (device: string, name: string) => {
+      const own = labels.filter((l) => l.device === device);
+      const last = own.at(-1);
+      if (last && (last.name === name || own.length >= MAX_LABELS)) return last.label;
       let text = name;
-      for (let n = 2; taken.has(fold(text)); n++) text = `${name} ${n}`;
-      taken.add(fold(text));
+      for (let n = 2; labels.some((l) => l.device !== device && fold(l.label) === fold(text)); n++) text = `${name} ${n}`;
+      labels = [...labels.filter((l) => l.device !== device || fold(l.label) !== fold(text)), { device, name, label: text }];
       return text;
     };
-    return [{ name: unique(this.name) }, ...members.map((member) => ({ name: unique(member.name), member }))];
+    const list = [{ name: label("", this.name) }, ...members.map((member) => ({ name: label(member.device, member.name), member }))];
+    if (labels !== before) this.kv.put("labels", labels);
+    return list;
+  }
+
+  /** Жодного чату немає: пам’ятати назви нікому. */
+  forgetLabels(): void {
+    this.kv.delete("labels");
   }
 
   // ---------- приєднаний ----------

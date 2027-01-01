@@ -289,6 +289,21 @@ test("«Відключити» діє негайно, і на виклик, що
   expect((await call(other.access)).status).toBe(401);
 });
 
+test("/revoke приймає й замінений токен оновлення: його ще можна обміняти", async () => {
+  const app = (await new Shared().connect()) as Shared;
+  for (const spare of ["previous", "lost"] as const) {
+    const { refresh: first, login } = await connect(app);
+    const next = (await (await refresh(login, first)).json()) as any;
+    // Відповідь могла загубитися: тоді клієнт обмінює попередній токен ще раз, а втрачений лишається зайвим.
+    const last = spare === "lost" ? ((await (await refresh(login, first)).json()) as any) : next;
+    const token = spare === "lost" ? next.refresh_token : first;
+    expect((await call(last.access_token)).status).toBe(200);
+    expect((await login.request("/revoke", { method: "POST", body: new URLSearchParams({ token }) })).status).toBe(200);
+    expect((await call(last.access_token)).status).toBe(401);
+    expect((await refresh(login, first)).status).toBe(400);
+  }
+});
+
 test("токен одного пристрою ніколи не веде до іншого", async () => {
   const a = (await new Shared().connect()) as Shared;
   const b = (await new Shared().connect()) as Shared;

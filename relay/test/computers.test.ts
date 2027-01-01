@@ -5,7 +5,7 @@ import { asked as askedText, choose, ranOn, REFUSALS, turnedOff, unknown } from 
 import { LIMITS } from "../src/protocol";
 import { OFFLINE, REFUSED, REVOKED } from "../src/rpc";
 import { closeApps, eventData, hex, serve, type Server, sha, until } from "./harness";
-import { BASE, connect, newCode, PORT, refresh, Shared, startClients, VARS } from "./shared";
+import { BASE, connect, Login, newCode, PORT, refresh, Shared, startClients, VARS } from "./shared";
 
 let server: Server;
 const clients = startClients();
@@ -323,11 +323,20 @@ test("вибір за назвою: без регістру, аргумент д
   expect(JSON.parse(home.last("req").body).params.arguments).toEqual({});
   expect(home.last("req").computer).toBe("Linux");
 
+  const unnamed = async () => {
+    for (const computer of [null, "", "  ", false, 0, [], ["Linux"]]) {
+      const { content, isError } = await tool(access, { computer });
+      expect([content[0].text, isError]).toEqual([unknown([{ name: "Linux" }, { name: "Windows" }]), true]);
+    }
+  };
   for (const computer of ["Mac", 5, {}]) {
     expect((await tool(access, { computer })).content[0].text).toBe(unknown([{ name: "Linux" }, { name: "Windows" }]));
   }
+  await unnamed();
   await other!.off(home);
   const before = home.frames.filter((f) => f.t === "req").length;
+  // Назване не словом — не те саме, що не назване: навіть єдиний увімкнений сам не вибирається.
+  await unnamed();
   const off = await tool(access, { computer: "Windows" });
   expect(off).toEqual({ content: [turnedOff("Windows"), ranOn("Windows")].map((text) => ({ type: "text", text })), isError: true });
   expect(home.frames.filter((f) => f.t === "req").length).toBe(before);
@@ -349,6 +358,74 @@ test("назва — чужий текст: чиститься, однакові
   // Назва головного доходить до приєднаних.
   home.send({ t: "name", name: "Майстерня" });
   await until(() => third!.joined()[0].name === "Майстерня");
+});
+
+test("застосунок повертає id чинного дозволу: новий вхід не відбувається й чужих комп’ютерів не отримує", async () => {
+  const { home, rest: [other], access } = await group("Linux", "Windows");
+  const reply = home.onFrame;
+  const attempt = async (grant: string) => {
+    home.onFrame = (f) => (f.t === "auth_request" ? home.send({ t: "auth_reply", id: f.id, grant }) : reply(f, home));
+    const login = new Login();
+    await login.open();
+    const before = home.frames.length;
+    await login.enter(await home.code());
+    await until(() => home.frames.slice(before).some((f) => f.t === "auth_gone"));
+  };
+  // Дозвіл Claude на цьому комп’ютері й дозвіл на комп’ютері, до якого додано інший.
+  await attempt([...home.grants][0]!);
+  expect((await tool(access, { computer: "Windows" })).from).toBe(other!.id);
+
+  // Дозвіл звільнився, і його видано знову: комп’ютерів попереднього входу в нового немає.
+  const [id] = home.grants;
+  home.send({ t: "revoke", ids: [id] });
+  await until(() => other!.joined().length === 0);
+  home.onFrame = (f) => (f.t === "auth_request" ? home.send({ t: "auth_reply", id: f.id, grant: id }) : reply(f, home));
+  const next = await connect(home);
+  expect((await tool(next.access, {}, "list_computers")).structuredContent.computers).toEqual([{ name: "Linux", online: true }]);
+  expect((await tool(next.access, { computer: "Windows" })).isError).toBe(true);
+});
+
+test("назва належить комп’ютеру: звільнену після прибирання чи перейменування інший не отримує", async () => {
+  const { home, rest: [first, second], access } = await group("PC", "PC", "PC");
+  const names = async () => (await tool(access, {}, "list_computers")).structuredContent.computers.map((c: any) => c.name);
+  expect(await names()).toEqual(["PC", "PC 2", "PC 3"]);
+  home.send({ t: "remove", device: first!.id });
+  await until(() => home.members().length === 1);
+  expect(await names()).toEqual(["PC", "PC 3"]);
+  expect(home.members()[0].name).toBe("PC 3");
+  // Чат пам’ятає прибраний комп’ютер: помилка з чинним переліком, а не інший комп’ютер.
+  expect((await tool(access, { computer: "PC 2" })).content[0].text).toBe(unknown([{ name: "PC" }, { name: "PC 3" }]));
+  expect((await tool(access, { computer: "PC 3" })).from).toBe(second!.id);
+
+  // Перейменовано доданий і сам головний: старі назви не дістаються новому.
+  second!.send({ t: "name", name: "Mac" });
+  await until(() => home.members()[0].name === "Mac");
+  home.send({ t: "name", name: "Майстерня" });
+  await until(() => second!.joined()[0].name === "Майстерня");
+  const third = await Computer.on("PC");
+  expect(await refusal(access, await third.code())).toBe("asked");
+  await until(() => home.members().length === 2);
+  expect(await names()).toEqual(["Майстерня", "Mac", "PC 4"]);
+  for (const computer of ["PC", "PC 2", "PC 3"]) {
+    expect((await tool(access, { computer })).content[0].text).toBe(unknown([{ name: "Майстерня" }, { name: "Mac" }, { name: "PC 4" }]));
+  }
+  // Сам комп’ютер свою колишню назву може повернути.
+  home.send({ t: "name", name: "PC" });
+  await until(() => third.joined()[0].name === "PC");
+  expect((await tool(access, { computer: "PC" })).from).toBe(home.id);
+});
+
+test("без номера пересилаються лише сповіщення", async () => {
+  const { home, rest: [other], access } = await group("Linux", "Windows");
+  const alone = await connect(await Computer.on("Mac"));
+  for (const token of [access, alone.access]) {
+    for (const [method, params] of [["tools/call", { name: "project_summary", arguments: {} }], ["tools/list", {}], ["other/method", {}]] as const) {
+      expect((await rpc(token, method, params, { notify: true })).status).toBe(400);
+    }
+  }
+  expect([home, other!].flatMap((a) => a.frames.filter((f) => f.t === "req"))).toEqual([]);
+  expect((await rpc(access, "notifications/initialized", {}, { notify: true })).status).toBe(202);
+  for (const app of [home, other!]) expect(JSON.parse(app.last("req").body).method).toBe("notifications/initialized");
 });
 
 /** Застосунок бере виклик і не завершує його. */

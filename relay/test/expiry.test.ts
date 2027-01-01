@@ -1,22 +1,13 @@
 //! Строки: токени, коди й дозволи зі справжнього коду воркера, але з підставним годинником — чекати
 //! годину чи дев’яносто днів у workerd неможливо.
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { CODE_MS } from "../src/access";
 import { Computers } from "../src/computers";
 import { Grants, TTL } from "../src/grants";
 import { TIMES } from "../src/protocol";
+import { cloud, Hub, open, store } from "./cloud";
 import { hex, sha } from "./harness";
-
-// `timingSafeEqual` є лише в workerd.
-(crypto.subtle as any).timingSafeEqual ??= (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b));
-mock.module("cloudflare:workers", () => ({
-  DurableObject: class {
-    constructor(readonly ctx: unknown, readonly env: unknown) {}
-  },
-}));
-const { Hub } = await import("../src/hub");
-const { Device } = await import("../src/device");
 
 const RESOURCE = "https://relay.example/mcp";
 const REDIRECT = "https://client.example/callback";
@@ -26,16 +17,6 @@ let now = START;
 const pass = (ms: number) => setSystemTime((now += ms));
 beforeEach(() => void setSystemTime((now = START)));
 afterEach(() => void setSystemTime());
-
-/** Сховище одного пристрою: значення копіюються, як у справжньому. */
-function store() {
-  const data = new Map<string, unknown>();
-  return {
-    get: (key: string) => structuredClone(data.get(key)),
-    put: (key: string, value: unknown) => void data.set(key, structuredClone(value)),
-    delete: (key: string) => data.delete(key),
-  } as any;
-}
 
 /** Вхід до коду OAuth включно. */
 async function approved() {
@@ -152,39 +133,14 @@ test("код входу діє п’ять хвилин", async () => {
 
 // ---------- кілька комп’ютерів ----------
 
-/** Кілька об’єктів пристроїв у пам’яті, що звертаються один до одного, як у хмарі. */
-function cloud() {
-  const all = new Map<string, { device: any; kv: any; sockets: unknown[]; alarm?: number; wiped: boolean }>();
-  const env = { SHARED: "on", DEVICE: { getByName: (id: string) => get(id).device } };
-  const get = (id: string) => {
-    let one = all.get(id);
-    if (!one) {
-      const kv = store();
-      const made = { kv, sockets: [] as unknown[], wiped: false } as any;
-      const storage = {
-        kv,
-        setAlarm: async (at: number) => void (made.alarm = at),
-        deleteAll: async () => {
-          made.wiped = true;
-          for (const key of ["members", "homes", "grants", "grouped", "name", "device"]) kv.delete(key);
-        },
-      };
-      const ctx = { id: { name: id }, storage, getWebSockets: () => made.sockets, waitUntil: () => {} };
-      made.device = new Device(ctx as any, env as any);
-      all.set(id, (one = made));
-    }
-    return one!;
-  };
-  return get;
-}
-
 /** Головний `home` із приєднаним `member`; `claude` — чи є на головному чинний вхід. */
 function joined(claude: boolean) {
   const get = cloud();
   const [home, member, grant, by] = [hex(16), hex(16), hex(16), hex(16)];
-  new Computers(get(home).kv).add({ device: member, by, grant, name: "Windows" });
-  new Computers(get(member).kv).settle({ home, by, grant, name: "Linux" });
-  const refresh = () => get(home).kv.put("grants", [{ id: by, client: "", resource: "", refreshed: Date.now(), refresh: new Uint8Array(32), access: [] }]);
+  const session = hex(16);
+  new Computers(get(home).kv).add({ device: member, by: session, grant, name: "Windows" });
+  new Computers(get(member).kv).settle({ home, by: session, grant, name: "Linux" });
+  const refresh = () => get(home).kv.put("grants", [{ id: by, session, client: "", resource: "", refreshed: Date.now(), refresh: new Uint8Array(32), access: [] }]);
   if (claude) refresh();
   return { home: get(home), member: get(member), refresh };
 }
@@ -216,7 +172,7 @@ test("без входу Claude головний забувається у зви
 
 test("покинутий приєднаний зникає і з переліку головного; ввімкнений лишається", async () => {
   const { home, member } = joined(true);
-  member.sockets.push({ readyState: WebSocket.OPEN, deserializeAttachment: () => ({ link: "" }), send: () => {} });
+  open(member);
   await member.device.alarm();
   expect([member.wiped, new Computers(home.kv).members().length]).toEqual([false, 1]);
   member.sockets.pop();
