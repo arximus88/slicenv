@@ -59,6 +59,10 @@ export class App {
     return `http://127.0.0.1:${this.port}`;
   }
 
+  offline: Record<string, unknown> = { "tools/list": { tools: [{ name: "project_summary" }] } };
+  /** Решта полів `hello`. */
+  hello: Record<string, unknown> = {};
+
   /** Додаткові заголовки підключення. */
   extra: Record<string, string> = {};
 
@@ -89,7 +93,7 @@ export class App {
       ws.onerror = () => reject(new Error("відмова"));
     });
     this.ws = ws;
-    this.send({ t: "hello", offline: { "tools/list": { tools: [{ name: "project_summary" }] } } });
+    this.send({ t: "hello", offline: this.offline, ...this.hello });
     return this;
   }
 

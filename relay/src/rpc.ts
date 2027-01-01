@@ -46,8 +46,11 @@ export function parseRpc(text: string): Rpc | null {
   }
 }
 
-/** `offline` — відповіді, які застосунок надіслав під час останнього підключення. */
-export function offlineReply(rpc: Rpc, version: string | null, offline: Record<string, unknown>, why: string): object {
+/**
+ * `offline` — відповіді, які застосунок надіслав під час останнього підключення. `computer` — рядок про
+ * комп’ютер, якого стосується відмова, коли їх кілька.
+ */
+export function offlineReply(rpc: Rpc, version: string | null, offline: Record<string, unknown>, why: string, computer?: string): object {
   const stateless = version !== null && version >= STATELESS;
   const extra = stateless ? { resultType: "complete" } : {};
   const reply = (result: object) => ({ jsonrpc: "2.0", id: rpc.id, result: { ...result, ...extra } });
@@ -71,7 +74,7 @@ export function offlineReply(rpc: Rpc, version: string | null, offline: Record<s
       if (known) return reply(known as object);
       break;
     case "tools/call":
-      return reply({ content: [{ type: "text", text: why }], isError: true });
+      return reply({ content: [why, ...(computer ? [computer] : [])].map((text) => ({ type: "text", text })), isError: true });
   }
   return { jsonrpc: "2.0", id: rpc.id, error: { code: -32000, message: why } };
 }

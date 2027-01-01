@@ -3,7 +3,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
 import { CODE_MS } from "../src/access";
+import { Computers } from "../src/computers";
 import { Grants, TTL } from "../src/grants";
+import { TIMES } from "../src/protocol";
 import { hex, sha } from "./harness";
 
 // `timingSafeEqual` є лише в workerd.
@@ -14,6 +16,7 @@ mock.module("cloudflare:workers", () => ({
   },
 }));
 const { Hub } = await import("../src/hub");
+const { Device } = await import("../src/device");
 
 const RESOURCE = "https://relay.example/mcp";
 const REDIRECT = "https://client.example/callback";
@@ -145,4 +148,89 @@ test("код входу діє п’ять хвилин", async () => {
     pass(wait);
     expect(await shared.redeem(code, "attempt", from)).toEqual(works ? { device } : { error: "wrong" });
   }
+});
+
+// ---------- кілька комп’ютерів ----------
+
+/** Кілька об’єктів пристроїв у пам’яті, що звертаються один до одного, як у хмарі. */
+function cloud() {
+  const all = new Map<string, { device: any; kv: any; sockets: unknown[]; alarm?: number; wiped: boolean }>();
+  const env = { SHARED: "on", DEVICE: { getByName: (id: string) => get(id).device } };
+  const get = (id: string) => {
+    let one = all.get(id);
+    if (!one) {
+      const kv = store();
+      const made = { kv, sockets: [] as unknown[], wiped: false } as any;
+      const storage = {
+        kv,
+        setAlarm: async (at: number) => void (made.alarm = at),
+        deleteAll: async () => {
+          made.wiped = true;
+          for (const key of ["members", "homes", "grants", "grouped", "name", "device"]) kv.delete(key);
+        },
+      };
+      const ctx = { id: { name: id }, storage, getWebSockets: () => made.sockets, waitUntil: () => {} };
+      made.device = new Device(ctx as any, env as any);
+      all.set(id, (one = made));
+    }
+    return one!;
+  };
+  return get;
+}
+
+/** Головний `home` із приєднаним `member`; `claude` — чи є на головному чинний вхід. */
+function joined(claude: boolean) {
+  const get = cloud();
+  const [home, member, grant] = [hex(16), hex(16), hex(16)];
+  new Computers(get(home).kv).add({ device: member, grant, name: "Windows" });
+  new Computers(get(member).kv).settle({ home, grant, name: "Linux" });
+  const refresh = () => get(home).kv.put("grants", [{ id: hex(16), client: "", resource: "", refreshed: Date.now(), refresh: new Uint8Array(32), access: [] }]);
+  if (claude) refresh();
+  return { home: get(home), member: get(member), refresh };
+}
+
+test("головний, який 90 днів не вмикали, лишається, доки Claude ходить через нього до інших", async () => {
+  const { home, member, refresh } = joined(true);
+  pass(TIMES.abandonedMs - 1000);
+  refresh();
+  pass(1000);
+  await home.device.alarm();
+  expect([home.wiped, home.alarm]).toEqual([false, now + TIMES.abandonedMs]);
+  // Claude більше не звертається: дозвіл скінчився, і головний зникає, попередивши приєднаного.
+  pass(TIMES.abandonedMs);
+  await home.device.alarm();
+  expect(home.wiped).toBe(true);
+  expect(new Computers(member.kv).homes()).toEqual([]);
+});
+
+test("без входу Claude головний забувається у звичайний строк, а без приєднаних вхід його не рятує", async () => {
+  const { home } = joined(false);
+  await home.device.alarm();
+  expect(home.wiped).toBe(true);
+  const get = cloud();
+  const alone = get(hex(16));
+  alone.kv.put("grants", [{ id: "a", refreshed: now, access: [] }]);
+  await alone.device.alarm();
+  expect(alone.wiped).toBe(true);
+});
+
+test("покинутий приєднаний зникає і з переліку головного; ввімкнений лишається", async () => {
+  const { home, member } = joined(true);
+  member.sockets.push({ readyState: WebSocket.OPEN, deserializeAttachment: () => ({ link: "" }), send: () => {} });
+  await member.device.alarm();
+  expect([member.wiped, new Computers(home.kv).members().length]).toEqual([false, 1]);
+  member.sockets.pop();
+  await member.device.alarm();
+  expect([member.wiped, new Computers(home.kv).members().length]).toEqual([true, 0]);
+});
+
+test("запит на приєднання діє п’ять хвилин", async () => {
+  const computers = new Computers(store());
+  const from = { device: hex(16), grant: hex(16), name: "Windows" };
+  const asking = computers.ask(from, null);
+  computers.want(from.device, from.grant);
+  pass(TTL.loginMs - 1);
+  expect([computers.asking(), computers.wanted()?.grant]).toEqual([asking as any, from.grant]);
+  pass(1);
+  expect([computers.asking(), computers.wanted()]).toEqual([null, null]);
 });
