@@ -17,7 +17,9 @@ interface Bond {
   by: string;
   /** Дозвіл, який вигадав застосунок приєднаного комп’ютера. */
   grant: string;
-  /** Назва іншого боку. */
+  /** Покоління зв’язку, вигадане сервером: доданий знову комп’ютер — уже інший зв’язок, і давня команда його не зачепить. */
+  bond: string;
+  /** Назва іншого боку; на приєднаному — та, яку бачить чат. */
   name: string;
 }
 export interface Member extends Bond {
@@ -25,6 +27,8 @@ export interface Member extends Bond {
 }
 export interface Home extends Bond {
   home: string;
+  /** Як цей комп’ютер називається в тому чаті. */
+  label: string;
 }
 /** На приєднуваному: чат назвав його код, людина ще не відповіла. */
 export interface Asking {
@@ -37,7 +41,12 @@ export interface Asking {
 }
 
 /** Чому комп’ютер не додано. */
-export type Refused = "wrong" | "limited" | "self" | "offline" | "outdated" | "already" | "full";
+export type Refused = "wrong" | "limited" | "self" | "failed" | "offline" | "outdated" | "already" | "full";
+/** Назви, які бачить чат: головного й приєднаного. */
+export interface Names {
+  name: string;
+  label: string;
+}
 /** Що приєднаний комп’ютер каже головному про себе. */
 export interface Status {
   name: string;
@@ -45,7 +54,7 @@ export interface Status {
   /** Готові відповіді, як їх зберіг `hello`. */
   offline: string;
 }
-/** Назва, яку вже бачив чат. Останній запис пристрою — чинна, попередні зайнято назавжди. */
+/** Назва, яку вже бачив чат. Останній запис пристрою — чинна, попередні зайнято. */
 interface Label {
   /** Порожньо — сам головний. */
   device: string;
@@ -60,8 +69,12 @@ export interface Computer {
 }
 
 const JOIN_MS = 5 * 60_000;
-/** Стільки назв може змінити один комп’ютер; далі чат бачить останню з них. */
-const MAX_LABELS = 30;
+/**
+ * Стільки назв пам’ятає сервер. Далі кожна нова отримує лічильник, що не повторюється («PC ~17»): такі назви
+ * після звільнення пам’ятати вже не треба. Звичайна назва на `~` з числом не закінчується ніколи.
+ */
+export const MAX_LABELS = 200;
+const COUNTED = /~\d+$/;
 
 /** Назва — чужий текст: один рядок без керівних і невидимих символів, до 40 знаків. */
 export function cleanName(value: unknown): string {
@@ -114,6 +127,8 @@ export class Computers {
   add(member: Member): void {
     const rest = this.members().filter((m) => m.device !== member.device || m.by !== member.by);
     this.kv.put("members", [...rest, { ...member, name: cleanName(member.name) }]);
+    // Той самий комп’ютер міг додати й інший чат: назва в нього одна.
+    this.renameMember(member.device, cleanName(member.name));
     this.kv.put("grouped", true);
     this.#stale([member.by]);
   }
@@ -156,24 +171,35 @@ export class Computers {
    */
   list(members: Member[]): Computer[] {
     const before = this.kv.get<Label[]>("labels") ?? [];
+    const present = this.members().map((m) => m.device);
     let labels = before;
     const label = (device: string, name: string) => {
       const own = labels.filter((l) => l.device === device);
       const last = own.at(-1);
-      if (last && (last.name === name || own.length >= MAX_LABELS)) return last.label;
+      if (last?.name === name) return last.label;
+      const taken = (text: string) => COUNTED.test(text) || labels.some((l) => l.device !== device && fold(l.label) === fold(text));
       let text = name;
-      for (let n = 2; labels.some((l) => l.device !== device && fold(l.label) === fold(text)); n++) text = `${name} ${n}`;
-      labels = [...labels.filter((l) => l.device !== device || fold(l.label) !== fold(text)), { device, name, label: text }];
+      for (let n = 2; taken(text); n++) text = `${name} ${n}`;
+      const mine = (l: Label) => l.device === device && fold(l.label) === fold(text);
+      if (!labels.some(mine) && labels.filter((l) => !COUNTED.test(l.label)).length >= MAX_LABELS) {
+        const count = (this.kv.get<number>("counted") ?? 0) + 1;
+        this.kv.put("counted", count);
+        text = `${name} ~${count}`;
+      }
+      labels = [...labels.filter((l) => !mine(l)), { device, name, label: text }];
       return text;
     };
     const list = [{ name: label("", this.name) }, ...members.map((member) => ({ name: label(member.device, member.name), member }))];
-    if (labels !== before) this.kv.put("labels", labels);
+    // Звільнена назва з лічильником не повториться й без запису.
+    const current = (l: Label) => (l.device === "" || present.includes(l.device)) && labels.findLast((o) => o.device === l.device) === l;
+    if (labels !== before) this.kv.put("labels", labels.filter((l) => !COUNTED.test(l.label) || current(l)));
     return list;
   }
 
   /** Жодного чату немає: пам’ятати назви нікому. */
   forgetLabels(): void {
     this.kv.delete("labels");
+    this.kv.delete("counted");
   }
 
   // ---------- приєднаний ----------
@@ -205,10 +231,10 @@ export class Computers {
   }
 
   /** `true` — назва інша, ніж була. */
-  renameHome(home: string, name: string): boolean {
+  renameHome(home: string, { name, label }: Names): boolean {
     const homes = this.homes();
-    if (!homes.some((h) => h.home === home && h.name !== name)) return false;
-    this.kv.put("homes", homes.map((h) => (h.home === home ? { ...h, name } : h)));
+    if (!homes.some((h) => h.home === home && (h.name !== name || h.label !== label))) return false;
+    this.kv.put("homes", homes.map((h) => (h.home === home ? { ...h, name, label } : h)));
     return true;
   }
 
@@ -243,6 +269,17 @@ export const choose = (on: { name: string }[]) =>
   `Slicenv is on at several computers: ${names(on)}. Do not guess: ask the user which one to use, then repeat the call with an extra string ` +
   `argument "computer", for example ${JSON.stringify({ computer: on[0]?.name })}. It is accepted even if the tool schema you have does not list it.`;
 
+/** Стан декого з них невідомий: вибрати за людину не можна, навіть коли з решти ввімкнений один. */
+export const unsure = (list: { name: string; online: boolean | null }[]) => {
+  const silent = names(list.filter((c) => c.online === null));
+  return (
+    `Сервер не зміг дізнатися, чи ввімкнено Slicenv на: ${silent}. Комп’ютери цього конектора: ${names(list)}. Запитайте в людини, на якому ` +
+    `працювати, і повторіть виклик, додавши до аргументів інструмента рядок computer з назвою. / ` +
+    `The server could not find out whether Slicenv is on at: ${silent}. Computers of this connector: ${names(list)}. Do not guess: ask the user which ` +
+    `one to use, then repeat the call with an extra string argument "computer", for example ${JSON.stringify({ computer: list[0]?.name })}.`
+  );
+};
+
 /** Відповідь `add_computer`, коли людину вже спитали. */
 export const asked = (number: number) =>
   `На комп’ютері, код якого введено, відкрито вікно з числом ${number}. Назвіть людині це число: вона має звірити його й натиснути ` +
@@ -260,6 +297,9 @@ export const REFUSALS: Record<Refused, string> = {
   self:
     "Це код комп’ютера, до якого цей конектор уже підключено. Потрібен код іншого комп’ютера. / " +
     "This is the code of the computer this connector already uses. The code of the other computer is needed.",
+  failed:
+    "Сервер не зміг спитати той комп’ютер. Якщо там з’явилося вікно згоди, його потрібно відхилити, отримати новий код і повторити. / " +
+    "The server could not ask that computer. If a permission window appeared there, the user should deny it, get a new code and try again.",
   offline:
     "Slicenv на тому комп’ютері не на зв’язку. Попросіть людину перевірити там зв’язок і отримати новий код. / " +
     "Slicenv on that computer is not connected. Ask the user to check the connection there and get a new code.",
@@ -288,7 +328,7 @@ const OWN_TOOLS = [
   {
     name: "list_computers",
     title: "List computers",
-    description: "List the computers with Slicenv that this connector reaches, and whether each one is on.",
+    description: 'List the computers with Slicenv that this connector reaches, and whether each one is on ("unknown": the server could not find out).',
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { title: "List computers", readOnlyHint: true, openWorldHint: false },
   },

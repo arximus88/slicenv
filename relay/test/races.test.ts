@@ -1,7 +1,7 @@
 //! Що може статися під час `await`: відключення, нове підключення, повторна відповідь. Годинник звичайний,
 //! об’єкти в пам’яті — порядок подій задає тест.
 import { expect, test } from "bun:test";
-import { Computers } from "../src/computers";
+import { Computers, REFUSALS, unsure } from "../src/computers";
 import { REVOKED } from "../src/rpc";
 import { cloud, type Node, open } from "./cloud";
 import { hex, sha } from "./harness";
@@ -22,8 +22,8 @@ function grant(node: Node, extra: object = { session: hex(16) }) {
 }
 
 const message = (args: object = {}, name = "project_summary") => JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args } });
-const call = (node: Node, token: string, body: BodyInit = message()): Promise<Response> =>
-  node.device.fetch(new Request(URL_MCP, { method: "POST", headers: { authorization: `Bearer ${token}` }, body, duplex: "half" } as RequestInit));
+const call = (node: Node, token: string, body: BodyInit = message(), signal?: AbortSignal): Promise<Response> =>
+  node.device.fetch(new Request(URL_MCP, { method: "POST", signal, headers: { authorization: `Bearer ${token}` }, body, duplex: "half" } as RequestInit));
 const text = async (reply: Response) => ((await reply.json()) as any).result.content[0].text;
 const requests = (node: Node) => node.frames.filter((f) => f.t === "req");
 
@@ -31,17 +31,17 @@ const requests = (node: Node) => node.frames.filter((f) => f.t === "req");
 async function pair() {
   const on = { spend: () => {} };
   const get = cloud({ spend: async () => (on.spend(), true) });
-  const [homeId, otherId, link] = [hex(16), hex(16), hex(16)];
+  const [homeId, otherId, link, bond] = [hex(16), hex(16), hex(16), hex(16)];
   const [home, other] = [get(homeId), get(otherId)];
   const claude = grant(home);
-  new Computers(home.kv).add({ device: otherId, by: claude.by, grant: link, name: "Windows" });
-  new Computers(other.kv).settle({ home: homeId, by: claude.by, grant: link, name: "Linux" });
+  new Computers(home.kv).add({ device: otherId, by: claude.by, grant: link, bond, name: "Windows" });
+  new Computers(other.kv).settle({ home: homeId, by: claude.by, grant: link, bond, name: "Linux", label: "Windows" });
   const [send, sendOther] = [open(home), open(other)];
   for (const [node, tell, name] of [[home, send, "Linux"], [other, sendOther, "Windows"]] as const) {
     node.kv.put("oauth", true);
     await tell({ t: "hello", offline: TOOLS, computers: true, name });
   }
-  return { on, get, home, other, homeId, otherId, link, claude, send, sendOther };
+  return { on, get, bond, home, other, homeId, otherId, link, claude, send, sendOther };
 }
 
 test("відключення, доки йде тіло запиту: застосунок виклику не отримує", async () => {
@@ -102,11 +102,100 @@ test("відключення, доки перевіряється код: люд
   expect(other.frames.some((f) => f.t === "join_request")).toBe(false);
 });
 
+test("запит скасовано, доки сервер рахує витрати: застосунок його не отримує", async () => {
+  for (const [computer, by] of [["Linux", "client"], ["Windows", "client"], ["Windows", "home"]] as const) {
+    const { on, home, other, claude, send } = await pair();
+    // Звістка про відключення ще в дорозі: той комп’ютер знає лише про обрив самого запиту.
+    other.stub["evicted"] = () => new Promise(() => {});
+    const client = new AbortController();
+    on.spend = () => {
+      on.spend = () => {};
+      if (by === "client") client.abort();
+      else void send({ t: "revoke", ids: [claude.id] });
+    };
+    for (const node of [home, other]) node.kv.delete("day");
+    await call(home, claude.token, message({ computer }), client.signal).catch(() => {});
+    await Bun.sleep(5);
+    expect([...requests(home), ...requests(other)]).toEqual([]);
+  }
+
+  // Власний воркер: той самий шлях без дозволів.
+  let spend = () => {};
+  const own = cloud({ spend: async () => (spend(), true) })(hex(16));
+  own.kv.put("client", hash("token"));
+  open(own);
+  const client = new AbortController();
+  spend = () => client.abort();
+  const request = new Request(`https://relay.example/mcp/${own.device.ctx.id.name}`, {
+    method: "POST", signal: client.signal, headers: { authorization: "Bearer token" }, body: message(),
+  });
+  await own.device.fetch(request).catch(() => {});
+  expect(requests(own)).toEqual([]);
+});
+
+test("стан доданого невідомий: вибору за людину немає, перелік каже «невідомо»", async () => {
+  for (const broken of [() => Promise.reject(new Error("обрив")), () => new Promise(() => {})]) {
+    const { home, other, claude } = await pair();
+    other.stub["status"] = broken;
+    const unknown = [{ name: "Linux", online: true }, { name: "Windows", online: null }];
+    expect(await text(await call(home, claude.token))).toBe(unsure(unknown));
+    const listed = (await (await call(home, claude.token, message({}, "list_computers"))).json()) as any;
+    expect(listed.result.structuredContent.computers).toEqual([{ name: "Linux", online: true }, { name: "Windows", online: "unknown" }]);
+    // Сам головний вимкнений: «нікого немає» — теж припущення.
+    const [ws] = home.sockets.splice(0);
+    expect(await text(await call(home, claude.token))).toBe(unsure([{ name: "Linux", online: false }, { name: "Windows", online: null }]));
+    home.sockets.push(ws);
+    expect([...requests(home), ...requests(other)]).toEqual([]);
+    // Людина бачить те саме, і комп’ютер з переліку не зникає.
+    await home.device.webSocketMessage(ws, JSON.stringify({ t: "name", name: "Майстерня" }));
+    expect(home.frames.findLast((f) => f.t === "computers").members).toMatchObject([{ name: "Windows", online: null }]);
+  }
+}, 30_000);
+
+test("обрив під час додавання: помилка, а не мовчазна згода", async () => {
+  const found = { device: hex(16) };
+  const get = cloud({ redeem: async () => found });
+  const [home, other] = [get(hex(16)), get(found.device)];
+  const claude = grant(home);
+  const [send, sendOther] = [open(home), open(other)];
+  for (const [node, tell] of [[home, send], [other, sendOther]] as const) {
+    node.kv.put("oauth", true);
+    await tell({ t: "hello", offline: TOOLS, computers: true, name: "A" });
+  }
+  const add = () => call(home, claude.token, message({ code: "ACDE-FGHJ" }, "add_computer"));
+  other.stub["joinAsked"] = () => Promise.reject(new Error("обрив"));
+  expect(await text(await add())).toBe(REFUSALS.failed);
+  delete other.stub["joinAsked"];
+  await add();
+  home.stub["memberAdded"] = () => Promise.reject(new Error("обрив"));
+  await sendOther({ t: "join_reply", id: other.frames.findLast((f) => f.t === "join_request").id, grant: hex(16) });
+  expect([new Computers(home.kv).members(), new Computers(other.kv).homes()]).toEqual([[], []]);
+});
+
+test("давня команда «Прибрати» не чіпає комп’ютера, доданого знову, але підтверджується", async () => {
+  const { home, other, homeId, claude, bond, send, sendOther } = await pair();
+  const shown = () => home.frames.findLast((f) => f.t === "computers").members;
+  await send({ t: "remove", bonds: [bond] });
+  await Bun.sleep(5);
+  expect([shown(), new Computers(other.kv).homes()]).toEqual([[], []]);
+  other.device.joinAsked(homeId, claude.by, "Linux", null);
+  await sendOther({ t: "join_reply", id: other.frames.findLast((f) => f.t === "join_request").id, grant: hex(16) });
+  await Bun.sleep(5);
+  const [fresh] = shown();
+  expect(fresh.bonds).not.toContain(bond);
+  // Підтвердження загубилося, і застосунок повторив команду.
+  home.frames.length = 0;
+  await send({ t: "remove", bonds: [bond] });
+  expect(shown()).toEqual([fresh]);
+  expect(await text(await call(home, claude.token, message({ computer: "Windows" }, "list_computers")))).toContain("Windows");
+  expect(new Computers(other.kv).homes()).toHaveLength(1);
+});
+
 test("покинутий пристрій підключився саме під час прибирання: його дані лишаються", async () => {
   const get = cloud();
   const [home, member] = [get(hex(16)), get(hex(16))];
   const by = hex(16);
-  new Computers(member.kv).settle({ home: home.device.ctx.id.name, by, grant: hex(16), name: "Linux" });
+  new Computers(member.kv).settle({ home: home.device.ctx.id.name, by, grant: hex(16), bond: hex(16), name: "Linux", label: "Mac" });
   // Застосунок з’являється, доки пристрій прощається з головним.
   let present = false;
   home.stub["memberLeft"] = () => void (open(member), (present = true));

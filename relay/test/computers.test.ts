@@ -61,6 +61,11 @@ class Computer extends Shared {
     await until(() => home.members().some((m: any) => m.device === this.id && !m.online));
   }
 
+  /** Прибирає всі зв’язки з комп’ютером, які бачить людина. */
+  remove(device: string) {
+    this.send({ t: "remove", bonds: this.members().find((m: any) => m.device === device)?.bonds ?? [] });
+  }
+
   members = () => this.last("computers")?.members ?? [];
   joined = () => this.last("computers")?.homes ?? [];
 }
@@ -133,7 +138,7 @@ test("додавання через чат, коли головний вимкн
   home.frames = [];
   await home.connect();
   await until(() => home.members().length === 1);
-  expect(home.members()).toEqual([{ device: other.id, name: "Windows", online: true }]);
+  expect(home.members()).toEqual([{ device: other.id, name: "Windows", online: true, bonds: [expect.stringMatching(/^[0-9a-f]{32}$/)] }]);
   expect(home.frames.some((f) => f.t === "join_request")).toBe(false);
 });
 
@@ -389,7 +394,7 @@ test("назва належить комп’ютеру: звільнену пі
   const { home, rest: [first, second], access } = await group("PC", "PC", "PC");
   const names = async () => (await tool(access, {}, "list_computers")).structuredContent.computers.map((c: any) => c.name);
   expect(await names()).toEqual(["PC", "PC 2", "PC 3"]);
-  home.send({ t: "remove", device: first!.id });
+  home.remove(first!.id);
   await until(() => home.members().length === 1);
   expect(await names()).toEqual(["PC", "PC 3"]);
   expect(home.members()[0].name).toBe("PC 3");
@@ -428,6 +433,21 @@ test("без номера пересилаються лише сповіщенн
   for (const app of [home, other!]) expect(JSON.parse(app.last("req").body).method).toBe("notifications/initialized");
 });
 
+test("застосунки показують ті самі назви, що й чат", async () => {
+  const { home, rest: [other], access } = await group("PC", "PC");
+  const names = async () => (await tool(access, {}, "list_computers")).structuredContent.computers.map((c: any) => c.name);
+  const shown = () => [home.last("computers").name, home.members()[0].name];
+  await until(() => other!.joined()[0].label === "PC 2");
+  expect([shown(), other!.joined()[0].name]).toEqual([["PC", "PC 2"], "PC"]);
+  expect(await names()).toEqual(shown());
+  // Головний просить назву, яку вже мав доданий: на обох комп’ютерах видно справжню.
+  other!.send({ t: "name", name: "Mac" });
+  await until(() => other!.joined()[0].label === "Mac" && home.members()[0].name === "Mac");
+  home.send({ t: "name", name: "PC 2" });
+  await until(() => home.last("computers").name === "PC 2 2" && other!.joined()[0].name === "PC 2 2");
+  expect(await names()).toEqual(shown());
+});
+
 /** Застосунок бере виклик і не завершує його. */
 const hang = (app: Shared) => {
   app.onFrame = (f) => {
@@ -447,7 +467,7 @@ test("відкликання посеред виклику: з боку приє
     expect(new TextDecoder().decode((await reader.read()).value)).toContain("початок");
     const { id, grant } = other!.last("req");
     if (by === "member") other!.send({ t: "revoke", ids: [grant] });
-    else if (by === "home") home.send({ t: "remove", device: other!.id });
+    else if (by === "home") home.remove(other!.id);
     else home.send({ t: "revoke", ids: [...home.grants] });
     let text = "";
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += new TextDecoder().decode(chunk.value);
@@ -468,7 +488,7 @@ test("відключення без зв’язку: записи звіряют
   const { home, rest: [other], access } = await group("Linux", "Windows");
   const [grant] = other!.last("grants").ids;
   await other!.off(home);
-  home.send({ t: "remove", device: other!.id });
+  home.remove(other!.id);
   await until(() => home.members().length === 0);
   other!.frames = [];
   await other!.connect();
@@ -495,7 +515,7 @@ test("до приєднаного не дістатися ззовні: внут
   // Заголовки на звичайній адресі нічого не значать: відповідає власник токена.
   expect((await result(rpc(foreign, "tools/call", { name: "project_summary" }, { headers: forged }))).from).toBe(stranger.id);
   // Чужий застосунок не прибере й не приєднає нічого від імені інших.
-  stranger.send({ t: "remove", device: other!.id });
+  stranger.send({ t: "remove", bonds: home.members()[0].bonds });
   stranger.send({ t: "revoke", ids: [grant] });
   stranger.reply(hex(16), true);
   await until(() => stranger.last("auth_gone"));

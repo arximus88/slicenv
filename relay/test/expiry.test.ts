@@ -3,7 +3,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { CODE_MS } from "../src/access";
-import { Computers } from "../src/computers";
+import { Computers, MAX_LABELS } from "../src/computers";
 import { Grants, TTL } from "../src/grants";
 import { TIMES } from "../src/protocol";
 import { cloud, Hub, open, store } from "./cloud";
@@ -137,9 +137,9 @@ test("код входу діє п’ять хвилин", async () => {
 function joined(claude: boolean) {
   const get = cloud();
   const [home, member, grant, by] = [hex(16), hex(16), hex(16), hex(16)];
-  const session = hex(16);
-  new Computers(get(home).kv).add({ device: member, by: session, grant, name: "Windows" });
-  new Computers(get(member).kv).settle({ home, by: session, grant, name: "Linux" });
+  const [session, bond] = [hex(16), hex(16)];
+  new Computers(get(home).kv).add({ device: member, by: session, grant, bond, name: "Windows" });
+  new Computers(get(member).kv).settle({ home, by: session, grant, bond, name: "Linux", label: "Windows" });
   const refresh = () => get(home).kv.put("grants", [{ id: by, session, client: "", resource: "", refreshed: Date.now(), refresh: new Uint8Array(32), access: [] }]);
   if (claude) refresh();
   return { home: get(home), member: get(member), refresh };
@@ -187,4 +187,37 @@ test("запит на приєднання діє п’ять хвилин", asy
   expect(computers.asking()).toEqual(asking);
   pass(1);
   expect(computers.asking()).toBeNull();
+});
+
+test("історія назв має межу, а звільнена назва не дістається іншому й за нею", () => {
+  const kv = store();
+  const computers = new Computers(kv);
+  const [by, first, second] = [hex(16), hex(16), hex(16)];
+  for (const device of [first, second]) computers.add({ device, by, grant: hex(16), bond: hex(16), name: "PC" });
+  /** Кому коли належала назва. */
+  const owners = new Map<string, string>();
+  const look = () => {
+    for (const { name, member } of computers.list(computers.members())) {
+      const owner = member?.device ?? "";
+      expect(owners.get(name.toLowerCase()) ?? owner).toBe(owner);
+      owners.set(name.toLowerCase(), owner);
+    }
+  };
+  look();
+  for (let n = 0; n < MAX_LABELS * 2; n++) {
+    // Один комп’ютер перебирає назви, зокрема схожі на лічильник, інший бере щойно звільнені.
+    computers.renameMember(first, n % 3 ? `PC ${n}` : `PC ~${n}`);
+    look();
+    computers.renameMember(second, n % 3 ? `PC ${n - 1}` : `PC ~${n + 1}`);
+    look();
+  }
+  expect(kv.get("labels").length).toBeLessThanOrEqual(MAX_LABELS + 3);
+  // Прибраний і доданий знову теж не отримує чужого.
+  for (let n = 0; n < 20; n++) {
+    computers.remove((m) => m.device === (n % 2 ? first : second));
+    look();
+    computers.add({ device: n % 2 ? first : second, by, grant: hex(16), bond: hex(16), name: "PC" });
+    look();
+  }
+  expect(kv.get("labels").length).toBeLessThanOrEqual(MAX_LABELS + 3);
 });

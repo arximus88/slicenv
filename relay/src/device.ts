@@ -1,11 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { budget, CODE_MS, type Refusal, tier, today, type Usage, within } from "./access";
 import {
-  asked as askedText, choose, type Computer, Computers, find, groupReplies, type Member, ranOn, REFUSALS, type Refused, type Status, turnedOff,
-  unknown,
+  asked as askedText, choose, type Computer, Computers, find, groupReplies, type Member, type Names, ranOn, REFUSALS, type Refused, type Status, turnedOff,
+  unknown, unsure,
 } from "./computers";
 import { Grants, type LoginRequest, type Poll, type Tokens } from "./grants";
-import { bearerHash, declaredLength, fail, fromHex, Rate, readText, refuse, sameHash, sealed, sha256, Signal, toHex } from "./http";
+import { bearerHash, declaredLength, fail, fromHex, randomHex, Rate, readText, refuse, sameHash, sealed, sha256, Signal, toHex } from "./http";
 import { ALPHABET, resourceOf, sourceOf, unauthorized } from "./oauth";
 import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, MB, PROTOCOL, TIMES, type ToApp } from "./protocol";
 import { isStateless, LOST, OFFLINE, offlineReply, parseRpc, REFUSED, REVOKED, type Rpc, textReply, TIMEOUT } from "./rpc";
@@ -31,7 +31,10 @@ interface Call {
   finish: (why?: string) => void;
 }
 
-/** Від чийого імені йде запит на спільному сервері. `live` перевіряється без `await` перед самим виконанням. */
+/**
+ * Від чийого імені йде запит на спільному сервері. `live` — дозвіл чинний і запиту не скасовано; перевіряється без
+ * `await` перед самим виконанням.
+ */
 interface Access {
   grant: string;
   live: () => boolean;
@@ -80,6 +83,13 @@ const encoder = new TextEncoder();
 const OFFLINE_UPLOAD = new UploadFailure(503, "Slicenv is not connected");
 
 const event = (message: object) => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
+
+/** Відповідь іншого об’єкта або помилка, коли він мовчить. */
+function soon<P extends Promise<any>>(work: P): Promise<Awaited<P>> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("timeout")), TIMES.peerMs)));
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 
 const clientHash = (request: Request) => fromHex(request.headers.get("x-slicenv-client-hash") ?? "");
 
@@ -139,7 +149,7 @@ export class Device extends DurableObject<Env> {
       const grant = await this.#grants.authenticate(token, resourceOf(url));
       const by = grant === null ? undefined : this.#grants.session(grant);
       if (!grant || !by || tier(this.env, this.#device) === "denied") return unauthorized(url, true);
-      return this.#mcp(request, { grant, by, live: () => this.#grants.session(grant) === by });
+      return this.#mcp(request, { grant, by, live: () => !request.signal.aborted && this.#grants.session(grant) === by });
     }
     if (kind === "device" && request.headers.get("x-slicenv-mode") === "oauth") return this.#connectShared(request);
     // Перебір: після ліміту невдач чекають усі, хто не довів секрет.
@@ -351,7 +361,8 @@ export class Device extends DurableObject<Env> {
         return this.#joinReply(String(id), grant);
       }
       case "remove":
-        return this.#remove(String(frame.device));
+        if (Array.isArray(frame.bonds)) return this.#remove(frame.bonds);
+        return;
       case "name":
         if (this.#computers.rename(frame.name)) await this.#sync();
     }
@@ -379,12 +390,14 @@ export class Device extends DurableObject<Env> {
     if (typed.length !== 8 || [...typed].some((c) => !ALPHABET.includes(c))) return "wrong";
     // Адреса тут — Claude, спільна для всіх людей: хибні коди рахуються самому пристрою.
     const source = { ip: `device:${this.#device}`, net: `device:${this.#device}` };
-    const found = await this.#hub().redeem(toHex(await sha256(`slicenv-code:${typed}`)), `add:${this.#device}`, source);
+    const hash = toHex(await sha256(`slicenv-code:${typed}`));
+    const found = await soon(this.#hub().redeem(hash, `add:${this.#device}`, source)).catch(() => null);
+    if (!found) return "failed";
     if ("error" in found) return found.error === "wrong" ? "wrong" : "limited";
     if (!live()) return null;
     if (found.device === this.#device) return "self";
     const known = this.#computers.members(by).find((m) => m.device === found.device)?.grant ?? null;
-    return this.#peerOf(found.device).joinAsked(this.#device, by, this.#computers.name, known);
+    return soon(this.#peerOf(found.device).joinAsked(this.#device, by, this.#names().name, known)).catch(() => "failed" as const);
   }
 
   /** На комп’ютері, який додають: код був його. Питає людину або каже, чому не можна. */
@@ -417,30 +430,38 @@ export class Device extends DurableObject<Env> {
     const { home, by, name } = asking;
     // Спершу запис тут: доступ дає лише він. Головний відмовив чи мовчить — запису немає.
     const before = this.#ids();
-    this.#computers.settle({ home, by, grant, name });
+    const bond = randomHex(16);
+    this.#computers.settle({ home, by, grant, bond, name, label: this.#computers.name });
     this.#joining.add(grant);
-    const added = await this.#peerOf(home).memberAdded({ device: this.#device, by, grant, name: this.#computers.name }).catch(() => false);
+    const added = await soon(this.#peerOf(home).memberAdded({ device: this.#device, by, grant, bond, name: this.#computers.name })).catch(() => null);
     this.#joining.delete(grant);
     if (!added) this.#computers.leave((h) => h.grant === grant);
     // Людина встигла відключити: головний міг почути про це раніше, ніж записав згоду.
-    else if (!this.#computers.allows(home, by, grant)) this.#later(() => this.#peerOf(home).memberLeft(this.#device, grant));
+    else if (this.#computers.allows(home, by, grant)) this.#computers.renameHome(home, added);
+    else this.#later(() => this.#peerOf(home).memberLeft(this.#device, grant));
     this.#changed(before);
     if (!added) this.#tell({ t: "auth_gone", id });
     await this.#tellComputers();
   }
 
-  /** На головному: людина погодилася на тому комп’ютері. `false` — входу Claude вже немає або місця зайнято. */
-  memberAdded(member: Member): boolean {
+  /** На головному: людина погодилася на тому комп’ютері. `null` — входу Claude вже немає або місця зайнято. */
+  memberAdded(member: Member): Names | null {
     const others = this.#computers.members(member.by).filter((m) => m.device !== member.device);
-    if (!this.#grants.lives(member.by) || others.length >= LIMITS.computers - 1) return false;
+    if (!this.#grants.lives(member.by) || others.length >= LIMITS.computers - 1) return null;
     this.#computers.add(member);
     this.#later(() => this.#tellComputers());
-    return true;
+    return this.#names(member.device);
   }
 
-  /** Людина прибрала приєднаний комп’ютер: з усіх підключень Claude до цього. */
-  async #remove(device: string): Promise<void> {
-    this.#evict(this.#computers.remove((m) => m.device === device));
+  /** Як цей комп’ютер і доданий `device` називаються в чаті. */
+  #names(device?: string): Names {
+    const [own, ...others] = this.#computers.list(this.#computers.members());
+    return { name: own!.name, label: others.find((c) => c.member!.device === device)?.name ?? "" };
+  }
+
+  /** Людина прибрала приєднаний комп’ютер. Перелік у відповідь — підтвердження, навіть коли цих зв’язків уже немає. */
+  async #remove(bonds: unknown[]): Promise<void> {
+    this.#evict(this.#computers.remove((m) => bonds.includes(m.bond)));
     await this.#tellComputers();
   }
 
@@ -480,24 +501,24 @@ export class Device extends DurableObject<Env> {
   }
 
   /**
-   * Приєднаний вітається: підключився, зник зі зв’язку чи змінив назву. Відповідь — назва цього комп’ютера
+   * Приєднаний вітається: підключився, зник зі зв’язку чи змінив назву. Відповідь — назви обох у чаті
    * й ті з `grants`, які тут знають.
    */
-  greet(device: string, grants: string[], name: string): { name: string; known: string[] } {
+  greet(device: string, grants: string[], name: string): Names & { known: string[] } {
     this.#prune();
     const known = this.#computers.members().filter((m) => m.device === device && grants.includes(m.grant)).map((m) => m.grant);
     if (known.length > 0) {
       this.#computers.renameMember(device, name);
       this.#later(() => this.#tellComputers());
     }
-    return { name: this.#computers.name, known };
+    return { ...this.#names(device), known };
   }
 
   /** Стан для головного; `grants` — ті з названих, які тут чинні: решту записів він прибирає. */
-  status(home: string, grants: string[], name: string): Status & { grants: string[] } {
+  status(home: string, grants: string[], names: Names): Status & { grants: string[] } {
     const known = this.#computers.homes().filter((h) => h.home === home && grants.includes(h.grant)).map((h) => h.grant);
     if (known.length === 0) return { grants: [], name: "", online: false, offline: "{}" };
-    if (this.#computers.renameHome(home, name)) this.#later(() => this.#tellComputers());
+    if (this.#computers.renameHome(home, names)) this.#later(() => this.#tellComputers());
     return {
       grants: known,
       name: this.#computers.name,
@@ -506,13 +527,16 @@ export class Device extends DurableObject<Env> {
     };
   }
 
-  /** Стан приєднаних за пристроєм. Хто цього комп’ютера вже не знає, зникає з переліку. */
+  /**
+   * Стан приєднаних за пристроєм. Хто цього комп’ютера вже не знає, зникає з переліку. Чий об’єкт не відповів, того
+   * тут немає: стан невідомий, а не «вимкнено».
+   */
   async #statuses(members: Member[]): Promise<Map<string, Status>> {
     const found = new Map<string, Status>();
     await Promise.all(
       [...new Set(members.map((m) => m.device))].map(async (device) => {
         const grants = members.filter((m) => m.device === device).map((m) => m.grant);
-        const status = await this.#peerOf(device).status(this.#device, grants, this.#computers.name).catch(() => null);
+        const status = await soon(this.#peerOf(device).status(this.#device, grants, this.#names(device))).catch(() => null);
         if (!status) return;
         this.#computers.remove((m) => m.device === device && grants.includes(m.grant) && !status.grants.includes(m.grant));
         if (status.grants.length === 0) return;
@@ -534,10 +558,10 @@ export class Device extends DurableObject<Env> {
     await Promise.all(
       [...new Set(homes.map((h) => h.home))].map(async (home) => {
         const grants = homes.filter((h) => h.home === home).map((h) => h.grant);
-        const reply = await this.#peerOf(home).greet(this.#device, grants, this.#computers.name).catch(() => null);
+        const reply = await soon(this.#peerOf(home).greet(this.#device, grants, this.#computers.name)).catch(() => null);
         if (!reply) return;
         this.#dropHomes((h) => h.home === home && grants.includes(h.grant) && !reply.known.includes(h.grant));
-        this.#computers.renameHome(home, reply.name);
+        this.#computers.renameHome(home, reply);
       }),
     );
   }
@@ -548,13 +572,18 @@ export class Device extends DurableObject<Env> {
     const statuses = await this.#statuses(this.#computers.members());
     if (turn !== this.#told) return;
     // Один комп’ютер могли додати кілька чатів: людині він один.
-    const members = this.#computers.members().filter((m, i, all) => all.findIndex((o) => o.device === m.device) === i);
+    const all = this.#computers.members();
+    const members = all.filter((m, i) => all.findIndex((o) => o.device === m.device) === i);
     const [own, ...others] = this.#computers.list(members);
     this.#tell({
       t: "computers",
       name: own!.name,
-      members: others.map(({ name, member }) => ({ device: member!.device, name, online: statuses.get(member!.device)?.online ?? false })),
-      homes: this.#computers.homes().map(({ grant, name }) => ({ grant, name })),
+      members: others.map(({ name, member }) => {
+        const { device } = member!;
+        const bonds = all.filter((m) => m.device === device).map((m) => m.bond);
+        return { device, name, online: statuses.get(device)?.online ?? null, bonds };
+      }),
+      homes: this.#computers.homes().map(({ grant, name, label }) => ({ grant, name, label })),
     });
   }
 
@@ -564,7 +593,7 @@ export class Device extends DurableObject<Env> {
   async #peer(request: Request): Promise<Response> {
     const header = (name: string) => request.headers.get(`x-slicenv-${name}`) ?? "";
     const grant = header("grant");
-    const live = () => tier(this.env, this.#device) !== "denied" && this.#computers.allows(header("home"), header("by"), grant);
+    const live = () => !request.signal.aborted && tier(this.env, this.#device) !== "denied" && this.#computers.allows(header("home"), header("by"), grant);
     if (!live()) return fail(410, "gone");
     const read = await this.#read(request);
     if (read instanceof Response) return read;
@@ -596,7 +625,7 @@ export class Device extends DurableObject<Env> {
       if (members.length === 0) return null;
       // Чий це номер запиту, знає лише той, хто його виконує: сповіщення отримують усі.
       const [own, ...others] = this.#computers.list(members);
-      await Promise.all([
+      await Promise.allSettled([
         this.#socket() && this.#local(request, rpc, body, login, own!.name),
         ...others.map((c) => this.#forward(request, rpc, body, by, c.member!, c.name)),
       ]);
@@ -617,7 +646,7 @@ export class Device extends DurableObject<Env> {
 
     const statuses = async () => {
       const known = await this.#statuses(members);
-      const on = (c: Computer) => (c.member ? (known.get(c.member.device)?.online ?? false) : this.#socket() !== null);
+      const on = (c: Computer) => (c.member ? (known.get(c.member.device)?.online ?? null) : this.#socket() !== null);
       return { known, list: this.#computers.list(this.#computers.members(by)).map((c) => ({ ...c, online: on(c) })) };
     };
 
@@ -635,7 +664,7 @@ export class Device extends DurableObject<Env> {
       const { known, list } = await statuses();
       if (!live()) return problem(REVOKED);
       if (own) {
-        const computers = list.map(({ name, online }) => ({ name, online }));
+        const computers = list.map(({ name, online }) => ({ name, online: online ?? "unknown" }));
         const reply = textReply(rpc, version, JSON.stringify({ computers }), { computers });
         // Потоку подій поза запитом тут немає, тож про нові інструменти каже ця відповідь. Клієнт 2026-07-28
         // таких сповіщень поза підпискою не чекає: його переліки й так мають `ttlMs: 0`.
@@ -645,7 +674,8 @@ export class Device extends DurableObject<Env> {
         return new Response(text, { headers: { ...headers, "content-type": "text/event-stream" } });
       }
       if (rpc.method === "initialize") headers["mcp-session-id"] = crypto.randomUUID();
-      if (rpc.method === "tools/list") this.#computers.listRead(by);
+      // Чиї інструменти дізнатися не вдалося, через того чат має перечитати перелік ще раз.
+      if (rpc.method === "tools/list" && list.every((c) => c.online !== null)) this.#computers.listRead(by);
       const saved = list.map((c) => (c.member ? known.get(c.member.device)?.offline : this.ctx.storage.kv.get<string>("offline")) ?? "{}");
       return json(offlineReply(rpc, version, groupReplies(list, saved, able), OFFLINE));
     }
@@ -656,10 +686,12 @@ export class Device extends DurableObject<Env> {
       target = find(list, args!["computer"]);
       if (!target) return problem(unknown(list));
     } else {
-      const on = (await statuses()).list.filter((c) => c.online);
+      const { list } = await statuses();
+      const on = list.filter((c) => c.online);
       // Далі до самого пересилання `await` немає, а перелік щойно прочитано.
       if (!live()) return problem(REVOKED);
       if (call && on.length > 1) return problem(choose(on));
+      if ((call || on.length === 0) && list.some((c) => c.online === null)) return problem(unsure(list));
       // Решта методів стану не мають: відповість будь-який увімкнений.
       target = on[0];
       if (!target) return problem(OFFLINE);
@@ -687,6 +719,8 @@ export class Device extends DurableObject<Env> {
     headers.set("x-slicenv-by", by);
     headers.set("x-slicenv-grant", member.grant);
     headers.set("x-slicenv-computer", encodeURIComponent(name));
+    // Подія `abort`, що вже сталася, слухачів не кличе.
+    if (request.signal.aborted) return answer(LOST);
 
     const abort = new AbortController();
     let stopped: string | null = null;
@@ -706,12 +740,15 @@ export class Device extends DurableObject<Env> {
       done();
       abort.abort();
     });
+    const late = setTimeout(() => forward.stop(LOST), TIMES.forwardMs);
     let response: Response;
     try {
       response = await this.#peerOf(member.device).fetch("https://slicenv.internal/peer", { method: "POST", headers, body, signal: abort.signal });
     } catch {
       done();
       return answer(stopped ?? LOST);
+    } finally {
+      clearTimeout(late);
     }
     if (response.status === 410) {
       done();
@@ -933,6 +970,7 @@ export class Device extends DurableObject<Env> {
 
     if (refusal) return unavailable(REFUSED[refusal]);
     // Після останнього `await`: звідси до `#calls` і `#send` усе відбувається одразу, а далі відключення обриває виклик.
+    if (request.signal.aborted) return unavailable(LOST);
     if (access && !access.live()) return unavailable(REVOKED);
     const socket = this.#socket();
     if (!socket) return unavailable(OFFLINE);

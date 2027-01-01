@@ -40,12 +40,15 @@ export type ToApp =
    * Відповідь запізнилася — теж `auth_gone`.
    */
   | { t: "join_request"; id: string; name: string; number: number; expires_in: number }
-  /** Комп’ютери, приєднані до цього, і ті, до яких приєднано цей. `name` — назва цього в чаті. */
+  /**
+   * Комп’ютери, приєднані до цього, і ті, до яких приєднано цей. Усі назви — як у чаті: `name` — цього комп’ютера,
+   * `label` — його ж у чаті того комп’ютера. `online: null` — невідомо. `bonds` — зв’язки з комп’ютером, по одному на чат.
+   */
   | {
       t: "computers";
       name: string;
-      members: { device: string; name: string; online: boolean }[];
-      homes: { grant: string; name: string }[];
+      members: { device: string; name: string; online: boolean | null; bonds: string[] }[];
+      homes: { grant: string; name: string; label: string }[];
     };
 
 export type FromApp =
@@ -68,8 +71,8 @@ export type FromApp =
   | { t: "revoke"; ids: string[] }
   /** Відповідь на `join_request`; `grant` — як в `auth_reply`. */
   | { t: "join_reply"; id: string; grant: string | null }
-  /** Прибрати приєднаний комп’ютер. */
-  | { t: "remove"; device: string }
+  /** Прибрати приєднаний комп’ютер. Підтвердження — `computers` без цих зв’язків, хоч би їх уже й не було. */
+  | { t: "remove"; bonds: string[] }
   | { t: "name"; name: string };
 
 export const MB = 1024 * 1024;
@@ -109,6 +112,10 @@ export const TIMES = {
   headMs: 15_000,
   /** workerd помічає, що клієнт пішов, лише під час запису: пінг визначає, як швидко зупиниться нарізка. */
   pingMs: 5_000,
+  /** Відповідь іншого об’єкта на коротке запитання. Мовчить — стан невідомий. */
+  peerMs: 3_000,
+  /** Початок відповіді на пересланий виклик: той об’єкт сам чекає застосунок `ackMs` і `headMs`. */
+  forwardMs: 40_000,
   /** Claude чекає інструмент 240 с. */
   requestMs: 230_000,
   uploadIdleMs: 60_000,
