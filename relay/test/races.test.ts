@@ -268,3 +268,42 @@ test("дозвіл, виданий до 0.3.0: без `session` він прац�
   const list = await (await call(home, old.token, message({}, "list_computers"))).text();
   expect(list).toContain("Windows");
 });
+
+test("головний записав згоду, а його відповідь загубилася: виклик, що тривав, обірвано, зв’язку немає на обох", async () => {
+  const { home, homeId, claude, get } = await pair();
+  const id = hex(16);
+  const node = get(id);
+  const send = open(node);
+  node.kv.put("oauth", true);
+  await send({ t: "hello", offline: TOOLS, computers: true, name: "Mac" });
+  node.device.joinAsked(homeId, claude.by, "Linux", null);
+  const link = hex(16);
+  let reply!: Promise<Response>;
+  home.stub["memberAdded"] = async (member) => {
+    home.device.memberAdded(member);
+    // Claude встиг звернутися до комп’ютера, доки той чекає на відповідь головного.
+    reply = call(home, claude.token, message({ computer: "Mac" }));
+    await Bun.sleep(5);
+    const { id } = requests(node)[0];
+    await send({ t: "ack", id });
+    await send({ t: "head", id, status: 200, type: "text/event-stream" });
+    return new Promise(() => {});
+  };
+  await send({ t: "join_reply", id: node.frames.findLast((f) => f.t === "join_request").id, grant: link });
+  expect(await (await reply).text()).toContain(JSON.stringify(REVOKED));
+  const [request] = requests(node);
+  expect(node.frames).toContainEqual({ t: "cancel", id: request.id });
+  await Bun.sleep(5);
+  expect(new Computers(node.kv).grants()).toEqual([]);
+  expect(new Computers(home.kv).members().some((m) => m.grant === link)).toBe(false);
+});
+
+test("вікно згоди називає головний так само, як чат, навіть коли назва найдовша", () => {
+  const get = cloud();
+  const { kv } = get(hex(16));
+  const label = `${"a".repeat(40)} 2`;
+  const computers = new Computers(kv);
+  expect(computers.ask("home", "by", label).name).toBe(label);
+  computers.settle({ home: "home", by: "by", grant: "grant", bond: "bond", name: label, label });
+  expect(computers.homes()[0]!.name).toBe(label);
+});

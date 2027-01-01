@@ -81,6 +81,18 @@ pub struct Computer {
     pub removing: bool,
 }
 
+impl Computer {
+    /// Мітка саме цих зв’язків: доданий знову комп’ютер має іншу. Діє до перезапуску.
+    pub fn news(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut bonds: Vec<_> = self.bonds.iter().collect();
+        bonds.sort();
+        let mut hasher = DefaultHasher::new();
+        bonds.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
 /// Комп’ютер, який людина прибрала: команда повторюється після кожного підключення, доки сервер не
 /// надішле переліку без цих зв’язків. Нові зв’язки з тим самим комп’ютером вона не зачіпає.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -469,10 +481,11 @@ impl Account {
         inner.computers.iter().filter(|c| !known(c)).cloned().collect()
     }
 
-    /// Людина закрила сповіщення про доданий комп’ютер.
-    pub fn saw(&self, device: &str) {
+    /// Людина закрила сповіщення про доданий комп’ютер; `news` — про які саме зв’язки воно було
+    /// ([`Computer::news`]). Доданий відтоді знову лишається новиною.
+    pub fn saw(&self, device: &str, news: u64) {
         let mut inner = self.inner();
-        let Some(bonds) = inner.computers.iter().find(|c| c.device == device).map(|c| c.bonds.clone()) else { return };
+        let Some(bonds) = inner.computers.iter().find(|c| c.device == device && c.news() == news).map(|c| c.bonds.clone()) else { return };
         let new: Vec<_> = bonds.into_iter().filter(|b| !inner.saved.seen.contains(b)).collect();
         if !new.is_empty() {
             inner.saved.seen.extend(new);
@@ -719,7 +732,7 @@ mod tests {
         account.listed("PC", one(), &[]);
         assert_eq!(self::account(dir.path()).0.added().len(), 0, "без переліку сервера казати ні про що");
         assert_eq!(account.added().len(), 1);
-        account.saw("d");
+        account.saw("d", computer("", "first").news());
         account.listed("PC", one(), &[]);
         assert!(account.added().is_empty());
         // Після перезапуску — теж, а доданий удруге — знову новина.
@@ -729,7 +742,11 @@ mod tests {
         // Прибрали й додали, доки Slicenv був вимкнений: проміжного переліку він не бачив.
         again.listed("PC", vec![computer("Windows", "second")], &[]);
         assert_eq!(again.added().len(), 1);
-        again.saw("d");
+        // Старе сповіщення ще було відкрите: його хрестик нового зв’язку не стосується.
+        again.saw("d", computer("", "first").news());
+        assert_eq!(again.added().len(), 1);
+        again.saw("d", computer("", "second").news());
+        assert!(again.added().is_empty());
         // Додав ще й інший чат.
         let both = Computer { bonds: vec!["second".into(), "third".into()], ..computer("Windows", "") };
         again.listed("PC", vec![both], &[]);

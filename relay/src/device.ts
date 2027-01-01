@@ -435,12 +435,19 @@ export class Device extends DurableObject<Env> {
     this.#joining.add(grant);
     const added = await soon(this.#peerOf(home).memberAdded({ device: this.#device, by, grant, bond, name: this.#computers.name })).catch(() => null);
     this.#joining.delete(grant);
-    if (!added) this.#computers.leave((h) => h.grant === grant);
+    if (!added) {
+      // Головний міг записати згоду й уже звернутися сюди, а загубилася лише його відповідь: виклики, що тривають,
+      // обриваються разом із дозволом, а головний дізнається, що зв’язку немає.
+      const settled = this.#ids();
+      this.#computers.leave((h) => h.grant === grant);
+      this.#changed(settled);
+      this.#later(() => this.#peerOf(home).memberLeft(this.#device, grant));
+    }
     // Людина встигла відключити: головний міг почути про це раніше, ніж записав згоду.
     else if (this.#computers.allows(home, by, grant)) this.#computers.renameHome(home, added);
     else this.#later(() => this.#peerOf(home).memberLeft(this.#device, grant));
-    this.#changed(before);
-    if (!added) this.#tell({ t: "auth_gone", id });
+    if (added) this.#changed(before);
+    else this.#tell({ t: "auth_gone", id });
     await this.#tellComputers();
   }
 

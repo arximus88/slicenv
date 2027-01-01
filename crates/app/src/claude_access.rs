@@ -141,12 +141,16 @@ impl Workspace {
         }
         // Сповіщення є, доки людина не закриє його чи не прибере комп’ютер: зникло інакше — з’явиться знову.
         let added = account.as_ref().map(|a| a.added()).unwrap_or_default();
-        let action = |device: &str| u128::from_str_radix(device, 16).ok().map(widgets::ToastAction::RemoveComputer);
+        // Доданий знову — інша новина: старе сповіщення про той самий комп’ютер змінює нове.
+        let action = |c: &Computer| {
+            let device = u128::from_str_radix(&c.device, 16).ok()?;
+            Some(widgets::ToastAction::RemoveComputer { device, news: c.news() })
+        };
         self.toasts.retain(|t| {
-            !matches!(t.action, Some(widgets::ToastAction::RemoveComputer(_))) || added.iter().any(|c| action(&c.device) == t.action)
+            !matches!(t.action, Some(widgets::ToastAction::RemoveComputer { .. })) || added.iter().any(|c| action(c) == t.action)
         });
         for computer in &added {
-            let Some(action) = action(&computer.device) else { continue };
+            let Some(action) = action(computer) else { continue };
             if self.toasts.iter().any(|t| t.action == Some(action)) {
                 continue;
             }
@@ -280,15 +284,15 @@ impl Workspace {
             }
         }
         // Сповіщення про те, що його додано, більше нема чого пропонувати.
-        let action = u128::from_str_radix(device, 16).ok().map(widgets::ToastAction::RemoveComputer);
-        self.toasts.retain(|t| action.is_none() || t.action != action);
+        let gone = u128::from_str_radix(device, 16).ok();
+        self.toasts.retain(|t| !matches!(t.action, Some(widgets::ToastAction::RemoveComputer { device, .. }) if Some(device) == gone));
         cx.notify();
     }
 
     /// Людина закрила сповіщення про доданий комп’ютер: він їй знайомий.
-    pub(crate) fn saw_computer(&self, device: &str, cx: &Context<Self>) {
+    pub(crate) fn saw_computer(&self, device: &str, news: u64, cx: &Context<Self>) {
         if let Some(account) = self.claude_account(cx) {
-            account.saw(device);
+            account.saw(device, news);
         }
     }
 

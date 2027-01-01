@@ -69,6 +69,8 @@ export interface Computer {
 }
 
 const JOIN_MS = 5 * 60_000;
+/** Назва з чату довша на номер: обрізати його не можна, бо лише він відрізняє комп’ютери. */
+const LABEL_CHARS = 60;
 /**
  * Стільки назв пам’ятає сервер. Далі кожна нова отримує лічильник, що не повторюється («PC ~17»): такі назви
  * після звільнення пам’ятати вже не треба. Звичайна назва на `~` з числом не закінчується ніколи.
@@ -77,10 +79,10 @@ export const MAX_LABELS = 200;
 const COUNTED = /~\d+$/;
 
 /** Назва — чужий текст: один рядок без керівних і невидимих символів, до 40 знаків. */
-export function cleanName(value: unknown): string {
+export function cleanName(value: unknown, most = 40): string {
   const text = typeof value === "string" ? value.slice(0, 1000).normalize("NFC") : "";
   const plain = text.replace(/\s+/gu, " ").replace(/\p{C}/gu, "").trim();
-  return [...plain].slice(0, 40).join("").trim() || "Slicenv";
+  return [...plain].slice(0, most).join("").trim() || "Slicenv";
 }
 
 const fold = (name: string) => name.trim().normalize("NFC").toLowerCase();
@@ -219,7 +221,7 @@ export class Computers {
 
   settle(home: Home): void {
     const rest = this.homes().filter((h) => h.home !== home.home || h.by !== home.by);
-    this.kv.put("homes", [...rest, { ...home, name: cleanName(home.name) }]);
+    this.kv.put("homes", [...rest, { ...home, name: cleanName(home.name, LABEL_CHARS) }]);
   }
 
   /** Прибирає домівки й повертає прибрані. */
@@ -241,7 +243,7 @@ export class Computers {
   /** Починає запит до людини; новий замінює попередній. */
   ask(home: string, by: string, name: string): Asking {
     const number = 10 + (crypto.getRandomValues(new Uint32Array(1))[0]! % 90);
-    const asking: Asking = { id: randomHex(16), home, by, name: cleanName(name), number, expires: Date.now() + JOIN_MS };
+    const asking: Asking = { id: randomHex(16), home, by, name: cleanName(name, LABEL_CHARS), number, expires: Date.now() + JOIN_MS };
     this.kv.put("asking", asking);
     return asking;
   }

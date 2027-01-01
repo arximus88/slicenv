@@ -1385,7 +1385,7 @@ pub enum ToastAction {
     /// «Перезавантажити»: змінені на диску вихідні файли об’єктів.
     ReloadSources,
     /// «Прибрати»: комп’ютер, який чат щойно додав до конектора Claude.
-    RemoveComputer(u128),
+    RemoveComputer { device: u128, news: u64 },
     /// «Розкласти» пластину, на якій забракло місця (документ — за його епохою).
     Arrange { epoch: u64, plate: u32 },
     /// «Скасувати» видалення всіх об’єктів, доки після нього нічого не змінено.
@@ -1400,7 +1400,7 @@ impl ToastAction {
             Self::SliceWarnings => "Показати",
             Self::ShowSlice { .. } => "Переглянути",
             Self::ReloadSources => "Перезавантажити",
-            Self::RemoveComputer(_) => "Прибрати",
+            Self::RemoveComputer { .. } => "Прибрати",
             Self::Arrange { .. } => "Розкласти",
             Self::UndoDeleteAll { .. } => "Скасувати",
             Self::UpdatePlugin => "Оновити плагін",
@@ -1418,7 +1418,7 @@ pub struct Toast {
 impl Toast {
     /// Сповіщення про доступ чекає на людину: його не витісняють інші, а клік повз кнопку нічого не робить.
     fn waits(&self) -> bool {
-        matches!(self.action, Some(ToastAction::RemoveComputer(_)))
+        matches!(self.action, Some(ToastAction::RemoveComputer { .. }))
     }
 }
 
@@ -1490,8 +1490,8 @@ impl crate::workspace::Workspace {
 
     fn close_toast(&mut self, id: usize, cx: &mut Context<Self>) {
         let Some(index) = self.toasts.iter().position(|t| t.id == id) else { return };
-        if let Some(ToastAction::RemoveComputer(device)) = self.toasts.remove(index).action {
-            self.saw_computer(&format!("{device:032x}"), cx);
+        if let Some(ToastAction::RemoveComputer { device, news }) = self.toasts.remove(index).action {
+            self.saw_computer(&format!("{device:032x}"), news, cx);
         }
         cx.notify();
     }
@@ -1504,7 +1504,7 @@ impl crate::workspace::Workspace {
             Some(ToastAction::SliceWarnings) => self.show_after_slice_warnings(window, cx),
             Some(ToastAction::ShowSlice { epoch, plate }) => self.show_sliced_plate(epoch, plate, cx),
             Some(ToastAction::ReloadSources) => self.reload_pending_sources(cx),
-            Some(ToastAction::RemoveComputer(device)) => self.remove_computer(&format!("{device:032x}"), cx),
+            Some(ToastAction::RemoveComputer { device, .. }) => self.remove_computer(&format!("{device:032x}"), cx),
             Some(ToastAction::UpdatePlugin) => {
                 self.enter_page(crate::workspace::Page::Device, cx);
                 self.obn_update(window, cx);
@@ -1868,14 +1868,14 @@ mod tests {
             trim_toasts(&mut toasts);
             toasts.iter().map(|t| t.id).collect::<Vec<_>>()
         };
-        add(0, Some(ToastAction::RemoveComputer(1)));
+        add(0, Some(ToastAction::RemoveComputer { device: 1, news: 0 }));
         for id in 1..9 {
             add(id, None);
         }
         assert_eq!(add(9, Some(ToastAction::SliceWarnings)), [0, 7, 8, 9]);
         // Таких сповіщень буває й більше за межу, а нове звичайне все одно видно.
         for id in 10..14 {
-            add(id, Some(ToastAction::RemoveComputer(id as u128)));
+            add(id, Some(ToastAction::RemoveComputer { device: id as u128, news: 0 }));
         }
         assert_eq!(add(14, None), [0, 10, 11, 12, 13, 14]);
         assert_eq!(add(15, None), [0, 10, 11, 12, 13, 15]);
