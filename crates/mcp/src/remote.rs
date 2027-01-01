@@ -152,6 +152,10 @@ pub fn tools(allow_edit: bool) -> impl Iterator<Item = &'static str> {
     TOOLS.iter().map(|t| t.name).filter(move |name| allows(name, allow_edit))
 }
 
+/// Назва цього комп’ютера для чату, який працює з кількома. Її каже воркер у кадрі `req`.
+#[derive(Clone)]
+pub(crate) struct RunsOn(pub String);
+
 /// Claude відкидає результати, довші за ~150 000 символів.
 const MAX_RESULT_CHARS: usize = 140_000;
 /// Скільки з них може зайняти зображення: решта — JSON, який іде двічі.
@@ -1304,6 +1308,30 @@ impl ServerHandler for RemoteServer {
     }
 
     async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let computer = context.extensions.get::<axum::http::request::Parts>().and_then(|p| p.extensions.get::<RunsOn>()).cloned();
+        let note = computer.map(|RunsOn(name)| format!("Computer: {}", Value::from(name)));
+        let mut response = self.call_allowed(request, context).await.map_err(|mut err| {
+            if let Some(note) = &note {
+                err.message = format!("{}\n{note}", err.message).into();
+            }
+            err
+        })?;
+        // Чат має помітити, що роботу підхопив інший комп’ютер. Той самий рядок — `ranOn` у relay/src/computers.ts.
+        if let Some(note) = note
+            && let CallToolResponse::Complete(result) = &mut response
+        {
+            result.content.push(ContentBlock::text(note));
+        }
+        Ok(response)
+    }
+}
+
+impl RemoteServer {
+    async fn call_allowed(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,

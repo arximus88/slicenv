@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui::{Context, Entity, FontWeight, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::{Cell, RefCell}, rc::Rc};
 
 /// Згорнуті блоки сторінки.
 #[derive(Clone, Copy)]
@@ -25,6 +25,19 @@ pub(crate) enum Details {
     AddChat,
     /// Адреса власного сервера, яку змінюють посеред налаштування.
     EditAddress,
+    /// Код, щоб додати цей комп’ютер до Claude, який працює з іншим.
+    JoinChat,
+    /// Поле з назвою цього комп’ютера.
+    RenameComputer,
+}
+
+/// Дія, яку сторінка перепитує на місці.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Ask {
+    /// Відключити чат, через який Claude доходить і до інших комп’ютерів: id дозволу.
+    Disconnect(String),
+    /// Прибрати доданий комп’ютер: id пристрою.
+    RemoveComputer(String),
 }
 
 /// Що людина вже зробила під час налаштування; про це знає лише вона.
@@ -40,15 +53,19 @@ pub(crate) enum Mark {
 #[derive(Clone)]
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
-    open: Cell<[bool; 7]>,
+    open: Cell<[bool; 9]>,
     marks: Cell<[bool; 2]>,
     /// Програма, для якої показано команду локального сервера.
     agent: Cell<Agent>,
+    ask: RefCell<Option<Ask>>,
+    /// Назва цього комп’ютера, доки її змінюють.
+    name: Entity<InputState>,
 }
 impl Page {
     /// `code` — код для входу вже видано: показати його одразу.
-    pub(crate) fn new(code: bool, own_server: bool) -> Self {
-        let page = Self(Rc::new(PageState { open: Cell::default(), marks: Cell::default(), agent: Cell::default() }));
+    pub(crate) fn new(code: bool, own_server: bool, name: Entity<InputState>) -> Self {
+        let state = PageState { open: Cell::default(), marks: Cell::default(), agent: Cell::default(), ask: RefCell::default(), name };
+        let page = Self(Rc::new(state));
         page.set_open(Details::AddChat, code);
         page.set_open(Details::Advanced, own_server);
         page.mark(Mark::AddressTaken, code);
@@ -69,6 +86,15 @@ impl Page {
         let mut marks = self.0.marks.get();
         marks[mark as usize] = on;
         self.0.marks.set(marks);
+    }
+    pub(crate) fn asks(&self, ask: &Ask) -> bool {
+        self.0.ask.borrow().as_ref() == Some(ask)
+    }
+    pub(crate) fn set_ask(&self, ask: Option<Ask>) {
+        *self.0.ask.borrow_mut() = ask;
+    }
+    pub(crate) fn name_input(&self) -> &Entity<InputState> {
+        &self.0.name
     }
     /// Рядок, що розгортає подробиці під собою.
     pub(crate) fn disclosure(
@@ -234,7 +260,7 @@ impl Workspace {
         let web = match (self.preferences.mcp_relay_enabled, own) {
             (false, _) => None,
             (_, true) => Some(self.relay_preferences(page, relay_input, window, cx)),
-            _ => Some(self.shared_relay_preferences(page, cx)),
+            _ => Some(self.shared_relay_preferences(page, window, cx)),
         };
         let local_switch = widgets::switch("mcp-enabled", self.preferences.mcp_enabled)
             .on_click(cx.listener(|ws, _, window, cx| {

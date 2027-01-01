@@ -39,8 +39,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     host::Host,
-    oauth::{AccessRequest, Account},
-    remote::{Remote, RemoteServer},
+    oauth::{AccessRequest, Account, Computer},
+    remote::{Remote, RemoteServer, RunsOn},
     uploads::{Incoming, random_hex},
 };
 
@@ -576,6 +576,8 @@ enum Frame {
         body: String,
         /// Дозвіл OAuth, від якого йде запит (спільний сервер).
         grant: Option<String>,
+        /// Назва цього комп’ютера, коли в конекторі їх кілька.
+        computer: Option<String>,
     },
     Cancel {
         id: u32,
@@ -611,9 +613,27 @@ enum Frame {
     Grants {
         ids: Vec<String>,
     },
+    /// Claude, підключений до комп’ютера `name`, просить доступ до цього.
+    JoinRequest {
+        id: String,
+        name: String,
+        number: u32,
+        expires_in: u64,
+    },
+    Computers {
+        members: Vec<Computer>,
+        homes: Vec<HomeName>,
+    },
     /// Новіший воркер: невідомий кадр не привід рвати зв’язок.
     #[serde(other)]
     Unknown,
+}
+
+/// Комп’ютер, до якого приєднано цей, — за дозволом.
+#[derive(Deserialize)]
+struct HomeName {
+    grant: String,
+    name: String,
 }
 
 struct Call {
@@ -666,15 +686,20 @@ impl Session<'_> {
                 offline.insert(method.into(), result);
             }
         }
-        self.send(json!({"t": "hello", "offline": offline})).await;
+        let mut hello = json!({"t": "hello", "offline": offline});
+        if let Some(account) = &self.link.account {
+            hello["computers"] = true.into();
+            hello["name"] = account.name().into();
+        }
+        self.send(hello).await;
     }
 
     async fn frame(&mut self, frame: Frame) {
         while self.tasks.try_join_next().is_some() {}
         self.calls.retain(|_, c| !c.abort.is_finished());
         match frame {
-            Frame::Req { id, session, headers, body, grant } => match self.link.service(grant.as_deref()).cloned() {
-                Some(service) => self.request(service, id, session, headers, body).await,
+            Frame::Req { id, session, headers, body, grant, computer } => match self.link.service(grant.as_deref()).cloned() {
+                Some(service) => self.request(service, id, session, headers, body, computer).await,
                 None => {
                     // Сервер помилився або ще не знає, що цей дозвіл відключено.
                     self.send(json!({"t": "ack", "id": id})).await;
@@ -721,7 +746,17 @@ impl Session<'_> {
             Frame::Code { hash, expires_in } => self.account(|a| a.code_reply(&hash, expires_in)),
             Frame::AuthRequest { id, client, host, redirect, country, number, expires_in } => {
                 let until = Instant::now() + Duration::from_secs(expires_in.min(3600));
-                self.account(|a| a.asked(AccessRequest { id, client, host, redirect, country, number, until }));
+                self.account(|a| a.asked(AccessRequest { id, client, host, redirect, country, number, until, computer: None }));
+            }
+            Frame::JoinRequest { id, name, number, expires_in } => {
+                let until = Instant::now() + Duration::from_secs(expires_in.min(3600));
+                let (host, redirect, country) = Default::default();
+                let client = "Claude".to_owned();
+                self.account(|a| a.asked(AccessRequest { id, client, host, redirect, country, number, until, computer: Some(name) }));
+            }
+            Frame::Computers { members, homes } => {
+                let homes: Vec<_> = homes.into_iter().map(|h| (h.grant, h.name)).collect();
+                self.account(|a| a.listed(members, &homes));
             }
             Frame::AuthGone { id } => self.account(|a| a.gone(&id)),
             Frame::Grants { ids } => self.account(|a| a.synced(&ids)),
@@ -763,7 +798,15 @@ impl Session<'_> {
         }
     }
 
-    async fn request(&mut self, service: Service, id: u32, session: String, headers: HashMap<String, String>, body: String) {
+    async fn request(
+        &mut self,
+        service: Service,
+        id: u32,
+        session: String,
+        headers: HashMap<String, String>,
+        body: String,
+        computer: Option<String>,
+    ) {
         self.send(json!({"t": "ack", "id": id})).await;
         let rpc: Value = serde_json::from_str(&body).unwrap_or_default();
         if rpc["method"] == "notifications/cancelled" {
@@ -785,7 +828,11 @@ impl Session<'_> {
         let out = self.out.clone();
         let abort = self.tasks.spawn(async move {
             let headers = headers.iter().filter(|(k, _)| k.starts_with("mcp-")).map(|(k, v)| (k.as_str(), v.as_str()));
-            let response = service.handle(mcp_request(headers, body)).await;
+            let mut request = mcp_request(headers, body);
+            if let Some(name) = computer {
+                request.extensions_mut().insert(RunsOn(name));
+            }
+            let response = service.handle(request).await;
             let kind = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("text/plain");
             let head = json!({"t": "head", "id": id, "status": response.status().as_u16(), "type": kind});
             let mut open = out.send(text(head)).await.is_ok();

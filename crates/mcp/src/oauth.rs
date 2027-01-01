@@ -3,6 +3,9 @@
 //! Токени OAuth видає й перевіряє воркер, але дозвіл існує, лише коли його підтвердили тут:
 //! ідентифікатор вигадує застосунок, а запит із невідомим ідентифікатором відхиляє сам, хоч би що
 //! вирішив сервер. Тож помилка сервера не приведе сюди чужого чату, а «Відключити» діє й без зв’язку.
+//!
+//! Тут само — кілька комп’ютерів в одному конекторі: чат, підключений до іншого комп’ютера, за тим самим
+//! кодом просить доступ і до цього ([`AccessRequest::computer`]).
 
 use std::{
     path::{Path, PathBuf},
@@ -35,6 +38,8 @@ pub fn shared_server() -> Address {
 const ALPHABET: &[u8; 24] = b"34679ACDEFGHJKMNPQRTVWXY";
 /// Схвалений вхід, який Claude так і не завершив.
 const UNFINISHED: u64 = 10 * 60;
+/// Найдовша назва комп’ютера; те саме — `cleanName` у relay/src/computers.ts.
+pub const NAME_CHARS: usize = 40;
 /// Як часто час останнього запиту пишеться на диск.
 const USED_STEP: u64 = 10 * 60;
 
@@ -53,6 +58,17 @@ pub struct Grant {
     /// Чи може цей чат змінювати проєкт. Сервер про це не знає й змінити не може.
     #[serde(default)]
     pub edit: bool,
+    /// Claude приходить через інший комп’ютер, до якого приєднано цей: його назва.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+/// Комп’ютер, приєднаний до цього.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Computer {
+    pub device: String,
+    pub name: String,
+    pub online: bool,
 }
 
 /// Відповідь людини на запит доступу.
@@ -78,6 +94,9 @@ pub struct AccessRequest {
     /// Те саме число показує сторінка входу.
     pub number: u32,
     pub until: Instant,
+    /// Просить Claude, підключений до цього комп’ютера: код назвали в чаті. `host`, `redirect` і `country`
+    /// тоді порожні, а число каже чат.
+    pub computer: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +115,12 @@ struct Saved {
     /// Ним лише запечатано адреси завантажень: назовні не показується й доступу не дає.
     upload_secret: String,
     grants: Vec<Grant>,
+    /// Як назвала цей комп’ютер людина; немає — назва системи.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// Про які додані комп’ютери людина вже знає.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    seen: Vec<String>,
 }
 
 struct Inner {
@@ -103,7 +128,10 @@ struct Inner {
     code: Option<Code>,
     /// Код, про який сервер ще не відповів: хеш і текст.
     pending: Option<(String, String)>,
-    request: Option<AccessRequest>,
+    /// Не більше двох: вхід Claude і прохання через інший комп’ютер.
+    requests: Vec<AccessRequest>,
+    /// Комп’ютери, які чат додав до цього, як їх назвав сервер востаннє.
+    computers: Vec<Computer>,
     /// Є, доки є зв’язок.
     out: Option<UnboundedSender<Value>>,
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -123,10 +151,29 @@ fn is_hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Типова назва — система, а не ім’я комп’ютера: у ньому буває ім’я людини.
+pub fn default_name() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        _ => "Linux",
+    }
+}
+
+/// Назва комп’ютера одним рядком; `None` — порожня.
+fn clean_name(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = line.chars().filter(|c| !hidden(*c)).take(NAME_CHARS).collect();
+    Some(name.trim().to_owned()).filter(|n| !n.is_empty())
+}
+
+/// Керуючі й невидимі символи: U+202A…U+202E, U+2066…U+2069 перевертають напрям тексту.
+fn hidden(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
 /// Слова сервера, які побачить людина: один короткий рядок без керуючих символів.
 fn plain(text: &str) -> String {
-    // U+202A…U+202E, U+2066…U+2069 перевертають напрям тексту.
-    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     text.chars().filter(|c| !hidden(*c)).take(60).collect::<String>().trim().to_owned()
 }
 
@@ -166,12 +213,14 @@ impl Account {
                     device_secret: random_hex::<32>()?,
                     upload_secret: random_hex::<32>()?,
                     grants: Vec::new(),
+                    name: None,
+                    seen: Vec::new(),
                 };
                 save(path, &saved)?;
                 saved
             }
         };
-        let inner = Inner { saved, code: None, pending: None, request: None, out: None, changed: None };
+        let inner = Inner { saved, code: None, pending: None, requests: Vec::new(), computers: Vec::new(), out: None, changed: None };
         Ok(Self { path: path.to_owned(), inner: Mutex::new(inner) })
     }
 
@@ -236,16 +285,18 @@ impl Account {
 
     pub fn request(&self) -> Option<AccessRequest> {
         let mut inner = self.inner();
-        inner.request.take_if(|r| r.until <= Instant::now());
-        inner.request.clone()
+        inner.requests.retain(|r| r.until > Instant::now());
+        inner.requests.first().cloned()
     }
 
     /// Відповідь людини. Дозвіл записується до відповіді серверу: невдалий запис — це відмова.
     pub fn answer(&self, id: &str, answer: Answer) -> Result<()> {
         let allow = answer != Answer::Deny;
         let mut inner = self.inner();
-        let request = inner.request.take_if(|r| r.id == id).filter(|r| r.until > Instant::now());
+        let at = inner.requests.iter().position(|r| r.id == id);
+        let request = at.map(|at| inner.requests.remove(at)).filter(|r| r.until > Instant::now());
         let request = request.context("запит на доступ застарів: почніть підключення ще раз")?;
+        let reply = if request.computer.is_some() { "join_reply" } else { "auth_reply" };
         let mut grant = None;
         let mut saved = Ok(());
         if allow {
@@ -257,6 +308,7 @@ impl Account {
                 used: None,
                 active: false,
                 edit: answer == Answer::Edit,
+                via: request.computer.clone(),
             };
             inner.saved.grants.push(new.clone());
             saved = save(&self.path, &inner.saved);
@@ -266,7 +318,7 @@ impl Account {
                 inner.saved.grants.pop();
             }
         }
-        let sent = inner.out.as_ref().is_some_and(|out| out.send(json!({"t": "auth_reply", "id": request.id, "grant": grant})).is_ok());
+        let sent = inner.out.as_ref().is_some_and(|out| out.send(json!({"t": reply, "id": request.id, "grant": grant})).is_ok());
         saved?;
         ensure!(sent || !allow, "немає зв’язку із сервером: почніть підключення ще раз");
         Ok(())
@@ -302,7 +354,79 @@ impl Account {
         save(&self.path, &inner.saved)
     }
 
+    // ---------- кілька комп’ютерів ----------
+
+    /// Назва цього комп’ютера, яку бачить чат.
+    pub fn name(&self) -> String {
+        self.inner().saved.name.clone().unwrap_or_else(|| default_name().to_owned())
+    }
+
+    /// Порожня назва повертає типову. Без зв’язку сервер дізнається під час підключення.
+    pub fn set_name(&self, text: &str) -> Result<()> {
+        let name = clean_name(text).filter(|n| n != default_name());
+        let mut inner = self.inner();
+        let before = std::mem::replace(&mut inner.saved.name, name.clone());
+        if let Err(err) = save(&self.path, &inner.saved) {
+            inner.saved.name = before;
+            return Err(err);
+        }
+        if let Some(out) = &inner.out {
+            let _ = out.send(json!({"t": "name", "name": name.as_deref().unwrap_or(default_name())}));
+        }
+        Ok(())
+    }
+
+    /// Комп’ютери, приєднані до цього.
+    pub fn computers(&self) -> Vec<Computer> {
+        self.inner().computers.clone()
+    }
+
+    /// Прибирає приєднаний комп’ютер. Список веде сервер, тож без зв’язку — відмова.
+    pub fn remove_computer(&self, device: &str) -> Result<()> {
+        let inner = self.inner();
+        let sent = inner.out.as_ref().is_some_and(|out| out.send(json!({"t": "remove", "device": device})).is_ok());
+        ensure!(sent, "немає зв’язку із сервером: комп’ютер не прибрано");
+        Ok(())
+    }
+
+    /// Комп’ютери, про які людині ще не сказано.
+    pub fn added(&self) -> Vec<Computer> {
+        let inner = self.inner();
+        inner.computers.iter().filter(|c| !inner.saved.seen.contains(&c.device)).cloned().collect()
+    }
+
+    /// Людина побачила, що комп’ютер додано.
+    pub fn saw(&self, device: &str) {
+        let mut inner = self.inner();
+        if !inner.saved.seen.iter().any(|d| d == device) {
+            inner.saved.seen.push(device.to_owned());
+            // Не записалося — скажемо ще раз після перезапуску.
+            let _ = save(&self.path, &inner.saved);
+        }
+    }
+
     // ---------- для зв’язку ----------
+
+    /// Комп’ютери групи: приєднані до цього й назви тих, до яких приєднано цей.
+    pub(crate) fn listed(&self, members: Vec<Computer>, homes: &[(String, String)]) {
+        {
+            let mut inner = self.inner();
+            inner.computers = members.into_iter().map(|c| Computer { name: plain(&c.name), ..c }).collect();
+            let before = (inner.saved.grants.clone(), inner.saved.seen.len());
+            // Прибраний і доданий знову — новина.
+            let Inner { saved, computers, .. } = &mut *inner;
+            saved.seen.retain(|d| computers.iter().any(|c| c.device == *d));
+            for (grant, name) in homes {
+                if let Some(found) = inner.saved.grants.iter_mut().find(|g| g.id == *grant) {
+                    found.via = Some(plain(name));
+                }
+            }
+            if (&inner.saved.grants, inner.saved.seen.len()) != (&before.0, before.1) {
+                let _ = save(&self.path, &inner.saved);
+            }
+        }
+        self.notify();
+    }
 
     pub(crate) fn on_change(&self, changed: Arc<dyn Fn() + Send + Sync>) {
         self.inner().changed = Some(changed);
@@ -315,7 +439,11 @@ impl Account {
     /// Разом зі зв’язком зникають код і запит: відповісти на них уже нікому. Запит сервер повторить.
     pub(crate) fn disconnected(&self) {
         let mut inner = self.inner();
-        (inner.out, inner.code, inner.pending, inner.request) = (None, None, None, None);
+        (inner.out, inner.code, inner.pending) = (None, None, None);
+        inner.requests.clear();
+        for computer in &mut inner.computers {
+            computer.online = false;
+        }
     }
 
     /// Чи може цей дозвіл редагувати; `None` — такого дозволу немає, і звертатися не можна.
@@ -363,12 +491,15 @@ impl Account {
             let mut inner = self.inner();
             // Код уже використано.
             (inner.code, inner.pending) = (None, None);
-            inner.request = Some(AccessRequest {
+            // Запит того самого виду замінює попередній: сервер теж пам’ятає лише останній.
+            inner.requests.retain(|r| r.computer.is_some() != request.computer.is_some());
+            inner.requests.push(AccessRequest {
                 client: plain(&request.client),
                 host: plain(&request.host),
                 redirect: plain(&request.redirect),
                 country: Some(request.country).filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase())).unwrap_or_default(),
                 until: request.until.min(Instant::now() + Duration::from_secs(600)),
+                computer: request.computer.as_deref().map(plain),
                 ..request
             });
         }
@@ -377,7 +508,7 @@ impl Account {
 
     /// Вхід на сервері вже застарів.
     pub(crate) fn gone(&self, id: &str) {
-        self.inner().request.take_if(|r| r.id == id);
+        self.inner().requests.retain(|r| r.id != id);
         self.notify();
     }
 
@@ -434,7 +565,87 @@ mod tests {
             country: "UA".into(),
             number: 42,
             until: Instant::now() + Duration::from_secs(60),
+            computer: None,
         });
+    }
+
+    fn ask_join(account: &Account, id: &str) {
+        account.asked(AccessRequest {
+            id: id.into(),
+            client: String::new(),
+            host: String::new(),
+            redirect: String::new(),
+            country: String::new(),
+            number: 17,
+            until: Instant::now() + Duration::from_secs(60),
+            computer: Some("Li\nnux\u{202e}".into()),
+        });
+    }
+
+    #[test]
+    fn a_chat_of_another_computer_gets_only_what_the_person_here_allows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, mut sent) = account(dir.path());
+        ask_join(&account, "j");
+        ask(&account, "a");
+        // Два різні запити не витісняють один одного.
+        assert_eq!(account.request().unwrap().computer.as_deref(), Some("Linux"));
+        account.answer("j", Answer::Edit).unwrap();
+        let reply = sent.try_recv().unwrap();
+        let grant = reply["grant"].as_str().unwrap().to_owned();
+        assert_eq!(reply, json!({"t": "join_reply", "id": "j", "grant": grant}));
+        assert_eq!(account.request().unwrap().id, "a");
+        account.synced(std::slice::from_ref(&grant));
+        assert_eq!(account.grants()[0].via.as_deref(), Some("Linux"));
+        assert_eq!(account.access(Some(&grant)), Some(true));
+        account.listed(Vec::new(), &[(grant.clone(), "Майстерня".into())]);
+        assert_eq!(account.grants()[0].via.as_deref(), Some("Майстерня"));
+        account.disconnect(&grant).unwrap();
+        assert_eq!(sent.try_recv().unwrap(), json!({"t": "revoke", "ids": [grant]}));
+
+        ask_join(&account, "k");
+        account.answer("k", Answer::Deny).unwrap();
+        assert_eq!(sent.try_recv().unwrap(), json!({"t": "join_reply", "id": "k", "grant": null}));
+        assert!(account.inner().saved.grants.is_empty());
+    }
+
+    #[test]
+    fn the_person_learns_once_about_each_added_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, mut sent) = account(dir.path());
+        let one = || vec![Computer { device: "d".into(), name: "Windows\n".into(), online: true }];
+        account.listed(one(), &[]);
+        assert_eq!(account.added()[0].name, "Windows");
+        account.saw("d");
+        account.listed(one(), &[]);
+        assert!(account.added().is_empty());
+        // Після перезапуску — теж, а доданий удруге — знову новина.
+        let (again, _sent) = self::account(dir.path());
+        again.listed(one(), &[]);
+        assert!(again.added().is_empty());
+        again.listed(Vec::new(), &[]);
+        again.listed(one(), &[]);
+        assert_eq!(again.added().len(), 1);
+
+        account.remove_computer("d").unwrap();
+        assert_eq!(sent.try_recv().unwrap(), json!({"t": "remove", "device": "d"}));
+        account.disconnected();
+        assert!(account.remove_computer("d").is_err() && !account.computers()[0].online);
+    }
+
+    #[test]
+    fn the_computer_name_is_short_and_plain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, mut sent) = account(dir.path());
+        assert_eq!(account.name(), default_name());
+        account.set_name(&format!("  Мій\n\u{202e}ПК\u{7} {}", "я".repeat(60))).unwrap();
+        assert!(account.name().starts_with("Мій ПК яя") && account.name().chars().count() <= NAME_CHARS);
+        assert_eq!(sent.try_recv().unwrap(), json!({"t": "name", "name": account.name()}));
+        let name = account.name();
+        let (account, _sent) = self::account(dir.path());
+        assert_eq!(account.name(), name);
+        account.set_name(" \u{200b} ").unwrap();
+        assert_eq!(account.name(), default_name());
     }
 
     #[test]
@@ -550,7 +761,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (account, _sent) = account(dir.path());
         ask(&account, "a");
-        account.inner().request.as_mut().unwrap().until = Instant::now();
+        account.inner().requests[0].until = Instant::now();
         assert!(account.answer("a", Answer::View).is_err());
         assert_eq!(account.request(), None);
         ask(&account, "b");

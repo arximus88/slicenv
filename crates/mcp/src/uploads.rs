@@ -149,7 +149,7 @@ impl Uploads {
     pub fn model(&self, upload_id: &str, name: Option<&str>) -> Result<(ImportedModel, Vec<String>)> {
         let path: PathBuf = match self.inner().files.get(upload_id) {
             Some(stored) => stored.path.to_path_buf(),
-            None => bail!("немає завантаженого файлу з таким upload_id (файли зберігаються до години й до 300 МБ разом, найстаріші видаляються першими): викличте create_upload і надішліть файл ще раз"),
+            None => bail!("немає завантаженого файлу з таким upload_id (файли зберігаються до години й до 300 МБ разом, найстаріші видаляються першими; upload_id діє лише на комп’ютері, який видав адресу): викличте create_upload і надішліть файл ще раз"),
         };
         let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("model");
         let mut model = crate::import::read_bytes(&std::fs::read(path)?, name, LoadLimits::UPLOAD)?;

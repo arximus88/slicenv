@@ -59,6 +59,11 @@ impl Worker {
         worker
     }
 
+    /// Те саме, коли `hello` тест уже прочитав сам.
+    pub fn after_hello(listener: TcpListener, socket: WebSocketStream<TcpStream>, headers: HeaderMap, credentials: Credentials, link: Relay) -> Self {
+        Self { listener, socket, headers, offline: Value::Null, credentials, link, next: 1 }
+    }
+
     pub async fn hello(&mut self) {
         let hello = self.frame().await;
         assert_eq!(hello["t"], "hello");

@@ -146,6 +146,8 @@ pub(crate) struct Agent {
     finished: bool,
     /// Запит на доступ, про який уже сказано.
     asked: Option<String>,
+    /// Додані комп’ютери, про які вже сказано без вікна.
+    announced: Vec<String>,
 }
 
 struct Handle(Entity<Agent>);
@@ -178,6 +180,7 @@ pub(crate) fn start(launch: Launch, requests: Option<Requests>, cloud: Rc<RefCel
         autosave: None,
         finished: false,
         asked: None,
+        announced: Vec::new(),
     });
     cx.set_global(Handle(agent.clone()));
     cx.on_window_closed(window_closed).detach();
@@ -775,6 +778,14 @@ impl Agent {
             notify("access", "Claude просить доступ до Slicenv", "Клацніть, щоб дозволити або відхилити.", cx);
         }
         self.asked = request;
+        // У вікні про це скаже воно саме, і з кнопкою «Прибрати».
+        let added = self.relay.account.as_ref().map(|a| a.added()).unwrap_or_default();
+        for computer in added {
+            if cx.active_window().is_none() && !self.announced.contains(&computer.device) {
+                notify("computer", "До Claude додано комп’ютер", "Клацніть, щоб переглянути список комп’ютерів.", cx);
+                self.announced.push(computer.device);
+            }
+        }
     }
 
     /// Іконка є, лише коли людина дозволила працювати у фоні.

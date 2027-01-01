@@ -1384,6 +1384,8 @@ pub enum ToastAction {
     ShowSlice { epoch: u64, plate: u32 },
     /// «Перезавантажити»: змінені на диску вихідні файли об’єктів.
     ReloadSources,
+    /// «Прибрати»: комп’ютер, який чат щойно додав до конектора Claude.
+    RemoveComputer(u128),
     /// «Розкласти» пластину, на якій забракло місця (документ — за його епохою).
     Arrange { epoch: u64, plate: u32 },
     /// «Скасувати» видалення всіх об’єктів, доки після нього нічого не змінено.
@@ -1398,6 +1400,7 @@ impl ToastAction {
             Self::SliceWarnings => "Показати",
             Self::ShowSlice { .. } => "Переглянути",
             Self::ReloadSources => "Перезавантажити",
+            Self::RemoveComputer(_) => "Прибрати",
             Self::Arrange { .. } => "Розкласти",
             Self::UndoDeleteAll { .. } => "Скасувати",
             Self::UpdatePlugin => "Оновити плагін",
@@ -1426,6 +1429,11 @@ impl crate::workspace::Workspace {
     /// Сповіщення, яке закриває лише людина.
     pub(crate) fn toast_until_closed(&mut self, kind: ToastKind, text: SharedString, cx: &mut Context<Self>) {
         self.add_toast(kind, text, None, cx);
+    }
+
+    /// Те саме з кнопкою дії.
+    pub(crate) fn toast_with_action_until_closed(&mut self, kind: ToastKind, text: SharedString, action: ToastAction, cx: &mut Context<Self>) {
+        self.add_toast(kind, text, Some(action), cx);
     }
 
     /// Сповіщення з кнопкою дії; живе довше, щоб її встигнути натиснути.
@@ -1474,6 +1482,7 @@ impl crate::workspace::Workspace {
             Some(ToastAction::SliceWarnings) => self.show_after_slice_warnings(window, cx),
             Some(ToastAction::ShowSlice { epoch, plate }) => self.show_sliced_plate(epoch, plate, cx),
             Some(ToastAction::ReloadSources) => self.reload_pending_sources(cx),
+            Some(ToastAction::RemoveComputer(device)) => self.remove_computer(&format!("{device:032x}"), cx),
             Some(ToastAction::UpdatePlugin) => {
                 self.enter_page(crate::workspace::Page::Device, cx);
                 self.obn_update(window, cx);
