@@ -3273,5 +3273,8 @@
   "Комп’ютер ще не прибрано: немає зв’язку із сервером. Slicenv повторить це після підключення": "El ordenador aún no se ha quitado: no hay conexión con el servidor. Slicenv lo reintentará al conectarse",
   "Після перезапуску Slicenv видалення комп’ютера не повториться: {err}": "Slicenv no reintentará quitar el ordenador después de reiniciarse: {err}",
   "Прибирається": "Quitando",
-  "Прибирається: Slicenv завершить це після підключення до сервера": "Quitando: Slicenv terminará cuando se conecte al servidor"
+  "Прибирається: Slicenv завершить це після підключення до сервера": "Quitando: Slicenv terminará cuando se conecte al servidor",
+  "У Claude цей комп’ютер називається «{label}», хоча вказано назву «{name}». Сервер додає номер до назви, яку має або раніше мав інший комп’ютер, а про нову назву дізнається після підключення.": "En Claude, este ordenador se llama «{label}», aunque el nombre indicado es «{name}». El servidor añade un número a un nombre que otro ordenador tiene o ha tenido, y recibe el nombre nuevo al conectarse.",
+  "У цьому чаті цей комп’ютер називається «{label}».": "En este chat, este ordenador se llama «{label}».",
+  "Стан невідомий: сервер не зміг його перевірити": "Estado desconocido: el servidor no ha podido comprobarlo"
 }

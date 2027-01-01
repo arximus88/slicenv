@@ -146,7 +146,7 @@ pub(crate) struct Agent {
     finished: bool,
     /// Запит на доступ, про який уже сказано.
     asked: Option<String>,
-    /// Додані комп’ютери, про які вже сказано без вікна.
+    /// Зв’язки з доданими комп’ютерами, про які вже сказано без вікна.
     announced: Vec<String>,
 }
 
@@ -781,11 +781,11 @@ impl Agent {
         // У вікні про це скаже воно саме, і з кнопкою «Прибрати».
         let added = self.relay.account.as_ref().map(|a| a.added()).unwrap_or_default();
         // Прибраний і доданий знову — нова подія.
-        self.announced.retain(|device| added.iter().any(|c| c.device == *device));
+        self.announced.retain(|bond| added.iter().any(|c| c.bonds.contains(bond)));
         for computer in added {
-            if cx.active_window().is_none() && !self.announced.contains(&computer.device) {
+            if cx.active_window().is_none() && !computer.bonds.iter().all(|b| self.announced.contains(b)) {
                 notify("computer", "До Claude додано комп’ютер", "Клацніть, щоб переглянути список комп’ютерів.", cx);
-                self.announced.push(computer.device);
+                self.announced.extend(computer.bonds);
             }
         }
     }

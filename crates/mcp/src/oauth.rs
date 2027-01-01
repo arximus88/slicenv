@@ -61,25 +61,41 @@ pub struct Grant {
     /// Claude приходить через інший комп’ютер, до якого приєднано цей: його назва.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// Як цей комп’ютер називається в чаті, що приходить через інший комп’ютер.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// Комп’ютер, приєднаний до цього.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Computer {
     pub device: String,
+    /// Назва, яку бачить чат.
     pub name: String,
-    pub online: bool,
+    /// `None` — невідомо: сервер не зміг дізнатися або зв’язку з ним немає.
+    pub online: Option<bool>,
+    /// Зв’язки з ним, по одному на чат. Доданий знову комп’ютер має інші: сервер вигадує їх щоразу.
+    pub bonds: Vec<String>,
     /// Людина його прибрала, а сервер ще не підтвердив.
     #[serde(skip)]
     pub removing: bool,
 }
 
 /// Комп’ютер, який людина прибрала: команда повторюється після кожного підключення, доки сервер не
-/// надішле переліку без нього.
+/// надішле переліку без цих зв’язків. Нові зв’язки з тим самим комп’ютером вона не зачіпає.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Removal {
     device: String,
     name: String,
+    bonds: Vec<String>,
+}
+
+/// Комп’ютер, до якого приєднано цей, — за дозволом: його назва й назва цього в тому чаті.
+#[derive(Deserialize)]
+pub(crate) struct HomeName {
+    pub grant: String,
+    pub name: String,
+    pub label: String,
 }
 
 /// Відповідь людини на запит доступу.
@@ -129,12 +145,19 @@ struct Saved {
     /// Як назвала цей комп’ютер людина; немає — назва системи.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    /// Про які додані комп’ютери людина вже знає.
+    /// Про які зв’язки з доданими комп’ютерами людина вже знає.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     seen: Vec<String>,
     /// Незавершені видалення: переживають і обрив, і перезапуск.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     removing: Vec<Removal>,
+}
+
+impl Saved {
+    /// Чи прибрала людина всі зв’язки з цим комп’ютером.
+    fn is_removing(&self, computer: &Computer) -> bool {
+        computer.bonds.iter().all(|b| self.removing.iter().any(|r| r.bonds.contains(b)))
+    }
 }
 
 struct Inner {
@@ -146,6 +169,8 @@ struct Inner {
     requests: Vec<AccessRequest>,
     /// Комп’ютери, які чат додав до цього, як їх назвав сервер востаннє.
     computers: Vec<Computer>,
+    /// Як цей комп’ютер називається в чаті, за словами сервера.
+    label: Option<String>,
     /// Назви комп’ютерів, видалення яких сервер підтвердив, а людині ще не сказано.
     removed: Vec<String>,
     /// Є, доки є зв’язок.
@@ -237,7 +262,7 @@ impl Account {
                 saved
             }
         };
-        let inner = Inner { saved, code: None, pending: None, requests: Vec::new(), computers: Vec::new(), removed: Vec::new(), out: None, changed: None };
+        let inner = Inner { saved, code: None, pending: None, requests: Vec::new(), computers: Vec::new(), label: None, removed: Vec::new(), out: None, changed: None };
         Ok(Self { path: path.to_owned(), inner: Mutex::new(inner) })
     }
 
@@ -326,6 +351,7 @@ impl Account {
                 active: false,
                 edit: answer == Answer::Edit,
                 via: request.computer.clone(),
+                label: None,
             };
             inner.saved.grants.push(new.clone());
             saved = save(&self.path, &inner.saved);
@@ -378,7 +404,14 @@ impl Account {
         self.inner().out.is_some()
     }
 
-    /// Назва цього комп’ютера, яку бачить чат.
+    /// Назва, яку бачить чат. Від [`Self::name`] відрізняється, коли ту вже має або мав інший комп’ютер чи
+    /// сервер ще не знає нової.
+    pub fn label(&self) -> String {
+        let label = self.inner().label.clone();
+        label.unwrap_or_else(|| self.name())
+    }
+
+    /// Назва, яку цьому комп’ютеру дала людина, або типова.
     pub fn name(&self) -> String {
         self.inner().saved.name.clone().unwrap_or_else(|| default_name().to_owned())
     }
@@ -402,10 +435,11 @@ impl Account {
     pub fn computers(&self) -> Vec<Computer> {
         let inner = self.inner();
         let removing = &inner.saved.removing;
-        let listed = inner.computers.iter().map(|c| Computer { removing: removing.iter().any(|r| r.device == c.device), ..c.clone() });
+        let listed = inner.computers.iter().map(|c| Computer { removing: inner.saved.is_removing(c), ..c.clone() });
         // Після перезапуску без зв’язку переліку ще немає, а про незавершене видалення людина має знати.
         let rest = removing.iter().filter(|r| !inner.computers.iter().any(|c| c.device == r.device));
-        listed.chain(rest.map(|r| Computer { device: r.device.clone(), name: r.name.clone(), online: false, removing: true })).collect()
+        let rest = rest.map(|r| Computer { device: r.device.clone(), name: r.name.clone(), online: None, bonds: r.bonds.clone(), removing: true });
+        listed.chain(rest).collect()
     }
 
     /// Починає прибирати приєднаний комп’ютер. Список веде сервер: комп’ютер прибрано, лише коли він це
@@ -413,11 +447,12 @@ impl Account {
     /// видалення не записалося, тож перезапуску не переживе.
     pub fn remove_computer(&self, device: &str) -> Result<bool> {
         let mut inner = self.inner();
-        let Some(name) = inner.computers.iter().find(|c| c.device == device).map(|c| c.name.clone()) else { return Ok(true) };
-        if !inner.saved.removing.iter().any(|r| r.device == device) {
-            inner.saved.removing.push(Removal { device: device.to_owned(), name });
+        let Some(Computer { name, bonds, .. }) = inner.computers.iter().find(|c| c.device == device).cloned() else { return Ok(true) };
+        let sent = inner.out.as_ref().is_some_and(|out| out.send(json!({"t": "remove", "bonds": bonds})).is_ok());
+        // Давніша команда про інші зв’язки цього комп’ютера лишається окремою.
+        if !inner.saved.removing.iter().any(|r| r.bonds == bonds) {
+            inner.saved.removing.push(Removal { device: device.to_owned(), name, bonds });
         }
-        let sent = inner.out.as_ref().is_some_and(|out| out.send(json!({"t": "remove", "device": device})).is_ok());
         save(&self.path, &inner.saved)?;
         Ok(sent)
     }
@@ -430,15 +465,17 @@ impl Account {
     /// Комп’ютери, про додавання яких людина ще не відповіла: не закрила сповіщення й не прибрала.
     pub fn added(&self) -> Vec<Computer> {
         let inner = self.inner();
-        let known = |c: &Computer| inner.saved.seen.contains(&c.device) || inner.saved.removing.iter().any(|r| r.device == c.device);
+        let known = |c: &Computer| c.bonds.iter().all(|b| inner.saved.seen.contains(b)) || inner.saved.is_removing(c);
         inner.computers.iter().filter(|c| !known(c)).cloned().collect()
     }
 
     /// Людина закрила сповіщення про доданий комп’ютер.
     pub fn saw(&self, device: &str) {
         let mut inner = self.inner();
-        if !inner.saved.seen.iter().any(|d| d == device) {
-            inner.saved.seen.push(device.to_owned());
+        let Some(bonds) = inner.computers.iter().find(|c| c.device == device).map(|c| c.bonds.clone()) else { return };
+        let new: Vec<_> = bonds.into_iter().filter(|b| !inner.saved.seen.contains(b)).collect();
+        if !new.is_empty() {
+            inner.saved.seen.extend(new);
             // Не записалося — скажемо ще раз після перезапуску.
             let _ = save(&self.path, &inner.saved);
         }
@@ -446,20 +483,24 @@ impl Account {
 
     // ---------- для зв’язку ----------
 
-    /// Комп’ютери групи: приєднані до цього й назви тих, до яких приєднано цей.
-    pub(crate) fn listed(&self, members: Vec<Computer>, homes: &[(String, String)]) {
+    /// Комп’ютери групи: приєднані до цього й ті, до яких приєднано цей. Усі назви — як у чаті, `name` — цього
+    /// комп’ютера.
+    pub(crate) fn listed(&self, name: &str, members: Vec<Computer>, homes: &[HomeName]) {
         {
             let mut inner = self.inner();
             inner.computers = members.into_iter().map(|c| Computer { name: plain(&c.name), ..c }).collect();
+            inner.label = Some(plain(name));
             let before = (inner.saved.grants.clone(), inner.saved.seen.len(), inner.saved.removing.len());
-            // Прибраний і доданий знову — новина.
             let Inner { saved, computers, removed, .. } = &mut *inner;
-            let listed = |device: &str| computers.iter().any(|c| c.device == device);
-            saved.seen.retain(|d| listed(d));
-            removed.extend(saved.removing.extract_if(.., |r| !listed(&r.device)).map(|r| r.name));
-            for (grant, name) in homes {
-                if let Some(found) = inner.saved.grants.iter_mut().find(|g| g.id == *grant) {
-                    found.via = Some(plain(name));
+            let listed = |bond: &String| computers.iter().any(|c| c.bonds.contains(bond));
+            saved.seen.retain(listed);
+            let done = saved.removing.extract_if(.., |r| !r.bonds.iter().any(listed));
+            // Доданий тим часом знову доступ має: про нього скаже сповіщення про додавання.
+            removed.extend(done.filter(|r| !computers.iter().any(|c| c.device == r.device)).map(|r| r.name));
+            for home in homes {
+                if let Some(found) = inner.saved.grants.iter_mut().find(|g| g.id == home.grant) {
+                    found.via = Some(plain(&home.name));
+                    found.label = Some(plain(&home.label));
                 }
             }
             if (&inner.saved.grants, inner.saved.seen.len(), inner.saved.removing.len()) != (&before.0, before.1, before.2) {
@@ -483,7 +524,7 @@ impl Account {
         let inner = self.inner();
         let Some(out) = &inner.out else { return };
         for removal in &inner.saved.removing {
-            let _ = out.send(json!({"t": "remove", "device": removal.device}));
+            let _ = out.send(json!({"t": "remove", "bonds": removal.bonds}));
         }
     }
 
@@ -493,7 +534,7 @@ impl Account {
         (inner.out, inner.code, inner.pending) = (None, None, None);
         inner.requests.clear();
         for computer in &mut inner.computers {
-            computer.online = false;
+            computer.online = None;
         }
     }
 
@@ -620,6 +661,10 @@ mod tests {
         });
     }
 
+    fn computer(name: &str, bond: &str) -> Computer {
+        Computer { device: "d".into(), name: name.into(), online: Some(true), bonds: vec![bond.into()], removing: false }
+    }
+
     fn ask_join(account: &Account, id: &str) {
         account.asked(AccessRequest {
             id: id.into(),
@@ -649,8 +694,11 @@ mod tests {
         account.synced(std::slice::from_ref(&grant));
         assert_eq!(account.grants()[0].via.as_deref(), Some("Linux"));
         assert_eq!(account.access(Some(&grant)), Some(true));
-        account.listed(Vec::new(), &[(grant.clone(), "Майстерня".into())]);
-        assert_eq!(account.grants()[0].via.as_deref(), Some("Майстерня"));
+        account.listed("PC", Vec::new(), &[HomeName { grant: grant.clone(), name: "Майстерня".into(), label: "PC 2".into() }]);
+        let shown = &account.grants()[0];
+        assert_eq!((shown.via.as_deref(), shown.label.as_deref()), (Some("Майстерня"), Some("PC 2")));
+        // Назву, яку бачить чат, дає сервер; своя лишається для редагування.
+        assert_eq!((account.label().as_str(), account.name().as_str()), ("PC", default_name()));
         account.disconnect(&grant).unwrap();
         assert_eq!(sent.try_recv().unwrap(), json!({"t": "revoke", "ids": [grant]}));
 
@@ -664,22 +712,27 @@ mod tests {
     fn the_person_learns_about_each_added_computer_until_they_respond() {
         let dir = tempfile::tempdir().unwrap();
         let (account, mut sent) = account(dir.path());
-        let one = || vec![Computer { device: "d".into(), name: "Windows\n".into(), online: true, removing: false }];
-        account.listed(one(), &[]);
+        let one = || vec![computer("Windows\n", "first")];
+        account.listed("PC", one(), &[]);
         assert_eq!(account.added()[0].name, "Windows");
         // Показати мало: доки людина не відповіла, про нього скажуть і після перезапуску.
-        account.listed(one(), &[]);
+        account.listed("PC", one(), &[]);
         assert_eq!(self::account(dir.path()).0.added().len(), 0, "без переліку сервера казати ні про що");
         assert_eq!(account.added().len(), 1);
         account.saw("d");
-        account.listed(one(), &[]);
+        account.listed("PC", one(), &[]);
         assert!(account.added().is_empty());
         // Після перезапуску — теж, а доданий удруге — знову новина.
         let (again, _sent) = self::account(dir.path());
-        again.listed(one(), &[]);
+        again.listed("PC", one(), &[]);
         assert!(again.added().is_empty());
-        again.listed(Vec::new(), &[]);
-        again.listed(one(), &[]);
+        // Прибрали й додали, доки Slicenv був вимкнений: проміжного переліку він не бачив.
+        again.listed("PC", vec![computer("Windows", "second")], &[]);
+        assert_eq!(again.added().len(), 1);
+        again.saw("d");
+        // Додав ще й інший чат.
+        let both = Computer { bonds: vec!["second".into(), "third".into()], ..computer("Windows", "") };
+        again.listed("PC", vec![both], &[]);
         assert_eq!(again.added().len(), 1);
         let _ = sent.try_recv();
     }
@@ -688,31 +741,49 @@ mod tests {
     fn a_computer_is_removed_only_when_the_server_confirms() {
         let dir = tempfile::tempdir().unwrap();
         let (account, mut sent) = account(dir.path());
-        let one = || vec![Computer { device: "d".into(), name: "Windows".into(), online: true, removing: false }];
-        let remove = json!({"t": "remove", "device": "d"});
-        account.listed(one(), &[]);
+        let one = || vec![computer("Windows", "first")];
+        let remove = json!({"t": "remove", "bonds": ["first"]});
+        account.listed("PC", one(), &[]);
         assert!(account.remove_computer("d").unwrap());
         assert_eq!(sent.try_recv().unwrap(), remove);
         assert!(account.computers()[0].removing && account.take_removed().is_empty() && account.added().is_empty());
         // Перелік, який сервер надіслав раніше, ніж прочитав команду, — не підтвердження.
-        account.listed(one(), &[]);
+        account.listed("PC", one(), &[]);
         assert!(account.computers()[0].removing && account.take_removed().is_empty());
 
         // Команда загубилася з обривом: після перезапуску вона в списку, а після підключення йде знову.
         account.disconnected();
         assert!(!account.remove_computer("d").unwrap(), "зв’язку немає");
         let (account, mut sent) = self::account(dir.path());
-        assert_eq!(account.computers(), [Computer { device: "d".into(), name: "Windows".into(), online: false, removing: true }]);
+        assert_eq!(account.computers(), [Computer { online: None, removing: true, ..computer("Windows", "first") }]);
         account.repeat_removals();
         assert_eq!(sent.try_recv().unwrap(), remove);
-        account.listed(Vec::new(), &[]);
+        account.listed("PC", Vec::new(), &[]);
         assert!(account.computers().is_empty());
         assert_eq!((account.take_removed(), account.take_removed()), (vec!["Windows".to_owned()], Vec::new()));
         account.repeat_removals();
         assert!(sent.try_recv().is_err(), "підтверджене не повторюється");
         // Той самий комп’ютер, доданий знову, — звичайний.
-        account.listed(one(), &[]);
+        account.listed("PC", one(), &[]);
         assert!(!account.computers()[0].removing && account.added().len() == 1);
+    }
+
+    #[test]
+    fn an_old_removal_does_not_touch_a_computer_added_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (account, _sent) = account(dir.path());
+        account.listed("PC", vec![computer("Windows", "first")], &[]);
+        account.remove_computer("d").unwrap();
+        // Підтвердження загубилося, а комп’ютер тим часом додали знову.
+        account.disconnected();
+        let (account, mut sent) = self::account(dir.path());
+        account.repeat_removals();
+        assert_eq!(sent.try_recv().unwrap(), json!({"t": "remove", "bonds": ["first"]}));
+        account.listed("PC", vec![computer("Windows", "second")], &[]);
+        assert!(!account.computers()[0].removing && account.added().len() == 1);
+        assert!(account.take_removed().is_empty(), "доступ до нього знову є");
+        account.repeat_removals();
+        assert!(sent.try_recv().is_err());
     }
 
     /// «Відключити» діє тут одразу, а серверу повторюється, доки він не забуде дозволу.
@@ -742,7 +813,8 @@ mod tests {
     fn the_computer_name_is_short_and_plain() {
         let dir = tempfile::tempdir().unwrap();
         let (account, mut sent) = account(dir.path());
-        assert_eq!(account.name(), default_name());
+        // Сервер ще нічого не сказав.
+        assert_eq!((account.name().as_str(), account.label().as_str()), (default_name(), default_name()));
         account.set_name(&format!("  Мій\n\u{202e}ПК\u{7} {}", "я".repeat(60))).unwrap();
         assert!(account.name().starts_with("Мій ПК яя") && account.name().chars().count() <= NAME_CHARS);
         assert_eq!(sent.try_recv().unwrap(), json!({"t": "name", "name": account.name()}));

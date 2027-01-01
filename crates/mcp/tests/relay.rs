@@ -686,9 +686,11 @@ async fn a_joined_computer_signs_its_results() {
     let grant = reply["grant"].clone();
     assert_eq!(reply, json!({"t": "join_reply", "id": "j", "grant": grant}));
     worker.send(json!({"t": "grants", "ids": [grant]})).await;
-    worker.send(json!({"t": "computers", "name": "Майстерня", "members": [{"device": "d", "name": "Mac", "online": true}],
-        "homes": [{"grant": grant, "name": "Linux 2"}]})).await;
+    worker.send(json!({"t": "computers", "name": "Майстерня 2", "members": [{"device": "d", "name": "Mac", "online": null, "bonds": ["b"]}],
+        "homes": [{"grant": grant, "name": "Linux 2", "label": "Майстерня 3"}]})).await;
     wait(|| account.grants().iter().any(|g| g.via.as_deref() == Some("Linux 2")) && account.computers().len() == 1).await;
+    assert_eq!((account.label().as_str(), account.grants()[0].label.as_deref()), ("Майстерня 2", Some("Майстерня 3")));
+    assert_eq!(account.computers()[0].online, None);
 
     let call = |name: &str, computer: Value| json!({"t": "req", "id": 9, "session": "", "headers": {}, "grant": grant, "computer": computer,
         "body": json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}}).to_string()});

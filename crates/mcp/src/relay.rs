@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     host::Host,
-    oauth::{AccessRequest, Account, Computer},
+    oauth::{AccessRequest, Account, Computer, HomeName},
     remote::{Editing, Remote, RemoteServer, RunsOn},
     uploads::{Incoming, random_hex},
 };
@@ -625,19 +625,13 @@ enum Frame {
         expires_in: u64,
     },
     Computers {
+        name: String,
         members: Vec<Computer>,
         homes: Vec<HomeName>,
     },
     /// Новіший воркер: невідомий кадр не привід рвати зв’язок.
     #[serde(other)]
     Unknown,
-}
-
-/// Комп’ютер, до якого приєднано цей, — за дозволом.
-#[derive(Deserialize)]
-struct HomeName {
-    grant: String,
-    name: String,
 }
 
 struct Call {
@@ -761,10 +755,7 @@ impl Session<'_> {
                 let client = "Claude".to_owned();
                 self.account(|a| a.asked(AccessRequest { id, client, host, redirect, country, number, until, computer: Some(name) }));
             }
-            Frame::Computers { members, homes } => {
-                let homes: Vec<_> = homes.into_iter().map(|h| (h.grant, h.name)).collect();
-                self.account(|a| a.listed(members, &homes));
-            }
+            Frame::Computers { name, members, homes } => self.account(|a| a.listed(&name, members, &homes)),
             Frame::AuthGone { id } => self.account(|a| a.gone(&id)),
             Frame::Grants { ids } => self.account(|a| a.synced(&ids)),
             Frame::Unknown => {}

@@ -327,7 +327,7 @@ impl Workspace {
                 )
         } else {
             let (page, text) = (page.clone(), name.clone());
-            computer_line(name, crate::i18n::tr("Цей комп’ютер"), connected).child(
+            computer_line(account.label(), crate::i18n::tr("Цей комп’ютер"), connected).child(
                 plain_button("computer-rename", None, "Перейменувати").on_click(cx.listener(move |_, _, window, cx| {
                     page.name_input().update(cx, |input, cx| {
                         input.set_value(text.clone(), window, cx);
@@ -347,19 +347,26 @@ impl Workspace {
                     .whitespace_normal(),
             )
             .child(own)
+            .when(account.label() != account.name(), |d| {
+                let (name, label) = (account.name(), account.label());
+                let text = crate::tr_format!("У Claude цей комп’ютер називається «{label}», хоча вказано назву «{name}». Сервер додає номер до назви, яку має або раніше мав інший комп’ютер, а про нову назву дізнається після підключення.");
+                d.child(explained(text).pl(px(24.)))
+            })
             .children(account.computers().into_iter().enumerate().map(|(i, computer)| {
                 let ask = Ask::RemoveComputer(computer.device.clone());
-                let Computer { device, name, online, removing } = computer;
+                let Computer { device, name, online, removing, .. } = computer;
                 let status = if removing && connected {
                     "Прибирається"
                 } else if removing {
                     "Прибирається: Slicenv завершить це після підключення до сервера"
                 } else if !connected {
                     "Стан невідомий: немає зв’язку із сервером"
-                } else if online {
-                    "Увімкнено"
                 } else {
-                    "Вимкнено"
+                    match online {
+                        Some(true) => "Увімкнено",
+                        Some(false) => "Вимкнено",
+                        None => "Стан невідомий: сервер не зміг його перевірити",
+                    }
                 };
                 let (open, asked) = (page.clone(), ask.clone());
                 let question = (page.asks(&ask) && !removing).then(|| {
@@ -375,7 +382,7 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_col()
-                    .child(computer_line(name.clone(), crate::i18n::tr(status), online && !removing).when(!removing, |line| {
+                    .child(computer_line(name.clone(), crate::i18n::tr(status), online == Some(true) && !removing).when(!removing, |line| {
                         line.child(
                             ui::ghost_button(("computer-remove", i), Some(IconName::Unplug), "Прибрати")
                                 .border_1()
@@ -430,7 +437,8 @@ impl Workspace {
                 .children(grants.iter().enumerate().map(|(i, grant)| {
                     // Разом із цим чатом зникнуть і комп’ютери, які він додав.
                     let warn = grant.via.is_none() && account.as_ref().is_some_and(|a| !a.computers().is_empty());
-                    grant_row(page, i, grant, facts.connected, warn, cx)
+                    let own = account.as_ref().map(|a| a.name()).unwrap_or_default();
+                    grant_row(page, i, grant, &own, facts.connected, warn, cx)
                 }))
                 .child(page.disclosure("claude-add-chat", "Підключити ще один чат", Details::AddChat, cx))
                 .when(page.is_open(Details::AddChat), |d| {
@@ -608,8 +616,8 @@ fn value_line(value: String) -> gpui::Div {
 }
 
 /// Підключений чат в один рядок. Що дає «Редагувати», сказано над списком.
-/// `warn` — спершу перепитати.
-fn grant_row(page: &Page, index: usize, grant: &Grant, connected: bool, warn: bool, cx: &mut Context<Workspace>) -> gpui::Div {
+/// `own` — назва, яку цьому комп’ютеру дала людина, `warn` — спершу перепитати.
+fn grant_row(page: &Page, index: usize, grant: &Grant, own: &str, connected: bool, warn: bool, cx: &mut Context<Workspace>) -> gpui::Div {
     let z = theme::zed();
     let (id, for_edit) = (grant.id.clone(), grant.id.clone());
     let edit = grant.edit;
@@ -662,7 +670,14 @@ fn grant_row(page: &Page, index: usize, grant: &Grant, connected: bool, warn: bo
                     }
                 })),
         );
-    div().flex().flex_col().child(row).children(question)
+    let label = grant.label.as_deref().filter(|label| *label != own);
+    let label = label.map(|label| explained(crate::tr_format!("У цьому чаті цей комп’ютер називається «{label}».")).pl(px(24.)));
+    div().flex().flex_col().child(row).children(label).children(question)
+}
+
+/// Пояснення з підставленими значеннями: вигляд — як у `hint`.
+fn explained(text: String) -> gpui::Div {
+    div().text_xs().text_color(theme::zed().text_muted).whitespace_normal().child(text)
 }
 
 /// Комп’ютер в один рядок: назва, стан і, коли є, дія.
