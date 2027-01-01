@@ -139,14 +139,23 @@ impl Workspace {
                 self.toast(ToastKind::Info, crate::i18n::tr("Запит на доступ застарів. Почніть підключення ще раз"), cx);
             }
         }
-        for computer in account.as_ref().map(|a| a.added()).unwrap_or_default() {
-            let Ok(device) = u128::from_str_radix(&computer.device, 16) else { continue };
+        // Сповіщення є, доки людина не закриє його чи не прибере комп’ютер: зникло інакше — з’явиться знову.
+        let added = account.as_ref().map(|a| a.added()).unwrap_or_default();
+        let action = |device: &str| u128::from_str_radix(device, 16).ok().map(widgets::ToastAction::RemoveComputer);
+        self.toasts.retain(|t| {
+            !matches!(t.action, Some(widgets::ToastAction::RemoveComputer(_))) || added.iter().any(|c| action(&c.device) == t.action)
+        });
+        for computer in &added {
+            let Some(action) = action(&computer.device) else { continue };
+            if self.toasts.iter().any(|t| t.action == Some(action)) {
+                continue;
+            }
             let name = &computer.name;
             let text = crate::tr_format!("До Claude додано комп’ютер «{name}». Якщо ви цього не робили, приберіть його.");
-            self.toast_with_action_until_closed(ToastKind::Info, text.into(), widgets::ToastAction::RemoveComputer(device), cx);
-            if let Some(account) = &account {
-                account.saw(&computer.device);
-            }
+            self.toast_with_action_until_closed(ToastKind::Info, text.into(), action, cx);
+        }
+        for name in account.as_ref().map(|a| a.take_removed()).unwrap_or_default() {
+            self.toast(ToastKind::Success, crate::tr_format!("Комп’ютер «{name}» прибрано: Claude більше не має до нього доступу"), cx);
         }
         // Діалог незбережених проєктів важливіший: запит почекає.
         if let Some(request) = &request
@@ -236,9 +245,16 @@ impl Workspace {
 
     fn disconnect_claude(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(account) = self.claude_account(cx) else { return };
+        // Цей комп’ютер відмовляє Claude сам, а про додані знає лише сервер.
+        let waits = !account.online() && !account.computers().is_empty();
         let result = account.disconnect(id);
         self.apply_rights(cx);
         match result {
+            Ok(()) if waits => self.toast(
+                ToastKind::Warning,
+                crate::i18n::tr("Claude відключено від цього комп’ютера. До доданих комп’ютерів доступ зникне, щойно Slicenv підключиться до сервера"),
+                cx,
+            ),
             Ok(()) => self.toast(ToastKind::Success, crate::i18n::tr("Claude відключено: доступу більше немає"), cx),
             Err(err) => {
                 let err = crate::i18n::tr_error(&err);
@@ -250,16 +266,30 @@ impl Workspace {
 
     pub(crate) fn remove_computer(&mut self, device: &str, cx: &mut Context<Self>) {
         let Some(account) = self.claude_account(cx) else { return };
+        // Про успіх скаже `watch_access`, коли його підтвердить сервер; доти комп’ютер у списку «прибирається».
         match account.remove_computer(device) {
-            Ok(()) => {
-                // Сповіщення про те, що його додано, більше нема чого пропонувати.
-                let action = u128::from_str_radix(device, 16).ok().map(widgets::ToastAction::RemoveComputer);
-                self.toasts.retain(|t| action.is_none() || t.action != action);
-                self.toast(ToastKind::Success, crate::i18n::tr("Комп’ютер прибрано: Claude більше не має до нього доступу"), cx);
+            Ok(true) => {}
+            Ok(false) => self.toast(
+                ToastKind::Warning,
+                crate::i18n::tr("Комп’ютер ще не прибрано: немає зв’язку із сервером. Slicenv повторить це після підключення"),
+                cx,
+            ),
+            Err(err) => {
+                let err = crate::i18n::tr_error(&err);
+                self.toast(ToastKind::Error, crate::tr_format!("Після перезапуску Slicenv видалення комп’ютера не повториться: {err}"), cx);
             }
-            Err(err) => self.toast(ToastKind::Error, crate::i18n::tr_error(&err), cx),
         }
+        // Сповіщення про те, що його додано, більше нема чого пропонувати.
+        let action = u128::from_str_radix(device, 16).ok().map(widgets::ToastAction::RemoveComputer);
+        self.toasts.retain(|t| action.is_none() || t.action != action);
         cx.notify();
+    }
+
+    /// Людина закрила сповіщення про доданий комп’ютер: він їй знайомий.
+    pub(crate) fn saw_computer(&self, device: &str, cx: &Context<Self>) {
+        if let Some(account) = self.claude_account(cx) {
+            account.saw(device);
+        }
     }
 
     pub(crate) fn rename_computer(&mut self, page: &Page, cx: &mut Context<Self>) {
@@ -319,8 +349,12 @@ impl Workspace {
             .child(own)
             .children(account.computers().into_iter().enumerate().map(|(i, computer)| {
                 let ask = Ask::RemoveComputer(computer.device.clone());
-                let Computer { device, name, online } = computer;
-                let status = if !connected {
+                let Computer { device, name, online, removing } = computer;
+                let status = if removing && connected {
+                    "Прибирається"
+                } else if removing {
+                    "Прибирається: Slicenv завершить це після підключення до сервера"
+                } else if !connected {
                     "Стан невідомий: немає зв’язку із сервером"
                 } else if online {
                     "Увімкнено"
@@ -328,7 +362,7 @@ impl Workspace {
                     "Вимкнено"
                 };
                 let (open, asked) = (page.clone(), ask.clone());
-                let question = page.asks(&ask).then(|| {
+                let question = (page.asks(&ask) && !removing).then(|| {
                     confirm_here(
                         page,
                         crate::tr_format!("Прибрати комп’ютер «{name}»?"),
@@ -341,15 +375,17 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_col()
-                    .child(computer_line(name.clone(), crate::i18n::tr(status), online).child(
-                        ui::ghost_button(("computer-remove", i), Some(IconName::Unplug), "Прибрати")
-                            .border_1()
-                            .border_color(theme::zed().border_variant)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                open.set_ask(Some(asked.clone()));
-                                cx.notify();
-                            })),
-                    ))
+                    .child(computer_line(name.clone(), crate::i18n::tr(status), online && !removing).when(!removing, |line| {
+                        line.child(
+                            ui::ghost_button(("computer-remove", i), Some(IconName::Unplug), "Прибрати")
+                                .border_1()
+                                .border_color(theme::zed().border_variant)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    open.set_ask(Some(asked.clone()));
+                                    cx.notify();
+                                })),
+                        )
+                    }))
                     .children(question)
             }))
     }

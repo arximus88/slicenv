@@ -3251,7 +3251,6 @@
   "Клацніть, щоб переглянути список комп’ютерів.": "Clique para ver a lista de computadores.",
   "Claude через комп’ютер «{name}»": "Claude pelo computador “{name}”",
   "До Claude додано комп’ютер «{name}». Якщо ви цього не робили, приберіть його.": "O computador “{name}” foi adicionado ao Claude. Se não foi você, remova-o.",
-  "Комп’ютер прибрано: Claude більше не має до нього доступу": "Computador removido: o Claude não tem mais acesso a ele",
   "Назву не збережено: {err}": "Nome não salvo: {err}",
   "Цей комп’ютер": "Este computador",
   "Комп’ютери": "Computadores",
@@ -3269,5 +3268,10 @@
   "Claude, підключений до комп’ютера «{name}», просить доступ до Slicenv на цьому комп’ютері.": "O Claude, conectado ao computador “{name}”, pede acesso ao Slicenv neste computador.",
   "Це число має збігатися з числом, яке Claude назвав у чаті.": "Este número deve ser igual ao que o Claude informou no chat.",
   "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не надсилали код у чат або якщо його у вас попросила інша людина.": "Clique em “Negar” se os números não forem iguais, se você não enviou um código no chat ou se outra pessoa o pediu a você.",
-  "немає зв’язку із сервером: комп’ютер не прибрано": "sem conexão com o servidor: o computador não foi removido"
+  "Комп’ютер «{name}» прибрано: Claude більше не має до нього доступу": "Computador “{name}” removido: o Claude não tem mais acesso a ele",
+  "Claude відключено від цього комп’ютера. До доданих комп’ютерів доступ зникне, щойно Slicenv підключиться до сервера": "O Claude foi desconectado deste computador. O acesso aos computadores adicionados terminará assim que o Slicenv se conectar ao servidor",
+  "Комп’ютер ще не прибрано: немає зв’язку із сервером. Slicenv повторить це після підключення": "O computador ainda não foi removido: sem conexão com o servidor. O Slicenv tentará novamente após se conectar",
+  "Після перезапуску Slicenv видалення комп’ютера не повториться: {err}": "O Slicenv não tentará remover o computador novamente após reiniciar: {err}",
+  "Прибирається": "Removendo",
+  "Прибирається: Slicenv завершить це після підключення до сервера": "Removendo: o Slicenv concluirá após se conectar ao servidor"
 }

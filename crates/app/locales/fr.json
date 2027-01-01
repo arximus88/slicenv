@@ -3251,7 +3251,6 @@
   "Клацніть, щоб переглянути список комп’ютерів.": "Cliquez pour afficher la liste des ordinateurs.",
   "Claude через комп’ютер «{name}»": "Claude via l’ordinateur « {name} »",
   "До Claude додано комп’ютер «{name}». Якщо ви цього не робили, приберіть його.": "L’ordinateur « {name} » a été ajouté à Claude. Si vous n’êtes pas à l’origine de cet ajout, retirez-le.",
-  "Комп’ютер прибрано: Claude більше не має до нього доступу": "Ordinateur retiré : Claude n’y a plus accès",
   "Назву не збережено: {err}": "Nom non enregistré : {err}",
   "Цей комп’ютер": "Cet ordinateur",
   "Комп’ютери": "Ordinateurs",
@@ -3269,5 +3268,10 @@
   "Claude, підключений до комп’ютера «{name}», просить доступ до Slicenv на цьому комп’ютері.": "Claude, connecté à l’ordinateur « {name} », demande l’accès à Slicenv sur cet ordinateur.",
   "Це число має збігатися з числом, яке Claude назвав у чаті.": "Ce nombre doit correspondre à celui que Claude a indiqué dans le chat.",
   "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не надсилали код у чат або якщо його у вас попросила інша людина.": "Cliquez sur « Refuser » si les nombres ne correspondent pas, si vous n’avez pas envoyé de code dans le chat ou si une autre personne vous l’a demandé.",
-  "немає зв’язку із сервером: комп’ютер не прибрано": "pas de connexion au serveur : l’ordinateur n’a pas été retiré"
+  "Комп’ютер «{name}» прибрано: Claude більше не має до нього доступу": "Ordinateur « {name} » retiré : Claude n’y a plus accès",
+  "Claude відключено від цього комп’ютера. До доданих комп’ютерів доступ зникне, щойно Slicenv підключиться до сервера": "Claude est déconnecté de cet ordinateur. L’accès aux ordinateurs ajoutés prendra fin dès que Slicenv se connectera au serveur",
+  "Комп’ютер ще не прибрано: немає зв’язку із сервером. Slicenv повторить це після підключення": "L’ordinateur n’est pas encore retiré : aucune connexion au serveur. Slicenv réessaiera après la connexion",
+  "Після перезапуску Slicenv видалення комп’ютера не повториться: {err}": "Slicenv ne réessaiera pas de retirer l’ordinateur après un redémarrage : {err}",
+  "Прибирається": "Retrait en cours",
+  "Прибирається: Slicenv завершить це після підключення до сервера": "Retrait en cours : Slicenv terminera après la connexion au serveur"
 }

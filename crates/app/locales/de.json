@@ -3251,7 +3251,6 @@
   "Клацніть, щоб переглянути список комп’ютерів.": "Klicken Sie, um die Liste der Computer anzuzeigen.",
   "Claude через комп’ютер «{name}»": "Claude über den Computer „{name}“",
   "До Claude додано комп’ютер «{name}». Якщо ви цього не робили, приберіть його.": "Der Computer „{name}“ wurde zu Claude hinzugefügt. Wenn Sie das nicht veranlasst haben, entfernen Sie ihn.",
-  "Комп’ютер прибрано: Claude більше не має до нього доступу": "Computer entfernt: Claude hat keinen Zugriff mehr darauf",
   "Назву не збережено: {err}": "Name nicht gespeichert: {err}",
   "Цей комп’ютер": "Dieser Computer",
   "Комп’ютери": "Computer",
@@ -3269,5 +3268,10 @@
   "Claude, підключений до комп’ютера «{name}», просить доступ до Slicenv на цьому комп’ютері.": "Claude, verbunden mit dem Computer „{name}“, bittet um Zugriff auf Slicenv auf diesem Computer.",
   "Це число має збігатися з числом, яке Claude назвав у чаті.": "Diese Zahl muss mit der Zahl übereinstimmen, die Claude im Chat genannt hat.",
   "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не надсилали код у чат або якщо його у вас попросила інша людина.": "Klicken Sie auf „Ablehnen“, wenn die Zahlen nicht übereinstimmen, wenn Sie keinen Code im Chat gesendet haben oder wenn eine andere Person Sie danach gefragt hat.",
-  "немає зв’язку із сервером: комп’ютер не прибрано": "keine Verbindung zum Server: Der Computer wurde nicht entfernt"
+  "Комп’ютер «{name}» прибрано: Claude більше не має до нього доступу": "Computer „{name}“ entfernt: Claude hat keinen Zugriff mehr darauf",
+  "Claude відключено від цього комп’ютера. До доданих комп’ютерів доступ зникне, щойно Slicenv підключиться до сервера": "Claude ist von diesem Computer getrennt. Der Zugriff auf die hinzugefügten Computer endet, sobald Slicenv eine Verbindung zum Server hat",
+  "Комп’ютер ще не прибрано: немає зв’язку із сервером. Slicenv повторить це після підключення": "Der Computer ist noch nicht entfernt: keine Verbindung zum Server. Slicenv wiederholt dies nach dem Verbinden",
+  "Після перезапуску Slicenv видалення комп’ютера не повториться: {err}": "Nach einem Neustart wiederholt Slicenv das Entfernen des Computers nicht: {err}",
+  "Прибирається": "Wird entfernt",
+  "Прибирається: Slicenv завершить це після підключення до сервера": "Wird entfernt: Slicenv schließt dies nach dem Verbinden mit dem Server ab"
 }

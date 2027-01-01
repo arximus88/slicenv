@@ -3250,7 +3250,6 @@
   "Клацніть, щоб переглянути список комп’ютерів.": "Click to view the list of computers.",
   "Claude через комп’ютер «{name}»": "Claude via the computer “{name}”",
   "До Claude додано комп’ютер «{name}». Якщо ви цього не робили, приберіть його.": "The computer “{name}” was added to Claude. If you did not do this, remove it.",
-  "Комп’ютер прибрано: Claude більше не має до нього доступу": "Computer removed: Claude can no longer access it",
   "Назву не збережено: {err}": "Name not saved: {err}",
   "Цей комп’ютер": "This computer",
   "Комп’ютери": "Computers",
@@ -3268,5 +3267,10 @@
   "Claude, підключений до комп’ютера «{name}», просить доступ до Slicenv на цьому комп’ютері.": "Claude, connected to the computer “{name}”, requests access to Slicenv on this computer.",
   "Це число має збігатися з числом, яке Claude назвав у чаті.": "This number must match the number Claude gave in the chat.",
   "Натисніть «Відхилити», якщо числа не збігаються, якщо ви не надсилали код у чат або якщо його у вас попросила інша людина.": "Click “Deny” if the numbers do not match, if you did not send a code in the chat, or if another person asked you for it.",
-  "немає зв’язку із сервером: комп’ютер не прибрано": "no connection to the server: the computer was not removed"
+  "Комп’ютер «{name}» прибрано: Claude більше не має до нього доступу": "Computer “{name}” removed: Claude can no longer access it",
+  "Claude відключено від цього комп’ютера. До доданих комп’ютерів доступ зникне, щойно Slicenv підключиться до сервера": "Claude is disconnected from this computer. Access to the added computers ends as soon as Slicenv connects to the server",
+  "Комп’ютер ще не прибрано: немає зв’язку із сервером. Slicenv повторить це після підключення": "The computer is not removed yet: no connection to the server. Slicenv will retry after connecting",
+  "Після перезапуску Slicenv видалення комп’ютера не повториться: {err}": "Slicenv will not retry removing the computer after a restart: {err}",
+  "Прибирається": "Being removed",
+  "Прибирається: Slicenv завершить це після підключення до сервера": "Being removed: Slicenv will finish after connecting to the server"
 }

@@ -780,6 +780,8 @@ impl Agent {
         self.asked = request;
         // У вікні про це скаже воно саме, і з кнопкою «Прибрати».
         let added = self.relay.account.as_ref().map(|a| a.added()).unwrap_or_default();
+        // Прибраний і доданий знову — нова подія.
+        self.announced.retain(|device| added.iter().any(|c| c.device == *device));
         for computer in added {
             if cx.active_window().is_none() && !self.announced.contains(&computer.device) {
                 notify("computer", "До Claude додано комп’ютер", "Клацніть, щоб переглянути список комп’ютерів.", cx);

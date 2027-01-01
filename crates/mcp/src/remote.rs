@@ -1287,22 +1287,41 @@ impl RemoteServer {
     }
 }
 
+/// Що сказати чатові про редагування ще до першого виклику.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Editing {
+    On,
+    Off,
+    /// Відповідь одна для всіх чатів спільного сервера, а дозвіл у кожного свій і міняється будь-коли.
+    PerChat,
+}
+
+pub(crate) fn instructions(editing: Editing) -> String {
+    const HOW: &str = "If the open project is about something else, call new_project first: it opens a new tab. \
+        To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
+        After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay.";
+    let edit = match editing {
+        Editing::On => HOW.to_owned(),
+        Editing::Off => "Editing is off: create_upload, add_model and the other editing tools refuse. To add or change models the person turns on Settings (Ctrl+,) → “Claude and MCP” → “Claude 3D Builds” → “Allow editing from the chat”; after that just call the tool again.".to_owned(),
+        Editing::PerChat => format!(
+            "The person decides whether this chat may edit, and may have allowed only viewing and slicing. Then create_upload, add_model and the other editing tools refuse: \
+             ask the person to turn on “Edit” for this chat in Settings (Ctrl+,) → “Claude and MCP” → “Claude 3D Builds”, after that just call the tool again. \
+             Before preparing a new model call create_upload to see whether editing is allowed. {HOW}"
+        ),
+    };
+    format!(
+        "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
+         Then look at render_view, call slice_plate, report its warnings and look at the critical layers with render_layers. Lengths are mm, times are seconds. \
+         Text settings (custom G-code, scripts, hosts) are neither shown nor changed here. \
+         There are no printing tools: the person reviews the settings and prints from Slicenv."
+    )
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for RemoteServer {
     fn get_info(&self) -> ServerConfig {
-        let edit = if self.allow_edit {
-            "If the open project is about something else, call new_project first: it opens a new tab. \
-             To send a model: create_upload, run the returned curl command with your file, then add_model with the upload_id. \
-             After changing a design send the file again and call replace_model with the ids of the changed objects: plates, positions and settings stay."
-        } else {
-            "Editing is off: create_upload, add_model and the other editing tools refuse. To add or change models the person turns on Settings (Ctrl+,) → “Claude and MCP” → “Claude 3D Builds” → “Allow editing from the chat”; after that just call the tool again."
-        };
-        let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(format!(
-            "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
-             Then look at render_view, call slice_plate, report its warnings and look at the critical layers with render_layers. Lengths are mm, times are seconds. \
-             Text settings (custom G-code, scripts, hosts) are neither shown nor changed here. \
-             There are no printing tools: the person reviews the settings and prints from Slicenv."
-        ));
+        let editing = if self.allow_edit { Editing::On } else { Editing::Off };
+        let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(instructions(editing));
         config.server_info = Implementation::new("slicenv", env!("CARGO_PKG_VERSION"));
         config
     }

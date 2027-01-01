@@ -40,7 +40,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     host::Host,
     oauth::{AccessRequest, Account, Computer},
-    remote::{Remote, RemoteServer, RunsOn},
+    remote::{Editing, Remote, RemoteServer, RunsOn},
     uploads::{Incoming, random_hex},
 };
 
@@ -446,6 +446,10 @@ impl Link {
             }
             connected();
             session.hello().await;
+            // Лише після `hello`: з нього сервер знає, що застосунок уміє кілька комп’ютерів.
+            if let Some(account) = &self.account {
+                account.repeat_removals();
+            }
             let mut ping = tokio::time::interval(self.timing.ping);
             let mut heard = Instant::now();
             loop {
@@ -682,7 +686,10 @@ impl Session<'_> {
                 .lines()
                 .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data:").unwrap_or(l).trim()).ok())
                 .find_map(|mut v| v.get_mut("result").map(Value::take));
-            if let Some(result) = result {
+            if let Some(mut result) = result {
+                if self.link.account.is_some() && result.get("instructions").is_some() {
+                    result["instructions"] = crate::remote::instructions(Editing::PerChat).into();
+                }
                 offline.insert(method.into(), result);
             }
         }

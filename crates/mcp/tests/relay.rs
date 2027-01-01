@@ -671,6 +671,11 @@ async fn a_joined_computer_signs_its_results() {
     use futures_util::StreamExt as _;
     let hello: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert_eq!((&hello["computers"], &hello["name"]), (&json!(true), &json!("Майстерня")));
+    // Ці слова воркер каже кожному чатові, зокрема й тому, якому дозволено лише дивитися.
+    for method in ["initialize", "server/discover"] {
+        let text = hello["offline"][method]["instructions"].as_str().unwrap();
+        assert!(text.contains("may have allowed only viewing") && text.contains("To send a model: create_upload"), "{method}: {text}");
+    }
     let credentials = mcp::relay::Credentials::load_or_create(&dir.path().join("own"), &Address::parse("wss://x.example").unwrap()).unwrap();
     let mut worker = Worker::after_hello(listener, socket, headers, credentials, link);
 
