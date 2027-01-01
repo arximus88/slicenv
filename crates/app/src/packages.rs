@@ -64,6 +64,8 @@ impl Progress {
 pub struct Packages {
     pub busy: bool,
     pub releases: Vec<Value>,
+    /// Найновіша версія власного рушія на GitHub; `None` — ще не відомо.
+    pub own_latest: Option<String>,
     pub managed: Vec<Value>,
     pub error: Option<String>,
     pub status: String,
@@ -87,6 +89,7 @@ impl Default for Packages {
         Self {
             busy: false,
             releases: Vec::new(),
+            own_latest: None,
             managed: Vec::new(),
             error: None,
             status: String::new(),
@@ -190,6 +193,10 @@ fn installed_state(ws: &Workspace, manifest: &Value, id: String, cx: &mut Contex
         })
         .into_any_element()
 }
+/// Версія власного рушія, до якої можна оновитися: новіша за встановлену.
+fn own_update(installed: &str, latest: Option<&str>) -> Option<String> {
+    latest.filter(|v| version_key_numbers(v) > version_key_numbers(installed)).map(str::to_owned)
+}
 /// Власний рушій Slicenv: перемикач швидкого перегляду (той самий, що й у налаштуваннях) і, коли
 /// встановлена версія вміє нарізати, — «Використовувати», як в інших рушіїв.
 fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
@@ -198,6 +205,7 @@ fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
     let can_slice = newest.as_ref().is_some_and(|(_, path)| slicer::own_engine::can_slice(path));
     let version = newest.as_ref().map(|(version, _)| version.clone());
     let offline = ui::offline();
+    let update = version.as_deref().and_then(|v| own_update(v, ws.packages.own_latest.as_deref()));
     let state = if ws.fast_preview_installing {
         ui::spinner("package-own-installing").into_any_element()
     } else if version.is_some() {
@@ -215,14 +223,20 @@ fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
                 widgets::switch("package-own-on", ws.fast_preview_on())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_fast_preview(cx))),
             )
-            .map(|d| match using {
-                Some(using) => d.child(using),
-                None => d.child(
-                    ui::ghost_button("package-own-update", Some(IconName::Download), "Оновити")
-                        .when(offline, ui::offline_blocked)
-                        .when(!offline, |d| d.on_click(cx.listener(|this, _, _, cx| this.update_own_engine(cx)))),
-                ),
+            .when(update.is_some() || !can_slice, |d| {
+                let button = match update {
+                    Some(v) => ui::ghost_button(
+                        "package-own-update",
+                        Some(IconName::Download),
+                        crate::tr_format!("Оновити до {v}"),
+                    ),
+                    None => ui::ghost_button("package-own-update", Some(IconName::Download), "Оновити"),
+                };
+                d.child(button.when(offline, ui::offline_blocked).when(!offline, |d| {
+                    d.on_click(cx.listener(|this, _, window, cx| this.update_own_engine(window, cx)))
+                }))
             })
+            .children(using)
             .into_any_element()
     } else {
         ui::ghost_button("package-own-install", Some(IconName::Download), "Встановити")
@@ -579,6 +593,23 @@ impl Workspace {
             cx.notify();
         }
     }
+    /// Чи вийшла новіша версія власного рушія. Невдача мовчазна: про зв’язок каже сам список.
+    fn check_own_engine(&mut self, cx: &mut Context<Self>) {
+        if !crate::fast_preview::SUPPORTED || ui::offline() {
+            return;
+        }
+        let work = cx.background_executor().spawn(async { crate::fast_preview::latest() });
+        cx.spawn(async move |this, cx| {
+            if let Ok(latest @ Some(_)) = work.await {
+                this.update(cx, |this, cx| {
+                    this.packages.own_latest = latest;
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
     pub(crate) fn refresh_packages(
         &mut self,
         channel: &'static str,
@@ -590,6 +621,7 @@ impl Workspace {
         }
         self.packages.channel = channel;
         self.packages.releases.clear();
+        self.check_own_engine(cx);
         self.package_action(
             crate::engine_manager::Op::ListReleases { channel: channel.into(), limit: 6 },
             None,
@@ -797,6 +829,8 @@ impl Workspace {
         self.show_packages(window, cx);
         if self.packages.releases.is_empty() && !self.packages.busy {
             self.refresh_packages(self.packages.channel, window, cx);
+        } else {
+            self.check_own_engine(cx);
         }
     }
 }
@@ -863,6 +897,13 @@ mod tests {
         ];
         assert_eq!(newest_stable(&releases, "orca").unwrap()["tag"], "v2.5.0");
         assert_eq!(newest_stable(&releases, "bambu").unwrap()["tag"], "v02.09.01.70");
+    }
+    #[test]
+    fn own_engine_update_is_offered_only_for_a_newer_version() {
+        assert_eq!(own_update("0.5.9", Some("0.5.10")).as_deref(), Some("0.5.10"));
+        assert_eq!(own_update("0.5.10", Some("0.5.9")), None);
+        assert_eq!(own_update("0.5.10", Some("0.5.10")), None);
+        assert_eq!(own_update("0.5.9", None), None);
     }
     #[test]
     fn progress_keeps_unknown_lengths_indeterminate() {

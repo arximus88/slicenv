@@ -227,6 +227,15 @@ fn check(executable: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Номер найновішого стабільного випуску зі збіркою для цієї системи.
+pub(crate) fn latest() -> Result<Option<String>> {
+    let releases = engine_manager::family_releases(FAMILY, "stable", 10)?;
+    Ok(crate::packages::newest_stable(&releases, FAMILY)
+        .filter(|r| crate::packages::recommended_asset(r).is_some())
+        .and_then(|r| r["tag"].as_str())
+        .map(|tag| engine_manager::clean_tag(tag).to_owned()))
+}
+
 /// Завантажує найновіший стабільний випуск, якщо його ще немає.
 fn install() -> Result<()> {
     paths::offline::ensure_online()?;
@@ -302,20 +311,29 @@ impl Workspace {
     }
 
     /// «Оновити» у списку версій: новіша версія рушія, перемикач перегляду лишається як був.
-    pub(crate) fn update_own_engine(&mut self, cx: &mut Context<Self>) {
+    /// Якщо нарізає стара версія власного рушія, вибір переходить на нову.
+    pub(crate) fn update_own_engine(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         if self.fast_preview_installing {
             return;
         }
         self.fast_preview_installing = true;
         cx.notify();
         let work = cx.background_executor().spawn(async { install() });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.fast_preview_installing = false;
                 this.instant = Default::default();
-                if let Err(e) = result {
-                    this.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx);
+                match result {
+                    Err(e) => this.toast(ToastKind::Error, crate::i18n::tr_error(&e), cx),
+                    Ok(()) => {
+                        let old = this.engine.as_ref().filter(|e| e.kind == slicer::EngineKind::Slicenv);
+                        if let (Some(old), Some(path)) = (old, executable())
+                            && old.path != path
+                        {
+                            this.use_engine(slicer::Engine { kind: old.kind, path }, window, cx);
+                        }
+                    }
                 }
                 cx.notify();
             })
