@@ -20,6 +20,7 @@
 | [WINDOW-FRAME.md](WINDOW-FRAME.md) | Рамка вікна, клієнтські декорації |
 | [IDEAS.md](IDEAS.md) | Ідеї на майбутнє; зроблене позначено ✅ |
 | [PLAN-0.3.0.md](PLAN-0.3.0.md) | План 0.3.0: склад, стан кожного пункту, чого не порушувати, проби на принтері |
+| [PLAN-NEXT.md](PLAN-NEXT.md) | Що заплановано після 0.3.0: простий режим, порівняння готових нарізок |
 | [../packaging/README.md](../packaging/README.md) | Пакування для Linux, Windows, macOS |
 | [PUBLISHING.md](PUBLISHING.md) | Публікація у Flathub і AUR, перший реліз, оновлення версій |
 | [research/release-0-2-0-prep.md](research/release-0-2-0-prep.md) | Випуск 0.2.0: порядок для людини, що має оновити сайт |
