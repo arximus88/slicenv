@@ -52,6 +52,9 @@ Bambu Studio (Bambu Lab) та OrcaSlicer (SoftFever і учасники).
 Тестові сертифікати й ключі в `crates/lan/tests/fixtures/` згенеровані для тестів і в
 пакети не потрапляють.
 
+Пакунки для Windows містять також `msvcp140.dll`, `vcruntime140.dll` і `vcruntime140_1.dll` — Microsoft
+Visual C++ Runtime, © Microsoft, без змін, на умовах розповсюдження Visual Studio («Distributable Code»).
+
 ## 3. Rust-залежності
 
 Перелік крейтів, що лінкуються в `slicenv` і `slicenv-mcp`, з ліцензіями (SPDX) —

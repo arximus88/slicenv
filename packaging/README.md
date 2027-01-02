@@ -324,6 +324,8 @@ windows-latest. Rust 1.101.0, як у CI (gpui потребує ≥ 1.100). Ос
 - **Windows:** `slicenv.exe` у release зібрано з `windows_subsystem = "windows"` (без
   консольного вікна); `--version` видно лише з перенаправленим stdout. Іконку й
   VERSIONINFO вбудовує `crates/app/build.rs` (winresource).
+- **VC++ runtime:** три DLL лежать поруч з exe, їх бере зі встановленої Visual Studio
+  `tools/package-windows.ps1`; навіщо — [docs/research/winget-validation.md](../docs/research/winget-validation.md).
 - **Без підпису:** на macOS Gatekeeper скаже «неможливо перевірити розробника» —
   правий клік → «Відкрити», або `xattr -dr com.apple.quarantine /Applications/Slicenv.app`.
   На Windows SmartScreen: «Докладніше» → «Однаково запустити».

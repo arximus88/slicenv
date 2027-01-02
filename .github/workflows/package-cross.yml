@@ -126,7 +126,12 @@ jobs:
           Get-ChildItem dist
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           Get-ChildItem dist\*.zip | ForEach-Object {
-            [IO.Compression.ZipFile]::OpenRead($_.FullName).Entries | Select-Object FullName, Length
+            $entries = [IO.Compression.ZipFile]::OpenRead($_.FullName).Entries
+            $entries | Select-Object FullName, Length
+            # Без них exe не стартує на Windows без VC++ Redistributable (0xC0000135).
+            foreach ($d in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+              if ($entries.Name -notcontains $d) { throw "у $($_.Name) немає $d" }
+            }
           }
       - uses: actions/upload-artifact@v7
         with:

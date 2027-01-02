@@ -2,7 +2,7 @@
 
 use anyhow::{Context as _, Result};
 use mcp::Server;
-use rmcp::ServiceExt as _;
+use rmcp::{ServiceExt as _, service::ServerInitializeError};
 
 const HELP: &str = "slicenv-mcp [--allow-edit]\n\n\
 Сервер MCP (stdio) для проєктів і слайсера Slicenv.\n\
@@ -75,10 +75,13 @@ async fn main() -> Result<()> {
     let out = tokio::fs::File::from_std(take_protocol_stdout()?);
     #[cfg(not(any(unix, windows)))]
     let out = tokio::io::stdout();
-    let service = Server::new(allow_edit)
-        .serve((tokio::io::stdin(), out))
-        .await
-        .context("не вдалося запустити MCP-сервер")?;
+    let service = match Server::new(allow_edit).serve((tokio::io::stdin(), out)).await {
+        Ok(service) => service,
+        // Клієнт закрив stdin до `initialize` (або його й не було): звичайне завершення. Перевірка
+        // winget запускає кожен exe без аргументів і ненульовий код вважає помилкою.
+        Err(ServerInitializeError::ConnectionClosed(_)) => return Ok(()),
+        Err(err) => return Err(err).context("не вдалося запустити MCP-сервер"),
+    };
     service.waiting().await?;
     Ok(())
 }
