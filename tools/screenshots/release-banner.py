@@ -2,8 +2,8 @@
 """Банер релізу 1600×900 зі справжніх знімків Slicenv: головний кадр + три вставки з підписами.
 
 Запуск (Pillow, ImageMagick для іконки SVG; бажано oxipng):
-  python3 -I tools/screenshots/release-banner.py <тека зі знімками> docs/releases/v0.2.0.png \
-      --version 0.2.0 --tagline "Claude 3D Builds (Experimental) · One bar, one next step · First slice in 5 clicks · Filament catalog · Faster large plates"
+  python3 -I tools/screenshots/release-banner.py <тека зі знімками> docs/releases/v0.3.0.png \
+      --version 0.3.0 --tagline "Layers before slicing · Pause at a layer · Current print in 3D · X-ray view · Ready .gcode.3mf files · Five more languages"
 
 Композиція:
   ліва колонка — іконка, «Slicenv <версія>», список нового з --tagline і під ним вставка PHOTO;
@@ -14,12 +14,12 @@
 
 У теці — PNG знятого вікна (tools/screenshots/stand.py shot, шкіра GNOME, світла тема, англійська,
 тимчасовий HOME — див. packaging/screenshots/README.md):
-  prepare.png      головний кадр: «Prepare» із демо-проєктом, вікно 1280×720 (`stand.py serve <тека>
-                   1280x720`): при меншому вікні інтерфейс на банері крупніший;
-  03-preview-layers.png, 04-preview-photo.png, 05-filament-catalog.png — кадри для магазинів
-                   (packaging/screenshots/, `store.sh`), 1600×900.
+  preview.png      головний кадр: «Preview» на шарі 125 із закріпленою смугою шарів, вікно 1280×720
+                   (`stand.py serve <тека> 1280x720`): при меншому вікні інтерфейс на банері крупніший;
+  xray.png         те саме вікно: усі шари, рентген (X), сцена трохи ближче;
+  04-preview-photo.png, 07-device.png — кадри для магазинів (packaging/screenshots/, `store.sh`), 1600×900.
 
-Кадри й ділянки тут — для 0.2.0. Банери попередніх випусків — цей файл у git за їхнім тегом.
+Кадри й ділянки тут — для 0.3.0. Банери попередніх випусків — цей файл у git за їхнім тегом.
 """
 import argparse
 import os
@@ -42,15 +42,15 @@ ACCENT = (37, 99, 235)
 MARGIN = 40
 
 # Головний кадр: файл, масштаб, лівий верхній кут.
-MAIN = ('prepare.png', 0.81, (523, 36))
+MAIN = ('preview.png', 0.81, (523, 36))
 
 # Вставка в лівій колонці під списком: файл, ділянка, ширина, підпис; низ — урівень із нижнім рядом.
-PHOTO = ('04-preview-photo.png', (680, 290, 1400, 690), 430, 'Photo view: the sliced plate in your filament')
+PHOTO = ('04-preview-photo.png', (535, 268, 1345, 718), 430, 'Photo view: the sliced plate in your filament')
 
 # Нижній ряд під головним кадром: однакова висота ROW_H, мінімальний проміжок GAP.
 BOTTOM = [
-    ('03-preview-layers.png', (470, 330, 1152, 610), 'Preview: sliced layers'),
-    ('05-filament-catalog.png', (241, 153, 1013, 428), 'Filament catalog: 42 materials in every color'),
+    ('07-device.png', (287, 345, 1233, 715), 'Device: the current print in 3D'),
+    ('xray.png', (480, 300, 1230, 590), 'X-ray: infill inside the parts'),
 ]
 ROW_H = 190
 GAP = 24

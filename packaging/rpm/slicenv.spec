@@ -3,7 +3,7 @@
 %global debug_package %{nil}
 %global __brp_strip %{nil}
 %global __brp_check_rpaths %{nil}
-%{!?pkgversion: %global pkgversion 0.2.0}
+%{!?pkgversion: %global pkgversion 0.3.0}
 %global _docdir_fmt %{name}
 
 Name:           slicenv
@@ -54,6 +54,8 @@ rm -f %{buildroot}%{_docdir}/%{name}/LICENSE
 %doc %{_docdir}/%{name}
 
 %changelog
+* Sun Jan 03 2027 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.3.0-1
+- Layers before slicing, new layer and move sliders, pause or filament change at a layer, the current print in 3D, printing ready .gcode.3mf files, X-ray and other view modes, five more interface languages, notice of a new version, experimental own slicing engines and several computers in one Claude connector.
 * Tue Dec 29 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.2.0-1
 - Shorter first run and recent files, unsaved work kept on exit, model fit and overlap checks, one print time everywhere, faster G-code, Photo and 3MF loading, filament catalog, background mode with a tray icon, experimental connection to Claude 3D Builds, new MCP tools and Ukrainian translations for engine settings.
 * Tue Dec 15 2026 Borys Kharchenko <7512615+arximus88@users.noreply.github.com> - 0.1.8-1
