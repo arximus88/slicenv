@@ -129,7 +129,7 @@ jobs:
             $entries = [IO.Compression.ZipFile]::OpenRead($_.FullName).Entries
             $entries | Select-Object FullName, Length
             # Без них exe не стартує на Windows без VC++ Redistributable (0xC0000135).
-            foreach ($d in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            foreach ($d in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
               if ($entries.Name -notcontains $d) { throw "у $($_.Name) немає $d" }
             }
           }

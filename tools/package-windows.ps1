@@ -34,7 +34,7 @@ Copy-Item (Join-Path $Bin 'slicenv.exe'), (Join-Path $Bin 'slicenv-mcp.exe') $St
 # (0xC0000135, docs/research/winget-validation.md). Статичний CRT не підходить: купа мусить бути
 # спільною з плагіном Bambu (crates/cloud/build.rs). Береться найновіший зі встановлених.
 $CrtArch = if ($Arch -eq 'aarch64') { 'arm64' } else { 'x64' }
-$CrtDlls = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
+$CrtDlls = 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
 $VsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $Crt = & $VsWhere -products * -property installationPath |
     ForEach-Object { Get-ChildItem (Join-Path $_ "VC\Redist\MSVC\*\$CrtArch\Microsoft.VC*.CRT\msvcp140.dll") -ErrorAction SilentlyContinue } |

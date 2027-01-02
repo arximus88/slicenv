@@ -45,7 +45,8 @@ Redistributable: код `-1073741515` = `0xC0000135` (`STATUS_DLL_NOT_FOUND`). �
 
 ## Зроблено для 0.3.0
 
-- `tools/package-windows.ps1` кладе три DLL з Visual Studio поруч з exe, тож вони є і в zip, і в
+- `tools/package-windows.ps1` кладе чотири DLL з Visual Studio поруч з exe (0.3.0 імпортує
+  ще `MSVCP140_1.dll`, якої 0.2.0 не мала), тож вони є і в zip, і в
   інсталяторі. Якщо exe імпортує ще якусь DLL VC++, пакування зупиниться. CI перевіряє їх у zip.
   Статичний CRT неможливий: шим хмари ділить купу з плагіном Bambu (`crates/cloud/build.rs`).
 - `slicenv-mcp` із закритим stdin завершується з кодом 0. Досі був 1, і після виправлення DLL
