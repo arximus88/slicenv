@@ -57,7 +57,7 @@ When the window is closed and background mode is on, the same windowless `Sessio
 
 ## Tools
 
-Lengths are in mm, time in seconds. A tool error is a result with `isError: true` and a message (currently in Ukrainian), not a protocol failure.
+Lengths are in mm, time in seconds. A tool error is a result with `isError: true` and a message in English, not a protocol failure. Names of models, files and profiles and the `label_uk` / `description_uk` fields are returned as they are.
 
 | Tool | Arguments | Result |
 |---|---|---|

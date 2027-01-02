@@ -4,6 +4,20 @@ use std::path::{Path, PathBuf};
 
 use project::{DAffine3, DVec3, IndexedMesh, Instance, Object, Project, Volume};
 
+/// Тексти для моделі — англійською на будь-якій глибині.
+pub fn no_cyrillic(value: &serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => assert!(!text.contains(|c| matches!(c, '\u{400}'..='\u{52f}')), "{text}"),
+        Value::Array(items) => items.iter().for_each(no_cyrillic),
+        Value::Object(map) => map.iter().for_each(|(key, item)| {
+            no_cyrillic(&key.as_str().into());
+            no_cyrillic(item);
+        }),
+        _ => {}
+    }
+}
+
 fn cube(side: f64) -> IndexedMesh {
     let s = side;
     IndexedMesh {

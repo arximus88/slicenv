@@ -16,11 +16,11 @@ pub fn printer_status(wanted: Option<&str>) -> Result<Value> {
         None => Options::from_bambu_studio(),
     }
     .map_err(|e| {
-        anyhow::anyhow!("немає конфігурації Bambu Studio ({e:#}); увійдіть в акаунт у Bambu Studio")
+        anyhow::anyhow!("no Bambu Studio configuration ({}): the user has to sign in to their account in Bambu Studio", crate::english::error(&e))
     })?;
     ensure!(
         options.plugin_path.is_file(),
-        "немає мережевого плагіна Bambu ({}); запустіть Bambu Studio й увійдіть в акаунт",
+        "no Bambu network plugin ({}): the user has to start Bambu Studio and sign in to their account",
         options.plugin_path.display()
     );
     let (client, mut events) = Client::load(options)?;
@@ -31,7 +31,7 @@ pub fn printer_status(wanted: Option<&str>) -> Result<Value> {
     }
     ensure!(
         client.is_user_login()?,
-        "немає збереженої сесії: увійдіть в акаунт у Bambu Studio на цій машині"
+        "no saved session: the user has to sign in to their account in Bambu Studio on this computer"
     );
     client.connect_server()?;
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -40,7 +40,7 @@ pub fn printer_status(wanted: Option<&str>) -> Result<Value> {
     }
     ensure!(
         client.is_server_connected()?,
-        "хмара Bambu не відповіла за 15 с"
+        "Bambu Cloud did not respond within 15 s: try again later"
     );
 
     let printers = client.printers()?;
@@ -49,7 +49,7 @@ pub fn printer_status(wanted: Option<&str>) -> Result<Value> {
         .find(|p| wanted.map_or(p.online, |w| p.name == w))
     else {
         bail!(
-            "принтер не знайдено; доступні: {:?}",
+            "printer not found; available: {:?}",
             printers
                 .iter()
                 .map(|p| (&p.name, p.online))
@@ -74,5 +74,5 @@ pub fn printer_status(wanted: Option<&str>) -> Result<Value> {
             }));
         }
     }
-    bail!("принтер не надіслав стан за 15 с")
+    bail!("the printer did not send its status within 15 s: it may be off")
 }

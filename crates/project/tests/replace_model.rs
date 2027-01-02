@@ -121,11 +121,11 @@ fn keeps_placement_settings_and_filament_and_leaves_unchanged_details_alone() {
     assert_eq!(keys, [("brim_type", None), ("extruder", Some("2")), ("wall_loops", Some("6"))]);
     assert_eq!(r.file_layer_ranges.as_ref().unwrap()[0].max_z, 25.0);
     assert_eq!(p.object_layer_ranges(bracket.object), before.object_layer_ranges(bracket.object));
-    assert!(warned(&out, "сягають 10.00 мм, а деталь тепер 37.50 мм"), "{:?}", out.warnings);
+    assert!(warned(&out, "end at 10.00 mm but the object is now 37.50 mm"), "{:?}", out.warnings);
 
     // Фарбування: зі зміненої сітки зникло й назване, на незміненій лишилося.
     assert!(now.volumes[0].mesh.triangle_attributes.is_empty());
-    assert!(warned(&out, "втрачено (опори)") && !warned(&out, "шов"), "{:?}", out.warnings);
+    assert!(warned(&out, "is lost (supports)") && !warned(&out, "seam"), "{:?}", out.warnings);
     let screw = id(&p, "гвинт");
     assert_eq!(p.object(screw).unwrap().volumes[0].mesh, before.object(screw).unwrap().volumes[0].mesh);
     assert_eq!(bounds(&p, "гвинт"), bounds(&before, "гвинт"));
@@ -164,7 +164,7 @@ fn new_details_are_placed_in_free_space_and_missing_ones_stay() {
         let b = bounds(&p, name);
         assert!((0..2).any(|a| new.max[a] <= b.min[a] || b.max[a] <= new.min[a]), "{name}");
     }
-    assert!(warned(&out, "перейменування"));
+    assert!(warned(&out, "renamed"));
     assert_eq!(p.plates[0].objects.len(), 4);
 }
 
@@ -178,7 +178,7 @@ fn ambiguous_names_need_an_explicit_mapping() {
     v2[1].1[2] = 35.0;
     let new = model(&v2, "3");
     let err = format!("{:#}", p.replace_model(&new, &options()).unwrap_err());
-    assert!(err.contains(&format!("{screw} «гвинт»")) && err.contains(&format!("{copy} «гвинт»")), "{err}");
+    assert!(err.contains(&format!("{screw} “гвинт”")) && err.contains(&format!("{copy} “гвинт”")), "{err}");
     assert_eq!(p, before);
 
     let mapping = |list: &[(&str, &[u32])]| ReplaceOptions {
@@ -186,7 +186,7 @@ fn ambiguous_names_need_an_explicit_mapping() {
         ..options()
     };
     let out = p.clone().replace_model(&new, &mapping(&[("гвинт", &[screw])])).unwrap();
-    assert!(out.missing.is_empty() && warned(&out, &format!("{copy} «гвинт» не оновлено")));
+    assert!(out.missing.is_empty() && warned(&out, &format!("{copy} “гвинт” was not updated")));
     p.replace_model(&new, &mapping(&[("гвинт", &[screw, copy])])).unwrap();
     for object in [screw, copy] {
         let b = p.instance_bounds(InstanceRef { object, instance: 0 }).unwrap().unwrap();
@@ -196,7 +196,7 @@ fn ambiguous_names_need_an_explicit_mapping() {
     // Порожні й однакові назви у файлі: лише за номером.
     let mut p = project();
     let blank = model(&[("", [40., 20., 12.]), ("", [8., 8., 31.])], "3");
-    assert!(format!("{:#}", p.replace_model(&blank, &options()).unwrap_err()).contains("#2 «»"));
+    assert!(format!("{:#}", p.replace_model(&blank, &options()).unwrap_err()).contains("#2 “”"));
     let (a, b) = (id(&p, "скоба"), id(&p, "гвинт"));
     let out = p.replace_model(&blank, &mapping(&[("#1", &[a]), ("#2", &[b])])).unwrap();
     assert_eq!(out.missing, [id(&p, "п’ятка")]);
@@ -216,12 +216,12 @@ fn objects_limit_the_replacement_and_single_details_always_match() {
     let out = p.replace_model(&model(&v2, "3"), &only).unwrap();
     assert_eq!((out.replaced.len(), out.added.len(), out.missing.len()), (1, 0, 0));
     assert!((bounds(&p, "скоба").size().z - 10.0).abs() < 1e-6);
-    assert!(warned(&out, "«скоба» пропущено"));
+    assert!(warned(&out, "“скоба” from the file was skipped"));
 
     let stl = ImportedModel::from_mesh("model".into(), block(8., 8., 40.), None);
     let before = p.clone();
     let err = format!("{:#}", p.replace_model(&stl, &options()).unwrap_err());
-    assert!(err.contains("жодна деталь"), "{err}");
+    assert!(err.contains("no object in the file matches"), "{err}");
     assert_eq!(p, before);
     p.replace_model(&stl, &only).unwrap();
     assert!((bounds(&p, "гвинт").size().z - 40.0).abs() < 1e-6);
@@ -240,7 +240,7 @@ fn failure_changes_nothing() {
     p.set_plate_locked(1, true).unwrap();
     let locked = p.clone();
     let err = p.replace_model(&model(&[("скоба", [45., 20., 10.])], "3"), &options()).unwrap_err();
-    assert!(err.to_string().contains("заблокована"));
+    assert!(err.to_string().contains("is locked"));
     assert_eq!(p, locked);
 }
 
@@ -255,7 +255,7 @@ fn rotated_detail_is_dropped_and_overlap_is_only_a_warning() {
     let out = p.replace_model(&model(&v2, "3"), &options()).unwrap();
     let b = bounds(&p, "гвинт");
     assert!(b.min.z.abs() < 1e-9 && (b.size().z - 14.0).abs() < 1e-6 && (b.size().x - 130.0).abs() < 1e-6);
-    assert!(warned(&out, "перетинається"), "{:?}", out.warnings);
+    assert!(warned(&out, "overlaps"), "{:?}", out.warnings);
     assert_eq!(bounds(&p, "п’ятка"), heel);
 
     // Рамки перекриваються, а контури — ні: діагональна планка поруч із кубиком.
@@ -267,7 +267,7 @@ fn rotated_detail_is_dropped_and_overlap_is_only_a_warning() {
     let new = ImportedModel::from_mesh("планка".into(), block(102., 4., 5.), None);
     assert!(p.replace_model(&new, &options()).unwrap().warnings.is_empty());
     let new = ImportedModel::from_mesh("планка".into(), block(400., 4., 5.), None);
-    assert!(warned(&p.replace_model(&new, &options()).unwrap(), "за межі столу"));
+    assert!(warned(&p.replace_model(&new, &options()).unwrap(), "sticks out of the bed"));
 }
 
 fn assembly(parts: &[(&str, f64, [f64; 3])]) -> ImportedModel {
@@ -307,7 +307,7 @@ fn parts_of_one_object_keep_the_layout_of_the_new_file() {
     assert_eq!(p.object(key.object).unwrap().volumes.len(), 3);
     let before = p.clone();
     let err = p.replace_model(&assembly(&[("", 0., [9.; 3]), ("", 9., [9.; 3])]), &options()).unwrap_err();
-    assert!(format!("{err:#}").contains("частини не зіставити"), "{err:#}");
+    assert!(format!("{err:#}").contains("parts cannot be matched"), "{err:#}");
     assert_eq!(p, before);
 }
 
@@ -343,7 +343,7 @@ fn full_height_range_grows_with_the_detail_and_reaches_the_saved_file() {
     let (ranges, out) = resize_with_ranges(&[(0., 10.)], 25.);
     assert_eq!(ranges, [(0., 25.)]);
     assert_eq!(out.replaced[0].extended_layer_range, Some((10., 25.)));
-    assert!(warned(&out, "подовжено з 10.00 до 25.00") && !warned(&out, "сягають"), "{:?}", out.warnings);
+    assert!(warned(&out, "extended from 10.00 to 25.00") && !warned(&out, "end at"), "{:?}", out.warnings);
     // Допуск на округлення й діапазон із запасом над деталлю.
     assert_eq!(resize_with_ranges(&[(0., 9.96)], 25.).0, [(0., 25.)]);
     assert_eq!(resize_with_ranges(&[(0., 20.)], 25.).0, [(0., 25.)]);
@@ -359,10 +359,10 @@ fn full_height_range_grows_with_the_detail_and_reaches_the_saved_file() {
 fn partial_ranges_and_shorter_details_keep_their_ranges() {
     let (ranges, out) = resize_with_ranges(&[(0., 5.)], 25.);
     assert_eq!((ranges, out.replaced[0].extended_layer_range), (vec![(0., 5.)], None));
-    assert!(warned(&out, "сягають 5.00 мм, а деталь тепер 25.00 мм") && !warned(&out, "подовжено"));
+    assert!(warned(&out, "end at 5.00 mm but the object is now 25.00 mm") && !warned(&out, "extended"));
     let (ranges, out) = resize_with_ranges(&[(0., 10.)], 6.);
     assert_eq!((ranges, out.replaced[0].extended_layer_range), (vec![(0., 10.)], None));
-    assert!(!warned(&out, "сягають") && !warned(&out, "подовжено"), "{:?}", out.warnings);
+    assert!(!warned(&out, "end at") && !warned(&out, "extended"), "{:?}", out.warnings);
 }
 
 #[test]

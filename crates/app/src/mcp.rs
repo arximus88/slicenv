@@ -46,14 +46,14 @@ pub(crate) fn render_image(input: RenderInput, args: RenderArgs) -> Result<(Vec<
     let size = args.size_px()?;
     let view = args.view.unwrap_or_default();
     let objects = input.session.plate_objects(args.plate)?;
-    let project = input.session.project().ok_or_else(|| anyhow::anyhow!("проєкт не відкрито"))?;
+    let project = input.session.project().ok_or_else(|| anyhow::anyhow!("no project is open"))?;
     let soup = project.plate_mesh(Some(args.plate))?;
     let mesh = viewer::Mesh {
         positions: soup.positions,
         normals: soup.normals,
     };
     let png = viewer::plate_snapshot(&mesh, input.bed, size, view == RenderView::Top, Some(input.color))
-        .ok_or_else(|| anyhow::anyhow!("не вдалося відрендерити пластину: немає wgpu-адаптера"))?;
+        .ok_or_else(|| anyhow::anyhow!("could not render the plate: no graphics adapter. render_view works without one"))?;
     let (lo, hi) = input.bed;
     let meta = serde_json::json!({
         "plate": args.plate, "size_px": size,
@@ -78,7 +78,7 @@ const BACKGROUND_TOOLS: &[&str] = &[
 /// застарів (проєкт змінився під час роботи) і не застосовувався.
 fn wait(rx: mpsc::Receiver<Result<Value>>) -> Result<Value> {
     rx.recv().unwrap_or_else(|_| {
-        bail!("операцію не застосовано: проєкт змінено під час роботи або її скасовано")
+        bail!("nothing was changed: the project changed while the tool was running, or the operation was cancelled. Repeat the call if it is still needed")
     })
 }
 /// Права клієнта цього мосту: локальний агент і чат claude.ai мають окремі дозволи.
@@ -96,8 +96,8 @@ impl Access {
     /// Чи дозволено інструмент; `true` — він редагує. Однаково у вікні й без нього.
     pub fn check(self, name: &str) -> Result<bool> {
         let edit = mcp::session::EDIT_TOOLS.contains(&name) || name == "open_project";
-        ensure!(!edit || self.edit, "редагування AI-агентами вимкнено");
-        ensure!(self.allows(name), "інструмент недоступний");
+        ensure!(!edit || self.edit, "editing is off: the user can allow it in Slicenv, Settings → “Claude and MCP”");
+        ensure!(self.allows(name), "the tool is not available");
         Ok(edit)
     }
 }
@@ -107,7 +107,7 @@ impl Bridge {
     fn send(&self, job: Job) -> Result<()> {
         self.0
             .send_blocking((self.1, job))
-            .map_err(|_| anyhow::anyhow!("сервер для AI зупинено"))
+            .map_err(|_| anyhow::anyhow!("Slicenv stopped its server for AI: the user can turn it on in Settings → “Claude and MCP”"))
     }
 }
 impl Host for Bridge {
@@ -119,12 +119,12 @@ impl Host for Bridge {
     }
     fn ui_state(&self) -> Result<Value> {
         let (tx, rx) = mpsc::channel();
-        ensure!(!self.1.remote, "інструмент недоступний");
+        ensure!(!self.1.remote, "the tool is not available");
         self.send(Job::UiState(tx))?;
         Ok(rx.recv()?)
     }
     fn call(&self, name: &'static str, op: Operation) -> Result<Value> {
-        ensure!(self.1.allows(name), "інструмент недоступний");
+        ensure!(self.1.allows(name), "the tool is not available");
         if [
             "list_profiles",
             "get_profile",
@@ -157,7 +157,7 @@ impl Host for Bridge {
         args.size_px()?;
         let (tx, rx) = mpsc::channel();
         self.send(Job::Render(tx))?;
-        let input = rx.recv().map_err(|_| anyhow::anyhow!("сервер для AI зупинено"))??;
+        let input = rx.recv().map_err(|_| anyhow::anyhow!("Slicenv stopped its server for AI: the user can turn it on in Settings → “Claude and MCP”"))??;
         render_image(input, args)
     }
     fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
@@ -330,7 +330,7 @@ impl Workspace {
             (&mut self.filament_editor, overrides.filament),
         ] {
             let Some(editor) = editor.as_mut() else {
-                ensure!(values.is_empty(), "профілі ще не завантажено");
+                ensure!(values.is_empty(), "profiles are still loading: retry in a few seconds");
                 continue;
             };
             if editor.overrides() == values {
@@ -376,7 +376,7 @@ impl Workspace {
                     && self.scrub.is_none()
                     && self.gizmo_drag.is_none()
                     && self.live_drag.is_none()),
-            "завершіть поточну дію у вікні Slicenv і повторіть виклик"
+            "the user is in the middle of an action in the Slicenv window: repeat the call when it is finished"
         );
         Ok(edit)
     }
@@ -412,7 +412,7 @@ impl Workspace {
                 let before = session.project().cloned();
                 let value = op(&mut session)?;
                 let Some((after, _, dirty)) = session.into_project() else {
-                    bail!("проєкт не відкрито");
+                    bail!("no project is open");
                 };
                 let changed = (before.as_ref() != Some(&after)).then_some(after);
                 anyhow::Ok((value, changed, dirty))
@@ -470,7 +470,7 @@ impl Workspace {
         if name == "undo" || name == "redo" {
             ensure!(
                 self.modal.is_none() && self.page == crate::workspace::Page::Prepare,
-                "закрийте діалог і відкрийте «Підготовку»"
+                "this works only on the Prepare page with no dialog open: the user has to close the dialog or open Prepare"
             );
             let redo = name == "redo";
             let label = if redo {
@@ -480,10 +480,10 @@ impl Workspace {
             }
             .map(str::to_owned);
             let Some(label) = label else {
-                bail!("історія порожня");
+                bail!("nothing to {name}");
             };
             self.restore_history(redo, window, cx);
-            return Ok(serde_json::json!({"applied": name, "label": label}));
+            return Ok(serde_json::json!({"applied": name, "label": mcp::english::text(&label)}));
         }
         if name == "new_project" {
             return self.mcp_new_project(access, cx);
@@ -508,7 +508,7 @@ impl Workspace {
         if name == "set_overrides" || name == "select_profiles" {
             ensure!(
                 self.presets.is_some() && !self.engine_loading,
-                "профілі ще завантажуються: повторіть за кілька секунд"
+                "profiles are still loading: retry in a few seconds"
             );
         }
         let mut result = op(&mut session)?;
@@ -554,8 +554,8 @@ impl Workspace {
             result["selected"]["bed_type"] = serde_json::json!(self.selection.bed_type);
         }
         if name == "project_summary" {
-            result["can_undo"] = serde_json::json!(self.history.undo_label());
-            result["can_redo"] = serde_json::json!(self.history.redo_label());
+            result["can_undo"] = serde_json::json!(self.history.undo_label().map(mcp::english::text));
+            result["can_redo"] = serde_json::json!(self.history.redo_label().map(mcp::english::text));
             // Зведення нарізок — ті самі числа, що в «Усіх пластинах» Перегляду:
             // філамент по слотах, час кожної пластини і ненарізані. Розбір G-code
             // фоновий: `filament_pending` каже агенту перепитати пізніше.
@@ -570,7 +570,7 @@ impl Workspace {
     fn mcp_new_project(&mut self, access: Access, cx: &mut Context<Self>) -> Result<Value> {
         let empty = self.untitled && self.project.as_ref().is_some_and(|p| p.objects.is_empty());
         if !empty {
-            ensure!(self.can_leave_document(cx), "іде нарізка відкритого проєкту: дочекайтеся її");
+            ensure!(self.can_leave_document(cx), "the open project is being sliced: wait for it to finish");
             let mut project = project::Project::default();
             project.add_plate("")?;
             self.install_untitled(project, cx)?;
@@ -613,7 +613,7 @@ mod tests {
         let remote = |edit| Bridge(tx.clone(), Access { edit, remote: true });
         let answer = |edit, name| remote(edit).call(name, Box::new(|_| Ok(Value::Null))).unwrap_err().to_string();
         for name in ["open_project", "save_project", "gcode_stats", "compare_engines", "printer_status", "майбутній"] {
-            assert_eq!(answer(true, name), "інструмент недоступний", "{name}");
+            assert_eq!(answer(true, name), "the tool is not available", "{name}");
         }
         // Перелік навмисно не з `allows`: саме її тут перевіряють.
         const EDIT: [&str; 19] = [
@@ -622,11 +622,11 @@ mod tests {
             "select_profiles", "set_layer_ranges", "set_overrides", "transform_object", "undo", "update_plates",
         ];
         for name in EDIT {
-            assert_eq!(answer(false, name), "інструмент недоступний", "{name}");
-            assert_eq!(answer(true, name), "сервер для AI зупинено", "{name}");
+            assert_eq!(answer(false, name), "the tool is not available", "{name}");
+            assert_eq!(answer(true, name), "Slicenv stopped its server for AI: the user can turn it on in Settings → “Claude and MCP”", "{name}");
         }
-        assert_eq!(remote(true).ui_state().unwrap_err().to_string(), "інструмент недоступний");
-        assert_eq!(answer(false, "pick"), "сервер для AI зупинено");
+        assert_eq!(remote(true).ui_state().unwrap_err().to_string(), "the tool is not available");
+        assert_eq!(answer(false, "pick"), "Slicenv stopped its server for AI: the user can turn it on in Settings → “Claude and MCP”");
         assert!(Access { edit: false, remote: false }.allows("printer_status"));
     }
 }

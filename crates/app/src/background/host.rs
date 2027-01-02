@@ -247,7 +247,7 @@ impl Headless {
         if !self.current.is_some_and(|i| self.docs[i].is_empty()) {
             ensure!(
                 self.docs.len() < MAX_DOCS,
-                "у фоні вже {MAX_DOCS} незбережених проєктів: попросіть людину відкрити Slicenv і зберегти чи закрити зайві"
+                "there are already {MAX_DOCS} unsaved projects in the background: the user has to open Slicenv and save or close some of them"
             );
             let mut project = Project::default();
             project.add_plate("")?;
@@ -348,7 +348,7 @@ impl Switch {
         let result = call(&bridge);
         ensure!(
             result.is_ok() || !bridge.0.is_closed(),
-            "вікно Slicenv саме закрилося: повторіть виклик, Slicenv працює далі у фоні"
+            "the Slicenv window has just closed: repeat the call, Slicenv keeps working in the background"
         );
         result
     }
@@ -423,7 +423,7 @@ impl Host for Switch {
 
     fn call(&self, name: &'static str, op: Operation) -> Result<Value> {
         let access = self.access();
-        ensure!(access.allows(name), "інструмент недоступний");
+        ensure!(access.allows(name), "the tool is not available");
         let mut headless = match self.route() {
             Ok(bridge) => return self.in_window(bridge, |b| b.call(name, op)),
             Err(headless) => headless,
@@ -474,7 +474,7 @@ impl Host for Switch {
     }
 }
 
-const WINDOW_OPENED: &str = "вікно Slicenv відкрилося під час нарізки: там пластина ще не нарізана. Повторіть slice_plate";
+const WINDOW_OPENED: &str = "the Slicenv window opened while slicing: the plate is not sliced there yet. To slice it in the window too, repeat slice_plate";
 
 impl Switch {
     /// `slice_plate` без вікна — за тими самими правилами, що й у ньому (`crate::mcp_slice`): з
@@ -727,10 +727,10 @@ mod tests {
         assert!(switch.attach(jobs).is_some());
         drop(requests);
         let err = switch.call("project_summary", summary()).unwrap_err().to_string();
-        assert!(err.contains("повторіть"), "{err}");
+        assert!(err.contains("repeat the call"), "{err}");
         switch.detach(None, None);
         let err = switch.call("project_summary", summary()).unwrap_err().to_string();
-        assert!(!err.contains("повторіть"), "{err}");
+        assert!(!err.contains("repeat the call"), "{err}");
     }
 
     #[test]
@@ -809,7 +809,7 @@ mod tests {
             let op: Operation = Box::new(|s| s.render_layers(Default::default(), None));
             format!("{:#}", switch.call("render_layers", op).unwrap_err())
         };
-        assert!(layers().contains("не нарізано"), "{}", layers());
+        assert!(layers().contains("is not sliced"), "{}", layers());
         {
             let mut headless = switch.lock();
             let doc = &mut headless.docs[0];
@@ -818,10 +818,10 @@ mod tests {
             doc.sliced.push(ChatSlice::for_test(basis, dir.path().join("a.gcode.3mf")));
         }
         // Нарізка чинна: справа доходить до самого файла, якого тут немає.
-        assert!(!layers().contains("нарізано") && !layers().contains("застаріла"), "{}", layers());
+        assert!(!layers().contains("is not sliced") && !layers().contains("out of date"), "{}", layers());
         switch.call("update_plates", add_plate("друга")).unwrap();
-        assert!(layers().contains("застаріла"), "{}", layers());
+        assert!(layers().contains("out of date"), "{}", layers());
         switch.call("undo", Box::new(|s| s.undo())).unwrap();
-        assert!(!layers().contains("застаріла"), "undo повертає чинну нарізку: {}", layers());
+        assert!(!layers().contains("out of date"), "undo повертає чинну нарізку: {}", layers());
     }
 }

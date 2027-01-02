@@ -49,31 +49,34 @@ pub const EDIT_TOOLS: &[&str] = &[
 
 #[derive(Deserialize, JsonSchema)]
 pub struct OpenArgs {
-    /// Шлях до `.3mf` (Bambu/Orca) або `.stl`.
+    /// Path to a `.3mf` (Bambu/Orca) or `.stl` file.
     pub path: String,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct AddModelArgs {
-    /// Шлях до `.stl`, `.3mf` або `.obj` на машині сервера. Рівно одне з `path`, `url`, `data_base64`.
+    /// Path to a `.stl`, `.3mf` or `.obj` file on the machine where the server runs. Pass exactly one
+    /// of `path`, `url`, `data_base64`.
     pub path: Option<String>,
-    /// Публічний `https://` URL файлу моделі (до 256 МБ). Адреси локальної мережі відхиляються.
+    /// Public `https://` URL of the model file (up to 256 MB). Local network addresses are refused.
     pub url: Option<String>,
-    /// Вміст файлу STL, 3MF або OBJ у base64 (до 64 МБ); формат визначається за вмістом.
+    /// Content of an STL, 3MF or OBJ file in base64 (up to 64 MB); the format is detected from the
+    /// content.
     pub data_base64: Option<String>,
-    /// Назва об’єкта. За замовчуванням — ім’я файлу; для `data_base64` — `model`.
+    /// Object name. Default: the file name; `model` for `data_base64`.
     pub name: Option<String>,
-    /// Номер пластини з 1 (за замовчуванням 1).
+    /// Plate number, from 1 (default 1).
     pub plate: Option<u32>,
-    /// Скільки копій додати (1–500, за замовчуванням 1).
+    /// How many copies to add (1–500, default 1).
     pub count: Option<u32>,
-    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    /// Gap between objects in mm (default 5).
     pub spacing_mm: Option<f64>,
-    /// Не вміщується на пластині — зайняти наступні пластини й додати нові. Без цього — помилка.
+    /// When the model does not fit on the plate, continue on the next plates and add new ones. Without
+    /// it the call fails.
     pub overflow: Option<bool>,
 }
 
-/// Один об’єкт або кілька (копії тієї самої деталі).
+/// One object, or several (copies of the same part).
 #[derive(Clone, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ObjectIds {
@@ -83,23 +86,27 @@ pub enum ObjectIds {
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct ReplaceModelArgs {
-    /// Шлях до `.stl`, `.3mf` або `.obj` на машині сервера. Рівно одне з `path`, `url`, `data_base64`.
+    /// Path to a `.stl`, `.3mf` or `.obj` file on the machine where the server runs. Pass exactly one
+    /// of `path`, `url`, `data_base64`.
     pub path: Option<String>,
-    /// Публічний `https://` URL файлу моделі (до 256 МБ). Адреси локальної мережі відхиляються.
+    /// Public `https://` URL of the model file (up to 256 MB). Local network addresses are refused.
     pub url: Option<String>,
-    /// Вміст файлу STL, 3MF або OBJ у base64 (до 64 МБ); формат визначається за вмістом.
+    /// Content of an STL, 3MF or OBJ file in base64 (up to 64 MB); the format is detected from the
+    /// content.
     pub data_base64: Option<String>,
-    /// Назва єдиної деталі файлу, за якою її шукати в проєкті. За замовчуванням — як у `add_model`.
+    /// Name of the only object in the file, used to find it in the project. Default: as in `add_model`.
     pub name: Option<String>,
-    /// `id` об’єктів проєкту, які можна оновлювати (за замовчуванням усі).
+    /// `id`s of the project objects that may be updated (default: all).
     pub objects: Option<Vec<u32>>,
-    /// Явна відповідність `{назва деталі в новому файлі: id об’єкта або [id, …]}`, коли назви порожні,
-    /// повторюються чи змінилися. Замість назви можна `#N` — номер деталі у файлі з 1.
+    /// Explicit matches `{object name in the new file: project object id or [id, …]}`, for names that
+    /// are empty, repeated or changed. `#N` can replace the name: the number of the object in the file,
+    /// from 1.
     #[serde(default)]
     pub mapping: BTreeMap<String, ObjectIds>,
-    /// Пластина для нових деталей (за замовчуванням — де стоїть перша замінена).
+    /// Plate for objects that are new in the file (default: the plate of the first replaced object).
     pub plate: Option<u32>,
-    /// Нові деталі не вміщуються — зайняти наступні пластини й додати нові. Без цього — помилка.
+    /// When the new objects do not fit, continue on the next plates and add new ones. Without it the
+    /// call fails.
     pub overflow: Option<bool>,
 }
 
@@ -124,9 +131,9 @@ impl ProfileKind {
 #[derive(Deserialize, JsonSchema)]
 pub struct ListProfilesArgs {
     pub kind: ProfileKind,
-    /// Принтер, з яким профіль має бути сумісний. За замовчуванням — принтер відкритого проєкту.
+    /// Printer the profile must be compatible with. Default: the printer of the open project.
     pub machine: Option<String>,
-    /// Підрядок у назві (без урахування регістру).
+    /// Part of the name (case-insensitive).
     pub contains: Option<String>,
 }
 
@@ -134,43 +141,43 @@ pub struct ListProfilesArgs {
 pub struct GetProfileArgs {
     pub kind: ProfileKind,
     pub name: String,
-    /// Точні ключі, які треба повернути (напр. `["layer_height", "wall_loops"]`).
+    /// Exact keys to return, e.g. `["layer_height", "wall_loops"]`.
     pub keys: Option<Vec<String>>,
-    /// Підрядок у ключі. Без `keys` і `contains` повертається весь профіль.
+    /// Part of the key. Without `keys` and `contains` the whole profile is returned.
     pub contains: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ExplainArgs {
-    /// Ключ налаштування, напр. `sparse_infill_density`.
+    /// Setting key, e.g. `sparse_infill_density`.
     pub key: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GcodeArgs {
-    /// `.gcode` або `.gcode.3mf` (береться перша `Metadata/plate_N.gcode`).
+    /// A `.gcode` or `.gcode.3mf` file (its first `Metadata/plate_N.gcode` is read).
     pub path: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SliceArgs {
-    /// Номер пластини з 1.
+    /// Plate number, from 1.
     pub plate: u32,
-    /// Імена профілів; відсутні беруться з проєкту, далі з Bambu Studio.
+    /// Profile names; missing ones come from the project, then from Bambu Studio.
     pub machine: Option<String>,
     pub process: Option<String>,
     pub filament: Option<String>,
 }
 
-/// Режим вирівнювання налаштувань у `compare_engines` (R1, «Політика вирівнювання»).
+/// How `compare_engines` aligns the settings.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CompareAlign {
-    /// Кожен рушій зі своїми рідними дефолтами профілю: реальна різниця версій,
-    /// включно з дрейфом дефолтів між ними.
+    /// Every engine uses its own profile defaults: the real difference between versions, including
+    /// changed defaults.
     AsIs,
-    /// Ключі, спільні для рушіїв, примусово однакові (значення першого): різниця
-    /// самих алгоритмів нарізки. Які ключі не перенесли — у `aligned.unaligned`.
+    /// Keys that the engines share get the values of the first engine: the difference between the
+    /// slicing algorithms alone. Keys that were not carried over are listed in `aligned.unaligned`.
     Aligned,
 }
 
@@ -185,67 +192,67 @@ impl From<CompareAlign> for slicer::compare::AlignMode {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CompareEnginesArgs {
-    /// Шлях до `.3mf` (Bambu/Orca) або `.stl`: усім рушіям один і той самий файл,
-    /// без перекладання й орієнтації.
+    /// Path to a `.3mf` (Bambu/Orca) or `.stl` file: every engine gets the same file, without arranging
+    /// or orienting.
     pub path: String,
-    /// Номер пластини з 1.
+    /// Plate number, from 1.
     pub plate: u32,
-    /// 2–N рушіїв, перший — базовий (дельти, диф і значення вирівнювання від нього):
-    /// «orca:2.4.2», «bambu:02.07.01.62-…» — керовані версії з `<data>/engines/<family>/`;
-    /// «<bambu|orca>:<шлях до бінарника>» — явний бінарник.
+    /// Two or more engines; the first is the baseline for deltas, the config diff and aligned values.
+    /// `orca:2.4.2`, `bambu:02.07.01.62-…`: versions installed by Slicenv; `<bambu|orca>:<path to the
+    /// binary>`: an explicit binary.
     pub engines: Vec<String>,
-    /// Профілі тими самими назвами в каталозі кожного рушія; без них — з
-    /// `Metadata/project_settings.config` (для STL — лише явно).
+    /// Profiles, with the same names in the catalog of every engine. Default: from
+    /// `Metadata/project_settings.config`; an STL needs them explicitly.
     pub machine: Option<String>,
     pub process: Option<String>,
     pub filament: Option<String>,
-    /// Тип столу; за замовчуванням — з проєкту або «Textured PEI Plate».
+    /// Bed type. Default: from the project, or `Textured PEI Plate`.
     pub bed_type: Option<String>,
-    /// `asis` (типове) або `aligned`.
+    /// `asis` (default) or `aligned`.
     pub align: Option<CompareAlign>,
-    /// 3MF, збережений новішою версією, ніж рушій: `true`/`false`; без поля —
-    /// автоматично дозволено Orca на файлах із Bambu Studio (інакше код −24).
+    /// Whether to slice a 3MF saved by a version newer than the engine. Default: allowed only for
+    /// OrcaSlicer with files from Bambu Studio (otherwise the engine fails with code −24).
     pub allow_newer_file: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct TransformArgs {
-    /// `id` об’єкта з `project_summary`.
+    /// Object `id` from `project_summary`.
     pub object: u32,
-    /// Номер інстанса (за замовчуванням 0).
+    /// Instance (copy) number, from 0 (default 0).
     pub instance: Option<usize>,
-    /// Масштаб уздовж осей світу навколо центру bounding box.
+    /// Scale along the world axes around the center of the bounding box.
     pub scale: Option<[f64; 3]>,
-    /// Поворот у градусах (Euler XYZ) навколо центру bounding box.
+    /// Rotation in degrees (Euler XYZ) around the center of the bounding box.
     pub rotate_deg: Option<[f64; 3]>,
-    /// Зсув у мм у координатах пластини.
+    /// Shift in mm, in plate coordinates.
     pub translate: Option<[f64; 3]>,
-    /// Центрувати по XY на столі (не з `translate` по XY).
+    /// Center on the bed in XY (not together with an XY `translate`).
     pub center_on_plate: Option<bool>,
-    /// Опустити нижню точку на стіл (Z = 0).
+    /// Put the lowest point on the bed (Z = 0).
     pub drop_to_bed: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FacesArgs {
-    /// `id` об’єкта з `project_summary`.
+    /// Object `id` from `project_summary`.
     pub object: u32,
-    /// Номер інстанса (за замовчуванням 0).
+    /// Instance (copy) number, from 0 (default 0).
     pub instance: Option<usize>,
-    /// Скільки найбільших граней повернути (за замовчуванням 8, не більше 50).
+    /// How many of the largest faces to return (default 8, at most 50).
     pub limit: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct LayOnFaceArgs {
-    /// `id` об’єкта з `project_summary`.
+    /// Object `id` from `project_summary`.
     pub object: u32,
-    /// Номер інстанса (за замовчуванням 0).
+    /// Instance (copy) number, from 0 (default 0).
     pub instance: Option<usize>,
-    /// Номер грані з `list_faces` (для поточної орієнтації об’єкта).
+    /// Face number from `list_faces` (for the current orientation of the object).
     pub face: Option<usize>,
-    /// Або зовнішня нормаль грані в координатах пластини, яка має лягти на стіл:
-    /// `[0, 0, 1]` — перевернути догори дном, `[1, 0, 0]` — покласти на бік +X.
+    /// Or the outward normal, in plate coordinates, of the face to put on the bed: `[0, 0, 1]` turns
+    /// the object upside down, `[1, 0, 0]` lays it on its +X side.
     pub normal: Option<[f64; 3]>,
 }
 
@@ -271,11 +278,11 @@ impl From<ArrangePresetArg> for project::ArrangePreset {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ArrangeArgs {
-    /// Номер пластини з 1.
+    /// Plate number, from 1.
     pub plate: u32,
-    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    /// Gap between objects in mm (default 5).
     pub spacing_mm: Option<f64>,
-    /// Режим розкладання. Без режиму зберігається типовий проміжок 5 мм.
+    /// Arrangement mode. Without it the gap is 5 mm.
     pub preset: Option<ArrangePresetArg>,
 }
 
@@ -293,20 +300,20 @@ impl ArrangeArgs {
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum RenderView {
-    /// Ракурс мініатюри пластини: збоку згори.
+    /// The view of a plate thumbnail: from the side and above.
     #[default]
     Iso,
-    /// Згори: видно розкладку по XY.
+    /// From above: shows the XY layout.
     Top,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RenderArgs {
-    /// Номер пластини з 1.
+    /// Plate number, from 1.
     pub plate: u32,
-    /// Сторона квадратного PNG у пікселях, 128–2048 (за замовчуванням 768).
+    /// Side of the square PNG in pixels, 128–2048 (default 768).
     pub size: Option<u32>,
-    /// `iso` (за замовчуванням) або `top`.
+    /// `iso` (default) or `top`.
     pub view: Option<RenderView>,
 }
 
@@ -315,25 +322,25 @@ impl RenderArgs {
 
     pub fn size_px(&self) -> Result<u32> {
         let size = self.size.unwrap_or(Self::DEFAULT_SIZE);
-        ensure!((128..=2048).contains(&size), "size — від 128 до 2048 пікселів (отримано {size})");
+        ensure!((128..=2048).contains(&size), "size must be 128 to 2048 pixels (got {size})");
         Ok(size)
     }
 }
 
-/// Ракурси `render_view` / `pick`: іменовані (як у застосунку) або азимут/елевація.
+/// Named views of `render_view`, `render_layers` and `pick`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NamedView {
-    /// Ракурс мініатюри пластини (як камера застосунку за замовчуванням).
+    /// The view of a plate thumbnail (the default camera of the app).
     #[default]
     Iso,
-    /// Згори: видно розкладку по XY.
+    /// From above: shows the XY layout.
     Top,
-    /// Спереду (з −Y): X вправо, Z догори.
+    /// From the front (from −Y): X to the right, Z up.
     Front,
-    /// Зліва (з −X).
+    /// From the left (from −X).
     Left,
-    /// Справа (з +X).
+    /// From the right (from +X).
     Right,
 }
 
@@ -372,13 +379,13 @@ fn frame_params(
     let size = size.unwrap_or(RenderArgs::DEFAULT_SIZE);
     ensure!(
         (render::MIN_SIZE..=render::MAX_SIZE).contains(&size),
-        "size — від {} до {} пікселів (отримано {size})",
+        "size must be {} to {} pixels (got {size})",
         render::MIN_SIZE,
         render::MAX_SIZE
     );
     let (spec, name) = match (view, azimuth_deg, elevation_deg) {
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
-            bail!("передайте або view, або azimuth_deg/elevation_deg, не разом")
+            bail!("pass either view or azimuth_deg/elevation_deg, not both")
         }
         (Some(named), None, None) => (named.spec(), named.name().into()),
         (None, Some(azimuth), elevation) => (
@@ -396,79 +403,81 @@ fn frame_params(
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RenderViewArgs {
-    /// Шлях до `.3mf`/`.stl` для кадру; без нього — відкритий проєкт. Тільки читання:
-    /// відкритий проєкт і undo не змінюються.
+    /// Path to a `.3mf`/`.stl` file to render; without it, the open project. Read only: the open
+    /// project and its undo history do not change.
     pub path: Option<String>,
-    /// Номер пластини з 1 (за замовчуванням 1).
+    /// Plate number, from 1 (default 1).
     pub plate: Option<u32>,
-    /// Ракурс: `iso` (за замовчуванням), `top`, `front`, `left` чи `right`.
+    /// View: `iso` (default), `top`, `front`, `left` or `right`.
     pub view: Option<NamedView>,
-    /// Довільний ракурс замість `view`: азимут у градусах навколо Z
-    /// (0 — збоку +X, −90 — спереду, 180 — зліва).
+    /// Free view instead of `view`: azimuth in degrees around Z (0: from +X, −90: from the front, 180:
+    /// from the left).
     pub azimuth_deg: Option<f64>,
-    /// Елевація в градусах (0 — збоку, 90 — згори; від −90 до 90). За замовчуванням 0.
+    /// Elevation in degrees (0: from the side, 90: from above; −90 to 90). Default 0.
     pub elevation_deg: Option<f64>,
-    /// Сторона квадратного PNG у пікселях, 64–1024 (за замовчуванням 768).
+    /// Side of the square PNG in pixels, 64–1024 (default 768).
     pub size: Option<u32>,
 }
 
 #[derive(Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderLayersArgs {
-    /// Номер пластини з 1 (за замовчуванням 1).
+    /// Plate number, from 1 (default 1).
     pub plate: Option<u32>,
-    /// Номер шару з 1. За замовчуванням 1 для `view: top`, останній — для решти видів.
+    /// Layer number, from 1. Default: 1 for `view: top`, the last layer for the other views.
     pub layer: Option<u32>,
-    /// Замість `layer` — висота в мм: шар, у товщі якого вона лежить.
+    /// Height in mm instead of `layer`: selects the layer that contains it.
     pub z_mm: Option<f64>,
-    /// Перший шар діапазону `layer_from`…`layer`. За замовчуванням `top` малює один шар, решта видів —
-    /// від першого.
+    /// First layer of the range `layer_from`…`layer`. Default: `top` draws one layer, the other views
+    /// start from the first.
     pub layer_from: Option<u32>,
-    /// `top` (за замовчуванням) — точний вид згори; `iso`, `front`, `left`, `right` — модель до шару `layer`.
+    /// `top` (default): exact view from above; `iso`, `front`, `left`, `right`: the model up to
+    /// `layer`.
     pub view: Option<NamedView>,
-    /// Кадр на об’єкт: `id` з `project_summary` (усі його копії на пластині).
+    /// Frame one object: its `id` from `project_summary` (all its copies on the plate).
     pub object: Option<u32>,
-    /// Кадр на область столу, мм: `[x0, y0, x1, y1]`. Вид не згори показує модель, розрізану межами області.
+    /// Frame a region of the bed in mm: `[x0, y0, x1, y1]`. Views other than `top` show the model cut
+    /// at the region borders.
     pub region: Option<[f64; 4]>,
-    /// Сторона квадратного PNG у пікселях, 64–1024 (за замовчуванням 768). Завеликий для чату кадр
-    /// зменшується: справжній розмір — у `size_px`.
+    /// Side of the square PNG in pixels, 64–1024 (default 768). An image that is too large for the chat
+    /// is reduced: `size_px` has the real size.
     pub size: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PickArgs {
-    /// X пікселя кадру `render_view` (0 — лівий край).
+    /// X of the pixel in the `render_view` image (0 is the left edge).
     pub x: u32,
-    /// Y пікселя кадру (0 — верхній край).
+    /// Y of the pixel in the image (0 is the top edge).
     pub y: u32,
-    /// Шлях до `.3mf`/`.stl`; без нього — відкритий проєкт. Передай ті самі параметри
-    /// кадру, що й у `render_view`, — промінь будується з них.
+    /// Path to a `.3mf`/`.stl` file; without it, the open project. Use the same frame parameters as in
+    /// `render_view`: the ray is built from them.
     pub path: Option<String>,
-    /// Номер пластини з 1 (за замовчуванням 1).
+    /// Plate number, from 1 (default 1).
     pub plate: Option<u32>,
-    /// Ракурс кадру: `iso` (за замовчуванням), `top`, `front`, `left` чи `right`.
+    /// View of the image: `iso` (default), `top`, `front`, `left` or `right`.
     pub view: Option<NamedView>,
-    /// Азимут довільного ракурсу в градусах (замість `view`).
+    /// Azimuth of a free view in degrees (instead of `view`).
     pub azimuth_deg: Option<f64>,
-    /// Елевація довільного ракурсу в градусах (замість `view`).
+    /// Elevation of a free view in degrees (instead of `view`).
     pub elevation_deg: Option<f64>,
-    /// Сторона кадру в пікселях, 64–1024 (за замовчуванням 768) — як у `render_view`.
+    /// Side of the image in pixels, 64–1024 (default 768), as in `render_view`.
     pub size: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SaveArgs {
-    /// Куди записати `.3mf`. Оригінал не перезаписується мовчки: шлях обов’язковий.
+    /// Where to write the `.3mf`. Required, so the original file is never overwritten silently.
     pub path: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PrinterArgs {
-    /// Ім’я принтера з акаунта Bambu; за замовчуванням — перший онлайн.
+    /// Printer name from the Bambu account. Default: the first one online.
     pub printer: Option<String>,
 }
 
-/// Де живе перевизначення: поверх вибраних профілів або в самому 3MF (об’єкт, пластина).
+/// Where the override lives: on top of the selected profiles, or in the 3MF itself (object, plate).
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum OverrideScope {
@@ -511,29 +520,29 @@ fn keeps_on_clear(key: &str) -> bool {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SetOverridesArgs {
-    /// `process` / `filament` / `machine` — поверх вибраних профілів, як правки в «Налаштуваннях»
-    /// (без undo); `object` — налаштування одного об’єкта в 3MF; `plate` — пластини
-    /// (`curr_bed_type`, `print_sequence`). `object` і `plate` скасовуються undo.
+    /// `process` / `filament` / `machine`: on top of the selected profiles, like edits in the app
+    /// Settings (no undo); `object`: settings of one object in the 3MF; `plate`: settings of a plate
+    /// (`curr_bed_type`, `print_sequence`). `object` and `plate` can be undone.
     pub scope: OverrideScope,
-    /// `id` об’єкта з `project_summary` (для `scope: object`).
+    /// Object `id` from `project_summary` (for `scope: object`).
     pub object: Option<u32>,
-    /// Номер пластини з 1 (для `scope: plate`).
+    /// Plate number, from 1 (for `scope: plate`).
     pub plate: Option<u32>,
-    /// `{ключ: значення}`. Рядки Bambu (`"0.2"`, `"15%"`), числа й `true`/`false`;
-    /// для векторних ключів — масив або одне значення. `null` скидає ключ.
+    /// `{key: value}`. Strings as in Bambu profiles (`"0.2"`, `"15%"`), numbers and `true`/`false`; a
+    /// vector key takes an array or a single value. `null` resets the key.
     #[serde(default)]
     pub values: BTreeMap<String, Value>,
-    /// Спершу скинути всі перевизначення цієї області (у об’єкта `extruder` лишається).
+    /// First reset all overrides of this scope (an object keeps its `extruder`).
     pub clear: Option<bool>,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct GetOverridesArgs {
-    /// Лише одна область; без неї — усі.
+    /// Only one scope; without it, all of them.
     pub scope: Option<OverrideScope>,
-    /// Для `scope: object`: лише цей об’єкт.
+    /// For `scope: object`: only this object.
     pub object: Option<u32>,
-    /// Для `scope: plate`: лише ця пластина.
+    /// For `scope: plate`: only this plate.
     pub plate: Option<u32>,
 }
 
@@ -544,146 +553,150 @@ fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Stri
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct NewPlateArg {
-    /// Назва пластини.
+    /// Plate name.
     pub name: Option<String>,
-    /// Тип столу, напр. `Textured PEI Plate`; без нього — з налаштувань принтера.
+    /// Bed type, e.g. `Textured PEI Plate`; without it, the one from the printer settings.
     pub bed_type: Option<String>,
     pub locked: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PlateChangeArg {
-    /// Номер пластини з 1 (до перестановки `order`).
+    /// Plate number, from 1 (before `order` is applied).
     pub plate: u32,
-    /// Нова назва; порожній рядок прибирає її.
+    /// New name; an empty string removes it.
     pub name: Option<String>,
-    /// Тип столу; `null` — з налаштувань принтера.
+    /// Bed type; `null` means the one from the printer settings.
     #[serde(default, deserialize_with = "nullable")]
     #[schemars(with = "Option<String>")]
     pub bed_type: Option<Option<String>>,
-    /// Заблокована пластина не приймає змін; `false` разом із `name` чи `bed_type` розблоковує й змінює.
+    /// A locked plate accepts no changes; `false` together with `name` or `bed_type` unlocks and
+    /// changes it.
     pub locked: Option<bool>,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct UpdatePlatesArgs {
-    /// Додати пластини: номери — після наявних, у цьому порядку.
+    /// Plates to add; they are numbered after the existing ones, in this order.
     #[serde(default)]
     pub add: Vec<NewPlateArg>,
-    /// Змінити назву, тип столу чи блокування наявних пластин.
+    /// Changes to the name, bed type or lock of existing plates.
     #[serde(default)]
     pub update: Vec<PlateChangeArg>,
-    /// Новий порядок: усі номери пластин (разом із доданими), напр. `[3, 1, 2]` ставить третю першою.
-    /// Об’єкти переїжджають разом із пластиною.
+    /// New order: the numbers of all plates, including added ones, e.g. `[3, 1, 2]` puts the third
+    /// plate first. Objects move with their plate.
     pub order: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PlateObjects {
-    /// Видалити разом із пластиною.
+    /// Delete them with the plate.
     Delete,
-    /// Перенести на `to_plate` у вільне місце.
+    /// Move them to free space on `to_plate`.
     Move,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct DeletePlateArgs {
-    /// Номер пластини з 1. Наступні пластини отримають номери на один менші.
+    /// Plate number, from 1. The numbers of the plates after it decrease by one.
     pub plate: u32,
-    /// Що робити з об’єктами пластини: `delete` або `move`. Для непорожньої пластини обов’язково.
+    /// What to do with the objects of the plate: `delete` or `move`. Required for a plate that is not
+    /// empty.
     pub objects: Option<PlateObjects>,
-    /// Для `objects: move`: куди перенести (номер до видалення).
+    /// For `objects: move`: the target plate (its number before the deletion).
     pub to_plate: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct MoveArg {
-    /// `id` об’єкта з `project_summary`.
+    /// Object `id` from `project_summary`.
     pub object: u32,
-    /// Номер інстанса; без нього — усі копії об’єкта.
+    /// Instance (copy) number, from 0; without it, all copies of the object.
     pub instance: Option<usize>,
-    /// Номер цільової пластини з 1.
+    /// Number of the target plate, from 1.
     pub plate: u32,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct MoveToPlateArgs {
-    /// Що куди перенести, напр. `[{"object": 2, "plate": 2}, {"object": 3, "plate": 3}]`.
+    /// What to move where, e.g. `[{"object": 2, "plate": 2}, {"object": 3, "plate": 3}]`.
     pub moves: Vec<MoveArg>,
-    /// Додати пластини, яких бракує (номери — підряд після наявних). Без цього — помилка.
+    /// Add the plates that are missing (numbered right after the existing ones). Without it the call
+    /// fails.
     pub create_plates: Option<bool>,
-    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    /// Gap between objects in mm (default 5).
     pub spacing_mm: Option<f64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct DuplicateArgs {
-    /// `id` об’єкта з `project_summary`.
+    /// Object `id` from `project_summary`.
     pub object: u32,
-    /// Номер інстанса, який копіювати (за замовчуванням 0).
+    /// Number of the instance to copy, from 0 (default 0).
     pub instance: Option<usize>,
-    /// Скільки копій додати (1–500, за замовчуванням 1).
+    /// How many copies to add (1–500, default 1).
     pub count: Option<u32>,
-    /// Пластина для копій (за замовчуванням — та сама).
+    /// Plate for the copies (default: the same plate).
     pub plate: Option<u32>,
-    /// `true` — окремі об’єкти з власними налаштуваннями; інакше копії того самого об’єкта зі
-    /// спільними налаштуваннями.
+    /// `true`: separate objects with their own settings; otherwise copies of the same object that share
+    /// its settings.
     pub separate: Option<bool>,
-    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    /// Gap between objects in mm (default 5).
     pub spacing_mm: Option<f64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ObjectArg {
-    /// `id` об’єкта з `project_summary`.
+    /// Object `id` from `project_summary`.
     pub object: u32,
-    /// Номер інстанса; без нього — об’єкт з усіма копіями.
+    /// Instance (copy) number, from 0; without it, the object with all its copies.
     pub instance: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct DeleteObjectsArgs {
-    /// Що видалити. Після видалення копії номери наступних копій об’єкта зсуваються.
+    /// What to delete. After a copy is deleted, the numbers of the later copies of the object shift.
     pub objects: Vec<ObjectArg>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RenameObjectArgs {
-    /// `id` об’єкта з `project_summary`.
+    /// Object `id` from `project_summary`.
     pub object: u32,
     pub name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct LayerRangeArg {
-    /// Нижня межа, мм від низу об’єкта.
+    /// Lower limit, in mm from the bottom of the object.
     pub min_z: f64,
-    /// Верхня межа, мм.
+    /// Upper limit in mm.
     pub max_z: f64,
-    /// `{ключ: значення}` — як у `set_overrides`; лише ключі, що діють на частину висоти, напр.
-    /// `wall_loops`, `sparse_infill_density`, `layer_height`. Без `layer_height` записується чинна
-    /// висота шару об’єкта: рушій вимагає її в кожному діапазоні.
+    /// `{key: value}` as in `set_overrides`; only keys that work for a part of the height, e.g.
+    /// `wall_loops`, `sparse_infill_density`, `layer_height`. Without `layer_height` the current layer
+    /// height of the object is written: the engine requires it in every range.
     pub values: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SetLayerRangesArgs {
-    /// `id` об’єкта з `project_summary`; діапазони спільні для всіх його копій.
+    /// Object `id` from `project_summary`; all copies of the object share its ranges.
     pub object: u32,
-    /// Повний новий перелік замість наявного; `[]` прибирає всі. Діапазони не перекриваються.
+    /// The full new list, replacing the current one; `[]` removes all ranges. Ranges must not overlap.
     pub ranges: Vec<LayerRangeArg>,
 }
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct SelectProfilesArgs {
-    /// Профіль принтера з `list_profiles`. Новий принтер приносить свої типові процес і філамент.
+    /// Printer profile from `list_profiles`. A new printer brings its default process and filament.
     pub machine: Option<String>,
-    /// Профіль процесу, сумісний із принтером.
+    /// Process profile compatible with the printer.
     pub process: Option<String>,
-    /// Профіль філаменту, сумісний із принтером.
+    /// Filament profile compatible with the printer.
     pub filament: Option<String>,
-    /// Відкинути незбережені правки профілів, які замінюються. Без цього за наявності правок — помилка.
+    /// Discard unsaved edits of the profiles being replaced. Without it the call fails when there are
+    /// such edits.
     pub discard_edits: Option<bool>,
 }
 
@@ -778,7 +791,7 @@ pub(crate) fn check_ext(path: &str, allowed: &[&str]) -> Result<PathBuf> {
         .unwrap_or_default();
     ensure!(
         allowed.contains(&ext.as_str()),
-        "очікується файл {} (отримано «{path}»)",
+        "expected a {} file (got “{path}”)",
         allowed.join("/")
     );
     Ok(p)
@@ -943,15 +956,15 @@ impl Session {
     /// G-code чинної нарізки пластини.
     fn sliced_gcode(&self, plate: u32) -> Result<PathBuf> {
         let project = &self.loaded()?.project;
-        ensure!(project.plates.iter().any(|p| p.index == plate), "немає пластини {plate}");
+        ensure!(project.plates.iter().any(|p| p.index == plate), "no plate {plate}");
         let fresh = match self.sliced.get(&plate) {
-            None => bail!("пластину {plate} не нарізано: спершу slice_plate"),
+            None => bail!("plate {plate} is not sliced: call slice_plate first"),
             Some(SlicedPlate::Fresh(gcode)) => Some(gcode),
             Some(SlicedPlate::Of(basis, gcode)) if **basis == self.slice_basis()? => Some(gcode),
             Some(_) => None,
         };
         fresh.cloned().with_context(|| {
-            format!("нарізка пластини {plate} застаріла: проєкт або налаштування змінено. Спершу slice_plate")
+            format!("the slice of plate {plate} is out of date: the project or settings changed. Call slice_plate first")
         })
     }
 
@@ -1027,7 +1040,7 @@ impl Session {
             .plates
             .iter()
             .find(|pl| pl.index == plate)
-            .with_context(|| format!("немає пластини {plate}"))?;
+            .with_context(|| format!("no plate {plate}"))?;
         pl.objects
             .iter()
             .map(|k| instance_info(p, *k))
@@ -1043,7 +1056,7 @@ impl Session {
     fn loaded(&self) -> Result<&Loaded> {
         self.loaded
             .as_ref()
-            .context("проєкт не відкрито: спершу викличте open_project")
+            .context("no project is open: call open_project first")
     }
 
     fn presets(&mut self) -> Result<&Presets> {
@@ -1055,7 +1068,7 @@ impl Session {
                 Some(e) => PresetStore::open_for_engine(e).or_else(|_| PresetStore::open_default()),
                 None => PresetStore::open_default(),
             }
-            .context("не вдалося відкрити каталог профілів")?;
+            .context("could not open the profile directory")?;
             self.presets = Some(Presets {
                 engine,
                 store: Arc::new(store),
@@ -1069,7 +1082,7 @@ impl Session {
     pub fn open_project(&mut self, args: OpenArgs) -> Result<Value> {
         let path = check_ext(&args.path, &["3mf", "stl"])?;
         let project = Project::load(&path)
-            .with_context(|| format!("не вдалося відкрити {}", path.display()))?;
+            .with_context(|| format!("could not open {}", path.display()))?;
         self.loaded = Some(Loaded {
             project,
             path,
@@ -1084,10 +1097,10 @@ impl Session {
     /// Порожній проєкт з однією пластиною. Застосунок ставить його в нову вкладку; тут він заміняє
     /// відкритий, тому незбережених змін не відкидає.
     pub fn new_project(&mut self) -> Result<Value> {
-        ensure!(self.allow_edit, "редагування вимкнено: запустіть сервер з --allow-edit");
+        ensure!(self.allow_edit, "editing is disabled: start the server with --allow-edit");
         ensure!(
             !self.loaded.as_ref().is_some_and(|l| l.dirty),
-            "у відкритому проєкті є незбережені зміни: спершу викличте save_project"
+            "the open project has unsaved changes: call save_project first"
         );
         let mut project = Project::default();
         project.add_plate("")?;
@@ -1135,7 +1148,8 @@ impl Session {
         Ok(json!({
             "path": l.path, "unsaved_changes": l.dirty, "plates": plates, "unplaced": unplaced,
             "layer_ranges": layer_ranges, "profiles": profiles,
-            "selected_profiles": self.selection.as_ref().map(selection_json), "can_undo": self.history.undo_label(), "can_redo": self.history.redo_label(),
+            "selected_profiles": self.selection.as_ref().map(selection_json), 
+            "can_undo": self.history.undo_label().map(crate::english::text), "can_redo": self.history.redo_label().map(crate::english::text),
             "settings_check": settings_check(&p.config),
         }))
     }
@@ -1148,7 +1162,7 @@ impl Session {
         let kind = args.kind.kind();
         ensure!(
             kind == Kind::Machine || !machine.is_empty(),
-            "вкажіть machine або відкрийте проєкт із принтером"
+            "pass machine or open a project with a printer"
         );
         let needle = args.contains.map(|s| s.to_lowercase());
         let store = &self.presets()?.store;
@@ -1204,7 +1218,7 @@ impl Session {
             }));
         }
         bail!(
-            "невідомий ключ «{}»; схожі: {:?}",
+            "unknown key “{}”; similar keys: {:?}",
             args.key,
             similar_keys(&args.key)
         )
@@ -1224,7 +1238,7 @@ impl Session {
         let engine = presets
             .engine
             .clone()
-            .context("рушій не знайдено: встановіть Bambu Studio чи OrcaSlicer або задайте BAMBU_STUDIO / ORCA_SLICER")?;
+            .context("no slicing engine found: install Bambu Studio or OrcaSlicer, or set BAMBU_STUDIO / ORCA_SLICER")?;
         let store = presets.store.clone();
         let mut sel = base.unwrap_or_else(|| slicer::Selection {
             machine: String::new(),
@@ -1240,14 +1254,14 @@ impl Session {
             if let Some(name) = value {
                 ensure!(
                     store.get(kind, &name).is_some(),
-                    "немає профілю {} «{name}»",
+                    "no {} profile “{name}”",
                     kind.dir()
                 );
                 *slot = name;
             }
             ensure!(
                 !slot.is_empty(),
-                "не визначено профіль {}: передайте його явно",
+                "no {} profile is selected: pass it explicitly",
                 kind.dir()
             );
         }
@@ -1316,7 +1330,7 @@ impl Session {
             Some(p) => {
                 let file = check_ext(p, &["3mf", "stl"])?;
                 let project = Project::load(&file)
-                    .with_context(|| format!("не вдалося відкрити {}", file.display()))?;
+                    .with_context(|| format!("could not open {}", file.display()))?;
                 let printable = render::printable_area(&project.config);
                 (Some(project), printable, file)
             }
@@ -1384,16 +1398,16 @@ impl Session {
         let mut size = args.size.unwrap_or(RenderArgs::DEFAULT_SIZE);
         ensure!(
             (render::MIN_SIZE..=render::MAX_SIZE).contains(&size),
-            "size — від {} до {} пікселів (отримано {size})",
+            "size must be {} to {} pixels (got {size})",
             render::MIN_SIZE,
             render::MAX_SIZE
         );
-        ensure!(args.layer.is_none() || args.z_mm.is_none(), "передайте або layer, або z_mm, не разом");
-        ensure!(args.object.is_none() || args.region.is_none(), "передайте або object, або region, не разом");
+        ensure!(args.layer.is_none() || args.z_mm.is_none(), "pass either layer or z_mm, not both");
+        ensure!(args.object.is_none() || args.region.is_none(), "pass either object or region, not both");
         if let Some(r) = args.region {
             ensure!(
                 r.iter().all(|v| v.is_finite() && v.abs() <= 10_000.0) && r[2] - r[0] >= 0.1 && r[3] - r[1] >= 0.1,
-                "region — [x0, y0, x1, y1] у мм, де x1 > x0 і y1 > y0 щонайменше на 0.1"
+                "region is [x0, y0, x1, y1] in mm, with x1 > x0 and y1 > y0 by at least 0.1"
             );
         }
         let gcode = self.sliced_gcode(plate)?;
@@ -1405,10 +1419,10 @@ impl Session {
         let bed = self.bed_for_view(None, printable)?;
         let parsed = layers::load(&gcode)?;
         let count = parsed.count();
-        ensure!(count > 0, "у нарізці немає шарів");
+        ensure!(count > 0, "the slice has no layers");
         let known = |n: u32| -> Result<usize> {
             let n = n as usize;
-            ensure!((1..=count).contains(&n), "у нарізці {count} шарів, номер — від 1 до {count} (отримано {n})");
+            ensure!((1..=count).contains(&n), "the slice has {count} layers, the number must be from 1 to {count} (got {n})");
             Ok(n)
         };
         let view = args.view.unwrap_or(NamedView::Top);
@@ -1422,7 +1436,7 @@ impl Session {
             Some(n) => known(n)?,
             None => if top { last } else { 1 },
         };
-        ensure!(first <= last, "layer_from ({first}) вище за останній шар ({last})");
+        ensure!(first <= last, "layer_from ({first}) is above the last layer ({last})");
         let mut shot = layers::Shot {
             layers: first..=last,
             region,
@@ -1464,7 +1478,7 @@ impl Session {
         }
         if picture.px_per_mm < 10.0 {
             out["note"] = json!(format!(
-                "у пікселі {:.2} мм: зазори й тонкі стінки менші за {:.1} мм тут не розрізнити. Звузьте кадр через object або region",
+                "one pixel is {:.2} mm: gaps and thin walls below {:.1} mm cannot be told apart here. Narrow the frame with object or region",
                 1.0 / picture.px_per_mm,
                 3.0 / picture.px_per_mm
             ));
@@ -1493,7 +1507,7 @@ impl Session {
                 *r = [r[0].min(b.min.x), r[1].min(b.min.y), r[2].max(b.max.x), r[3].max(b.max.y)];
             }
         }
-        let [x0, y0, x1, y1] = region.with_context(|| format!("на пластині {plate} немає об’єкта {id}"))?;
+        let [x0, y0, x1, y1] = region.with_context(|| format!("there is no object {id} on plate {plate}"))?;
         let pad = (0.05 * (x1 - x0).max(y1 - y0)).max(1.0);
         Ok([x0 - pad, y0 - pad, x1 + pad, y1 + pad])
     }
@@ -1510,7 +1524,7 @@ impl Session {
         )?;
         ensure!(
             args.x < size && args.y < size,
-            "піксель ({}, {}) поза кадром {size}×{size}",
+            "pixel ({}, {}) is outside the {size}×{size} frame",
             args.x,
             args.y
         );
@@ -1557,7 +1571,7 @@ impl Session {
                 .map(|q| transform.transform_point3(DVec3::from(*q)))
         };
         let (Some(a), Some(b), Some(c)) = (point(tr[0]), point(tr[1]), point(tr[2])) else {
-            bail!("зламана сітка: індекс вершини поза сіткою");
+            bail!("broken mesh: a vertex index is outside the mesh");
         };
         let normal = (b - a).cross(c - a).normalize_or_zero();
         out["hit"] = json!(true);
@@ -1592,7 +1606,7 @@ impl Session {
             .find(|(n, _)| *n == name)
             .or(schemas().first())
             .map(|(_, s)| s)
-            .context("не вдалося завантажити схему налаштувань")
+            .context("could not load the settings schema")
     }
 
     fn preset_values(&self, kind: PresetType) -> &Map<String, Value> {
@@ -1629,7 +1643,7 @@ impl Session {
         let plates = |only: Option<u32>| -> Result<Vec<Value>> {
             let p = &self.loaded()?.project;
             if let Some(index) = only {
-                ensure!(p.plates.iter().any(|pl| pl.index == index), "немає пластини {index}");
+                ensure!(p.plates.iter().any(|pl| pl.index == index), "no plate {index}");
             }
             Ok(p.plates
                 .iter()
@@ -1685,12 +1699,12 @@ impl Session {
     ) -> Result<T> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запустіть сервер з --allow-edit"
+            "editing is disabled: start the server with --allow-edit"
         );
         let l = self
             .loaded
             .as_mut()
-            .context("проєкт не відкрито: спершу викличте open_project")?;
+            .context("no project is open: call open_project first")?;
         let mut next = l.project.clone();
         let out = change(&mut next)?;
         let before = Entry {
@@ -1707,10 +1721,10 @@ impl Session {
     pub fn add_model(&mut self, model: project::ImportedModel, args: AddModelArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запустіть сервер з --allow-edit"
+            "editing is disabled: start the server with --allow-edit"
         );
         let count = args.count.unwrap_or(1);
-        ensure!((1..=500).contains(&count), "count: від 1 до 500");
+        ensure!((1..=500).contains(&count), "count must be 1 to 500");
         let plate = args.plate.unwrap_or(1);
         let mut options = project::ArrangeOptions::new(Default::default());
         options.spacing = args.spacing_mm.unwrap_or(5.0);
@@ -1827,7 +1841,7 @@ impl Session {
     pub fn update_plates(&mut self, args: UpdatePlatesArgs) -> Result<Value> {
         ensure!(
             !args.add.is_empty() || !args.update.is_empty() || args.order.is_some(),
-            "передайте add, update або order"
+            "pass add, update or order"
         );
         let beds = args.add.iter().filter_map(|a| a.bed_type.as_deref());
         for bed in beds.chain(args.update.iter().filter_map(|u| u.bed_type.as_ref()?.as_deref())) {
@@ -1861,15 +1875,15 @@ impl Session {
             (None, None) => project::PlateContents::Refuse,
             (Some(PlateObjects::Delete), None) => project::PlateContents::Delete,
             (Some(PlateObjects::Move), Some(to)) => project::PlateContents::MoveTo(to),
-            (Some(PlateObjects::Move), None) => bail!("для objects: move потрібен to_plate"),
-            (_, Some(_)) => bail!("to_plate потрібен лише для objects: move"),
+            (Some(PlateObjects::Move), None) => bail!("objects: move requires to_plate"),
+            (_, Some(_)) => bail!("to_plate is only for objects: move"),
         };
         let placing = self.placing(None);
         self.edit("Видалення пластини (MCP)", |p| {
             let result = p.remove_plate(args.plate, contents, placing);
             match contents {
                 project::PlateContents::Refuse => {
-                    result.context("пластину не видалено (для непорожньої: objects: delete або objects: move з to_plate)")
+                    result.context("the plate was not deleted (for a non-empty one: objects: delete, or objects: move with to_plate)")
                 }
                 _ => result,
             }
@@ -1878,7 +1892,7 @@ impl Session {
     }
 
     pub fn move_to_plate(&mut self, args: MoveToPlateArgs) -> Result<Value> {
-        ensure!(!args.moves.is_empty(), "передайте moves: [{{object, instance?, plate}}]");
+        ensure!(!args.moves.is_empty(), "pass moves: [{{object, instance?, plate}}]");
         let mut moves = Vec::new();
         for m in &args.moves {
             moves.extend(self.instances(m.object, m.instance)?.into_iter().map(|k| (k, m.plate)));
@@ -1895,7 +1909,7 @@ impl Session {
 
     pub fn duplicate_object(&mut self, args: DuplicateArgs) -> Result<Value> {
         let count = args.count.unwrap_or(1);
-        ensure!((1..=500).contains(&count), "count: від 1 до 500");
+        ensure!((1..=500).contains(&count), "count must be 1 to 500");
         let key = InstanceRef { object: args.object, instance: args.instance.unwrap_or(0) };
         let placing = self.placing(args.spacing_mm);
         let keys = self.edit("Дублювання об’єкта (MCP)", |p| {
@@ -1905,7 +1919,7 @@ impl Session {
     }
 
     pub fn delete_objects(&mut self, args: DeleteObjectsArgs) -> Result<Value> {
-        ensure!(!args.objects.is_empty(), "передайте objects: [{{object, instance?}}]");
+        ensure!(!args.objects.is_empty(), "pass objects: [{{object, instance?}}]");
         let mut keys = Vec::new();
         for o in &args.objects {
             keys.extend(self.instances(o.object, o.instance)?);
@@ -1960,7 +1974,7 @@ impl Session {
         let layer_height = self.object_layer_height(args.object)?;
         let mut ranges = Vec::new();
         for r in &args.ranges {
-            ensure!(!r.values.is_empty(), "діапазон {}–{} мм без налаштувань", r.min_z, r.max_z);
+            ensure!(!r.values.is_empty(), "range {}–{} mm has no settings", r.min_z, r.max_z);
             let mut config = project::Config::new();
             for (key, value) in &r.values {
                 config.insert(key.clone(), range_wire(schema, key, value)?);
@@ -1983,7 +1997,7 @@ impl Session {
             .map(|b| b.size().z)
             .fold(0.0, f64::max);
         if p.object_layer_ranges(args.object).unwrap_or_default().iter().any(|r| r.min_z >= height) {
-            out["warning"] = json!(format!("частина діапазонів вища за об’єкт ({height:.2} мм) і не діє"));
+            out["warning"] = json!(format!("some ranges are above the object ({height:.2} mm) and have no effect"));
         }
         Ok(out)
     }
@@ -2004,18 +2018,18 @@ impl Session {
     pub fn select_profiles(&mut self, args: SelectProfilesArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запустіть сервер з --allow-edit"
+            "editing is disabled: start the server with --allow-edit"
         );
         ensure!(
             args.machine.is_some() || args.process.is_some() || args.filament.is_some(),
-            "передайте machine, process або filament"
+            "pass machine, process or filament"
         );
         let current = self.base_selection()?;
         let store = self.presets()?.store.clone();
         let mut next = match (&current, &args.machine) {
             (Some(s), None) => s.clone(),
             (Some(s), Some(m)) if s.machine == *m => s.clone(),
-            (None, None) => bail!("принтер не вибрано: передайте machine"),
+            (None, None) => bail!("no printer selected: pass machine"),
             (_, Some(machine)) => {
                 check_compatible(&store, Kind::Machine, "", machine)?;
                 match &self.machine_defaults {
@@ -2056,7 +2070,7 @@ impl Session {
         }
         ensure!(
             discarded.is_empty() || args.discard_edits == Some(true),
-            "вибір профілю відкине незбережені правки: {}. Щоб відкинути їх, передайте discard_edits: true",
+            "selecting the profile would discard unsaved edits: {}. To discard them, pass discard_edits: true",
             discarded.join(", ")
         );
         for kind in replaced {
@@ -2129,11 +2143,11 @@ impl Session {
         ensure!(
             !(args.center_on_plate == Some(true)
                 && args.translate.is_some_and(|t| t[0] != 0.0 || t[1] != 0.0)),
-            "center_on_plate несумісний із translate по XY"
+            "center_on_plate cannot be combined with an XY translate"
         );
         self.edit("Перетворення об’єкта (MCP)", |p| {
             if let Some(plate) = p.instance(key)?.plate {
-                ensure!(!p.plate_locked(plate), "пластина {plate} заблокована");
+                ensure!(!p.plate_locked(plate), "plate {plate} is locked");
             }
             if let Some(s) = args.scale {
                 p.scale(key, s.into())?;
@@ -2191,8 +2205,8 @@ impl Session {
                 .plates
                 .iter()
                 .find(|pl| pl.index == args.plate)
-                .context("немає пластини")?;
-            ensure!(!plate.locked, "пластина заблокована");
+                .with_context(|| format!("no plate {}", args.plate))?;
+            ensure!(!plate.locked, "plate {} is locked", args.plate);
             let keys = plate.objects.clone();
             p.orient_instances(&keys, lo, hi, options)
         })?;
@@ -2212,7 +2226,7 @@ impl Session {
         });
         if !report.unplaced.is_empty() {
             out["warning"] = json!(
-                "Деталі повернуто, але на пластині немає місця для всіх: об’єкти з unplaced перетинаються з іншими або виходять за стіл"
+                "The objects were turned, but the plate has no room for all of them: those in unplaced overlap others or stick out of the bed"
             );
         }
         Ok(out)
@@ -2225,27 +2239,27 @@ impl Session {
             instance: args.instance.unwrap_or(0),
         };
         let (index, normal) = match (args.face, args.normal) {
-            (Some(_), Some(_)) => bail!("передайте або face, або normal"),
-            (None, None) => bail!("передайте face (номер з list_faces) або normal"),
+            (Some(_), Some(_)) => bail!("pass either face or normal"),
+            (None, None) => bail!("pass face (a number from list_faces) or normal"),
             (Some(index), None) => (Some(index), None),
             (None, Some(n)) => {
                 let n = DVec3::from(n);
                 ensure!(
                     n.is_finite() && n.length() > 1e-9,
-                    "normal має бути ненульовим вектором"
+                    "normal must be a non-zero vector"
                 );
                 (None, Some(n.normalize()))
             }
         };
         let face = self.edit("Покласти на грань (MCP)", |p| {
             if let Some(plate) = p.instance(key)?.plate {
-                ensure!(!p.plate_locked(plate), "пластина {plate} заблокована");
+                ensure!(!p.plate_locked(plate), "plate {plate} is locked");
             }
             let (normal, face) = match (index, normal) {
                 (Some(i), _) => {
                     let faces = hull_faces(p, key)?;
                     let f = faces.get(i).with_context(|| {
-                        format!("немає грані {i}: у list_faces їх {}", faces.len())
+                        format!("no face {i}: list_faces has {}", faces.len())
                     })?;
                     (f.normal, Some(face_json(i, f)))
                 }
@@ -2293,18 +2307,18 @@ impl Session {
     pub fn set_overrides(&mut self, args: SetOverridesArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запустіть сервер з --allow-edit"
+            "editing is disabled: start the server with --allow-edit"
         );
         ensure!(
             !args.values.is_empty() || args.clear == Some(true),
-            "передайте values (null скидає ключ) або clear: true"
+            "pass values (null resets a key) or clear: true"
         );
         let schema = self.settings_schema()?;
         let clear = args.clear == Some(true);
         match args.scope {
             OverrideScope::Object => {
-                ensure!(args.plate.is_none(), "plate не стосується scope: object");
-                let id = args.object.context("для scope: object потрібен object (id з project_summary)")?;
+                ensure!(args.plate.is_none(), "plate does not apply to scope: object");
+                let id = args.object.context("scope: object needs object (an id from project_summary)")?;
                 let mut checked = Vec::new();
                 for (key, value) in &args.values {
                     checked.push((key.clone(), object_wire(schema, key, value)?));
@@ -2331,8 +2345,8 @@ impl Session {
                 Ok(out)
             }
             OverrideScope::Plate => {
-                ensure!(args.object.is_none(), "object не стосується scope: plate");
-                let index = args.plate.context("для scope: plate потрібен plate (номер з 1)")?;
+                ensure!(args.object.is_none(), "object does not apply to scope: plate");
+                let index = args.plate.context("scope: plate needs plate (a number from 1)")?;
                 let mut checked = Vec::new();
                 for (key, value) in &args.values {
                     checked.push((key.clone(), plate_wire(schema, key, value)?));
@@ -2342,7 +2356,7 @@ impl Session {
                         .plates
                         .iter_mut()
                         .find(|pl| pl.index == index)
-                        .with_context(|| format!("немає пластини {index}"))?;
+                        .with_context(|| format!("no plate {index}"))?;
                     if clear {
                         for key in PLATE_KEYS {
                             set_plate_value(plate, key, None);
@@ -2364,7 +2378,7 @@ impl Session {
             scope => {
                 ensure!(
                     args.object.is_none() && args.plate.is_none(),
-                    "object і plate потрібні лише для scope: object / plate"
+                    "object and plate are needed only for scope: object / plate"
                 );
                 let kind = scope.preset().expect("область профілю");
                 let mut checked = Vec::new();
@@ -2374,7 +2388,7 @@ impl Session {
                 let l = self
                     .loaded
                     .as_mut()
-                    .context("проєкт не відкрито: спершу викличте open_project")?;
+                    .context("no project is open: call open_project first")?;
                 l.dirty = true;
                 let values = self.preset_values_mut(kind);
                 if clear {
@@ -2404,7 +2418,7 @@ impl Session {
     fn restore(&mut self, redo: bool) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запустіть сервер з --allow-edit"
+            "editing is disabled: start the server with --allow-edit"
         );
         let label = if redo {
             self.history.redo_label()
@@ -2413,34 +2427,34 @@ impl Session {
         }
         .map(str::to_owned)
         .context(if redo {
-            "нічого повторювати"
+            "nothing to redo"
         } else {
-            "нічого скасовувати"
+            "nothing to undo"
         })?;
-        let l = self.loaded.as_mut().context("проєкт не відкрито")?;
+        let l = self.loaded.as_mut().context("no project is open")?;
         if redo {
             self.history.redo(&mut l.project, Selection::default());
         } else {
             self.history.undo(&mut l.project, Selection::default());
         }
         l.dirty = true;
-        Ok(json!({"applied": if redo { "redo" } else { "undo" }, "label": label}))
+        Ok(json!({"applied": if redo { "redo" } else { "undo" }, "label": crate::english::text(&label)}))
     }
 
     pub fn save_project(&mut self, args: SaveArgs) -> Result<Value> {
         ensure!(
             self.allow_edit,
-            "редагування вимкнено: запустіть сервер з --allow-edit"
+            "editing is disabled: start the server with --allow-edit"
         );
         let path = check_ext(&args.path, &["3mf"])?;
         self.loaded()?;
         let selected = self.selected_config()?;
         if let Some(changes) = &self.changes {
             let note = changes.note(&self.settings_state(), &self.bases());
-            self.loaded.as_mut().context("проєкт не відкрито")?.project.note = note;
+            self.loaded.as_mut().context("no project is open")?.project.note = note;
         }
         let o = &self.overrides;
-        let l = self.loaded.as_mut().context("проєкт не відкрито")?;
+        let l = self.loaded.as_mut().context("no project is open")?;
         // Правки поверх профілів — у project_settings, як зберігає застосунок.
         let mut project = Cow::Borrowed(&l.project);
         if !selected.is_empty() {
@@ -2529,11 +2543,11 @@ pub fn slice_value(
     selection: &slicer::Selection,
     out: &slicer::SliceOutput,
 ) -> Value {
-    let mut warnings: Vec<String> = out.warnings.iter().map(ToString::to_string).collect();
+    let mut warnings: Vec<String> = out.warnings.iter().map(|w| crate::english::text(&w.to_string())).collect();
     let layers = match gcode_stats_value(&out.gcode_3mf) {
         Ok(stats) => stats["layers"].clone(),
         Err(err) => {
-            warnings.push(format!("не вдалося розібрати G-code: {err:#}"));
+            warnings.push(format!("could not parse the G-code: {}", crate::english::error(&err)));
             Value::Null
         }
     };
@@ -2544,7 +2558,7 @@ pub fn slice_value(
         "print_time_s": out.print_time.as_secs(), "filament_g": (out.filament_grams * 100.0).round() / 100.0,
         "layer_height_mm": r2(out.layer_height), "layers": layers, "warnings": warnings,
         "elapsed_s": out.elapsed.as_secs(), "gcode_3mf": out.gcode_3mf,
-        "compatibility_mode": out.compatibility_note,
+        "compatibility_mode": out.compatibility_note.map(crate::english::text),
     })
 }
 
@@ -2558,7 +2572,7 @@ pub fn compare_engines(args: CompareEnginesArgs, cancellation: &slicer::SliceCan
     let input = check_ext(&args.path, &["3mf", "stl"])?;
     ensure!(
         args.engines.len() >= 2,
-        "порівняння потребує щонайменше 2 рушіїв (задано {}); керовані версії: «orca:2.4.2», «bambu:02.07.01.62-…»",
+        "comparison needs at least 2 engines (got {}); managed versions: “orca:2.4.2”, “bambu:02.07.01.62-…”",
         args.engines.len()
     );
     let mut selection = slicer::project_selection(&input).unwrap_or_else(|| slicer::Selection {
@@ -2577,13 +2591,13 @@ pub fn compare_engines(args: CompareEnginesArgs, cancellation: &slicer::SliceCan
         }
         ensure!(
             !slot.is_empty(),
-            "не визначено профіль {kind}: передайте його явно (у моделі його немає)"
+            "the {kind} profile is not set: pass it explicitly (the model has none)"
         );
     }
     if let Some(bed) = &args.bed_type {
         ensure!(
             slicer::BED_TYPES.contains(&bed.as_str()),
-            "невідомий тип столу {bed}; допустимі: {}",
+            "unknown bed type {bed}; allowed: {}",
             slicer::BED_TYPES.join(", ")
         );
         selection.bed_type = bed.clone();
@@ -2616,7 +2630,7 @@ fn compare_schema_check()
             return Ok(());
         };
         if !schema.options.contains_key(key) {
-            return Err(format!("«{key}» немає в схемі налаштувань {name}"));
+            return Err(format!("“{key}” is not in the {name} settings schema"));
         }
         schema.validate(key, value).map(|_| ()).map_err(|e| e.message)
     })
@@ -2665,7 +2679,7 @@ fn compare_row_value(row: &slicer::compare::EngineOutcome) -> Value {
     });
     json!({
         "engine": row.spec, "label": row.label, "ok": row.metrics.is_some(),
-        "error": row.error, "gcode_3mf": row.gcode_3mf, "warnings": row.warnings,
+        "error": row.error.as_deref().map(crate::english::error), "gcode_3mf": row.gcode_3mf, "warnings": row.warnings.iter().map(|w| crate::english::text(&w.to_string())).collect::<Vec<_>>(),
         "metrics": metrics,
         "deltas": row.deltas.as_ref().map(deltas_value),
         "config_diff": row.config_diff.as_ref().map(diff_value),
@@ -2738,15 +2752,15 @@ fn check_compatible(store: &PresetStore, kind: Kind, machine: &str, name: &str) 
         return Ok(());
     }
     if kind != Kind::Machine && store.get(kind, name).is_some() {
-        bail!("профіль «{name}» несумісний із принтером «{machine}»: виберіть з list_profiles");
+        bail!("profile “{name}” is not compatible with printer “{machine}”: pick one from list_profiles");
     }
-    bail!("немає профілю {} «{name}»: виберіть з list_profiles", kind.dir())
+    bail!("no {} profile “{name}”: pick one from list_profiles", kind.dir())
 }
 
 fn check_bed_type(bed: &str) -> Result<()> {
     ensure!(
         slicer::BED_TYPES.contains(&bed),
-        "невідомий тип столу {bed}; допустимі: {}",
+        "unknown bed type {bed}; allowed: {}",
         slicer::BED_TYPES.join(", ")
     );
     Ok(())
@@ -2765,16 +2779,16 @@ fn layer_ranges_info(p: &Project, id: u32) -> Result<Value> {
 /// Значення діапазону висот. Рушій застосовує в діапазоні лише налаштування рівня частини, висоту
 /// шару й філамент; решту мовчки пропускає — тому помилка.
 fn range_wire(schema: &Schema, key: &str, value: &Value) -> Result<String> {
-    ensure!(!value.is_null(), "«{key}»: null у діапазоні висот не має змісту, приберіть ключ");
+    ensure!(!value.is_null(), "“{key}”: null has no meaning in a height range, drop the key");
     let def = option_def(schema, key)?;
     if key == "extruder" {
         return Ok(to_wire(schema, key, value)?.as_str().unwrap_or_default().to_owned());
     }
     ensure!(
         def.can_override_part() || key == "layer_height",
-        "«{key}» не діє в діапазоні висот: задайте його для об’єкта через set_overrides (scope: object)"
+        "“{key}” has no effect in a height range: set it for the object with set_overrides (scope: object)"
     );
-    object_wire(schema, key, value)?.context("порожнє значення")
+    object_wire(schema, key, value)?.with_context(|| format!("“{key}”: the value is empty"))
 }
 
 /// Налаштування об’єкта без службових ключів (`name`, `extruder` тощо).
@@ -2819,18 +2833,18 @@ pub(crate) fn set_plate_value(plate: &mut project::Plate, key: &str, value: Opti
 
 /// Опис ключа для підказки в помилці: тип, межі, перелік.
 fn option_hint(def: &OptionDef) -> String {
-    let mut hint = format!("тип {:?}", def.kind);
+    let mut hint = format!("type {:?}", def.kind);
     if def.vector {
-        hint.push_str(" (вектор: масив або одне значення)");
+        hint.push_str(" (vector: an array or a single value)");
     }
     match (def.min, def.max) {
-        (Some(lo), Some(hi)) => hint.push_str(&format!(", межі {lo}…{hi}")),
-        (Some(lo), None) => hint.push_str(&format!(", не менше {lo}")),
-        (None, Some(hi)) => hint.push_str(&format!(", не більше {hi}")),
+        (Some(lo), Some(hi)) => hint.push_str(&format!(", range {lo}…{hi}")),
+        (Some(lo), None) => hint.push_str(&format!(", at least {lo}")),
+        (None, Some(hi)) => hint.push_str(&format!(", at most {hi}")),
         (None, None) => {}
     }
     if !def.enum_values.is_empty() {
-        hint.push_str(&format!(", допустимі: {}", def.enum_values.join(", ")));
+        hint.push_str(&format!(", allowed: {}", def.enum_values.join(", ")));
     }
     hint
 }
@@ -2838,11 +2852,11 @@ fn option_hint(def: &OptionDef) -> String {
 fn option_def<'a>(schema: &'a Schema, key: &str) -> Result<&'a OptionDef> {
     ensure!(
         !settings::is_metadata_key(key),
-        "«{key}» — службовий ключ профілю, не налаштування"
+        "“{key}” is an internal profile key, not a setting"
     );
     schema.options.get(key).with_context(|| {
         format!(
-            "невідомий ключ «{key}»; схожі: {:?}. Опис ключа — explain_setting",
+            "unknown key “{key}”; similar keys: {:?}. explain_setting describes a key",
             similar_keys(key)
         )
     })
@@ -2858,7 +2872,7 @@ fn to_wire(schema: &Schema, key: &str, value: &Value) -> Result<Value> {
             Value::Bool(b) => if *b { "1" } else { "0" }.into(),
             Value::Number(n) if def.kind.scalar() == OptionType::Percent => format!("{n}%"),
             Value::Number(n) => n.to_string(),
-            _ => return Err("очікується рядок, число або true/false".into()),
+            _ => return Err("expected a string, a number or true/false".into()),
         })
     };
     let wire = match value {
@@ -2867,7 +2881,7 @@ fn to_wire(schema: &Schema, key: &str, value: &Value) -> Result<Value> {
             .map(|v| atom(v).map(Value::String))
             .collect::<Result<Vec<_>, _>>()
             .map(Value::Array),
-        Value::Array(_) => Err("ключ не векторний: передайте одне значення, не масив".into()),
+        Value::Array(_) => Err("the key is not a vector: pass a single value, not an array".into()),
         other => atom(other).map(|s| {
             if def.vector {
                 json!([s])
@@ -2879,7 +2893,7 @@ fn to_wire(schema: &Schema, key: &str, value: &Value) -> Result<Value> {
     let checked = wire.and_then(|w| schema.validate(key, &w).map(|_| w).map_err(|e| e.message));
     checked.map_err(|message| {
         anyhow::anyhow!(
-            "значення {value} не підходить для «{key}»: {message}; {}",
+            "value {value} does not fit “{key}”: {message}; {}",
             option_hint(def)
         )
     })
@@ -2909,7 +2923,7 @@ fn preset_wire(schema: &Schema, kind: PresetType, key: &str, value: &Value) -> R
     let kinds = preset_kinds(schema, key);
     if !kinds.is_empty() && !kinds.contains(&kind) {
         bail!(
-            "«{key}» — налаштування {}, не {}: передайте scope: {}",
+            "“{key}” is a {} setting, not {}: pass scope: {}",
             kinds[0].directory(),
             kind.directory(),
             kinds[0].directory()
@@ -2925,7 +2939,7 @@ fn object_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<Strin
     let def = option_def(schema, key)?;
     ensure!(
         def.can_override_object(),
-        "«{key}» не перевизначається для окремого об’єкта: передайте scope: process"
+        "“{key}” cannot be overridden for a single object: pass scope: process"
     );
     Ok(Some(match to_wire(schema, key, value)? {
         Value::Array(items) => items
@@ -2941,7 +2955,7 @@ fn object_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<Strin
 fn plate_wire(schema: &Schema, key: &str, value: &Value) -> Result<Option<String>> {
     ensure!(
         PLATE_KEYS.contains(&key),
-        "«{key}» не задається для пластини; для пластини: {}. Інше — scope: process або object",
+        "“{key}” cannot be set for a plate; for a plate: {}. Everything else — scope: process or object",
         PLATE_KEYS.join(", ")
     );
     if value.is_null() {
@@ -3073,20 +3087,20 @@ fn read_toolpath(path: &Path) -> Result<gcode::Toolpath> {
         .filter(|n| n.starts_with("Metadata/plate_") && n.ends_with(".gcode"))
         .min()
         .map(Cow::into_owned)
-        .context("у 3MF немає Metadata/plate_N.gcode: файл не нарізаний")?;
+        .context("the 3MF has no Metadata/plate_N.gcode: the file is not sliced")?;
     let bytes = project::read_limited(&mut zip.by_name(&name)?, project::MAX_ARCHIVE_BYTES)?;
-    let text = String::from_utf8(bytes).context("G-code у 3MF не UTF-8")?;
+    let text = String::from_utf8(bytes).context("G-code in the 3MF is not UTF-8")?;
     gcode::parse(&text)
 }
 
 fn gcode_stats_value(path: &Path) -> Result<Value> {
     let tp =
-        read_toolpath(path).with_context(|| format!("не вдалося розібрати {}", path.display()))?;
+        read_toolpath(path).with_context(|| format!("could not parse {}", path.display()))?;
     let s = &tp.stats;
     let mut roles: Map<String, Value> = Map::new();
     for seg in tp.segments.iter().filter(|s| s.is_extrusion) {
         let slot = roles
-            .entry(seg.role.name_uk().to_owned())
+            .entry(crate::english::text(seg.role.name_uk()))
             .or_insert(json!(0.0));
         *slot = json!(slot.as_f64().unwrap_or(0.0) + f64::from(seg.length()));
     }

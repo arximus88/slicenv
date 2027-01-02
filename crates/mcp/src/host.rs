@@ -14,13 +14,13 @@ pub trait Host: Send + Sync + 'static {
     }
     /// Read-only знімок стану GUI (той самий JSON, що `SLICENV_UI_TRACE`).
     fn ui_state(&self) -> Result<Value> {
-        anyhow::bail!("ui_state доступний лише в застосунку Slicenv")
+        anyhow::bail!("ui_state is available only in the Slicenv app")
     }
     /// PNG пластини й опис кадру (`render_plate`). Рендерер є лише в застосунку: крейт `mcp`
     /// не залежить від wgpu/GPUI, тож stdio-хост відповідає зрозумілою помилкою.
     fn render_plate(&self, _args: RenderArgs) -> Result<(Vec<u8>, Value)> {
         anyhow::bail!(
-            "render_plate доступний лише в застосунку Slicenv: увімкніть сервер у Налаштування → «Claude і MCP» і підключіться по HTTP. slicenv-mcp (stdio) не має 3D-рендерера; розкладку описують project_summary і transform_object"
+            "render_plate is available only in the Slicenv app: the user can turn on the server in Settings → “Claude and MCP” and connect over HTTP. slicenv-mcp (stdio) has no 3D renderer; project_summary and transform_object describe the layout"
         )
     }
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value>;
@@ -35,16 +35,16 @@ pub trait Host: Send + Sync + 'static {
 }
 impl Host for Mutex<Session> {
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value> {
-        self.lock().map_err(|_| anyhow::anyhow!("сесію пошкоджено"))?.run_tracked(name, operation)
+        self.lock().map_err(|_| anyhow::anyhow!("an earlier call crashed and the session is unusable: restart the server"))?.run_tracked(name, operation)
     }
     fn prepare_slice(&self, args: SliceArgs) -> Result<SliceJob> {
         self.lock()
-            .map_err(|_| anyhow::anyhow!("сесію пошкоджено"))?
+            .map_err(|_| anyhow::anyhow!("an earlier call crashed and the session is unusable: restart the server"))?
             .prepare_slice(args)
     }
     /// Рушій працює поза блокуванням; нарізка належить стану, з якого її почато.
     fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
-        let lock = || self.lock().map_err(|_| anyhow::anyhow!("сесію пошкоджено"));
+        let lock = || self.lock().map_err(|_| anyhow::anyhow!("an earlier call crashed and the session is unusable: restart the server"));
         let (job, basis) = {
             let mut session = lock()?;
             (session.prepare_slice(args)?, session.slice_basis()?)

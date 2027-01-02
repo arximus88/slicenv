@@ -69,11 +69,11 @@ impl ViewSpec {
     pub fn validate(self) -> Result<Self> {
         ensure!(
             self.azimuth_deg.is_finite() && self.elevation_deg.is_finite(),
-            "азимут і елевація — числа"
+            "azimuth and elevation must be numbers"
         );
         ensure!(
             (-90.0..=90.0).contains(&self.elevation_deg),
-            "elevation_deg — від −90 до 90 (отримано {})",
+            "elevation_deg must be −90 to 90 (got {})",
             self.elevation_deg
         );
         Ok(self)
@@ -459,7 +459,7 @@ pub fn render_plate(
         .plates
         .iter()
         .find(|pl| pl.index == plate)
-        .with_context(|| format!("немає пластини {plate}"))?;
+        .with_context(|| format!("no plate {plate}"))?;
     let palette = filament_colors(&p.config);
     let mut instances = Vec::new();
     let mut colors = Vec::new();
@@ -478,7 +478,7 @@ pub fn render_plate(
     }
     ensure!(
         triangles <= MAX_TRIANGLES,
-        "у пластині {plate} {triangles} трикутників — більше за ліміт {MAX_TRIANGLES}"
+        "plate {plate} has {triangles} triangles, the limit is {MAX_TRIANGLES}: render a plate with fewer or simpler objects"
     );
     let camera = camera_for(spec, scene_bounds(p, plate, bed)?, size);
     let light = light_dir(&camera);

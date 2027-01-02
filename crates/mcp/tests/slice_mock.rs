@@ -97,7 +97,7 @@ exit 0
     let host = std::sync::Mutex::new(s);
     let layers = |a: Value| host.call("render_layers", Box::new(move |s: &mut Session| s.render_layers(args(a), None)));
     let missing = layers(json!({"plate": 1})).unwrap_err().to_string();
-    assert!(missing.contains("спершу slice_plate"), "{missing}");
+    assert!(missing.contains("call slice_plate first"), "{missing}");
     let slice = || host.slice(args(json!({"plate": 1, "machine": "Printer A", "process": "Fine", "filament": "PLA"})), Default::default());
     slice().unwrap();
     let shown = layers(json!({"plate": 1, "size": 128})).unwrap();
@@ -106,13 +106,13 @@ exit 0
     assert!(!shown.to_string().contains(dir.path().to_str().unwrap()), "{shown}");
     assert_eq!(shown["objects"][0]["object"], 1);
     for (bad, text) in [
-        (json!({"layer": 2}), "у нарізці 1 шарів"),
-        (json!({"layer": 1, "z_mm": 0.2}), "не разом"),
-        (json!({"object": 77}), "немає об’єкта 77"),
+        (json!({"layer": 2}), "the slice has 1 layers"),
+        (json!({"layer": 1, "z_mm": 0.2}), "not both"),
+        (json!({"object": 77}), "no object 77"),
         (json!({"region": [5, 5, 5, 9]}), "region"),
         (json!({"region": [0, 0, 1e300, 9]}), "region"),
         (json!({"size": 4096}), "size"),
-        (json!({"plate": 9}), "немає пластини 9"),
+        (json!({"plate": 9}), "no plate 9"),
     ] {
         let err = layers(bad.clone()).unwrap_err().to_string();
         assert!(err.contains(text), "{bad}: {err}");
@@ -120,7 +120,7 @@ exit 0
     let moved = json!({"object": 1, "translate": [5, 0, 0]});
     host.call("transform_object", Box::new(move |s| s.transform_object(args(moved)))).unwrap();
     let stale = layers(json!({"plate": 1})).unwrap_err().to_string();
-    assert!(stale.contains("застаріла"), "{stale}");
+    assert!(stale.contains("out of date"), "{stale}");
     host.call("undo", Box::new(|s| s.undo())).unwrap();
     layers(json!({"plate": 1})).unwrap();
     host.call("set_overrides", Box::new(|s| s.set_overrides(args(json!({"scope": "process", "values": {"wall_loops": 3}}))))).unwrap();

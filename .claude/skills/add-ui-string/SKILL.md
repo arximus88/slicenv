@@ -5,7 +5,9 @@ description: Додавання або зміна українського те�
 
 # Український рядок → ключ у en.json
 
-Каталог: `crates/app/locales/en.json` — точний український текст як ключ, англійський як значення. Інші мови — `crates/app/locales/<код>.json` того самого формату. Вшивається в бінарник (`include_str!` у `crates/app/src/i18n.rs`). Огляд для людей — [docs/LANGUAGES.md](../../../docs/LANGUAGES.md).
+Текст, який читає лише модель через MCP (описи інструментів і аргументів, відповіді), пиши одразу англійською, без ключа: [docs/MCP.md](../../../docs/MCP.md#мова-відповідей).
+
+Каталог: `crates/app/locales/en.json` — точний український текст як ключ, англійський як значення. Інші мови — `crates/app/locales/<код>.json` того самого формату. Вшивається в бінарник (`include_str!`: en.json — у `crates/settings/src/templates.rs`, решта — у `crates/app/src/i18n.rs`). Огляд для людей — [docs/LANGUAGES.md](../../../docs/LANGUAGES.md).
 
 ## Що перевіряється
 `python3 -I crates/app/tools/check_translations.py` шукає кириличні літерали в:

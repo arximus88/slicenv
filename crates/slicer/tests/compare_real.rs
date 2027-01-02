@@ -105,7 +105,7 @@ fn real_managed_engines_compare_on_bench_fixture() {
         eprintln!("=== Порівняння ({label}) — {} рушіїв ===", rows.len());
         for row in &rows {
             let Some(m) = &row.metrics else {
-                eprintln!("{:<24} ПОМИЛКА: {}", row.label, row.error.as_deref().unwrap_or("?"));
+                eprintln!("{:<24} ПОМИЛКА: {}", row.label, row.error.as_ref().map_or("?".into(), |e| format!("{e:#}")));
                 continue;
             };
             eprintln!(

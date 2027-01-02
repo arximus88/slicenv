@@ -217,6 +217,7 @@ async fn ui_state_only_on_gui_hosts() {
         )
         .await;
         let tools = list["result"]["tools"].as_array().unwrap();
+        common::no_cyrillic(&list);
         let tool = tools.iter().find(|t| t["name"] == "ui_state");
         assert_eq!(tool.is_some(), listed, "{list}");
         if let Some(tool) = tool {
@@ -256,7 +257,7 @@ async fn ui_state_only_on_gui_hosts() {
         } else {
             assert_eq!(result["isError"], true, "{reply}");
             let text = result["content"][0]["text"].as_str().unwrap();
-            assert!(text.contains("лише в застосунку"), "{text}");
+            assert!(text.contains("only in the Slicenv app"), "{text}");
         }
     }
 }

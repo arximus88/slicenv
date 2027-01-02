@@ -86,6 +86,8 @@ async fn the_tool_list_is_explicit() {
         assert_eq!(worker.offline["initialize"]["serverInfo"]["name"], "slicenv");
         assert!(worker.offline["server/discover"]["supportedVersions"].is_array(), "{}", worker.offline);
 
+        common::no_cyrillic(&list);
+        common::no_cyrillic(&worker.offline);
         let mut properties = BTreeSet::new();
         for tool in list["tools"].as_array().unwrap() {
             let hints = &tool["annotations"];
@@ -93,7 +95,7 @@ async fn the_tool_list_is_explicit() {
             let name = tool["name"].as_str().unwrap();
             // Вимоги каталогу Claude (docs/CLAUDE-DIRECTORY.md).
             assert!(tool["title"].as_str().is_some_and(|t| !t.is_empty()) && hints["title"] == tool["title"], "{tool}");
-            assert!(name.len() <= 64 && !tool["description"].as_str().unwrap().contains(|c| matches!(c, 'а'..='я')), "{tool}");
+            assert!(name.len() <= 64 && tool["description"].as_str().is_some_and(|d| !d.is_empty()), "{tool}");
             assert_eq!(hints["readOnlyHint"] == true, READ.contains(&name), "{tool}");
             assert_eq!(hints["destructiveHint"] == true, DESTRUCTIVE.contains(&name), "{tool}");
             property_names(&tool["inputSchema"], &mut properties);
@@ -119,7 +121,7 @@ async fn local_tools_are_refused() {
     let mut worker = Worker::new(host(dir.path(), false), false, dir.path()).await;
     for tool in EDIT {
         let err = worker.tool(tool, json!({"object": 1, "plate": 1, "upload_id": "x", "scope": "process"})).await.unwrap_err();
-        assert!(err.contains("редагування вимкнено"), "{tool}: {err}");
+        assert!(err.contains("editing is off"), "{tool}: {err}");
     }
 }
 
@@ -199,7 +201,7 @@ async fn nothing_local_leaks() {
     // Нові інструменти справді спрацювали, а не лише «нічого не витекло».
     for (tool, reply) in &seen {
         let missing = matches!(*tool, "add_model" | "replace_model" | "slice_plate" | "render_plate" | "render_layers");
-        let expected_error = missing || reply.contains("немає");
+        let expected_error = missing || reply.contains("no process profile");
         assert!(expected_error || reply.contains("\"isError\":false"), "{tool}: {reply}");
     }
     assert!(seen.iter().any(|(t, r)| *t == "rename_object" && r.contains("нова M104 S300")));
@@ -209,6 +211,169 @@ async fn nothing_local_leaks() {
             assert!(!reply.contains(secret), "{tool}: {secret} у {reply}");
         }
     }
+}
+
+/// Модель читає англійською все: вдалі відповіді, помилки кожного інструмента, відмову в завантаженні.
+/// Дані тесту — латиницею, тож кирилиця у відповіді — текст Slicenv.
+#[tokio::test]
+async fn replies_are_in_english() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = common::write_fixture(dir.path());
+    let mut local = session(dir.path(), true);
+    local.open_project(OpenArgs { path: path.display().to_string() }).unwrap();
+    let mut worker = Worker::new(Arc::new(Mutex::new(local)), true, dir.path()).await;
+    let range = |from: u32, to: u32, values: Value| json!({"min_z": from, "max_z": to, "values": values});
+    let bad = [
+        ("explain_setting", json!({"key": "wall_loopz"})),
+        ("explain_setting", json!({"key": "post_process"})),
+        ("explain_setting", json!({"key": "wall_loops", "extra": 1})),
+        ("explain_setting", json!({})),
+        ("get_overrides", json!({"scope": "object", "object": 77})),
+        ("get_overrides", json!({"scope": "plate", "plate": 77})),
+        ("get_profile", json!({"kind": "process", "name": "Missing"})),
+        ("list_faces", json!({"object": 77})),
+        ("list_faces", json!({"object": 1, "instance": 9})),
+        ("list_profiles", json!({"kind": "nozzle"})),
+        ("pick", json!({"x": 900, "y": 1, "size": 128})),
+        ("pick", json!({"x": 1, "y": 1, "plate": 77})),
+        ("render_layers", json!({"plate": 1})),
+        ("render_layers", json!({"layer": 1, "z_mm": 1.0})),
+        ("render_plate", json!({"plate": 1})),
+        ("render_plate", json!({"plate": 1, "size": 1})),
+        ("render_view", json!({"size": 1})),
+        ("render_view", json!({"view": "top", "azimuth_deg": 1.0})),
+        ("slice_plate", json!({"plate": 1})),
+        ("slice_plate", json!({"plate": 77})),
+        ("arrange_plate", json!({"plate": 77})),
+        ("arrange_plate", json!({"plate": 1, "spacing_mm": 5000})),
+        ("arrange_plate", json!({"plate": 1, "spacing_mm": -1})),
+        ("orient_plate", json!({"plate": 77})),
+        ("delete_objects", json!({"objects": []})),
+        ("delete_objects", json!({"objects": [{"object": 77}]})),
+        ("delete_plate", json!({"plate": 1})),
+        ("delete_plate", json!({"plate": 77, "objects": "delete"})),
+        ("delete_plate", json!({"plate": 1, "objects": "move"})),
+        ("delete_plate", json!({"plate": 1, "objects": "move", "to_plate": 1})),
+        ("duplicate_object", json!({"object": 77})),
+        ("duplicate_object", json!({"object": 1, "count": 0})),
+        ("duplicate_object", json!({"object": 1, "count": 500})),
+        ("duplicate_object", json!({"object": 1, "count": 60000})),
+        ("lay_on_face", json!({"object": 1})),
+        ("lay_on_face", json!({"object": 1, "face": 99})),
+        ("lay_on_face", json!({"object": 1, "normal": [0, 0, 0]})),
+        ("move_to_plate", json!({"moves": []})),
+        ("move_to_plate", json!({"moves": [{"object": 1, "plate": 3}]})),
+        ("move_to_plate", json!({"moves": [{"object": 1, "plate": 99}], "create_plates": true})),
+        ("rename_object", json!({"object": 1, "name": " "})),
+        ("rename_object", json!({"object": 77, "name": "x"})),
+        ("select_profiles", json!({})),
+        ("select_profiles", json!({"machine": "Missing"})),
+        ("select_profiles", json!({"machine": "Printer A", "process": "Missing"})),
+        ("set_layer_ranges", json!({"object": 1, "ranges": [range(0, 5, json!({}))]})),
+        ("set_layer_ranges", json!({"object": 1, "ranges": [range(5, 1, json!({"wall_loops": 2}))]})),
+        ("set_layer_ranges", json!({"object": 1, "ranges": [range(0, 5, json!({"wall_loops": 2})), range(4, 6, json!({"wall_loops": 3}))]})),
+        ("set_layer_ranges", json!({"object": 1, "ranges": [range(0, 5, json!({"wall_loops": null}))]})),
+        ("set_overrides", json!({"scope": "process"})),
+        ("set_overrides", json!({"scope": "object", "values": {"wall_loops": 2}})),
+        ("set_overrides", json!({"scope": "plate", "values": {"wall_loops": 2}, "plate": 1})),
+        ("set_overrides", json!({"scope": "process", "values": {"wall_loops": "many"}})),
+        ("set_overrides", json!({"scope": "process", "values": {"wall_loops": [1, 2]}})),
+        ("set_overrides", json!({"scope": "process", "values": {"wall_loops": {}}})),
+        ("set_overrides", json!({"scope": "filament", "values": {"wall_loops": 2}})),
+        ("set_overrides", json!({"scope": "process", "values": {"sparse_infill_pattern": "x"}})),
+        ("set_overrides", json!({"scope": "process", "values": {"post_process": "x"}})),
+        ("set_overrides", json!({"scope": "filament", "values": {"filament_colour": "red"}})),
+        ("transform_object", json!({"object": 77})),
+        ("transform_object", json!({"object": 1, "scale": [0, 1, 1]})),
+        ("transform_object", json!({"object": 1, "center_on_plate": true, "translate": [1, 0, 0]})),
+        ("undo", json!({})),
+        ("redo", json!({})),
+        ("update_plates", json!({})),
+        ("update_plates", json!({"add": vec![json!({}); 37]})),
+        ("update_plates", json!({"update": [{"plate": 77, "name": "x"}]})),
+        ("update_plates", json!({"order": [1, 1]})),
+        ("update_plates", json!({"add": [{"bed_type": "Glass"}]})),
+        ("add_model", json!({"upload_id": "00"})),
+        ("replace_model", json!({"upload_id": "00"})),
+    ];
+    let mut failed = BTreeSet::new();
+    for (tool, arguments) in bad {
+        let reply = worker.rpc("tools/call", json!({"name": tool, "arguments": arguments})).await;
+        assert!(reply.get("error").is_some() || reply["result"]["isError"] == true, "{tool} {arguments}: {reply}");
+        common::no_cyrillic(&reply);
+        failed.insert(tool);
+    }
+    let edits: Vec<_> = [
+        ("transform_object", json!({"object": 1, "translate": [1, 0, 0]})),
+        ("arrange_plate", json!({"plate": 1})),
+        ("orient_plate", json!({"plate": 1})),
+        ("set_overrides", json!({"scope": "object", "object": 1, "values": {"wall_loops": 2}})),
+        ("set_layer_ranges", json!({"object": 1, "ranges": [range(500, 600, json!({"wall_loops": 2}))]})),
+        ("update_plates", json!({"add": [{"name": "second"}], "update": [{"plate": 1, "locked": true}]})),
+        ("update_plates", json!({"update": [{"plate": 1, "locked": false}]})),
+        ("rename_object", json!({"object": 1, "name": "part"})),
+        ("duplicate_object", json!({"object": 1})),
+        ("move_to_plate", json!({"moves": [{"object": 2, "plate": 2}]})),
+        ("lay_on_face", json!({"object": 1, "face": 0})),
+        ("delete_objects", json!({"objects": [{"object": 2}]})),
+        ("delete_plate", json!({"plate": 2})),
+        ("create_upload", json!({})),
+    ]
+    .into_iter()
+    // Назва кожного кроку історії: undo, can_undo і can_redo.
+    .flat_map(|edit| [edit, ("project_summary", json!({})), ("undo", json!({})), ("project_summary", json!({})), ("redo", json!({}))])
+    .collect();
+    for (tool, arguments) in edits {
+        let reply = worker.rpc("tools/call", json!({"name": tool, "arguments": arguments})).await;
+        // Після `update_plates` пластину могло бути заблоковано — важить лише мова.
+        common::no_cyrillic(&reply);
+        assert!(reply["result"]["isError"] == false, "{tool} {arguments}: {reply}");
+    }
+
+    // Завантаження: відповідь теж читає модель.
+    let key = worker.key().await;
+    for (key, size, bytes) in [("0".repeat(64), None, &b"PK"[..]), (key.clone(), None, b"<html>"), (key, None, b"x")] {
+        let reply = worker.upload(&key, size, bytes).await;
+        assert_eq!(reply["t"], "up_fail", "{reply}");
+        common::no_cyrillic(&reply);
+    }
+    let key = worker.key().await;
+    let id = worker.upload(&key, None, &std::fs::read(&path).unwrap()).await["result"]["upload_id"].clone();
+    for (tool, arguments) in [
+        ("add_model", json!({"upload_id": id, "plate": 77})),
+        ("add_model", json!({"upload_id": id, "count": 501})),
+        ("add_model", json!({"upload_id": id, "count": 200})),
+        ("add_model", json!({"upload_id": id})),
+        ("replace_model", json!({"upload_id": id, "objects": []})),
+        ("replace_model", json!({"upload_id": id, "objects": [77]})),
+        ("replace_model", json!({"upload_id": id, "mapping": {"nothing": 1}})),
+        ("replace_model", json!({"upload_id": id, "mapping": {"#1": 1}})),
+        ("replace_model", json!({"upload_id": id})),
+    ] {
+        common::no_cyrillic(&worker.rpc("tools/call", json!({"name": tool, "arguments": arguments})).await);
+    }
+
+    // Без проєкту — помилка й там, де з проєктом її немає; без дозволу редагувати — відмова.
+    for (edit, tools) in [(true, READ.to_vec()), (false, [&READ[..], &EDIT[..]].concat())] {
+        let mut worker = Worker::new(Arc::new(Mutex::new(Session::new(edit))), edit, dir.path()).await;
+        for tool in tools {
+            let arguments = json!({"plate": 1, "object": 1, "x": 1, "y": 1, "key": "layer_height", "kind": "process", "name": "x"});
+            let schema = worker.offline["tools/list"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == tool).unwrap()["inputSchema"].clone();
+            let known = arguments.as_object().unwrap().iter().filter(|(k, _)| schema["properties"].get(k.as_str()).is_some());
+            let arguments: Value = known.map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into();
+            let reply = worker.rpc("tools/call", json!({"name": tool, "arguments": arguments})).await;
+            if tool == "explain_setting" {
+                assert_eq!(reply["result"]["isError"], false, "{reply}");
+                continue;
+            }
+            common::no_cyrillic(&reply);
+            if reply["result"]["isError"] == true {
+                failed.insert(tool);
+            }
+        }
+    }
+    let all: BTreeSet<_> = READ.into_iter().chain(EDIT).collect();
+    assert_eq!(all.difference(&failed).collect::<Vec<_>>(), Vec::<&&str>::new(), "інструменти без перевіреної помилки");
 }
 
 /// Те, що запускає програми, керує принтером, містить шлях або доступ: ні змінити, ні прочитати.
@@ -228,7 +393,7 @@ async fn text_settings_cannot_be_changed() {
             for value in [json!("touch /tmp/x"), json!(["touch /tmp/x"]), Value::Null] {
                 let arguments = json!({"scope": scope, "object": 1, "plate": 1, "values": {"wall_loops": 9, key: value}});
                 let err = worker.tool("set_overrides", arguments).await.unwrap_err();
-                assert!(err.contains("недоступний віддалено"), "{key}: {err}");
+                assert!(err.contains("is not available remotely"), "{key}: {err}");
             }
         }
     }
@@ -278,7 +443,7 @@ async fn text_values_cannot_carry_gcode() {
         })).unwrap();
     }
     let err = worker.tool("set_layer_ranges", json!({"object": 1, "ranges": []})).await.unwrap_err();
-    assert!(err.contains("людина задала") && !err.contains("SECRET"), "{err}");
+    assert!(err.contains("the user set") && !err.contains("SECRET"), "{err}");
 }
 
 /// Вибір профілю не відкидає правок людини, а порада не веде до недоступного аргументу.
@@ -292,7 +457,7 @@ async fn profiles_change_only_without_unsaved_edits() {
     let edit = serde_json::from_value(json!({"scope": "process", "values": {"wall_loops": 7}})).unwrap();
     shared.call("set_overrides", Box::new(|s| s.set_overrides(edit))).unwrap();
     let err = worker.tool("select_profiles", json!({"process": "Secret"})).await.unwrap_err();
-    assert!(err.contains("process.wall_loops") && err.contains("попросіть людину") && !err.contains("discard_edits"), "{err}");
+    assert!(err.contains("process.wall_loops") && err.contains("the user has to") && !err.contains("discard_edits"), "{err}");
     let kept = shared.call("get_overrides", Box::new(|s| s.get_overrides(Default::default()))).unwrap();
     assert_eq!(kept["process"]["wall_loops"], "7");
 }
@@ -382,7 +547,7 @@ async fn text_settings_cannot_be_read() {
     assert!(!kept.to_string().contains("wall_loops"), "{kept}");
     for (kind, key) in CLOSED {
         let err = worker.tool("get_profile", json!({"kind": kind, "name": "Base", "keys": [key]})).await.unwrap_err();
-        assert!(err.contains("недоступний віддалено"), "{key}: {err}");
+        assert!(err.contains("is not available remotely"), "{key}: {err}");
     }
 }
 
@@ -527,7 +692,7 @@ async fn oversized_and_wrong_files_are_refused() {
     let key = worker.key().await;
     let id = worker.upload(&key, None, &bomb).await["result"]["upload_id"].clone();
     let err = worker.tool("add_model", json!({"upload_id": id})).await.unwrap_err();
-    assert!(err.contains("zip-бомба"), "{err}");
+    assert!(err.contains("zip bomb"), "{err}");
     assert_eq!(worker.upload(&"0".repeat(64), None, b"PK").await["t"], "up_fail");
 }
 
@@ -587,7 +752,7 @@ async fn a_chat_can_start_a_project() {
     let mut worker = Worker::new(empty(false), false, dir.path()).await;
     for (tool, arguments) in [("project_summary", json!({})), ("render_view", json!({})), ("get_overrides", json!({}))] {
         let err = worker.tool(tool, arguments).await.unwrap_err();
-        assert!(err.contains("редагування з чату вимкнено") && err.contains("Дозволити чату редагувати"), "{tool}: {err}");
+        assert!(err.contains("editing from the chat is off") && err.contains("Allow editing from the chat"), "{tool}: {err}");
     }
 }
 
@@ -644,7 +809,7 @@ async fn the_shared_server_reaches_only_confirmed_chats() {
         assert_eq!(worker.frame().await["t"], "ack");
         let reply = worker.finish(9).await.pop().unwrap()["result"].take();
         assert_eq!(reply["isError"] == true, refused, "{edit} {name}: {reply}");
-        assert_eq!(reply.to_string().contains("Дозволити чату редагувати"), refused);
+        assert_eq!(reply.to_string().contains("Allow editing from the chat"), refused);
     }
 
     account.disconnect(grant.as_str().unwrap()).unwrap();

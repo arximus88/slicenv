@@ -290,8 +290,8 @@ impl Answer {
     }
 }
 
-pub(crate) const CHANGED: &str = "проєкт або налаштування змінено під час нарізки: у вікні пластина лишається ненарізаною. Наріжте ще раз";
-pub(crate) const OTHER_PROFILES: &str = "профілі у виклику інші, ніж вибрано у вікні: там пластина лишається ненарізаною. Для нарізки, яку людина зможе надрукувати, виберіть їх через select_profiles і наріжте без них";
+pub(crate) const CHANGED: &str = "the project or the settings changed while slicing: in the window the plate stays unsliced. To slice the current state, repeat slice_plate";
+pub(crate) const OTHER_PROFILES: &str = "the profiles in the call differ from the ones selected in the window: there the plate stays unsliced. For a slice that the user can print, select the profiles with select_profiles and slice without passing them";
 
 /// Поле `window` відповіді: чи стала нарізка нарізкою вікна, а якщо ні — чому.
 pub(crate) fn window_note(refused: Option<&str>) -> Value {

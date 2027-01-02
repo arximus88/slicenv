@@ -19,12 +19,12 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::{Map, Value};
 
 use crate::{
     Cancelled, Engine, EngineKind, Kind, Overrides, PresetStore, Selection, SliceCancellation,
-    SliceFailure, SliceRequest, is_meta_key, slice_with_engine_cancellable,
+    SliceRequest, SliceWarning, is_meta_key, slice_with_engine_cancellable,
 };
 
 /// Режим вирівнювання налаштувань між рушіями (R1, «Політика вирівнювання»).
@@ -176,11 +176,11 @@ pub struct EngineOutcome {
     /// «OrcaSlicer 2.4.2» з `--help` рушія; бінарник не відповів — «orca <шлях>».
     pub label: String,
     pub metrics: Option<EngineMetrics>,
-    /// Текст помилки цього рушія (заголовок і порада з `SliceFailure`, як у нарізці).
-    pub error: Option<String>,
+    /// Помилка цього рушія (`SliceFailure` із заголовком і порадою, як у нарізці).
+    pub error: Option<Arc<anyhow::Error>>,
     /// Готовий `.gcode.3mf` у кеші нарізок — можна дивитися далі через `gcode_stats`.
     pub gcode_3mf: Option<PathBuf>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<SliceWarning>,
     /// Диф конфігів проти базового рушія (`None` у базового).
     pub config_diff: Option<ConfigDiff>,
     /// Дельти до базового (`None` у базового або без метрик).
@@ -361,7 +361,7 @@ pub fn align_configs(
         let Some(bucket) = target.bucket_of(&key) else {
             report.unaligned.push(UnalignedKey {
                 key,
-                reason: "ключа немає в профілях цього рушія".into(),
+                reason: "the key is not present in this engine's profiles".into(),
             });
             continue;
         };
@@ -394,13 +394,13 @@ pub fn resolve_engines(specs: &[String]) -> Result<Vec<CompareEngine>> {
 fn resolve_engine(spec: &str, managed: &[Engine]) -> Result<CompareEngine> {
     let (kind, rest) = spec.trim().split_once(':').with_context(|| {
         format!(
-            "рушій «{spec}»: очікується «<bambu|orca>:<версія керованої установки або шлях до бінарника>»"
+            "engine “{spec}”: expected “<bambu|orca>:<managed version or path to the binary>”"
         )
     })?;
     let kind = match kind.trim() {
         "bambu" => EngineKind::Bambu,
         "orca" => EngineKind::Orca,
-        other => bail!("невідома родина рушія «{other}» у «{spec}»: очікується bambu або orca"),
+        other => bail!("unknown engine family “{other}” in “{spec}”: expected bambu or orca"),
     };
     let rest = rest.trim();
     let path = Path::new(rest);
@@ -431,10 +431,10 @@ fn resolve_engine(spec: &str, managed: &[Engine]) -> Result<CompareEngine> {
         .with_context(|| {
             let known: Vec<String> = candidates.iter().map(|e| folder(e)).collect();
             format!(
-                "немає керованого рушія {} «{rest}»; доступні версії: {}",
+                "no managed {} engine “{rest}”; available versions: {}",
                 kind.name(),
                 if known.is_empty() {
-                    "(жодної)".to_owned()
+                    "(none)".to_owned()
                 } else {
                     known.join(", ")
                 }
@@ -470,7 +470,7 @@ pub fn compare(
         if cancelled {
             for chosen in request.engines.iter().skip(rows.len()) {
                 let mut row = EngineOutcome::new(chosen);
-                row.error = Some("пропущено: пакет скасовано".into());
+                row.error = Some(Arc::new(anyhow!("skipped: the run was cancelled")));
                 rows.push(row);
             }
             break;
@@ -508,10 +508,10 @@ fn run_one(
         .map(|info| info.label)
         .unwrap_or_else(|_| format!("{} {}", engine.kind.name(), engine.path.display()));
     let Ok(store) = PresetStore::open_for_engine(engine) else {
-        row.error = Some(format!(
-            "не вдалося відкрити каталог профілів: {} не постачається з ними?",
+        row.error = Some(Arc::new(anyhow!(
+            "could not open the profile catalog: is {} shipped without one?",
             engine.kind.name()
-        ));
+        )));
         return (row, None, false);
     };
     let selection = &request.selection;
@@ -521,10 +521,10 @@ fn run_one(
         (Kind::Filament, &selection.filament),
     ] {
         if store.get(kind, name).is_none() {
-            row.error = Some(format!(
-                "у каталозі цього рушія немає профілю {} «{name}»",
+            row.error = Some(Arc::new(anyhow!(
+                "this engine's catalog has no {} profile “{name}”",
                 kind.dir()
-            ));
+            )));
             return (row, None, false);
         }
     }
@@ -537,7 +537,7 @@ fn run_one(
     })() {
         Ok(flat) => flat,
         Err(e) => {
-            row.error = Some(format!("{e:#}"));
+            row.error = Some(Arc::new(e));
             return (row, None, false);
         }
     };
@@ -565,21 +565,18 @@ fn run_one(
     match slice_with_engine_cancellable(engine, &store, &slice, cancellation) {
         Ok(out) => {
             row.gcode_3mf = Some(out.gcode_3mf.clone());
-            row.warnings = out.warnings.iter().map(ToString::to_string).collect();
+            row.warnings = out.warnings.clone();
             match metrics_of(&out.gcode_3mf, request.plate, out.elapsed) {
                 Ok(metrics) => row.metrics = Some(metrics),
-                Err(e) => row.error = Some(format!("рушій зібрав пакет, але G-code не читається: {e:#}")),
+                Err(e) => row.error = Some(Arc::new(e.context("the engine produced a package, but its G-code cannot be read"))),
             }
         }
         Err(e) => {
             if e.is::<Cancelled>() {
-                row.error = Some("нарізку скасовано".into());
+                row.error = Some(Arc::new(anyhow!("slice cancelled")));
                 return (row, Some(flat), true);
             }
-            row.error = Some(match e.downcast_ref::<SliceFailure>() {
-                Some(failure) => failure.to_string(),
-                None => format!("{e:#}"),
-            });
+            row.error = Some(Arc::new(e));
         }
     }
     (row, Some(flat), false)
@@ -589,7 +586,7 @@ fn run_one(
 /// філаменту і фактично підставлений конфіг.
 fn metrics_of(gcode_3mf: &Path, plate: u32, elapsed: Duration) -> Result<EngineMetrics> {
     let text = read_plate_gcode(gcode_3mf, plate)?;
-    let toolpath = gcode::parse(&text).with_context(|| format!("G-code з {}", gcode_3mf.display()))?;
+    let toolpath = gcode::parse(&text).with_context(|| format!("G-code from {}", gcode_3mf.display()))?;
     let report = toolpath.report(None);
     let s = &toolpath.stats;
     Ok(EngineMetrics {
@@ -623,7 +620,7 @@ fn read_plate_gcode(archive: &Path, plate: u32) -> Result<String> {
         .filter_map(|i| zip.name_for_index(i)?.ok().map(Cow::into_owned))
         .filter(|n| n.starts_with("Metadata/plate_") && n.ends_with(".gcode"))
         .min()
-        .with_context(|| format!("{} без G-code пластини", archive.display()))?;
+        .with_context(|| format!("{} has no plate G-code", archive.display()))?;
     zip.by_name(&name)?.read_to_string(&mut text)?;
     Ok(text)
 }
@@ -783,7 +780,7 @@ mod tests {
             reasons,
             [
                 ("printable_area".into(), "значення не приймається схемою цього рушія".into()),
-                ("travel_speed".into(), "ключа немає в профілях цього рушія".into()),
+                ("travel_speed".into(), "the key is not present in this engine's profiles".into()),
             ]
         );
         // Службові (name) і метадані каталогу (compatible_printers) не чіпаються.
@@ -843,7 +840,7 @@ mod tests {
         // Немає версії: помилка перелічує наявні.
         let missing = resolve_engine("orca:3.0.0", &managed).unwrap_err();
         assert!(
-            missing.to_string().contains("доступні версії: 2.4.2, 2.5.0-beta"),
+            missing.to_string().contains("available versions: 2.4.2, 2.5.0-beta"),
             "{missing:#}"
         );
         assert!(resolve_engine("prusa:2.4", &managed).is_err());

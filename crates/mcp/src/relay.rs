@@ -714,7 +714,7 @@ impl Session<'_> {
                 let begun = if self.uploads.len() < MAX_UPLOADS {
                     uploads.begin(&key, size)
                 } else {
-                    Err(anyhow::anyhow!("забагато передач одночасно"))
+                    Err(anyhow::anyhow!("too many uploads at the same time: wait for one to finish"))
                 };
                 match begun {
                     Ok(incoming) => {
@@ -731,7 +731,7 @@ impl Session<'_> {
                 self.tasks.spawn(async move {
                     let size = incoming.written;
                     let stored = tokio::task::spawn_blocking(move || remote.uploads.finish(incoming)).await;
-                    let reply = match stored.unwrap_or_else(|_| Err(anyhow::anyhow!("збій під час перевірки файлу"))) {
+                    let reply = match stored.unwrap_or_else(|_| Err(anyhow::anyhow!("checking the file failed: send it again"))) {
                         Ok((upload_id, format)) => json!({"t": "up_done", "id": id, "result": {
                             "upload_id": upload_id, "format": format, "size_bytes": size,
                             "next": "add_model / replace_model",

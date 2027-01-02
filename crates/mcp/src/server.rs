@@ -40,7 +40,7 @@ impl SliceProgress {
         let message = match (cancellation.stage(), cancellation.layer()) {
             (Some(stage), Some(layer)) => format!("{stage}: layer {layer}"),
             (Some(stage), None) => stage,
-            (None, _) => "запуск рушія".into(),
+            (None, _) => "starting the engine".into(),
         };
         let percent = f64::from(cancellation.progress().unwrap_or(0));
         let value = match &self.sent {
@@ -72,7 +72,7 @@ fn reply(result: Result<Value>) -> CallToolResult {
     match result {
         Ok(value) => CallToolResult::structured(value),
         Err(err) => {
-            CallToolResult::error(vec![rmcp::model::ContentBlock::text(format!("{err:#}"))])
+            CallToolResult::error(vec![rmcp::model::ContentBlock::text(crate::english::error(&err))])
         }
     }
 }
@@ -91,7 +91,7 @@ fn image_reply(result: Result<Value>) -> CallToolResult {
                 o.remove("image_base64");
             }
             if image.is_empty() {
-                return reply(Err(anyhow::anyhow!("кадр без зображення")));
+                return reply(Err(anyhow::anyhow!("the renderer returned no image: try again")));
             }
             let mut out = CallToolResult::success(vec![
                 rmcp::model::ContentBlock::image(image, "image/png"),
@@ -141,9 +141,9 @@ async fn long_slice<T>(
         }
     };
     if cancelled {
-        bail!("нарізку скасовано клієнтом (notifications/cancelled): процес рушія зупинено, результату немає");
+        bail!("slicing cancelled by the client (notifications/cancelled): the engine process was stopped, there is no result");
     }
-    result.map_err(|e| anyhow::anyhow!("збій інструмента: {e}"))?
+    result.map_err(|e| anyhow::anyhow!("tool failure: {e}"))?
 }
 
 impl Server {
@@ -178,7 +178,7 @@ impl Server {
         reply(
             tokio::task::spawn_blocking(move || host.call(name, Box::new(f)))
                 .await
-                .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
+                .unwrap_or_else(|e| Err(anyhow::anyhow!("tool failure: {e}"))),
         )
     }
 }
@@ -292,18 +292,18 @@ impl Server {
                 host.call("add_model", Box::new(move |s| s.add_model(model, a)))
             })
             .await
-            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("tool failure: {e}"))),
         )
     }
 
     /// Replace objects of the open project with a new version of the model (STL, 3MF or OBJ), in
-    /// place: position, rotation, scale, setting overrides, layer ranges and filament stay. Use this
-    /// instead of add_model after changing a design. Pass exactly one of `path`, `url` (public https)
-    /// or `data_base64`. Details match project objects by exact name (one detail and one object
-    /// always match); for empty, repeated or changed names pass `mapping`. Details new to the project
-    /// are added in free space; objects absent from the file are kept and listed in `missing`.
-    /// A height range that covered the old detail to its top is extended to the new height.
-    /// Settings in the file that differ are not applied but listed. Read `warnings`: lost painting,
+    /// place: position, rotation, scale, setting overrides, layer ranges and filament stay. Meant for a
+    /// changed design, where add_model would add a second copy. Pass exactly one of `path`, `url` (public https)
+    /// or `data_base64`. Objects in the file match project objects by exact name (when there is one of
+    /// each, they always match); for empty, repeated or changed names pass `mapping`. Objects new to the
+    /// project are added in free space; objects absent from the file are kept and listed in `missing`.
+    /// A height range that covered the old object to its top is extended to the new height.
+    /// Settings in the file that differ are not applied but listed. `warnings` names lost painting,
     /// layer ranges below the new height, overlaps with neighbours. All or nothing; one undo step.
     #[tool(annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = true))]
     async fn replace_model(&self, Parameters(a): Parameters<ReplaceModelArgs>) -> CallToolResult {
@@ -314,7 +314,7 @@ impl Server {
                 host.call("replace_model", Box::new(move |s| s.replace_model(model, a)))
             })
             .await
-            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("tool failure: {e}"))),
         )
     }
 
@@ -357,7 +357,7 @@ impl Server {
         self.run("delete_objects", move |s| s.delete_objects(a)).await
     }
 
-    /// Rename an object. replace_model matches details to objects by this name. Undoable.
+    /// Rename an object. replace_model finds objects by this name. Undoable.
     #[tool(annotations(destructive_hint = false, idempotent_hint = true))]
     async fn rename_object(&self, Parameters(a): Parameters<RenameObjectArgs>) -> CallToolResult {
         self.run("rename_object", move |s| s.rename_object(a)).await
@@ -453,7 +453,7 @@ impl Server {
         reply(
             tokio::task::spawn_blocking(move || host.ui_state())
                 .await
-                .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}"))),
+                .unwrap_or_else(|e| Err(anyhow::anyhow!("tool failure: {e}"))),
         )
     }
 
@@ -465,7 +465,7 @@ impl Server {
         let host = self.host.clone();
         let result = tokio::task::spawn_blocking(move || host.render_plate(a))
             .await
-            .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("tool failure: {e}")));
         match result {
             Ok((png, meta)) => {
                 use base64::Engine as _;
@@ -494,11 +494,11 @@ impl Server {
             host.call("render_view", Box::new(move |s| s.render_view(a)))
         })
         .await
-        .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
+        .unwrap_or_else(|e| Err(anyhow::anyhow!("tool failure: {e}")));
         image_reply(result)
     }
 
-    /// Look at the sliced layers of a plate: the picture shows real line widths, so gaps between parts are true.
+    /// Picture of the sliced layers of a plate with real line widths, so gaps between parts are true.
     /// Needs a current slice_plate result; after any change slice again. `view: top` (default) shows one
     /// layer (`layer` number or `z_mm`, first layer by default) or `layer_from`…`layer` stacked; iso/front/left/right
     /// show the print up to `layer`. Narrow the frame with `object` (id) or `region` [x0, y0, x1, y1] in mm to
@@ -512,7 +512,7 @@ impl Server {
             host.call("render_layers", Box::new(move |s| s.render_layers(a, None)))
         })
         .await
-        .unwrap_or_else(|e| Err(anyhow::anyhow!("збій інструмента: {e}")));
+        .unwrap_or_else(|e| Err(anyhow::anyhow!("tool failure: {e}")));
         image_reply(result)
     }
 
@@ -543,5 +543,22 @@ impl ServerHandler for Server {
             );
         config.server_info = Implementation::new("slicenv", env!("CARGO_PKG_VERSION"));
         config
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Увесь локальний перелік разом з інструментами редагування: описи й схеми на будь-якій глибині.
+    #[test]
+    fn every_local_tool_is_described_in_english() {
+        let tools = Server::tool_router().list_all();
+        assert!(tools.iter().any(|t| t.name == "save_project") && tools.iter().any(|t| t.name == "replace_model"));
+        for tool in tools {
+            assert!(tool.description.as_ref().is_some_and(|d| !d.is_empty()), "{}", tool.name);
+            let text = serde_json::to_string(&tool).unwrap();
+            assert!(!text.contains(|c| matches!(c, '\u{400}'..='\u{52f}')), "{text}");
+        }
     }
 }

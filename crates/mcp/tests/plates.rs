@@ -175,11 +175,11 @@ fn layer_ranges_are_read_replaced_and_cleared() {
     let now = ranges(&s);
     for (bad, text) in [
         (json!([{"min_z": 0, "max_z": 5, "values": {"wall_loops": 2}}, {"min_z": 4, "max_z": 6, "values": {"wall_loops": 3}}]), "перекриваються"),
-        (json!([{"min_z": 0, "max_z": 5, "values": {"wall_loopz": 2}}]), "невідомий ключ"),
+        (json!([{"min_z": 0, "max_z": 5, "values": {"wall_loopz": 2}}]), "unknown key"),
         (json!([{"min_z": 0, "max_z": 5, "values": {"wall_loops": "багато"}}]), "wall_loops"),
         (json!([{"min_z": 0, "max_z": 5, "values": {"wall_loops": null}}]), "null"),
         (json!([{"min_z": 0, "max_z": 5, "values": {"enable_support": true}}]), "scope: object"),
-        (json!([{"min_z": 0, "max_z": 5, "values": {}}]), "без налаштувань"),
+        (json!([{"min_z": 0, "max_z": 5, "values": {}}]), "has no settings"),
         (json!([{"min_z": 5, "max_z": 5, "values": {"wall_loops": 2}}]), "min_z < max_z"),
     ] {
         let e = err_text(s.set_layer_ranges(args(json!({"object": 1, "ranges": bad}))));
@@ -207,9 +207,9 @@ fn profiles_are_selected_only_when_compatible_and_edits_are_not_lost_silently() 
     s.set_overrides(args(json!({"scope": "process", "values": {"wall_loops": 5}}))).unwrap();
     s.set_overrides(args(json!({"scope": "filament", "values": {"filament_colour": "#FF0000"}}))).unwrap();
     for (bad, text) in [
-        (json!({"process": "Draft"}), "несумісний"),
-        (json!({"process": "Base"}), "несумісний"),
-        (json!({"machine": "Printer X"}), "немає профілю"),
+        (json!({"process": "Draft"}), "not compatible"),
+        (json!({"process": "Base"}), "not compatible"),
+        (json!({"machine": "Printer X"}), "no machine profile"),
         (json!({"process": "Rough"}), "process.wall_loops"),
         (json!({"machine": "Printer B"}), "discard_edits"),
     ] {
