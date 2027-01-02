@@ -36,7 +36,7 @@
     ```sh
     cd <тека з файлами> && rm -f *.sha256 && sha256sum * > /tmp/SHA256SUMS && mv /tmp/SHA256SUMS .
     ```
-11. Руками на Windows: перше вікно, нові смуги, «Швидкий перегляд шарів», нарізка Rattle і Blood, закриття в трей. На Mac — хоч один запуск,
+11. Руками на Windows: запуск у Windows Sandbox без VC++ Redistributable ([winget-validation.md](winget-validation.md)), перше вікно, нові смуги, «Швидкий перегляд шарів», нарізка Rattle і Blood, закриття в трей. На Mac — хоч один запуск,
     якщо є де.
 12. Чернетка: `gh release create v0.3.0 --draft --title 'Slicenv 0.3.0' --notes-file docs/releases/v0.3.0.md <файли>`. Перевірити банер
     і посилання, що в тексті не лишилося заглушок. Опублікувати.
