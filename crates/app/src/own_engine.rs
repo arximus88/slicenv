@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::{Context, Task};
-use slicer::own_engine::Limit;
+use slicer::own_engine::{Limit, Program};
 
 use crate::{plate_strip::SliceStamp, workspace::Workspace};
 
@@ -39,6 +39,11 @@ pub(crate) fn limit_text(schema: &settings::Schema, text: &str, keys: &[String])
 impl Workspace {
     pub(crate) fn on_own_engine(&self) -> bool {
         self.engine.as_ref().is_some_and(|e| e.kind == slicer::EngineKind::Slicenv)
+    }
+
+    /// Котрою програмою власного рушія нарізається; `None` — рушій інший.
+    pub(crate) fn own_program(&self) -> Option<Program> {
+        self.engine.as_ref().filter(|_| self.on_own_engine()).map(|e| Program::of(&e.path))
     }
 
     /// Обмеження показаної пластини; порожньо — рушій інший, перевірка ще триває або обмежень немає.

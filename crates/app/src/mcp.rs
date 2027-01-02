@@ -26,6 +26,16 @@ pub(crate) enum Job {
     Render(mpsc::Sender<Result<RenderInput>>),
     UiState(mpsc::Sender<Value>),
 }
+impl Job {
+    /// Назва інструмента; для знімків, які лише читають проєкт, — порожня.
+    fn tool(&self) -> &'static str {
+        match self {
+            Job::Call(name, ..) | Job::Background(name, ..) => name,
+            Job::Slice(..) => "slice_plate",
+            Job::Snapshot(_) | Job::Render(_) | Job::UiState(_) => "",
+        }
+    }
+}
 pub(crate) struct RenderInput {
     pub session: Session,
     pub bed: ([f32; 2], [f32; 2]),
@@ -240,7 +250,11 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok((access, job)) = rx.recv().await {
                 if access.remote {
-                    let _ = this.update(cx, |ws, cx| ws.relay_used(cx));
+                    let tool = job.tool();
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.relay_used(cx);
+                        ws.claude_called(tool, cx);
+                    });
                 }
                 if this
                     .update_in(cx, |ws, window, cx| match job {

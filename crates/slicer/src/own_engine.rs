@@ -78,6 +78,45 @@ fn version_rank(version: &str) -> (bool, Vec<u64>) {
     (stable, digits)
 }
 
+/// Пакет рушія містить дві програми з тими самими командами: основну й швидшу. Друга лежить поруч
+/// із першою й заодно малює швидкий перегляд.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    Rattle,
+    Blood,
+}
+
+impl Program {
+    pub fn of(path: &Path) -> Self {
+        if path.file_stem().is_some_and(|name| name == "slicenv-preview") { Self::Blood } else { Self::Rattle }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rattle => "Rattle",
+            Self::Blood => "Blood",
+        }
+    }
+
+    /// Ця програма з того самого пакета, що й `path`; файла може не бути (старі випуски без Blood).
+    pub fn beside(self, path: &Path) -> PathBuf {
+        if Self::of(path) == self {
+            return path.to_owned();
+        }
+        let stem = match self {
+            Self::Rattle => "slicenv-engine",
+            Self::Blood => "slicenv-preview",
+        };
+        path.with_file_name(format!("{stem}{}", std::env::consts::EXE_SUFFIX))
+    }
+}
+
+/// «0.5.13 · Blood»: сам номер в обох програм однаковий.
+pub fn versioned(path: &Path, version: &str) -> String {
+    let number = version.split(" · ").next().unwrap_or_default().trim();
+    format!("{number} · {}", Program::of(path).name()).trim_start().to_owned()
+}
+
 /// Що вміє встановлена версія рушія; каже він сам, а не номер версії.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Abilities {
@@ -124,7 +163,7 @@ pub(crate) fn probe(engine: &Engine, cancellation: &SliceCancellation) -> Result
     let text = ask(&engine.path, "--version", cancellation)?;
     let version = text.split_whitespace().nth(1).context("рушій Slicenv не назвав версії")?.to_owned();
     let mut info = engine.info(version.clone(), BTreeSet::new());
-    info.label = format!("Slicenv {version}");
+    info.label = format!("Slicenv {}", versioned(&engine.path, &version));
     Ok(info)
 }
 

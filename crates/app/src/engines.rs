@@ -7,7 +7,10 @@ use crate::{
     workspace::Workspace,
 };
 use gpui::{Context, SharedString, Window, div, prelude::*, px};
-use slicer::{Engine, EngineKind, PresetStore};
+use slicer::{
+    Engine, EngineKind, PresetStore,
+    own_engine::{Program, versioned},
+};
 use std::{
     path::PathBuf,
     rc::Rc,
@@ -101,6 +104,17 @@ pub(crate) fn installed() -> Vec<Engine> {
         if !result.iter().any(|e| same_engine(e, &engine)) {
             result.push(engine);
         }
+    }
+    // Швидша програма того самого пакета — лише з найновішої версії; активна стара лишається видимою.
+    let blood = crate::fast_preview::newest().map(|(_, path)| Program::Blood.beside(&path)).filter(|path| path.is_file());
+    let active = decode(&read_config()["active"]);
+    result.retain(|e| {
+        e.kind != EngineKind::Slicenv || Program::of(&e.path) == Program::Rattle || active.as_ref().is_some_and(|a| same_engine(a, e))
+    });
+    if let Some(engine) = blood.map(|path| Engine { kind: EngineKind::Slicenv, path })
+        && !result.iter().any(|e| same_engine(e, &engine))
+    {
+        result.push(engine);
     }
     result.retain(|e| e.kind != EngineKind::Slicenv || slicer::own_engine::can_slice(&e.path));
     for kind in [EngineKind::Bambu, EngineKind::Orca] {
@@ -349,6 +363,7 @@ pub(crate) fn installed_with_versions() -> Vec<(Engine, String)> {
             let version = known_version(&engine)
                 .or_else(|| crate::engine_manager::manifest_version(&engine.path))
                 .unwrap_or_default();
+            let version = if engine.kind == EngineKind::Slicenv { versioned(&engine.path, &version) } else { version };
             (engine, version)
         })
         .collect()
@@ -1445,7 +1460,10 @@ impl Workspace {
                     .child(div().flex().flex_col().flex_1().min_w_0()
                         .child(div().text_base().font_weight(gpui::FontWeight::MEDIUM).child(engine_name(engine.kind, version)))
                         .when(engine.kind == EngineKind::Slicenv, |d| d.child(div().text_xs().text_color(z.text_muted).whitespace_normal()
-                            .child(tr("Власний рушій: один філамент, профілі з OrcaSlicer. Перед друком перевірте шари в «Перегляді»."))))
+                            .child(tr(match Program::of(&engine.path) {
+                                Program::Rattle => "Основний власний рушій. Друкує одним філаментом, профілі бере з OrcaSlicer.",
+                                Program::Blood => "Нарізає швидше, але вміє менше. На принтері ще не перевірений.",
+                            }))))
                         // «Встановлено Slicenv» під кожним рядком нічого не розрізняє.
                         .when(source != EngineSource::Managed, |d| d.child(div().text_xs().text_color(z.text_muted).truncate().child(source.text()))))
                     .when(engine.kind == EngineKind::Slicenv, |d| d.child(experimental_badge()))
@@ -1684,6 +1702,14 @@ mod list_tests {
         assert_eq!(engine_name(EngineKind::Orca, "2.5.0"), "OrcaSlicer 2.5.0");
         assert_eq!(engine_name(EngineKind::Orca, "2.5.0-beta"), "OrcaSlicer 2.5.0-beta");
         assert_eq!(engine_name(EngineKind::Bambu, "02.07.01.62-20260616195227"), "Bambu Studio 02.07.01.62");
+        // Дві програми одного пакета різняться назвою; запис старого Slicenv її ще не має.
+        let blood = Program::Blood.beside(std::path::Path::new("/m/0.5.13/slicenv-engine"));
+        assert_eq!(engine_name(EngineKind::Slicenv, &versioned(&blood, "0.5.13")), "Slicenv 0.5.13 · Blood");
+        assert_eq!(engine_name(EngineKind::Slicenv, &versioned(&blood, "Slicenv 0.5.13 · Blood")), "Slicenv 0.5.13 · Blood");
+        let rattle = Program::Rattle.beside(&blood);
+        assert_eq!(engine_name(EngineKind::Slicenv, &versioned(&rattle, "Slicenv 0.5.13")), "Slicenv 0.5.13 · Rattle");
+        assert_eq!(version_numbers("Slicenv 0.5.13 · Blood"), [0, 5, 13]);
+        assert!(stable_version("Slicenv 0.5.13 · Blood"));
     }
 }
 

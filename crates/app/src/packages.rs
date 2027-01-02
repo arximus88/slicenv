@@ -210,6 +210,8 @@ fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
         ui::spinner("package-own-installing").into_any_element()
     } else if version.is_some() {
         let using = newest.filter(|_| can_slice).map(|(_, path)| {
+            let old = ws.engine.as_ref().filter(|e| e.kind == slicer::EngineKind::Slicenv);
+            let path = old.map_or_else(|| path.clone(), |old| crate::fast_preview::same_program(&old.path, &path));
             let manifest = serde_json::json!({"family": crate::fast_preview::FAMILY, "executable_path": path});
             installed_state(ws, &manifest, "package-own-use".into(), cx)
         });

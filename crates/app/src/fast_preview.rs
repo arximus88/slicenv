@@ -16,6 +16,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::Context;
+use slicer::own_engine::Program;
 
 use crate::{
     engine_manager,
@@ -67,8 +68,7 @@ pub(crate) struct Output {
 /// Програма лише для перегляду, яку новіші випуски кладуть поруч із рушієм: швидша й малює ще
 /// внутрішні стінки та суцільні шари. Без неї перегляд малює сам рушій — лише зовнішню стінку.
 fn viewer(engine: &Path) -> Option<PathBuf> {
-    let path = engine.with_file_name(if cfg!(windows) { "slicenv-preview.exe" } else { "slicenv-preview" });
-    path.is_file().then_some(path)
+    Some(Program::Blood.beside(engine)).filter(|path| path.is_file())
 }
 
 /// Найновіша встановлена версія рушія.
@@ -236,6 +236,30 @@ pub(crate) fn latest() -> Result<Option<String>> {
         .map(|tag| engine_manager::clean_tag(tag).to_owned()))
 }
 
+/// Програма пакета `package`, якою нарізає `active`: вибір Rattle чи Blood переживає оновлення.
+pub(crate) fn same_program(active: &Path, package: &Path) -> PathBuf {
+    let path = Program::of(active).beside(package);
+    if slicer::own_engine::can_slice(&path) { path } else { package.to_owned() }
+}
+
+/// Скільки версій власного рушія лишається після оновлення: нова й попередня, на випадок повернення.
+const KEPT: usize = 2;
+
+/// Версії, старші за дві найновіші. Активну не прибирає сам менеджер.
+fn outdated(mut versions: Vec<String>) -> Vec<String> {
+    versions.sort_by_key(|v| std::cmp::Reverse(crate::packages::version_key_numbers(v)));
+    versions.split_off(KEPT.min(versions.len()))
+}
+
+fn remove_outdated(dirs: &engine_manager::Dirs) {
+    let versions = engine_manager::installed(dirs, FAMILY).into_iter().map(|(version, _)| version).collect();
+    for version in outdated(versions) {
+        if let Err(e) = engine_manager::remove(dirs, FAMILY, &version) {
+            eprintln!("[engines] old version {version} stays: {e:#}");
+        }
+    }
+}
+
 /// Завантажує найновіший стабільний випуск, якщо його ще немає.
 fn install() -> Result<()> {
     paths::offline::ensure_online()?;
@@ -267,6 +291,8 @@ fn install() -> Result<()> {
         .and_then(|(_, path)| check(path));
     if fits.is_err() {
         engine_manager::remove(&dirs, FAMILY, version).ok();
+    } else {
+        remove_outdated(&dirs);
     }
     fits
 }
@@ -329,6 +355,7 @@ impl Workspace {
                     Ok(()) => {
                         let old = this.engine.as_ref().filter(|e| e.kind == slicer::EngineKind::Slicenv);
                         if let (Some(old), Some(path)) = (old, executable())
+                            && let path = same_program(&old.path, &path)
                             && old.path != path
                         {
                             this.use_engine(slicer::Engine { kind: old.kind, path }, window, cx);
@@ -666,6 +693,13 @@ mod tests {
         std::fs::remove_file(dir.path().join("slicenv-preview")).unwrap();
         script(dir.path(), "exit 0");
         assert!(!draw(input(engine, cube()), || false).unwrap().shells);
+    }
+
+    #[test]
+    fn an_update_keeps_the_previous_version_and_drops_older_ones() {
+        let versions = |list: &[&str]| list.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        assert_eq!(outdated(versions(&["0.5.9", "0.5.13", "0.5.10", "0.5.2"])), ["0.5.9", "0.5.2"]);
+        assert!(outdated(versions(&["0.5.9", "0.5.13"])).is_empty() && outdated(Vec::new()).is_empty());
     }
 
     /// Застаріле креслення не запускає рушій узагалі.

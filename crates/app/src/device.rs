@@ -3275,7 +3275,7 @@ impl Workspace {
             facts.bed_temp(&bed_type)
         };
         let advice_filament_types = types.clone();
-        let advice_own_engine = !is_file && self.on_own_engine();
+        let advice_own_engine = self.own_program().filter(|_| !is_file);
         let caps = print_paths::caps(&model_id);
         // Кілька принтерів — велике поле з фото, що розкривається списком таких самих карток
         // (Klipper має власний діалог). Фото моделі — з профілів рушія; немає файла — іконка.

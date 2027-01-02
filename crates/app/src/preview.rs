@@ -1957,6 +1957,12 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
 
     let photo = preview.photo_on();
     let foreign = preview.foreign;
+    // Чим нарізано показане: після зміни рушія нарізка вже не його, тож і підпису немає.
+    let sliced_by = (!photo && !contours && !foreign)
+        .then(|| ws.plate_to_slice())
+        .flatten()
+        .filter(|n| ws.plate_status(*n) == crate::plate_strip::PlateStatus::Sliced)
+        .map(|_| ws.engine_label.to_string());
     let file_rows = ws.file_section(cx);
     if photo {
         legend = crate::photo_mode::panel(ws, cx);
@@ -1981,6 +1987,7 @@ fn summary_panel(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEl
                     }))))
                 .child(ui::divider().mt(px(6.)))
                 .when(!contours, |d| d.children(estimation(preview)))
+                .children(sliced_by.map(|name| stat_row("Рушій нарізки", name)))
                 .when(!all_plates_rows.is_empty(), |d| {
                     d.child(ui::divider().mt(px(6.))).children(all_plates_rows)
                 })

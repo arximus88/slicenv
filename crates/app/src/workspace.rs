@@ -215,6 +215,7 @@ pub struct Workspace {
     pub(crate) slice_fallback: Option<crate::engines::SliceFallback>,
     /// Чого власний рушій не вміє для показаної пластини.
     pub(crate) own_review: crate::own_engine::OwnReview,
+    pub(crate) claude: crate::claude_indicator::State,
     /// Що робити зі змінами пресетів, коли профілі рушія довантажаться.
     pub(crate) recovery_carry: Option<crate::engines::Carry>,
     pub(crate) profile_fetch: crate::engines::ProfileFetch,
@@ -687,6 +688,7 @@ impl Workspace {
             slice_exhausted: false,
             slice_fallback: None,
             own_review: Default::default(),
+            claude: Default::default(),
             recovery_carry: None,
             profile_fetch: Default::default(),
             filament_editor: None,
@@ -1634,6 +1636,7 @@ impl Workspace {
                     self.tab_strip(cx).into_any_element()
                 })
                 .when(!gnome || self.tabs.is_empty(), |d| d.child(div().flex_1()))
+                .children(self.claude_button(window, cx))
                 .child(
                     div()
                         .id("printer-pill")
@@ -2011,6 +2014,7 @@ impl Render for Workspace {
                         this.scrub_end(true, window, cx);
                     } else if this.modal.is_some() {
                         this.dismiss_modal(cx)
+                    } else if this.close_claude_card(cx) {
                     } else if this.guard.popover {
                         this.close_guard_popover(cx);
                     } else if this.colour_ui.open.is_some() {

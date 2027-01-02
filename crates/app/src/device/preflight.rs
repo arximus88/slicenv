@@ -10,6 +10,8 @@
 
 use cloud::PrinterStatus;
 
+use slicer::own_engine::Program;
+
 use super::{bed_type_label, job, print_paths};
 
 /// Дозвіл надіслати файл. Створює його лише [`clear`], тож новий маршрут не може оминути перевірку.
@@ -222,7 +224,7 @@ pub struct Inputs<'a> {
     /// Типи філаменту нарізки (`PLA`, `PETG`…).
     pub filament_types: &'a [String],
     /// Нарізано власним рушієм Slicenv.
-    pub own_engine: bool,
+    pub own_engine: Option<Program>,
 }
 
 /// Поради перед відправкою. Порядок: принтер → файл → їхній зв'язок.
@@ -234,8 +236,11 @@ pub fn preflight(i: &Inputs) -> Vec<Advice> {
     out.extend(nozzle_advice(i));
     out.extend(bed_advices(i));
     out.extend(filament_advice(i));
-    if i.own_engine {
-        let text = "Модель нарізано експериментальним рушієм Slicenv. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.";
+    if let Some(program) = i.own_engine {
+        let text = match program {
+            Program::Rattle => "Модель нарізано експериментальним рушієм Slicenv Rattle. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.",
+            Program::Blood => "Модель нарізано рушієм Slicenv Blood, який ще не перевірено на принтері. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.",
+        };
         out.push(Advice { kind: Kind::Experimental, text: crate::i18n::tr(text), row: None });
     }
     out
@@ -478,7 +483,7 @@ mod tests {
             selected_bed: "textured_plate",
             bed_temp: None,
             filament_types: &[],
-            own_engine: false,
+            own_engine: None,
         }
     }
 
@@ -883,10 +888,12 @@ mod tests {
 
     #[test]
     fn a_slice_of_our_own_engine_is_always_called_experimental() {
-        assert!(preflight(&Inputs { own_engine: false, ..inputs() }).is_empty());
-        let out = preflight(&Inputs { own_engine: true, ..inputs() });
-        assert_eq!(kinds(&out), ["experimental"]);
-        assert!(out[0].text.contains("експериментальним рушієм") && out[0].row.is_none(), "{}", out[0].text);
+        assert!(preflight(&Inputs { own_engine: None, ..inputs() }).is_empty());
+        for program in [Program::Rattle, Program::Blood] {
+            let out = preflight(&Inputs { own_engine: Some(program), ..inputs() });
+            assert_eq!(kinds(&out), ["experimental"]);
+            assert!(out[0].text.contains(program.name()) && out[0].row.is_none(), "{}", out[0].text);
+        }
     }
 
     #[test]
