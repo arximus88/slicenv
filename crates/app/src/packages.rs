@@ -273,7 +273,7 @@ fn own_engine_row(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::Div {
                         .child(crate::engines::experimental_badge()),
                 )
                 .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(crate::i18n::tr(
-                    "Власний рушій, менше 2 МБ. Показує шари в «Перегляді» до нарізки й може нарізати моделі для друку одним філаментом.",
+                    "Власний рушій, кілька мегабайтів. Показує шари в «Перегляді» до нарізки й може нарізати моделі для друку одним філаментом.",
                 ))),
         )
         .child(ui::icon_button("package-own-source", IconName::ExternalLink, "Джерело та changelog").on_click(|_, _, cx| {
