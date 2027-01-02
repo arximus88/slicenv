@@ -30,6 +30,26 @@ $Stage = Join-Path $Dist $Base
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item (Join-Path $Bin 'slicenv.exe'), (Join-Path $Bin 'slicenv-mcp.exe') $Stage
+# VC++ runtime поруч з exe: без встановленого Redistributable обидві програми не стартують
+# (0xC0000135, docs/research/winget-validation.md). Статичний CRT не підходить: купа мусить бути
+# спільною з плагіном Bambu (crates/cloud/build.rs). Береться найновіший зі встановлених.
+$CrtArch = if ($Arch -eq 'aarch64') { 'arm64' } else { 'x64' }
+$CrtDlls = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
+$VsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$Crt = & $VsWhere -products * -property installationPath |
+    ForEach-Object { Get-ChildItem (Join-Path $_ "VC\Redist\MSVC\*\$CrtArch\Microsoft.VC*.CRT\msvcp140.dll") -ErrorAction SilentlyContinue } |
+    Sort-Object { [version]$_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
+if (-not $Crt) { throw "немає VC\Redist\MSVC\*\$CrtArch\Microsoft.VC*.CRT у Visual Studio / Build Tools" }
+Write-Host "==> VC++ runtime $($Crt.VersionInfo.FileVersionRaw) з $($Crt.DirectoryName)"
+foreach ($d in $CrtDlls) { Copy-Item (Join-Path $Crt.DirectoryName $d) $Stage }
+# Нова залежність C++ може додати ще одну DLL: тоді пакунок не збирається, доки її немає в $CrtDlls.
+foreach ($b in 'slicenv.exe', 'slicenv-mcp.exe') {
+    $Text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $Stage $b)))
+    foreach ($m in [regex]::Matches($Text, '(?i)(msvcp|vcruntime|concrt|vccorlib|vcomp)\d+\w*\.dll')) {
+        if ($CrtDlls -notcontains $m.Value) { throw "$b імпортує $($m.Value), якої немає в пакунку" }
+    }
+}
+
 Copy-Item (Join-Path $Root 'LICENSE') (Join-Path $Stage 'LICENSE.txt')
 Copy-Item (Join-Path $Root 'THIRD-PARTY-NOTICES.md') $Stage
 Copy-Item (Join-Path $Root 'crates\app\assets\app\slicenv.svg') $Stage

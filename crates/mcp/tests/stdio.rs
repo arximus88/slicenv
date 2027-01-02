@@ -135,6 +135,17 @@ impl Drop for Client {
     }
 }
 
+/// Так запускає програми перевірка winget: без аргументів і без клієнта.
+#[test]
+fn closed_stdin_before_initialize_is_a_clean_exit() {
+    let status = Command::new(env!("CARGO_BIN_EXE_slicenv-mcp"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+}
+
 #[test]
 fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
     let dir = tempfile::tempdir().unwrap();
