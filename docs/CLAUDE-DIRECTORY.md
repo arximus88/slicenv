@@ -4,6 +4,22 @@
 2026-12-24 з [поданням конектора](https://claude.com/docs/connectors/building/submission.md) і
 [критеріями перевірки](https://claude.com/docs/connectors/building/review-criteria.md).
 
+## Звірка з правилами 02.01.2027
+
+- **Хто подає:** будь-який платний план Claude зі свого акаунта. Форма просить «Company name and website»; чи годиться приватна
+  особа, сторінки не кажуть — запитати.
+- **Перевірка:** автоматична, типово — у розділ Community; його [сторінка про тестування](https://claude.com/docs/connectors/building/testing.md)
+  тестового акаунта не вимагає. Статус Verified перевіряє людина, довше. [Політика](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy)
+  (3.D) просить тестовий доступ без винятків, тож кроки для перевіряльника лишаються в заявці.
+- **Опис має точно відповідати дії**, помилка — пояснювати, що сталося. Тому англійські описи аргументів і помилок для віддаленого
+  чату — перше, що слід зробити: близько 180 рядків опису аргументів і близько 180 рядків із текстами в `session.rs` і `remote.rs`.
+- **Файли.** Є новий спосіб передавати файли ([files](https://claude.com/docs/connectors/building/files.md)): експериментальний, лише для
+  конекторів із каталогу, зі схваленням адреси. Наш `create_upload` з `curl` іде іншим шляхом; чи прийнятний він, сторінки не
+  кажуть — питання 3 нижче. Перейти на новий спосіб можна після публікації.
+- **Зміна інструментів** після публікації подання не потребує, але про суттєві зміни (дані, адреси, можливості) треба повідомляти.
+  Тому вхід через Google і кілька комп’ютерів мають бути готові й описані в політиці приватності **до** подання.
+- Ретранслятор до програми на комп’ютері людини правилами не згаданий — питання 1 нижче.
+
 ## Перед поданням
 
 | Що | Стан |
@@ -18,8 +34,7 @@
 | `claude plugin validate integrations/claude-plugin --profile directory --strict` | проходить |
 | Іконка | `integrations/claude-plugin/.claude-plugin/icon.png`, 1024 × 1024. Каталог бере її один раз, при першому збереженні |
 
-Слабке місце: назви й описи інструментів англійською, а описи аргументів і частина помилок — українською. Перевіряльник
-може це завернути; переклад — окрема робота ([IDEAS.md](IDEAS.md)).
+Слабке місце: назви й описи інструментів англійською, а описи аргументів і помилки — українською. Без перекладу не подавати.
 
 ## Listing (English draft)
 
@@ -128,6 +143,7 @@
 > 2. When the app is closed, `tools/list` returns the last known list, and tool calls return an error that asks the user to start the app. Does this meet the functional quality criteria?
 > 3. Claude uploads a model with `curl` to a one-time address returned by the `create_upload` tool. Is this pattern acceptable, and does our domain need to be allowed for the code execution environment?
 > 4. How would a reviewer like to test it: by installing the app, or on a virtual machine that we provide?
-> 5. The plugin contains the connector and a skill. Should we submit the connector and the plugin separately?
+> 5. The connector is made by an individual developer, not a company. What should go into the company fields?
+> 6. The plugin contains the connector and a skill. Should we submit the connector and the plugin separately?
 >
 > Thank you.
