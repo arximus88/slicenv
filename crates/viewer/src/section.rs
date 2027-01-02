@@ -1,4 +1,7 @@
 //! Geometry and a dedicated unclipped shader for the opt-in Prepare cut guide.
+#[path = "section_cap.rs"]
+pub(crate) mod cap;
+
 use glam::{Vec2, Vec3};
 
 use super::{COLOR_FORMAT, DEPTH_FORMAT, FlatVertex, SAMPLES};
@@ -67,6 +70,28 @@ pub(super) fn pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+/// Вигляд напрямної площини.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Style {
+    /// Інструмент «Розрізати»: площину беруть і рухають, тож вона помітна.
+    Cut,
+    /// «Вигляд у розрізі»: дивляться на зріз, площина лише підказує, де він.
+    View,
+}
+
+/// Ледь помітна заливка й тонкий контур «Вигляду у розрізі»: (трикутники, лінії).
+pub(super) fn faint(plane: [f32; 4], bounds: (Vec3, Vec3)) -> Option<(Vec<FlatVertex>, Vec<FlatVertex>)> {
+    let strong = vertices(plane, bounds)?;
+    let corner = |i: usize| strong[i].pos;
+    // Зовнішні кути — перші вершини чотирьох смуг рамки (`vertices`).
+    let outer = [6, 12, 18, 24].map(corner);
+    let vertex = |pos, alpha| FlatVertex { pos, color: [0.05, 0.36, 0.85, alpha] };
+    Some((
+        [0, 1, 2, 0, 2, 3].map(|i| vertex(outer[i], 0.012)).to_vec(),
+        (0..4).flat_map(|i| [outer[i], outer[(i + 1) % 4]]).map(|p| vertex(p, 0.9)).collect(),
+    ))
 }
 
 pub(super) fn vertices(plane: [f32; 4], (lo, hi): (Vec3, Vec3)) -> Option<Vec<FlatVertex>> {

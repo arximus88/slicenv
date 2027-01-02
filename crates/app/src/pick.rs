@@ -3,7 +3,10 @@
 
 use gpui::Context;
 use project::{DAffine3, InstanceRef, Project, Volume, VolumeKind};
-use viewer::pick::{Item, Pick, PickCache, PickMesh, Ray, Source, pick, surface_point};
+use viewer::{
+    Solid,
+    pick::{Item, Pick, PickCache, PickMesh, Ray, Source, pick, surface_point},
+};
 
 use crate::{boolean_cache::BooleanCache, workspace::Workspace};
 
@@ -94,6 +97,32 @@ impl Scene<'_> {
         out
     }
 
+    /// Тіла, які обрізає площина розрізу, — ті самі, що малює сцена.
+    fn solids(&self) -> Vec<Solid> {
+        let mut out = Vec::new();
+        for object in &self.project.objects {
+            let solid = self.boolean.and_then(|b| b.shown(object));
+            for instance in &object.instances {
+                let plate = instance.plate.unwrap_or(0);
+                if self.solo.is_some_and(|s| s != plate) {
+                    continue;
+                }
+                let place = self.offset(plate) * instance.transform;
+                let mut push = |source: Source, local| {
+                    out.push(Solid { index: self.cache.get(&source), source, placement: place * local });
+                };
+                if let Some(entry) = solid {
+                    push(Source::Soup(entry.mesh.clone()), DAffine3::from_translation(entry.origin));
+                    continue;
+                }
+                for volume in object.volumes.iter().filter(|v| v.kind == VolumeKind::Part) {
+                    push(Source::Indexed(volume.mesh.clone()), volume.transform);
+                }
+            }
+        }
+        out
+    }
+
     /// Видимі частини одного інстансу.
     fn volumes(&self, key: InstanceRef) -> Vec<Item<usize>> {
         let (Ok(object), Ok(instance)) = (self.project.object(key.object), self.project.instance(key))
@@ -135,6 +164,10 @@ impl Workspace {
             cache: &self.pick_meshes,
             bounds: &self.volume_bounds_cache,
         })
+    }
+
+    pub(crate) fn section_solids(&self) -> Vec<Solid> {
+        self.pick_scene().map(|scene| scene.solids()).unwrap_or_default()
     }
 
     fn offset_ray(&self, position: gpui::Point<gpui::Pixels>, by: glam::Vec2) -> Option<Ray> {
@@ -408,6 +441,26 @@ mod tests {
         f.subtract = true;
         assert_eq!(f.over(hole), None);
         assert_eq!(f.over(left), Some(key));
+    }
+
+    #[test]
+    fn section_solids_match_what_the_scene_draws() {
+        let (mut f, key) = with_volume(VolumeKind::NegativeVolume, DVec3::X * 5.);
+        f.project.instance_mut(key).unwrap().plate = Some(2);
+        f.build();
+        // Негативна частина сама зрізу не дає: до віднімання деталь ціла.
+        let solids = f.scene().solids();
+        assert_eq!(solids.len(), 1);
+        assert!(solids[0].index.is_some());
+        assert_eq!(solids[0].placement.translation.x, 428., "зі зсувом пластини");
+        let object = &f.project.objects[0];
+        let print = crate::boolean_cache::fingerprint(object);
+        let soup = geometry::object_preview(object).unwrap();
+        f.boolean.store(object.id, print, Ok(soup)).unwrap();
+        f.subtract = true;
+        assert!(matches!(f.scene().solids()[..], [Solid { source: Source::Soup(_), .. }]));
+        f.solo = Some(1);
+        assert!(f.scene().solids().is_empty(), "непоказана пластина");
     }
 
     #[test]

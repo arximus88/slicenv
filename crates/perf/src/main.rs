@@ -380,6 +380,37 @@ fn gpu(report: &mut Report, project: &Project, key: InstanceRef) -> Result<()> {
             wait(&mut renderer).unwrap();
         })
     });
+    // Повзунок «Вигляду у розрізі»: щокадру новий контур зрізу, з BVH і поки він будується.
+    let volume = &project.object(key.object)?.volumes[0];
+    let source = viewer::pick::Source::Indexed(volume.mesh.clone());
+    let index = std::sync::Arc::new(viewer::pick::PickMesh::build(source.clone()));
+    let placement = project.instance(key)?.transform * volume.transform;
+    renderer.set_scene_items(&[(1, transform)]);
+    for (name, index) in [
+        ("section slider 1M: cap+frame", Some(index)),
+        ("section slider 1M: cap+frame, no BVH", None),
+    ] {
+        let mut step = 0;
+        report.time(name, 3, 60, || {
+            step = (step + 7) % 100;
+            let z = bounds.min.z + (bounds.max.z - bounds.min.z) * f64::from(step) / 100.;
+            timed(|| {
+                renderer.set_clip_plane(Some([0., 0., 1., -z as f32]));
+                let solid = viewer::Solid { source: source.clone(), index: index.clone(), placement };
+                renderer.set_section_cap(vec![solid]);
+                assert!(renderer.submit_frame(w, h, &camera).unwrap());
+                wait(&mut renderer).unwrap();
+            })
+        });
+    }
+    report.time("section orbit 1M: cap unchanged", 3, 60, || {
+        camera.orbit(0.01, 0.);
+        timed(|| {
+            assert!(renderer.submit_frame(w, h, &camera).unwrap());
+            wait(&mut renderer).unwrap();
+        })
+    });
+    renderer.set_clip_plane(None);
     let many: Vec<(u64, Mat4)> = (0..1000)
         .map(|i| (1 + i % 4, Mat4::from_translation(Vec3::new(i as f32, 0., 0.))))
         .collect();

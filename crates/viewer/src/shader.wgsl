@@ -6,7 +6,7 @@ struct Globals {
     light_front: vec4<f32>,
     // Колір моделі на «Підготовці», sRGB.
     model_color: vec4<f32>,
-    // flat style, first visible instance, last visible instance, reserved
+    // flat style, first visible instance, last visible instance, крок штриховки (section_cap.rs)
     toolpath_view: vec4<u32>,
     clip_plane: vec4<f32>,
     // Прев’ю різання: площина (dot(xyz, p) + w), рамка вибраного об’єкта; lo.w = 1 — увімкнено.
