@@ -10,6 +10,8 @@ export const MAX_ACCOUNT = 10;
 const FORGOTTEN_MS = 180 * DAY;
 const LOGIN_MS = 5 * 60_000;
 const CODE_MS = 2 * 60_000;
+/** Стільки запис комп’ютера може випереджати його власну пам’ять про акаунт. */
+const SETTLING_MS = 60_000;
 
 interface Entry {
   device: string;
@@ -29,13 +31,12 @@ export class Account extends DurableObject<Env> {
     return this.#kv.get<Entry[]>("computers") ?? [];
   }
 
-  /** `false` — місць немає. */
+  /** `false` — місць немає. Решті про нього скаже сам комп’ютер (`poke`), коли теж запам’ятає акаунт. */
   async join(device: string, name: string): Promise<boolean> {
     const rest = this.#entries().filter((e) => e.device !== device);
     if (rest.length >= MAX_ACCOUNT) return false;
     this.#kv.put("computers", [...rest, { device, name, since: Date.now() }]);
     await this.#seen();
-    this.poke(device);
     return true;
   }
 
@@ -67,6 +68,12 @@ export class Account extends DurableObject<Env> {
     if (rest.length === 0) return this.#forget();
     this.#kv.put("computers", rest);
     this.poke(device);
+  }
+
+  /** Комп’ютер свого запису не підтверджує. Щойно доданий лишається: він міг ще не встигнути. */
+  async drop(device: string): Promise<void> {
+    const own = this.#entries().find((e) => e.device === device);
+    if (own && own.since <= Date.now() - SETTLING_MS) await this.leave(device);
   }
 
   /** «Видалити акаунт». `false` — його вже немає. */
@@ -157,6 +164,11 @@ export class SignIns {
     const id = randomHex(16);
     this.kv.put<SignIn>("sign-in", { id, challenge, state, port, expires: Date.now() + LOGIN_MS });
     return { login: `${this.device}_${id}`, expires_in: LOGIN_MS / 1000 };
+  }
+
+  /** Коли запис стане зайвим; `undefined` — його немає. */
+  get expires(): number | undefined {
+    return this.#get()?.expires;
   }
 
   stop(): void {

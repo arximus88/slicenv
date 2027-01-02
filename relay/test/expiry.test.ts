@@ -176,6 +176,7 @@ test("покинутий приєднаний зникає і з перелік�
   await member.device.alarm();
   expect([member.wiped, new Computers(home.kv).members().length]).toEqual([false, 1]);
   member.sockets.pop();
+  pass(TIMES.abandonedMs);
   await member.device.alarm();
   expect([member.wiped, new Computers(home.kv).members().length]).toEqual([true, 0]);
 });
@@ -278,4 +279,41 @@ test("акаунт без підключень зникає через 180 ді�
   await account.join("d", "Linux");
   await account.leave("d");
   expect([kv.get("computers"), alarm]).toEqual([undefined, null]);
+});
+
+test("запис в акаунті, якого комп’ютер ще не підтвердив, за хвилину не зникає", async () => {
+  const kv = store();
+  const storage = { kv, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {}, deleteAll: async () => kv.clear() };
+  const told: string[] = [];
+  const env = { DEVICE: { getByName: (device: string) => ({ accountChanged: async () => void told.push(device) }) } };
+  const account = new Account({ id: { name: "a" }, storage, waitUntil: () => {} } as any, env as any);
+  await account.join("first", "Linux");
+  await account.join("second", "Windows");
+  // Решті про себе каже сам комп’ютер, коли запам’ятав акаунт: інакше вона не знайшла б його там і прибрала б.
+  expect(told).toEqual([]);
+  account.poke("second");
+  expect(told).toEqual(["first"]);
+  await account.drop("second");
+  expect(account.others("first")).toEqual([{ device: "second", name: "Windows" }]);
+  pass(60_000);
+  await account.drop("second");
+  expect(account.others("first")).toEqual([]);
+});
+
+test("покинутий вхід через Google зникає із сервера сам, а строку пристрою не зсуває", async () => {
+  const DAY = 24 * 3600_000;
+  const id = hex(16);
+  const node = cloud()(id);
+  node.kv.put("abandoned", now + 90 * DAY);
+  const signIns = new SignIns(node.kv, id);
+  const login = signIns.begin(new Bun.CryptoHasher("sha256").update(hex(32)).digest("base64url"), hex(32), 40_000)!.login.split("_")[1]!;
+  const browser = hex(32);
+  const ask = (await signIns.start(login, browser))!;
+  await signIns.back(ask.state, browser);
+  expect(await node.device.signInAnswer(login, { account: "account" })).toContain("code=");
+  expect(node.alarm! - now).toBe(2 * 60_000);
+  pass(2 * 60_000);
+  await node.device.alarm();
+  expect([node.kv.get("sign-in"), node.wiped]).toEqual([undefined, false]);
+  expect(node.alarm! - now).toBe(90 * DAY - 2 * 60_000);
 });

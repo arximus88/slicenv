@@ -183,6 +183,8 @@ impl State {
     /// Про вхід скаже сервер після `hello`; мовчить — він його не вміє.
     pub(super) fn connected(&mut self) {
         self.view.available = false;
+        // Поки зв’язку не було, перелік міг змінитися.
+        self.again = true;
     }
 
     /// Відповідей на надіслане вже не буде. Браузер чекати можна й далі: зв’язок відновлюється сам.
@@ -332,7 +334,7 @@ impl Account {
                     google.view.problem = None;
                 }
             }
-            if signed_in && (google.view.computers.is_none() || std::mem::take(&mut google.again)) {
+            if signed_in && (google.view.computers.is_none() | std::mem::take(&mut google.again)) {
                 self.ask_list(&mut inner);
             }
         }

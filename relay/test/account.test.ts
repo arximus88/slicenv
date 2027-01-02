@@ -298,6 +298,15 @@ test("додавання: той самий зв’язок, що й після 
   // Відключення з боку доданого діє як завжди.
   other.send({ t: "revoke", ids: [grant] });
   await until(() => home.last("computers").members.length === 0);
+
+  // «Прибрати» на першому: другий дізнається, що місце знову вільне.
+  expect(await other.signIn("sub-a")).toMatchObject({ signed_in: true });
+  expect(await other.add(home.id, login)).toBeNull();
+  await until(() => home.last("computers").members.length === 1);
+  expect((await other.list())[0].logins[0].state).toBe("added");
+  await other.next("account_changed", () => home.send({ t: "remove", bonds: home.last("computers").members[0].bonds }));
+  await until(() => other.last("grants").ids.length === 0);
+  expect((await other.list())[0].logins[0].state).toBe("free");
 });
 
 test("видалення акаунта стирає запис для всіх, а новий вхід починає з порожнього", async () => {

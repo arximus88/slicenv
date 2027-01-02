@@ -125,6 +125,8 @@ export class Device extends DurableObject<Env> {
   #signIns = new SignIns(this.ctx.storage.kv, this.#device);
   #signInRate = new Rate(LIMITS.signInRate);
   #accountRate = new Rate(LIMITS.accountRate);
+  /** Зв’язки, про які решта комп’ютерів акаунта вже знає. */
+  #shown = this.#bonds;
   #forwards = new Set<Forward>();
   /** Номер останнього переліку комп’ютерів: пізніший не перекриє давніший. */
   #told = 0;
@@ -202,8 +204,20 @@ export class Device extends DurableObject<Env> {
     const refusal = await this.#spend({ requests: 1 });
     if (refusal || tier(this.env, this.#device) !== "shared") return refusal;
     if (isNew && !(await this.#hub().admit(await sourceOf(request)))) return "busy";
-    await this.ctx.storage.setAlarm(Date.now() + TIMES.abandonedMs);
+    await this.#abandon();
     return null;
+  }
+
+  /** Відсуває строк, коли пристрій вважається покинутим. */
+  #abandon(): Promise<void> {
+    this.ctx.storage.kv.put("abandoned", Date.now() + TIMES.abandonedMs);
+    return this.#wake();
+  }
+
+  /** Будильник у пристрою один: на найближче з двох — покинутий вхід через Google або покинутий пристрій. */
+  async #wake(): Promise<void> {
+    const times = [this.ctx.storage.kv.get<number>("abandoned"), this.#signIns.expires].filter((at) => at !== undefined);
+    if (times.length > 0) await this.ctx.storage.setAlarm(Math.min(...times));
   }
 
   /**
@@ -211,12 +225,14 @@ export class Device extends DurableObject<Env> {
    * Claude ходить до приєднаних комп’ютерів: дозвіл, який Claude не оновлює, зникає за ті самі 90 діб.
    */
   async alarm(): Promise<void> {
+    // Прострочений вхід зникає від самого читання.
+    const abandoned = this.ctx.storage.kv.get<number>("abandoned") ?? 0;
+    if (this.#signIns.expires !== undefined || abandoned > Date.now()) return this.#wake();
     if (tier(this.env, this.#device) === "owner") return;
     this.#prune();
     // Від цієї перевірки до стирання `await` немає: застосунок міг би підключитися саме тоді.
     if (this.#computers.members().length > 0 || this.ctx.getWebSockets().length > 0 || this.#arriving > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + TIMES.abandonedMs);
-      return;
+      return this.#abandon();
     }
     const homes = this.#computers.homes();
     const account = this.#account;
@@ -601,10 +617,27 @@ export class Device extends DurableObject<Env> {
     );
   }
 
+  get #bonds(): string {
+    return JSON.stringify([this.#computers.members().map((m) => m.bond), this.#computers.homes().map((h) => h.bond)]);
+  }
+
+  /** Перелік акаунта показує, хто куди доданий і де є місце: змінилися зв’язки — його перечитують усі, й цей теж. */
+  #showBonds(): void {
+    const bonds = this.#bonds;
+    if (bonds === this.#shown) return;
+    this.#shown = bonds;
+    const account = this.#account;
+    if (!account) return;
+    this.accountChanged(account);
+    this.#later(() => this.#accountOf(account).poke(this.#device));
+  }
+
   async #tellComputers(): Promise<void> {
+    this.#showBonds();
     if (!this.#computers.capable || !this.#socket()) return;
     const turn = ++this.#told;
     const statuses = await this.#statuses(this.#computers.members());
+    this.#showBonds();
     if (turn !== this.#told) return;
     // Один комп’ютер могли додати кілька чатів: людині він один.
     const all = this.#computers.members();
@@ -669,6 +702,7 @@ export class Device extends DurableObject<Env> {
         if (refusal) return failed("login", refusal);
         if (!(await soon(this.#hub().signIn(this.#device)).catch(() => true))) return failed("login", "limited");
         const login = this.#signIns.begin(frame.challenge, frame.state, frame.port);
+        await this.#wake();
         return login ? this.#tell({ t: "account_login", state: frame.state, ...login }) : failed("login", "failed");
       }
       case "account_finish": {
@@ -679,6 +713,7 @@ export class Device extends DurableObject<Env> {
         const before = this.#account;
         this.ctx.storage.kv.put("account", account);
         if (before && before !== account) this.#later(() => this.#accountOf(before).leave(this.#device));
+        this.#later(() => this.#accountOf(account).poke(this.#device));
         return this.#tellAccount();
       }
       case "account_list":
@@ -725,7 +760,7 @@ export class Device extends DurableObject<Env> {
         if (logins === undefined) return { device, name, logins: null };
         if (logins === null) {
           // Той комп’ютер вийшов, а запис лишився.
-          this.#later(() => this.#accountOf(account).leave(device));
+          this.#later(() => this.#accountOf(account).drop(device));
           return null;
         }
         const added = (by: string) => this.#computers.homes().some((h) => h.home === device && h.by === by);
@@ -799,8 +834,10 @@ export class Device extends DurableObject<Env> {
     return this.#signIns.back(state, browser);
   }
 
-  signInAnswer(id: string, result: { account: string } | { error: "denied" | "failed" }): Promise<string | null> {
-    return this.#signIns.answer(id, result);
+  async signInAnswer(id: string, result: { account: string } | { error: "denied" | "failed" }): Promise<string | null> {
+    const url = await this.#signIns.answer(id, result);
+    await this.#wake();
+    return url;
   }
 
   // ---------- кілька комп’ютерів: виклики ----------
