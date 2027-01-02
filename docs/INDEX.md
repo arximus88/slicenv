@@ -23,6 +23,7 @@
 | [PLAN-0.4.0.md](PLAN-0.4.0.md) | План 0.4.0: простий режим, порівняння готових нарізок |
 | [../packaging/README.md](../packaging/README.md) | Пакування для Linux, Windows, macOS |
 | [PUBLISHING.md](PUBLISHING.md) | Публікація у Flathub і AUR, перший реліз, оновлення версій |
+| [research/release-0-3-0-prep.md](research/release-0-3-0-prep.md) | Випуск 0.3.0: порядок для людини, сервер і Google, що має оновити сайт |
 | [research/release-0-2-0-prep.md](research/release-0-2-0-prep.md) | Випуск 0.2.0: порядок для людини, що має оновити сайт |
 | [research/orca-plugins-100.md](research/orca-plugins-100.md) | 106 плагінів OrcaSlicer з Orca Cloud: що варто зробити своє (29.12.2026) |
 
