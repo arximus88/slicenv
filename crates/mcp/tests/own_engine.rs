@@ -229,15 +229,16 @@ fn the_own_engine_prints_what_orca_would() {
         review(&project, &overrides)
     };
     // Чого рушій не враховує, він називає сам.
-    for (key, value) in [("ironing_type", "top"), ("combine_brims", "1")] {
-        // Blood прасує верх із 0.5.14.
-        if blood && key == "ironing_type" {
-            continue;
-        }
+    // Верх прасують обидва: Blood із 0.5.14, Rattle із 0.5.21.
+    for (key, value) in [("combine_brims", "1")] {
         let limits = with(key, value);
         assert!(limits.iter().any(|l| !l.stops && l.keys.iter().any(|k| k == key)), "{key}: {limits:?}");
     }
     for (key, value) in [("spiral_mode", "1"), ("raft_layers", "2")] {
+        // Вазу Rattle друкує з 0.5.22.
+        if !blood && key == "spiral_mode" {
+            continue;
+        }
         let limits = with(key, value);
         assert!(limits.iter().any(|l| l.stops), "{key}: {limits:?}");
     }
