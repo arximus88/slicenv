@@ -11,6 +11,7 @@ mock.module("cloudflare:workers", () => ({
 }));
 export const { Hub } = await import("../src/hub");
 const { Device } = await import("../src/device");
+export const { Account, SignIns } = await import("../src/account");
 
 /** Сховище одного пристрою: значення копіюються, як у справжньому. */
 export function store() {

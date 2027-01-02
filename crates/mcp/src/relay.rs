@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     host::Host,
-    oauth::{AccessRequest, Account, Computer, HomeName},
+    oauth::{AccessRequest, Account, AccountComputer, Computer, HomeName},
     remote::{Editing, Remote, RemoteServer, RunsOn},
     uploads::{Incoming, random_hex},
 };
@@ -629,6 +629,24 @@ enum Frame {
         members: Vec<Computer>,
         homes: Vec<HomeName>,
     },
+    /// Сервер уміє вхід через Google: після `hello` і у відповідь на дії з акаунтом.
+    Account {
+        signed_in: bool,
+        computers: Option<Vec<AccountComputer>>,
+    },
+    AccountLogin {
+        state: String,
+        login: String,
+    },
+    AccountFailed {
+        act: String,
+        why: String,
+    },
+    AccountAdded {
+        grant: String,
+        why: Option<String>,
+    },
+    AccountChanged,
     /// Новіший воркер: невідомий кадр не привід рвати зв’язок.
     #[serde(other)]
     Unknown,
@@ -690,6 +708,7 @@ impl Session<'_> {
         let mut hello = json!({"t": "hello", "offline": offline});
         if let Some(account) = &self.link.account {
             hello["computers"] = true.into();
+            hello["account"] = true.into();
             hello["name"] = account.name().into();
         }
         self.send(hello).await;
@@ -758,6 +777,11 @@ impl Session<'_> {
             Frame::Computers { name, members, homes } => self.account(|a| a.listed(&name, members, &homes)),
             Frame::AuthGone { id } => self.account(|a| a.gone(&id)),
             Frame::Grants { ids } => self.account(|a| a.synced(&ids)),
+            Frame::Account { signed_in, computers } => self.account(|a| a.account_state(signed_in, computers)),
+            Frame::AccountLogin { state, login } => self.account(|a| a.account_login(&state, &login)),
+            Frame::AccountFailed { act, why } => self.account(|a| a.account_failed(&act, &why)),
+            Frame::AccountAdded { grant, why } => self.account(|a| a.account_added(&grant, why.as_deref())),
+            Frame::AccountChanged => self.account(|a| a.account_changed()),
             Frame::Unknown => {}
         }
     }

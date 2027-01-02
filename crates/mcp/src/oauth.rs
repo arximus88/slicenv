@@ -7,6 +7,9 @@
 //! Тут само — кілька комп’ютерів в одному конекторі: чат, підключений до іншого комп’ютера, за тим самим
 //! кодом просить доступ і до цього ([`AccessRequest::computer`]).
 
+mod google;
+pub use google::{AccountComputer, AccountView, Act, ClaudeLogin, Place, Problem, Step, Words};
+
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -188,6 +191,8 @@ struct Inner {
     /// Є, доки є зв’язок.
     out: Option<UnboundedSender<Value>>,
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Вхід через Google.
+    google: google::State,
 }
 
 /// Цей Slicenv на спільному сервері. Файл 0600, окремий від секретів власного воркера.
@@ -274,7 +279,7 @@ impl Account {
                 saved
             }
         };
-        let inner = Inner { saved, code: None, pending: None, requests: Vec::new(), computers: Vec::new(), label: None, removed: Vec::new(), out: None, changed: None };
+        let inner = Inner { saved, code: None, pending: None, requests: Vec::new(), computers: Vec::new(), label: None, removed: Vec::new(), out: None, changed: None, google: google::State::default() };
         Ok(Self { path: path.to_owned(), inner: Mutex::new(inner) })
     }
 
@@ -528,7 +533,9 @@ impl Account {
     }
 
     pub(crate) fn connected(&self, out: UnboundedSender<Value>) {
-        self.inner().out = Some(out);
+        let mut inner = self.inner();
+        inner.out = Some(out);
+        inner.google.connected();
     }
 
     /// Видалення, яких сервер ще не підтвердив: попередня команда могла загубитися разом зі зв’язком. Дозволи
@@ -546,6 +553,7 @@ impl Account {
         let mut inner = self.inner();
         (inner.out, inner.code, inner.pending) = (None, None, None);
         inner.requests.clear();
+        inner.google.disconnected();
         for computer in &mut inner.computers {
             computer.online = None;
         }

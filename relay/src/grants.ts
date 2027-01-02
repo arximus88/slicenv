@@ -4,7 +4,7 @@
 //! Токени й код містять ідентифікатор пристрою (за ним воркер знаходить об’єкт) і 256 випадкових
 //! бітів; зберігаються лише хеші. Хеш рахується до читання стану, а далі `await` немає: дві
 //! одночасні спроби використати той самий код чи токен не пройдуть обидві.
-import { randomHex, sameHash, sha256 } from "./http";
+import { base64url, randomHex, sameHash, sha256 } from "./http";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -57,6 +57,8 @@ interface Grant {
    */
   session?: string;
   client: string;
+  /** Як назвався застосунок; немає в дозволах, виданих до 0.3.0. */
+  name?: string;
   resource: string;
   refreshed: number;
   refresh: Uint8Array;
@@ -130,6 +132,14 @@ export class Grants {
       this.#save(grants);
     }
     return grant?.session;
+  }
+
+  /** Чинні входи: який застосунок і з якого домену. */
+  logins(): { session: string; name: string; host: string }[] {
+    return this.#grants().map(({ id, client, name }) => {
+      const host = URL.parse(client)?.host ?? "";
+      return { session: this.session(id)!, name: name ?? host, host };
+    });
   }
 
   /** Чи чинний ще вхід із таким `session`. */
@@ -226,7 +236,8 @@ export class Grants {
     const { reply, access, refresh } = minted;
     const now = Date.now();
     const grant: Grant = {
-      id: login.grant, session: randomHex(16), client: login.client.id, resource: login.resource, refreshed: now, refresh, access: [access],
+      id: login.grant, session: randomHex(16), client: login.client.id, name: login.client.name,
+      resource: login.resource, refreshed: now, refresh, access: [access],
     };
     // Понад межу зникає дозвіл, яким найдовше не користувались.
     const rest = this.#grants().sort((a, b) => b.refreshed - a.refreshed);
@@ -291,6 +302,3 @@ export class Grants {
     if (grant && ids.includes(grant)) this.kv.delete("login");
   }
 }
-
-const base64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");

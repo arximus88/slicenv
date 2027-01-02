@@ -29,6 +29,8 @@ pub(crate) enum Details {
     JoinChat,
     /// Поле з назвою цього комп’ютера.
     RenameComputer,
+    /// Той самий код, коли є й вхід через Google.
+    JoinCode,
 }
 
 /// Дія, яку сторінка перепитує на місці.
@@ -38,6 +40,10 @@ pub(crate) enum Ask {
     Disconnect(String),
     /// Прибрати доданий комп’ютер: id пристрою.
     RemoveComputer(String),
+    /// Додати цей комп’ютер до Claude на іншому комп’ютері акаунта.
+    AddHere { device: String, login: String },
+    SignOut,
+    DeleteAccount,
 }
 
 /// Що людина вже зробила під час налаштування; про це знає лише вона.
@@ -53,7 +59,7 @@ pub(crate) enum Mark {
 #[derive(Clone)]
 pub(crate) struct Page(Rc<PageState>);
 struct PageState {
-    open: Cell<[bool; 9]>,
+    open: Cell<[bool; 10]>,
     marks: Cell<[bool; 2]>,
     /// Програма, для якої показано команду локального сервера.
     agent: Cell<Agent>,

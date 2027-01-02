@@ -1,6 +1,7 @@
 # Вхід через Google: другий комп’ютер без коду в чаті
 
-Рішення користувача, 02.01.2027. Стан: проєкт, коду ще немає. Працює лише зі спільним сервером ([RELAY.md](RELAY.md#кілька-компютерів)).
+Рішення користувача, 02.01.2027. Стан: код є (воркер, програма, тести з підставним Google), але його не викладено, а Slicenv у
+Google ще не зареєстровано. Зі справжніми Google, claude.ai і двома комп’ютерами не перевірено. Працює лише зі спільним сервером ([RELAY.md](RELAY.md#кілька-компютерів)).
 
 ## Для людини
 
@@ -10,7 +11,7 @@
 - На першому комп’ютері теж треба один раз увійти в той самий акаунт. Порядок не важливий: перелік оновлюється сам.
 - Перший комп’ютер показує чинне сповіщення «До Claude додано комп’ютер …» з «Прибрати».
 - Код через чат (`add_computer`) лишається запасним способом без акаунта.
-- «Вийти» прибирає цей комп’ютер з акаунта, «Видалити акаунт» — увесь запис на сервері. Уже додані до Claude комп’ютери
+- «Вийти» прибирає цей комп’ютер з акаунта, «Видалити дані із сервера» — увесь запис на сервері (не акаунт Google, тому й назва така). Уже додані до Claude комп’ютери
   лишаються доданими, їх прибирають окремо, і вікно про це каже.
 
 ## Межі довіри
@@ -44,8 +45,75 @@
   ознакою у вітанні, старі програми її не бачать, нові працюють зі старим сервером.
 - Адреси Google у тестах підміняються; справжніх звернень до Google у тестах немає.
 
+## Шляхи й кадри
+
+| Шлях | Що робить |
+|---|---|
+| `GET /account/start?login=<пристрій>_<вхід>` | ставить cookie й веде до Google |
+| `GET /account/callback?state&code` | приймає відповідь Google, перевіряє `id_token`, повертає браузер на `http://127.0.0.1:<порт>/account?state&code` або `…&error=denied\|failed` |
+
+```text
+Slicenv ─ hello {account: true} ─▶ сервер ─ account {signed_in, computers: null}      лише коли вхід налаштовано
+Slicenv ─ account_begin {challenge, state, port} ─▶ account_login {state, login}      далі браузер: start → Google → callback → 127.0.0.1
+Slicenv ─ account_finish {code, verifier} ─▶ account {signed_in: true}
+Slicenv ─ account_list ─▶ account {computers: [{device, name, logins: [{id, client, host, state}]}]}
+Slicenv ─ account_add {device, login, grant} ─▶ grants, computers, account_added {grant, why}
+Slicenv ─ account_leave / account_delete ─▶ account {signed_in: false}
+          account_failed {act, why}; account_changed — перелік змінився, застосунок питає його знову
+```
+
+Код: `relay/src/signin.ts` (сторінки), `google.ts` (Google), `account.ts` (клас `Account` і вхід, що триває), розділ «вхід через Google» у
+`device.ts`; `crates/mcp/src/oauth/google.rs` (кадри й слухач), `crates/app/src/claude_account.rs` (вигляд).
+
+Уточнення до меж вище, ухвалені під час роботи:
+
+* **Cookie входу — окрема, `SameSite=Lax`.** З `Strict`, як у сторінки з кодом, браузер не надіслав би її, коли повертається з
+  Google. Форм на цих шляхах немає, тож печатка форми не потрібна: вхід до браузера прив’язують cookie і `state`.
+* **Додають до одного підключення Claude, а не до комп’ютера взагалі:** якщо на першому увійшли claude.ai і Claude Code, це два рядки.
+  Так само працює й `add_computer`.
+* Адреси повернення застосунок не називає, лише порт 1024–65535. Посилання для браузера він складає сам зі своєї адреси сервера.
+* Посилання з вигаданим id входу добових меж пристрою не витрачає, хоч id пристрою й не секрет.
+* Підпису `id_token` не перевіряємо: він приходить просто з `token_endpoint` за TLS, OpenID Connect Core 3.1.3.7 це дозволяє.
+* У переліку видно й комп’ютери без Claude, з поясненням: так зрозуміло, чому додати нема до чого.
+* Про новий комп’ютер решта чує лише тоді, коли він сам запам’ятав акаунт; запис, якого він не підтверджує, прибирають не раніше
+  ніж за хвилину. Інакше перелік, запитаний у цю мить, викидав би щойно доданий комп’ютер.
+* Перелік оновлюється і після додавання чи прибирання комп’ютера з Claude, і після відновлення зв’язку.
+* Покинутий вхід (Google відповів, а Slicenv закрили) стирає будильник пристрою, щойно мине строк коду.
+* `ACCOUNT_KEY` коротший за 32 символи — вхід вимкнено.
+
+## Як зареєструвати Slicenv у Google
+
+За довідкою Google станом на 02.01.2027 ([клієнти](https://support.google.com/cloud/answer/15549257),
+[аудиторія](https://support.google.com/cloud/answer/15549945), [бренд](https://support.google.com/cloud/answer/15549049)). Робить людина.
+Спершу викладіть воркер без налаштувань Google ([RELAY.md](RELAY.md#вхід-через-google)).
+
+1. [console.cloud.google.com](https://console.cloud.google.com/) → новий проєкт, наприклад `slicenv`.
+2. [Google Auth Platform](https://console.cloud.google.com/auth/overview) → **Get started**: назва `Slicenv`, пошта підтримки, **Audience — External**,
+   пошта для зв’язку. Не вибирайте **Personal**: змінити його потім не можна, а увійти зможете лише ви.
+3. **Branding**: домашня сторінка `https://slicenv.borys.app`, посилання на сторінку приватності, **Authorized domains** — `borys.app`.
+4. **Clients → Create client → Web application**. **Authorized redirect URIs** — рівно
+   `https://mcp.slicenv.borys.app/account/callback`. JavaScript origins лишіть порожніми.
+5. Скопіюйте **Client ID** і **Client secret** одразу: секрет Google показує лише раз. Загубили — **Add secret** на сторінці клієнта.
+6. **Data Access** не змінюйте: `openid` — не чутлива область, перевірки застосунку не потребує.
+7. **Audience → Publish app** (статус **In production**).
+8. **Branding → Verify branding**, потім **Publish branding**: доти на сторінці входу замість назви видно домен. Потрібна
+   сторінка приватності на тому самому домені, що й домашня, і підтверджений у Search Console домен. Вхід працює й без цього.
+
+Клієнт, яким пів року ніхто не користується, Google видаляє; за 30 днів попереджає листом. Зміни адрес діють через 5 хвилин — кілька годин.
+
+Секрети — на комп’ютері, з якого викладаєте воркер; значення команда питає сама, в історію термінала вони не потрапляють:
+
+```bash
+cd relay
+bunx wrangler secret put GOOGLE_CLIENT_SECRET
+openssl rand -hex 32 | bunx wrangler secret put ACCOUNT_KEY
+```
+
+`GOOGLE_CLIENT_ID` не секрет: впишіть його в `vars` у `wrangler.jsonc` і викладіть воркер [звичайною командою](RELAY.md#спільний-сервер-викладання).
+`ACCOUNT_KEY` більше не змінюйте: з новим ключем усі акаунти почнуться з порожнього. Зберігати його деінде не треба.
+
 ## Перед випуском
 
-- Людина реєструє Slicenv у Google Cloud (екран згоди, OAuth client типу Web, redirect `https://mcp.slicenv.borys.app/account/callback`).
+- Реєстрація в Google і секрети — [вище](#як-зареєструвати-slicenv-у-google).
 - Сторінка приватності: що саме зберігається і як видалити.
 - Проба двома справжніми комп’ютерами.

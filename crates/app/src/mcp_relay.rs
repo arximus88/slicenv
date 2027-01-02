@@ -32,6 +32,8 @@ pub struct State {
     pub token_pending: bool,
     /// Воркер щойно прийняв новий токен; вікно скаже про це людині.
     token_accepted: bool,
+    /// Вигаданий акаунт (`SLICENV_FAKE_ACCOUNT`): зв’язку немає, а показуємо, ніби є.
+    demo: bool,
 }
 
 fn credentials_path() -> PathBuf {
@@ -87,6 +89,11 @@ impl State {
     fn start_shared(&mut self, preferences: &Preferences, host: Arc<Switch>, cx: &mut Context<Agent>) -> anyhow::Result<()> {
         // Без зв’язку файл не створюється, але наявні підключення видно й можна відключити.
         if !preferences.mcp_relay_enabled && !Account::exists(&account_path()) {
+            return Ok(());
+        }
+        if let Some(account) = crate::claude_account::demo() {
+            self.account = Some(account);
+            self.demo = true;
             return Ok(());
         }
         let address = shared_server();
@@ -150,7 +157,7 @@ impl State {
     }
 
     pub(crate) fn connected(&self) -> bool {
-        self.link_state() == Some(mcp::relay::State::Connected)
+        self.demo || self.link_state() == Some(mcp::relay::State::Connected)
     }
 
     /// Воркер відповідає на підключення вже з новим хешем токена.

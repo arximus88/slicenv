@@ -65,4 +65,8 @@ export const HUB = {
   newPerIp: 30,
   newPerNet: 60,
   newTotal: 500,
+  /** Входів через Google за вікно: сторінок з адреси й мережі, початих — одним пристроєм. */
+  enterPerIp: 20,
+  enterPerNet: 60,
+  enterPerDevice: 10,
 } as const;

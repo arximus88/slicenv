@@ -870,6 +870,65 @@ async fn a_joined_computer_signs_its_results() {
     }
 }
 
+/// Вхід через Google у кадрах: застосунок каже, що вміє його, і розуміє кожну відповідь сервера.
+#[tokio::test]
+async fn the_account_frames_reach_the_account() {
+    use futures_util::StreamExt as _;
+    use mcp::{
+        oauth::{Account, Act, Answer, Place, Problem, Step, Words},
+        relay::{Address, State, start_shared},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = Address::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+    let account = Arc::new(Account::open(&dir.path().join("mcp-claude.json"), &address).unwrap());
+    let link = start_shared(address, account.clone(), host(dir.path(), true), &dir.path().join("u"), || {}).unwrap();
+    let (mut socket, headers) = accept(&listener).await;
+    let hello: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(hello["account"], true);
+    let credentials = mcp::relay::Credentials::load_or_create(&dir.path().join("own"), &Address::parse("wss://x.example").unwrap()).unwrap();
+    let mut worker = Worker::after_hello(listener, socket, headers, credentials, link);
+    // Сервер без входу мовчить, а кадр новішого сервера зв’язку не рве.
+    worker.send(json!({"t": "grants", "ids": []})).await;
+    worker.send(json!({"t": "account_of_the_future", "x": 1})).await;
+    assert!(!account.account_view().available);
+
+    worker.send(json!({"t": "account", "signed_in": false, "computers": null})).await;
+    wait(|| account.account_view().available).await;
+    assert!(account.sign_in(Words::default()).unwrap());
+    let begin = worker.frame().await;
+    let login = "0123456789abcdef0123456789abcdef_0123456789abcdef0123456789abcdef";
+    worker.send(json!({"t": "account_login", "state": begin["state"], "login": login, "expires_in": 300})).await;
+    wait(|| matches!(account.account_view().step, Some(Step::Browser { .. }))).await;
+    let link = account.take_link().unwrap();
+    assert!(link.starts_with("http://127.0.0.1:") && link.ends_with(&format!("/account/start?login={login}")), "{link}");
+    let back = format!("http://127.0.0.1:{}/account?state={}&code={}", begin["port"], begin["state"].as_str().unwrap(), "ab".repeat(32));
+    assert_eq!(reqwest::get(back).await.unwrap().status(), 200);
+    assert_eq!(worker.frame().await["t"], "account_finish");
+    worker.send(json!({"t": "account", "signed_in": true, "computers": null})).await;
+    assert_eq!(worker.frame().await, json!({"t": "account_list"}));
+    worker.send(json!({"t": "account", "signed_in": true, "computers": [
+        {"device": "d", "name": "Linux", "logins": [{"id": "l", "client": "Claude", "host": "claude.ai", "state": "free"},
+            {"id": "m", "client": "Claude", "host": "claude.ai", "state": "new-state"}]},
+        {"device": "e", "name": "Mac", "logins": null}]})).await;
+    wait(|| account.account_view().computers.is_some_and(|c| c.len() == 2)).await;
+    let computers = account.account_view().computers.unwrap();
+    assert_eq!(computers[0].logins.as_ref().unwrap()[1].state, Place::Unknown);
+    assert_eq!(computers[1].logins, None);
+    assert!(account.add_here("d", "l", Answer::Edit).unwrap());
+    let grant = worker.frame().await["grant"].clone();
+    worker.send(json!({"t": "grants", "ids": [grant]})).await;
+    worker.send(json!({"t": "account_added", "grant": grant, "why": null})).await;
+    assert_eq!(worker.frame().await, json!({"t": "account_list"}));
+    assert_eq!(account.take_added().as_deref(), Some("Linux"));
+    assert!(account.grants()[0].edit);
+    worker.send(json!({"t": "account_failed", "act": "list", "why": "failed"})).await;
+    wait(|| account.account_view().problem == Some((Act::List, Problem::Failed))).await;
+    worker.send(json!({"t": "account_changed"})).await;
+    assert_eq!(worker.frame().await, json!({"t": "account_list"}));
+    assert_eq!(worker.link.state(), State::Connected);
+}
+
 /// Вимкнений чи вичерпаний спільний сервер називає причину, а застосунок не стукає щохвилини.
 #[tokio::test]
 async fn the_shared_server_explains_a_refusal() {
