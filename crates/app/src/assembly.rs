@@ -317,25 +317,34 @@ impl Workspace {
             return;
         }
         self.renderer.set_cut_tint(None);
-        let plane = if self.cut_enabled {
-            self.scene_bounds().map(|(lo, hi)| {
-                let t = self.cut_position.read(cx).values().1 as f32 / 1000.0;
-                let height = lo[self.cut_axis] + (hi[self.cut_axis] - lo[self.cut_axis]) * t;
-                let mut p = [0.0; 4];
-                p[self.cut_axis] = 1.0;
-                p[3] = -height;
-                p
-            })
-        } else {
-            None
-        };
-        self.renderer.set_clip_plane(plane);
-        // Рамку рахуємо лише для ввімкненого перерізу: `zip` обчислює аргумент завжди.
-        self.renderer.set_section_plane(if self.cut_ghost {
-            plane.and_then(|p| Some((p, self.scene_bounds()?)))
-        } else {
-            None
+        let section = self.cut_enabled.then(|| self.section_bounds()).flatten().map(|bounds| {
+            let mut p = [0.0; 4];
+            p[self.cut_axis] = 1.0;
+            p[3] = -self.section_height(bounds, cx);
+            (p, bounds)
         });
+        self.renderer.set_clip_plane(section.map(|(plane, _)| plane));
+        if section.is_some() {
+            self.renderer.set_section_cap(self.section_solids());
+        }
+        self.renderer.set_section_guide(section.filter(|_| self.cut_ghost));
+    }
+
+    /// Межі «Вигляду у розрізі»: моделі активної пластини, а коли вона порожня — усі моделі.
+    fn section_bounds(&self) -> Option<(glam::Vec3, glam::Vec3)> {
+        let of = |index: usize| {
+            let offset = self.scene_offset(self.plates.get(index)?.number);
+            self.plate_mesh_bounds(index).map(|(lo, hi)| (lo + offset, hi + offset))
+        };
+        of(self.active_plate).or_else(|| {
+            (0..self.plates.len()).filter_map(of).reduce(|(a, b), (lo, hi)| (a.min(lo), b.max(hi)))
+        })
+    }
+
+    /// Координата площини розрізу на вибраній осі.
+    fn section_height(&self, (lo, hi): (glam::Vec3, glam::Vec3), cx: &gpui::App) -> f32 {
+        let t = self.cut_position.read(cx).values().1 as f32 / 1000.0;
+        lo[self.cut_axis] + (hi[self.cut_axis] - lo[self.cut_axis]) * t
     }
 
     pub fn open_part_kind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -616,10 +625,7 @@ pub fn cut_card(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::Any
                 }))),
         )
         .child(div().text_xs().text_color(zed().text_muted).child({
-            let t = ws.cut_position.read(cx).values().1 as f32 / 1000.0;
-            let height = ws.scene_bounds().map_or(0.0, |(lo, hi)| {
-                lo[ws.cut_axis] + (hi[ws.cut_axis] - lo[ws.cut_axis]) * t
-            });
+            let height = ws.section_bounds().map_or(0.0, |bounds| ws.section_height(bounds, cx));
             crate::tr_format!(
                 "{} = {height:.2} мм",
                 ["X", "Y", "Z"][ws.cut_axis]

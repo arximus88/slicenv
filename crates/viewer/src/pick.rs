@@ -11,7 +11,7 @@ use project::IndexedMesh;
 
 use crate::{
     Mesh,
-    measure::bvh::{Bvh, moller_trumbore, slab, triangle},
+    measure::bvh::{Bvh, crossing, moller_trumbore, slab, triangle},
 };
 
 /// Наскільки пікселів можна схибити повз дрібну чи тонку деталь.
@@ -20,6 +20,11 @@ const SLOP_PX: i32 = 4;
 const THIN_PX: f32 = 10.0;
 /// Сітку без готового BVH до цього розміру наведення перебирає повністю (частки мілісекунди).
 const SCAN_LIMIT: usize = 20_000;
+
+/// Напрямки, вздовж яких перевіряється, чи точка зрізу всередині тіла: навскіс до осей, щоб не
+/// йти вздовж граней і ребер. Вирішує більшість — одна дірка в сітці відповіді не міняє.
+const PROBES: [DVec3; 3] =
+    [DVec3::new(0.531, 0.262, 0.806), DVec3::new(-0.713, 0.587, 0.383), DVec3::new(0.219, -0.871, -0.439)];
 
 /// Початок і напрямок променя.
 pub type Ray = (DVec3, DVec3);
@@ -44,6 +49,26 @@ impl Source {
             Source::Indexed(mesh) => mesh.triangles.len(),
             Source::Soup(mesh) => mesh.positions.len() / 3,
         }
+    }
+
+    /// Вершини трикутника `i`; `None` — біті індекси.
+    pub(crate) fn triangle(&self, i: usize) -> Option<(DVec3, DVec3, DVec3)> {
+        match self {
+            Source::Indexed(mesh) => {
+                let face = mesh.triangles[i];
+                in_range(&face, mesh.positions.len()).then(|| triangle(&mesh.positions, face))
+            }
+            Source::Soup(mesh) => Some(triangle(&mesh.positions, soup_face(i as u32))),
+        }
+    }
+
+    /// [`PickMesh::winding`] без BVH.
+    fn winding(&self, (origin, dir): Ray) -> i32 {
+        (0..self.triangle_count())
+            .filter_map(|i| self.triangle(i))
+            .filter(|(a, b, c)| moller_trumbore(origin, dir, *a, *b, *c).is_some())
+            .map(|face| crossing(face, dir))
+            .sum()
     }
 
     /// Повний перебір — доки BVH ще не готовий.
@@ -108,6 +133,31 @@ impl PickMesh {
             Source::Soup(mesh) => self.bvh.raycast(&mesh.positions, faces?, origin, dir),
         }
         .map(|(_, t)| t)
+    }
+
+    /// Скільки разів сітка обгортає початок променя; 0 — він зовні.
+    fn winding(&self, (origin, dir): Ray) -> i32 {
+        let faces = self.faces.as_deref();
+        match &self.source {
+            Source::Indexed(mesh) => {
+                self.bvh.winding(&mesh.positions, faces.unwrap_or(&mesh.triangles), origin, dir)
+            }
+            Source::Soup(mesh) => faces.map_or(0, |faces| self.bvh.winding(&mesh.positions, faces, origin, dir)),
+        }
+    }
+
+    /// Трикутники, які може перетинати площина `dot(normal, p) + w = 0` (координати сітки).
+    pub(crate) fn crossing_plane(&self, normal: DVec3, w: f64, mut visit: impl FnMut((DVec3, DVec3, DVec3))) {
+        let faces = self.faces.as_deref();
+        match &self.source {
+            Source::Indexed(mesh) => {
+                let faces = faces.unwrap_or(&mesh.triangles);
+                self.bvh.crossing_plane(normal, w, |i| visit(triangle(&mesh.positions, faces[i as usize])));
+            }
+            Source::Soup(mesh) => {
+                self.bvh.crossing_plane(normal, w, |i| visit(triangle(&mesh.positions, soup_face(i))));
+            }
+        }
     }
 }
 
@@ -209,11 +259,26 @@ impl<K: Copy + PartialEq> Item<K> {
             None => (0., f64::INFINITY),
         };
         let local = self.local(ray, start);
+        // Промінь увійшов крізь площину перерізу всередині тіла: там зафарбований зріз.
+        if start > 0. && self.encloses(local.0) {
+            return Some(start);
+        }
         let t = match &self.shape {
             Shape::Ready(mesh) => mesh.raycast(local),
             Shape::Raw(source, _) => source.scan(local),
         }?;
         (start + t <= end).then_some(start + t)
+    }
+
+    /// Чи точка (у координатах сітки) всередині тіла.
+    fn encloses(&self, point: DVec3) -> bool {
+        let inside = |dir: &&DVec3| {
+            0 != match &self.shape {
+                Shape::Ready(mesh) => mesh.winding((point, **dir)),
+                Shape::Raw(source, _) => source.winding((point, **dir)),
+            }
+        };
+        PROBES.iter().filter(inside).count() * 2 > PROBES.len()
     }
 
     /// Чи проходить повз сферу сітки не далі, ніж `slop(t)`.
@@ -412,6 +477,32 @@ mod tests {
         assert_eq!(pick(&[low, high(true)], plane, down(0., 0.), true), Pick::Hit(1));
         assert_eq!(pick(&[high(false)], plane, down(0., 0.), true), Pick::Hit(2));
         assert_eq!(pick(&[high(true)], plane, down(0., 0.), true), Pick::Miss);
+    }
+
+    #[test]
+    fn section_face_is_picked_before_what_is_behind_it() {
+        let mut cache = PickCache::default();
+        let big = Source::Indexed(Arc::new(IndexedMesh::cuboid(DVec3::splat(40.))));
+        let small = cube(&mut cache);
+        for missing in cache.sync(vec![big.clone(), small.clone()]) {
+            cache.store(PickMesh::build(missing));
+        }
+        // Малий куб усередині великого; площина вище за малий.
+        let plane = Some([0., 0., 1., -30.]);
+        for cache in [&cache, &PickCache::default()] {
+            let mirrored = DAffine3::from_scale(DVec3::new(-1., 1., 1.));
+            for place in [DAffine3::IDENTITY, mirrored] {
+                let items = [
+                    Item::new(1, big.clone(), place, true, cache, || None).unwrap(),
+                    item(2, &small, DVec3::Z * 5., true, cache),
+                ];
+                assert_eq!(pick(&items, plane, down(1., 2.), true), Pick::Hit(1));
+                let (origin, dir) = down(1., 2.)(Vec2::ZERO).unwrap();
+                let z = surface_point(&items, plane, (origin, dir)).unwrap().z;
+                assert!((z - 30.).abs() < 1e-6, "{z}");
+                assert_eq!(pick(&items, plane, down(60., 0.), true), Pick::Miss);
+            }
+        }
     }
 
     #[test]

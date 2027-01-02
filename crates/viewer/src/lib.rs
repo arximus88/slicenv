@@ -41,6 +41,7 @@ pub use renderer::photo::{
     self, MAX_MATERIALS, MaterialTable, Pattern, PhotoMaterial, PhotoSettings, Preset, Stage,
     SupportView,
 };
+pub use renderer::section::cap::Solid;
 pub use renderer::{DRAG_MESH, FlatVertex, RenderedFrame, Renderer};
 pub use toolpath::{LOD_TOLERANCE, ToolpathGpuData, ToolpathInstance, ToolpathLod};
 

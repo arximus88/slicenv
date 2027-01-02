@@ -8,7 +8,7 @@
 use super::{COLOR_FORMAT, DEPTH_FORMAT, MeshVertex, SAMPLES, TRANSFORM_ATTRS};
 use bytemuck::{Pod, Zeroable};
 
-const DENSITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub(super) const DENSITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]

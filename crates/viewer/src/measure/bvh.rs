@@ -73,11 +73,57 @@ impl Bvh {
         origin: DVec3,
         dir: DVec3,
     ) -> Option<(u32, f64)> {
+        let mut best: Option<(u32, f64)> = None;
+        self.walk(verts, faces, origin, dir, |id, t, t_max| {
+            if t < *t_max {
+                *t_max = t;
+                best = Some((id, t));
+            }
+        });
+        best
+    }
+
+    /// Скільки разів поверхня обгортає точку `origin` (0 — точка зовні): усі перетини вздовж
+    /// `dir` зі знаком грані.
+    pub fn winding<V: Vertex>(&self, verts: &[V], faces: &[[u32; 3]], origin: DVec3, dir: DVec3) -> i32 {
+        let mut sum = 0;
+        self.walk(verts, faces, origin, dir, |id, _, _| sum += crossing(triangle(verts, faces[id as usize]), dir));
+        sum
+    }
+
+    /// Трикутники, чия рамка перетинає площину `dot(normal, p) + w = 0`.
+    pub fn crossing_plane(&self, normal: DVec3, w: f64, mut visit: impl FnMut(u32)) {
+        let mut stack: Vec<u32> = (!self.nodes.is_empty()).then_some(0).into_iter().collect();
+        while let Some(at) = stack.pop() {
+            let node = &self.nodes[at as usize];
+            let center = normal.dot((node.min + node.max) * 0.5) + w;
+            let reach = normal.abs().dot((node.max - node.min) * 0.5);
+            // Запас на округлення: точні знаки вершин перевіряє той, хто викликає.
+            if center.abs() > reach + 1e-9 * (1. + w.abs()) {
+                continue;
+            }
+            if node.count == 0 {
+                stack.extend([node.index, at + 1]);
+            } else {
+                let first = node.index as usize;
+                self.ids[first..first + node.count as usize].iter().for_each(|id| visit(*id));
+            }
+        }
+    }
+
+    /// Усі перетини променя ближче за межу, яку `hit` може зменшувати.
+    fn walk<V: Vertex>(
+        &self,
+        verts: &[V],
+        faces: &[[u32; 3]],
+        origin: DVec3,
+        dir: DVec3,
+        mut hit: impl FnMut(u32, f64, &mut f64),
+    ) {
         if self.nodes.is_empty() {
-            return None;
+            return;
         }
         let inv = DVec3::new(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
-        let mut best: Option<(u32, f64)> = None;
         let mut t_max = f64::INFINITY;
         let mut stack = [0u32; 64];
         let mut sp = 1usize;
@@ -98,17 +144,18 @@ impl Bvh {
                 let first = node.index as usize;
                 for &id in &self.ids[first..first + node.count as usize] {
                     let (a, b, c) = triangle(verts, faces[id as usize]);
-                    if let Some(t) = moller_trumbore(origin, dir, a, b, c)
-                        && t < t_max
-                    {
-                        t_max = t;
-                        best = Some((id, t));
+                    if let Some(t) = moller_trumbore(origin, dir, a, b, c) {
+                        hit(id, t, &mut t_max);
                     }
                 }
             }
         }
-        best
     }
+}
+
+/// Знак перетину грані променем: 1 — промінь виходить із тіла, −1 — входить.
+pub fn crossing((a, b, c): (DVec3, DVec3, DVec3), dir: DVec3) -> i32 {
+    if (b - a).cross(c - a).dot(dir) > 0. { 1 } else { -1 }
 }
 
 pub fn triangle<V: Vertex>(verts: &[V], f: [u32; 3]) -> (DVec3, DVec3, DVec3) {

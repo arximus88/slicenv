@@ -12,7 +12,7 @@ use std::ops::Range;
 use crate::{BED_SIZE, Camera, Mesh};
 
 #[path = "section.rs"]
-mod section;
+pub(crate) mod section;
 #[path = "plate_icons.rs"]
 pub(crate) mod plate_icons;
 #[path = "bed.rs"]
@@ -86,6 +86,8 @@ struct Targets {
     accum: Option<wgpu::TextureView>,
     /// Ціль накопичення рентгену; лише поки він увімкнений.
     density: Option<xray::Density>,
+    /// Ціль підрахунку обертів контуру зрізу; лише поки зріз є.
+    winding: Option<section::cap::Winding>,
 }
 
 /// Completed tightly packed BGRA8 sRGB frame. Dimensions belong to this submission,
@@ -182,8 +184,19 @@ pub struct Renderer {
     model_color: [f32; 4],
     clip_plane: Option<[f32; 4]>,
     cut_tint: Option<([f32; 4], glam::Vec3, glam::Vec3)>,
-    section_plane: Option<([f32; 4], (glam::Vec3, glam::Vec3))>,
+    section_plane: Option<(section::Style, [f32; 4], (glam::Vec3, glam::Vec3))>,
     section_mesh: Option<(wgpu::Buffer, u32)>,
+    /// Тонкий контур площини «Вигляду у розрізі».
+    section_outline: Option<(wgpu::Buffer, u32)>,
+    /// Зафарбований зріз (`set_section_cap`).
+    section_cap: Option<section::cap::Cap>,
+    /// Штриховка зрізу (`set_section_hatch`).
+    section_hatch: bool,
+    /// Пікселів кадру на точку екрана (`set_scale_factor`).
+    scale_factor: f32,
+    /// Створюються з першим зрізом.
+    cap_pipelines: Option<section::cap::Pipelines>,
+    bind_layout: wgpu::BindGroupLayout,
     modifiers: Option<(wgpu::Buffer, u32)>,
     /// Вибрана негативна частина чи модифікатор, видна й усередині моделі.
     modifier_xray: Option<(wgpu::Buffer, u32)>,
@@ -664,6 +677,12 @@ impl Renderer {
             cut_tint: None,
             section_plane: None,
             section_mesh: None,
+            section_outline: None,
+            section_cap: None,
+            section_hatch: true,
+            scale_factor: 1.,
+            cap_pipelines: None,
+            bind_layout,
             modifiers: None,
             modifier_xray: None,
             highlight: Vec::new(),
@@ -869,15 +888,45 @@ impl Renderer {
 
     /// Discard mesh fragments where `dot(plane.xyz, world) + plane.w > 0`.
     /// For a horizontal cut at Z=h use `[0., 0., 1., -h]`. None disables it.
-    /// This is a visual cutaway only: no geometry edits or caps; toolpaths are unaffected.
+    /// This is a visual cutaway only: no geometry edits; toolpaths are unaffected. The cut
+    /// face is filled separately, by [`Self::set_section_cap`]; None drops it too.
     /// Non-finite coefficients disable clipping.
     pub fn set_clip_plane(&mut self, plane: Option<[f32; 4]>) {
         self.clip_plane = plane.filter(|p| p.iter().all(|v| v.is_finite()));
+        if self.clip_plane.is_none() {
+            self.section_cap = None;
+        }
+    }
+
+    /// Зафарбовує зріз тіл площиною `set_clip_plane`: тіло виглядає суцільним, порожнини
+    /// лишаються. Незмінні площина й тіла нічого не перераховують. Без площини — нічого.
+    pub fn set_section_cap(&mut self, solids: Vec<section::cap::Solid>) {
+        let Some(plane) = self.clip_plane else {
+            return;
+        };
+        if self.section_cap.as_ref().is_some_and(|cap| cap.same(plane, &solids)) {
+            return;
+        }
+        let _s = crate::profile::Span::new("viewer::section_cap");
+        self.section_cap = Some(section::cap::Cap::new(&self.device, plane, solids));
+        if self.cap_pipelines.is_none() {
+            self.cap_pipelines = Some(section::cap::Pipelines::new(&self.device, &self.bind_layout));
+        }
     }
 
     /// Площина перерізу, якою зараз обрізано моделі: видно точки з `dot(plane, (p, 1)) ≤ 0`.
     pub fn clip_plane(&self) -> Option<[f32; 4]> {
         self.clip_plane
+    }
+
+    /// Легка штриховка зафарбованого зрізу, як у кресленні; типово ввімкнена.
+    pub fn set_section_hatch(&mut self, on: bool) {
+        self.section_hatch = on;
+    }
+
+    /// Масштаб екрана: скільки пікселів кадру в одній точці. Від нього — крок штриховки.
+    pub fn set_scale_factor(&mut self, scale: f32) {
+        self.scale_factor = if scale.is_finite() && scale > 0. { scale } else { 1. };
     }
 
     /// Прев’ю інструмента «Різання»: фрагменти моделі всередині рамки `bounds` над площиною
@@ -896,13 +945,25 @@ impl Renderer {
     /// when leaving Prepare; clipping alone never enables this guide. Identical
     /// plane/bounds inputs retain the existing GPU buffer.
     pub fn set_section_plane(&mut self, section: Option<([f32; 4], (glam::Vec3, glam::Vec3))>) {
+        self.set_guide(section.map(|(plane, bounds)| (section::Style::Cut, plane, bounds)));
+    }
+
+    /// Та сама напрямна для «Вигляду у розрізі»: тонкий контур і ледь помітна заливка.
+    pub fn set_section_guide(&mut self, section: Option<([f32; 4], (glam::Vec3, glam::Vec3))>) {
+        self.set_guide(section.map(|(plane, bounds)| (section::Style::View, plane, bounds)));
+    }
+
+    fn set_guide(&mut self, section: Option<(section::Style, [f32; 4], (glam::Vec3, glam::Vec3))>) {
         if self.section_plane == section {
             return;
         }
-        self.section_mesh = section.and_then(|(plane, bounds)| {
-            section::vertices(plane, bounds)
-                .map(|vertices| upload(&self.device, "section_plane", &vertices))
-        });
+        let (fill, outline) = match section {
+            Some((section::Style::Cut, plane, bounds)) => (section::vertices(plane, bounds), None),
+            Some((section::Style::View, plane, bounds)) => section::faint(plane, bounds).unzip(),
+            None => (None, None),
+        };
+        self.section_mesh = fill.map(|v| upload(&self.device, "section_plane", &v));
+        self.section_outline = outline.map(|v| upload(&self.device, "section_outline", &v));
         self.section_plane = section.filter(|_| self.section_mesh.is_some());
     }
 
@@ -1809,7 +1870,19 @@ impl Renderer {
             }
             _ => t.density = None,
         }
+        match self.cap_pipelines.as_ref().filter(|_| self.visible_cap().is_some()) {
+            Some(pipelines) if t.winding.is_none() => {
+                t.winding = Some(pipelines.winding(&self.device, width, height));
+            }
+            Some(_) => {}
+            None => t.winding = None,
+        }
         Ok(t)
+    }
+
+    /// Зріз, який потрапить у кадр.
+    fn visible_cap(&self) -> Option<&section::cap::Cap> {
+        self.section_cap.as_ref().filter(|cap| !cap.is_empty() && self.photo.is_none() && !self.ghost_models)
     }
 
     /// Вигляд рентгену: моделі мають колір філаменту й контури, лінії — нейтральну оболонку, а
@@ -1875,7 +1948,10 @@ impl Renderer {
             light_top: top.extend(0.0).to_array(),
             light_front: front.extend(0.0).to_array(),
             model_color: self.model_color,
-            clip_plane: self.clip_plane.unwrap_or([0.0; 4]),
+            // На мікрон нижче: грань моделі точно в площині перерізу не мерехтить крізь зріз.
+            clip_plane: self.clip_plane.map_or([0.0; 4], |[x, y, z, w]| {
+                [x, y, z, w + 1e-3 * glam::Vec3::new(x, y, z).length()]
+            }),
             cut_plane: self.cut_tint.map_or([0.0; 4], |t| t.0),
             cut_lo: self
                 .cut_tint
@@ -1890,7 +1966,8 @@ impl Renderer {
                     u32::from(self.flat_toolpath),
                     range.start,
                     range.end.min(total).saturating_sub(1),
-                    0,
+                    // Крок штриховки зрізу, пікселів кадру.
+                    if self.section_hatch { (9. * self.scale_factor).to_bits() } else { 0 },
                 ]
             },
         };
@@ -1904,6 +1981,10 @@ impl Renderer {
             self.encode_photo(state, &mut encoder, t, camera, photo);
         } else {
             let resolve_view = t.resolve.create_view(&Default::default());
+            let cap = self.visible_cap().zip(self.cap_pipelines.as_ref()).zip(t.winding.as_ref());
+            if let Some(((cap, pipelines), winding)) = cap {
+                pipelines.count(&mut encoder, winding, &self.bind_group, cap);
+            }
             // Рентген (не у «Фото») ділить кадр надвоє: між половинами — накопичення щільності.
             let xray = self.xray.as_ref().zip(t.density.as_ref());
             // `keep` — далі буде ще прохід, `load` — попередній уже намалював.
@@ -1964,6 +2045,9 @@ impl Renderer {
             for pipeline in passes {
                 self.draw_models(&mut pass, pipeline);
             }
+            if let Some(((cap, pipelines), winding)) = cap.filter(|_| xray.is_none()) {
+                pipelines.draw(&mut pass, winding, cap, false);
+            }
 
             // Кнопки пластини лежать на столі: знизу їх не видно, як і в Bambu Studio.
             if show_bed && !bed_last {
@@ -2002,6 +2086,9 @@ impl Renderer {
                 let mut shell = xray.begin(&mut encoder, density, &t.depth);
                 shell.set_bind_group(0, &self.bind_group, &[]);
                 self.draw_models(&mut shell, &xray.mesh);
+                if let Some(((cap, pipelines), winding)) = cap {
+                    pipelines.draw(&mut shell, winding, cap, true);
+                }
                 if let Some(tp) = self.toolpath.as_ref().filter(|_| !self.visible_instances().is_empty()) {
                     shell.set_pipeline(&xray.shell);
                     for (bind, vertices) in self.bead_draws(tp, self.visible_instances(), camera, height, false) {
@@ -2041,7 +2128,7 @@ impl Renderer {
                 pass.draw(0..*count, 0..1);
             }
 
-            for (buffer, count) in self.hover.iter().chain(&self.warnings).chain(&self.highlight) {
+            for (buffer, count) in self.section_outline.iter().chain(&self.hover).chain(&self.warnings).chain(&self.highlight) {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..*count, 0..1);
@@ -2362,6 +2449,7 @@ fn create_targets(device: &wgpu::Device, width: u32, height: u32, id: u64) -> Ta
         id,
         accum: None,
         density: None,
+        winding: None,
     }
 }
 
