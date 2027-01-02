@@ -477,6 +477,10 @@ mod tests {
         assert_eq!(pick(&[low, high(true)], plane, down(0., 0.), true), Pick::Hit(1));
         assert_eq!(pick(&[high(false)], plane, down(0., 0.), true), Pick::Hit(2));
         assert_eq!(pick(&[high(true)], plane, down(0., 0.), true), Pick::Miss);
+        // Той самий рівень, сховано нижній бік.
+        let flipped = Some([0., 0., -1., 20.]);
+        assert_eq!(pick(&[item(1, &source, DVec3::ZERO, true, &cache), high(true)], flipped, down(0., 0.), true), Pick::Hit(2));
+        assert_eq!(pick(&[item(1, &source, DVec3::ZERO, true, &cache)], flipped, down(0., 0.), true), Pick::Miss);
     }
 
     #[test]

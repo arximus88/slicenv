@@ -105,10 +105,12 @@ class App(strips.App):
     def overlays(self):
         return self.settle(.4)['overlays']
 
-    def button(self, index):
-        """Buttons under the cube, from the right: 0 — center of mass, 1 — names."""
-        x, y, w, _ = self.scene_box()
-        return x + w - 12 - 6 - 12 - 26 * index, y + 56 + 154 - 12
+    def mode(self, index):
+        """A line of the «Вигляд» menu by the cube: 3 — names, 4 — center of mass."""
+        x, y, w, h = self.settle(.3)['view']['menu_button']
+        self.press((x + w / 2, y + h / 2))
+        self.press((x + w - 90, y + h + 10 + 26 * index + 13))
+        self.key('Escape')
 
     def press(self, at):
         self.point(*at, .3)
@@ -138,7 +140,7 @@ def names(app):
     app.begin(path)
     app.away()
     assert app.overlays() == {'labels': False, 'balance': False, 'label_frames': []}
-    app.press(app.button(1))
+    app.mode(3)
     app.away()
     assert app.check_apart() >= 5
     app.look('all')
@@ -233,8 +235,8 @@ def speed(app):
     app.begin(project(app.models / 'a.3mf', [('Гвинт М6', rod(4, 25), crowd(256), {})]))
     for turned_on in (False, True):
         if turned_on:
-            app.press(app.button(1))
-            app.press(app.button(0))
+            app.mode(3)
+            app.mode(4)
         x, y, w, h = app.scene_box()
         seen = len(app.log.read_text(errors='replace'))
         for _ in range(3):

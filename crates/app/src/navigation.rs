@@ -1,10 +1,5 @@
 //! Camera-synchronized navigation cube: face/edge/corner snapping and orbit drag.
-use crate::ui::Raised as _;
-use crate::{
-    theme::zed,
-    ui::{self, IconName, Toggle as _},
-    workspace::Workspace,
-};
+use crate::{theme::zed, view_modes::ROW, workspace::{Page, Workspace}};
 use glam::{Vec2, Vec3};
 use gpui::{
     Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -14,9 +9,19 @@ use gpui::{
 use std::time::Instant;
 
 const SIZE: f32 = 132.;
-pub(crate) const HEIGHT: f32 = SIZE + 22.;
 /// Наскільки куб у нарізаному «Перегляді» нижче за місце під панеллю режимів: під рядком шару.
-pub(crate) const PREVIEW_DROP: f32 = 36.;
+const PREVIEW_DROP: f32 = 36.;
+/// Верх куба, коли над ним вільно: малюнок починається за 20 px від верху свого поля, тож від краю сцени
+/// до нього 12 px.
+const RAISED: f32 = -8.;
+/// Верх ряду без куба там само.
+const RAISED_ROW: f32 = 12.;
+/// Проміжок збоку до панелі над сценою, з якого куб починає опускатися під неї, і скільки px він
+/// проходить за кожен px зближення.
+const CLEAR: f32 = 12.;
+const SLIDE: f32 = 2.;
+/// Рядок шару, доки його ширина невідома.
+const LAYER_ROW: f32 = 400.;
 const CENTER: Vec2 = Vec2::new(66., 60.);
 const SCALE: f32 = 31.;
 /// Зрізи куба: грань тягнеться до `WIDE` уздовж осей, а сторона її зрізаного кута починається з `NARROW`.
@@ -435,30 +440,96 @@ impl Workspace {
     }
 }
 
+/// Де стоять куб і ряд режимів вигляду: відступи від верху й правого краю центру сторінки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Place {
+    pub top: f32,
+    pub right: f32,
+    cube: bool,
+    /// У зовсім вузькій сцені з ряду лишається саме меню.
+    menu_only: bool,
+}
+
+impl Place {
+    /// Куб (якщо його показано) разом із рядом.
+    pub(crate) fn height(&self) -> f32 {
+        ROW + if self.cube { SIZE } else { 0. }
+    }
+}
+
+/// Верх, коли до панелі над сценою збоку лишається `gap` px: `raised` — поруч із нею вільно, `lowered` —
+/// місце під нею. Між ними — плавно: під час зміни ширини вікна куб ковзає, а не стрибає.
+fn settle(gap: f32, raised: f32, lowered: f32) -> f32 {
+    lowered - ((gap - CLEAR) * SLIDE).clamp(0., lowered - raised)
+}
+
+/// Верх колонки завширшки `width` за `right` px від правого краю центру `room`. `bar` і `row` — як далеко
+/// від середини сягають панель режимів і рядок шару під нею.
+fn top(room: f32, right: f32, width: f32, raised: f32, bar: Option<f32>, row: Option<f32>) -> f32 {
+    let gap = |reach: f32| room / 2. - right - width - reach;
+    let under = crate::project_bar::BELOW;
+    let bar = bar.map_or(raised, |reach| settle(gap(reach), raised, under));
+    row.map_or(bar, |reach| bar.max(settle(gap(reach), raised, under + PREVIEW_DROP)))
+}
+
+/// `None` — у такій вузькій сцені їм нема місця: вони закрили б модель.
+pub(crate) fn place(ws: &Workspace) -> Option<Place> {
+    let room = ws.project_bar.room();
+    let prepare = ws.page == Page::Prepare;
+    let narrow = room < crate::ready::TINY;
+    if narrow && !prepare {
+        return None;
+    }
+    let cube = ws.preferences.navigation_cube && !narrow;
+    // Справа від куба в Preview — повзунок шарів; до нарізки його немає.
+    let framed = !prepare && ws.preview_framed();
+    let right = if framed { crate::strips::cube_right(room) } else { 12. };
+    let (width, raised) = if cube { (SIZE, RAISED) } else { (crate::view_modes::row_width(ws, narrow), RAISED_ROW) };
+    let bar = ws.shows_project_bar().then(|| {
+        let modes = Page::PROJECT_TABS.map(|p| crate::i18n::tr(p.title()));
+        crate::project_bar::reach(&[&modes[0], &modes[1]])
+    });
+    let row = framed.then(|| match ws.project_bar.row.get() {
+        0. => LAYER_ROW / 2.,
+        width => width / 2.,
+    });
+    Some(Place { top: top(room, right, width, raised, bar, row), right, cube, menu_only: narrow })
+}
+
+/// Куб навігації й ряд режимів вигляду під ним. Без куба ряд лишається: до розрізу іншої кнопки немає.
 pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
-    // У зовсім вузькій сцені кубові нема місця: він закрив би модель.
-    if !ws.preferences.navigation_cube || ws.project_bar.room() < crate::ready::TINY {
+    let place = place(ws);
+    let cube = if place.is_some_and(|p| p.cube) {
+        picture(cx)
+    } else {
         // Без куба політ камери рухає лише цей елемент.
         let entity = cx.entity();
         let tick = canvas(
             |_, _, _| (),
             move |_, (), window, cx| entity.update(cx, |this, cx| this.tick_navigation(window, cx)),
         );
-        return tick.absolute().size_0().into_any_element();
-    }
+        tick.absolute().size_0().into_any_element()
+    };
+    let Some(place) = place else { return cube };
+    div()
+        .absolute()
+        .top(px(place.top))
+        .right(px(place.right))
+        .flex()
+        .flex_col()
+        .items_end()
+        .child(cube)
+        .child(crate::view_modes::row(ws, place.menu_only, cx))
+        .into_any_element()
+}
+
+fn picture(cx: &mut Context<Workspace>) -> gpui::AnyElement {
     let entity = cx.entity();
-    let prepare = ws.page == crate::workspace::Page::Prepare;
-    // Справа від куба в Preview — повзунок шарів; до нарізки його немає.
-    let right = if prepare || !ws.preview_framed() { 12. } else { crate::strips::cube_right(ws.project_bar.room()) };
     div()
         .id("navigation-cube")
         .occlude()
-        .absolute()
-        // Під панеллю режимів і дій проєкту, а в нарізаному «Перегляді» — ще й під рядком шару.
-        .top(px(crate::project_bar::BELOW + if prepare || !ws.preview_framed() { 0. } else { PREVIEW_DROP }))
-        .right(px(right))
-        .w(px(SIZE))
-        .h(px(HEIGHT))
+        .flex_none()
+        .size(px(SIZE))
         .cursor_pointer()
         .on_mouse_down(
             MouseButton::Left,
@@ -643,61 +714,31 @@ pub fn cube(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
             .w(px(SIZE))
             .h(px(SIZE)),
         )
-        .child({
-            // Студія «Фото» темна в обох темах: іконки світлої теми на ній губилися б.
-            let photo = ws.photo_scene();
-            let on_dark = crate::theme::is_light() && photo;
-            let icon_color = if on_dark { gpui::white() } else { crate::theme::zed().text_muted };
-            div()
-                .absolute()
-                .bottom(px(-6.))
-                .right(px(0.))
-                .flex()
-                .gap(px(2.))
-                // Без тла значки світлої теми губилися на темному столі.
-                .when(!photo, |d| {
-                    d.p(px(2.)).rounded(px(8.)).border_1().border_color(crate::theme::zed().border).raised(ui::Layer::Bar)
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(crate::view_modes::buttons(ws, icon_color, cx))
-                .child(
-                    ui::icon_button("navigation-home", IconName::Box, "Ізометрія (0)").text_color(icon_color).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.set_view(-100., 35.);
-                            this.navigation.tween = None;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    ui::icon_button("navigation-fit", IconName::Focus, "Вписати (Z)").text_color(icon_color).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.zoom_to_fit();
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .when(prepare, |d| {
-                    let (labels, balance) = (ws.preferences.object_labels, ws.preferences.balance_marks);
-                    d.child(
-                        ui::icon_button("scene-labels", IconName::Tag, "Назви деталей")
-                            .toggled(labels)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_object_labels(cx))),
-                    )
-                    .child(
-                        ui::icon_button("scene-balance", IconName::Weight, "Центр мас і опора")
-                            .toggled(balance)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_balance_marks(cx))),
-                    )
-                })
-        })
         .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Над кубом вільно — він угорі; панель заходить у його колонку — він під нею; між ними без стрибка.
+    #[test]
+    fn cube_slides_under_the_bar_without_a_jump() {
+        let under = crate::project_bar::BELOW;
+        for (right, row) in [(12., None), (180., Some(190.))] {
+            let at = |room: f32| top(room, right, SIZE, RAISED, Some(140.), row);
+            let lowered = under + if row.is_some() { PREVIEW_DROP } else { 0. };
+            assert_eq!((at(520.), at(2400.)), (lowered, RAISED));
+            for room in 260..2400 {
+                let (a, b) = (at(room as f32), at(room as f32 + 1.));
+                assert!((0. ..=SLIDE).contains(&(a - b)), "{room}: {a} → {b}");
+                // Доки куб вище за низ панелі, збоку між ними лишається просвіт.
+                let gap = room as f32 / 2. - right - SIZE - 140.;
+                assert!(a >= under || gap >= CLEAR, "{room}: {a}, {gap}");
+            }
+        }
+        assert_eq!(top(300., 12., SIZE, RAISED, None, None), RAISED, "панелі немає");
+    }
 
     #[test]
     fn every_face_edge_and_corner_is_its_own_target() {

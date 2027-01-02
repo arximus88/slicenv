@@ -770,7 +770,7 @@ pub(crate) const ARRANGE_PRESETS: [(project::ArrangePreset, &str); 4] = [
     (project::ArrangePreset::LessMovement, "Менше переміщень"),
 ];
 
-/// Глобальна група: автоорієнтація, розкладка пластини, переріз. Показ негативних частин
+/// Глобальна група: автоорієнтація, розкладка пластини. Показ негативних частин
 /// і прев’ю віднімання — у заголовку панелі «Об’єкти» (`objects::visibility_toggles`).
 fn scene_tools(
     bar: gpui::Stateful<gpui::Div>,
@@ -785,20 +785,6 @@ fn scene_tools(
             .on_click(cx.listener(|this, _, window, cx| this.arrange_selection_or_plate(window, cx))),
         )
         .child(div().w(px(134.)).flex_none().child(ws.arrange_select.clone()))
-        .child(
-            // Не ножиці: вони скрізь означають нарізку.
-            ui::tool_button(
-                "tool-section",
-                IconName::SquareCenterlineDashedHorizontal,
-                if ws.cut_enabled { "Вийти з розрізу (Esc)" } else { "У розрізі: зазирнути всередину моделі" },
-            )
-            .toggled(ws.cut_enabled)
-            .inert(!ws.cut_enabled && !ws.has_objects())
-            .on_click(cx.listener(|this, _, _, cx| {
-                let on = !this.cut_enabled && this.has_objects();
-                this.set_section(on, cx);
-            })),
-        )
 }
 
 /// «1 об’єкт», «3 об’єкти», «5 об’єктів».

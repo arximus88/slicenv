@@ -2,7 +2,7 @@
 use crate::{
     jobs::JobKind,
     theme::zed,
-    ui::{self, IconName, PrimaryAction as _, Toggle as _},
+    ui::{self, IconName, PrimaryAction as _},
     widgets::ToastKind,
     workspace::{Page, Workspace},
 };
@@ -303,6 +303,7 @@ impl Workspace {
                     slider.set(0, max / 2, cx);
                 }
             });
+            self.face_section(cx);
         }
         self.dirty = true;
         cx.notify();
@@ -319,8 +320,10 @@ impl Workspace {
         self.renderer.set_cut_tint(None);
         let section = self.cut_enabled.then(|| self.section_bounds()).flatten().map(|bounds| {
             let mut p = [0.0; 4];
-            p[self.cut_axis] = 1.0;
-            p[3] = -self.section_height(bounds, cx);
+            // Рендерер ховає бік, куди дивиться нормаль.
+            let side = if self.cut_below { -1.0 } else { 1.0 };
+            p[self.cut_axis] = side;
+            p[3] = -side * self.section_height(bounds, cx);
             (p, bounds)
         });
         self.renderer.set_clip_plane(section.map(|(plane, _)| plane));
@@ -331,7 +334,7 @@ impl Workspace {
     }
 
     /// Межі «Вигляду у розрізі»: моделі активної пластини, а коли вона порожня — усі моделі.
-    fn section_bounds(&self) -> Option<(glam::Vec3, glam::Vec3)> {
+    pub(crate) fn section_bounds(&self) -> Option<(glam::Vec3, glam::Vec3)> {
         let of = |index: usize| {
             let offset = self.scene_offset(self.plates.get(index)?.number);
             self.plate_mesh_bounds(index).map(|(lo, hi)| (lo + offset, hi + offset))
@@ -342,7 +345,7 @@ impl Workspace {
     }
 
     /// Координата площини розрізу на вибраній осі.
-    fn section_height(&self, (lo, hi): (glam::Vec3, glam::Vec3), cx: &gpui::App) -> f32 {
+    pub(crate) fn section_height(&self, (lo, hi): (glam::Vec3, glam::Vec3), cx: &gpui::App) -> f32 {
         let t = self.cut_position.read(cx).values().1 as f32 / 1000.0;
         lo[self.cut_axis] + (hi[self.cut_axis] - lo[self.cut_axis]) * t
     }
@@ -548,90 +551,6 @@ impl Workspace {
             crate::widgets::focus_selected(&first, window, cx);
         }
     }
-}
-
-pub fn cut_card(ws: &Workspace, cx: &mut Context<Workspace>) -> Option<gpui::AnyElement> {
-    if !ws.cut_enabled {
-        return None;
-    }
-    let mut row = ui::scene_control("prepare-section-card")
-        .absolute()
-        .top(px(174.))
-        .right(px(12.))
-        .w(px(260.))
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .p(px(10.))
-        .rounded(px(8.))
-        .bg(zed().panel.opacity(0.96))
-        .border_1()
-        .border_color(zed().border);
-    let mut axes = div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .child(div().flex_1().text_xs().text_color(zed().text_muted).child(crate::i18n::tr("Напрямок")));
-    for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
-        axes = axes.child(
-            ui::ghost_button(("section-axis", axis), None, label)
-                .toggled(axis == ws.cut_axis)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.cut_axis = axis;
-                    this.dirty = true;
-                    cx.notify();
-                })),
-        );
-    }
-    row = row
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(crate::i18n::tr("Вигляд у розрізі")),
-                )
-                .child(
-                    ui::icon_button("section-close", IconName::X, "Вийти з розрізу (Esc)")
-                        .on_click(cx.listener(|this, _, _, cx| this.set_section(false, cx))),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(zed().text_muted)
-                .whitespace_normal()
-                .child(crate::i18n::tr("Показує, що всередині. Сама модель не змінюється.")),
-        )
-        .child(axes)
-        .child(ws.cut_position.clone())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .child(div().flex_1().min_w_0().text_sm().child(crate::i18n::tr("Показувати площину")))
-                .child(crate::widgets::switch("section-ghost", ws.cut_ghost).on_click(cx.listener(|this, _, _, cx| {
-                    this.cut_ghost = !this.cut_ghost;
-                    this.preferences.section_plane = this.cut_ghost;
-                    this.save_preferences(cx);
-                    this.dirty = true;
-                    cx.notify();
-                }))),
-        )
-        .child(div().text_xs().text_color(zed().text_muted).child({
-            let height = ws.section_bounds().map_or(0.0, |bounds| ws.section_height(bounds, cx));
-            crate::tr_format!(
-                "{} = {height:.2} мм",
-                ["X", "Y", "Z"][ws.cut_axis]
-            )
-        }));
-    Some(row.into_any_element())
 }
 
 impl Workspace {

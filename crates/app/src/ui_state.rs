@@ -78,6 +78,8 @@ impl Workspace {
             "navigation_drag": self.navigation_dragging(),
             "navigation_tween": self.navigation_animating(),
         });
+        // Ряд біля куба, меню «Вигляд»; `nav` — верх, правий відступ і висота куба з рядом.
+        state["view"] = self.view_state();
         // Накладки сцени: що ввімкнено, рамки підписів `[x, y, w, h]` і їхні деталі.
         state["overlays"] = json!({
             "labels": self.preferences.object_labels,

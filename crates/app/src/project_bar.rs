@@ -94,6 +94,12 @@ pub(crate) fn slot(x: f32, width: f32, modes: &[&str; 2]) -> Slot {
     Slot { centre: x + width / 2., half, density }
 }
 
+/// Наскільки далеко від середини центру сягає повний вигляд панелі. Стиснута вужча, але місце сусідам
+/// лишаємо за повним: інакше поріг стиснення смикав би їх під час зміни ширини вікна.
+pub(crate) fn reach(modes: &[&str; 2]) -> f32 {
+    estimated_width(Density::Full, modes) / 2.
+}
+
 /// Верх панелі від верху центру і її висота.
 const TOP: f32 = 8.;
 const HEIGHT: f32 = 34.;
@@ -113,6 +119,8 @@ pub(crate) struct BarState {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Ширина головної кнопки смуги готовності до нарізки: «Стоп» займає те саме місце.
     pub(crate) action: Rc<Cell<f32>>,
+    /// Найбільша ширина рядка шару під панеллю в цьому файлі; 0 — ще невідома.
+    pub(crate) row: Rc<Cell<f32>>,
 }
 
 impl BarState {

@@ -1229,6 +1229,17 @@ fn center(ws: &mut Workspace, cx: &mut Context<Workspace>) -> gpui::AnyElement {
     } else {
         (row, row_width)
     };
+    // Куб обходить рядок за найширшим його виглядом у цьому файлі: від шару до шару текст різної довжини,
+    // а куб має стояти.
+    let widest = if doubled {
+        LayerRow::NoHeight.width(&[&modes[0], &modes[1]], "", "", "")
+    } else {
+        let height = toolpath.layers.last().map(|l| crate::tr_format!("{:.2} мм", l.z)).unwrap_or_default();
+        let time = if preview.timed() { short_time(preview.total_time()) } else { String::new() };
+        let layers = crate::tr_format!("{to} з {count}", to = count, count = count);
+        LayerRow::Full.width(&[&modes[0], &modes[1]], &layers, &height, &format!("{time:>9}"))
+    };
+    ws.project_bar.row.set(widest);
     let layer_row = ui::scene_control("preview-layer-row")
         .flex()
         .flex_none()
