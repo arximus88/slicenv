@@ -74,6 +74,10 @@
       "label": "Número de boquillas del extrusor",
       "tooltip": "Número de boquillas del extrusor"
     },
+    "extruder_nozzle_stats": {
+      "label": "Estadísticas de boquillas del extrusor",
+      "tooltip": "Cantidad física de boquillas por extrusor, indexada por tipo de volumen de boquilla."
+    },
     "extruder_nozzle_volume_type": {
       "label": "Tipo de volumen de boquilla del extrusor",
       "tooltip": "Tipo de volumen de boquilla del extrusor"
@@ -117,6 +121,10 @@
     },
     "head_wrap_detect_zone": {
       "label": "Zona de detección de acumulación en el cabezal"
+    },
+    "high_precision_gcode": {
+      "label": "G-code de alta precisión (experimental)",
+      "tooltip": "Escribe X, Y, Z, I y J con 4 decimales en lugar de 3, y E con 6 en lugar de 5, para reducir errores de redondeo en el G-code. Con distancias E relativas, el error de redondeo de cada movimiento se acumula en el siguiente. Los soportes se retiran tras imprimir, por lo que mantienen la precisión estándar. Puede ayudar a estabilizar la extrusión con boquillas pequeñas (p. ej. 0,2 mm) y capas finas (p. ej. 0,08 mm o menos), donde cada movimiento extruye muy poco material y el redondeo influye más. El efecto depende mucho de lo bien calibrado que esté el resto del perfil y puede ser difícil de notar si no está bien ajustado. El archivo G-code crece alrededor de un 10 %, lo que puede ralentizar impresoras que procesan el G-code con lentitud."
     },
     "hole_coef_1": {
       "tooltip": "Coeficiente de orificio 1"
@@ -209,6 +217,10 @@
     "printer_model": {
       "tooltip": "Tipo de impresora"
     },
+    "roof_span": {
+      "label": "Nervios bajo la cara superior: hueco máximo",
+      "tooltip": "Da una cara superior lisa con muy poco relleno. Las primeras líneas sólidas pueden cruzar un hueco no más largo que este valor y, donde el relleno es más disperso, crecen nervios adicionales bajo la cara superior. 0 lo desactiva; 5 mm es un buen valor para empezar. Solo funciona con el patrón de relleno de rejilla. Este ajuste solo existe en el motor Blood y todavía no se ha probado en una impresora."
+    },
     "seam_slope_gap": {
       "sidetext": "mm/%"
     },
@@ -218,16 +230,12 @@
     "sub_top_surface_pattern": {
       "tooltip": "Patrón de líneas de la capa sólida que sostiene una superficie superior visible. Sus líneas pueden traslucirse y marcar la cara superior, por lo que un patrón monotónico da el resultado más liso. Toda el área sólida que alcanza una superficie superior usa este patrón, no solo la zona justo debajo."
     },
+    "travel_around": {
+      "label": "Distancia a otras piezas",
+      "tooltip": "La boquilla rodea a esta distancia las piezas y los soportes junto a los que solo pasa, para no golpear piezas altas ni bordes levantados. Donde no hay espacio, sigue pasando en línea recta por encima. 0 lo desactiva; 1,5 mm es un buen valor para empezar. La impresión tarda un poco más. Este ajuste solo existe en el motor Blood y todavía no se ha probado en una impresora."
+    },
     "wall_infill_order": {
       "label": "Orden de perímetros y relleno"
-    },
-    "extruder_nozzle_stats": {
-      "label": "Estadísticas de boquillas del extrusor",
-      "tooltip": "Cantidad física de boquillas por extrusor, indexada por tipo de volumen de boquilla."
-    },
-    "high_precision_gcode": {
-      "label": "G-code de alta precisión (experimental)",
-      "tooltip": "Escribe X, Y, Z, I y J con 4 decimales en lugar de 3, y E con 6 en lugar de 5, para reducir errores de redondeo en el G-code. Con distancias E relativas, el error de redondeo de cada movimiento se acumula en el siguiente. Los soportes se retiran tras imprimir, por lo que mantienen la precisión estándar. Puede ayudar a estabilizar la extrusión con boquillas pequeñas (p. ej. 0,2 mm) y capas finas (p. ej. 0,08 mm o menos), donde cada movimiento extruye muy poco material y el redondeo influye más. El efecto depende mucho de lo bien calibrado que esté el resto del perfil y puede ser difícil de notar si no está bien ajustado. El archivo G-code crece alrededor de un 10 %, lo que puede ralentizar impresoras que procesan el G-code con lentitud."
     }
   },
   "plain": {

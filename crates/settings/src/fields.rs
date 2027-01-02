@@ -88,12 +88,20 @@ impl Schema {
     }
 }
 
+/// Числа й перемикачі, яких профілі не перелічують, хоча рушій їх знає: без цього в редакторі
+/// їх не було б узагалі. Параметри Blood у профілях не трапляються ніколи.
+const MISSING_IN_PROFILES: &[&str] = &[
+    "roof_span", "travel_around", "counterbore_hole_bridging", "support_ironing", "support_ironing_pattern",
+    "support_ironing_flow", "support_ironing_spacing",
+];
+
 /// Текстові опції профілі часто пропускають, бо типове значення порожнє, а перевизначення —
 /// бо типово воно `nil`. Studio/Orca показують їх усе одно (зі значенням за замовчуванням).
 fn shows_default(schema: &Schema, key: &str, def: &OptionDef) -> bool {
     def.multiline
         || matches!(def.kind, OptionType::String | OptionType::Strings)
         || schema.is_filament_override(key)
+        || MISSING_IN_PROFILES.contains(&key)
 }
 
 impl EditablePreset<'_> {

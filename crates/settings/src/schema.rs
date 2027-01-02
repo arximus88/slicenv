@@ -389,6 +389,27 @@ impl Schema {
         )
     }
 
+    /// Параметри OrcaSlicer і ті, які має лише програма Blood власного рушія
+    /// ([`slicer::own_engine::BLOOD_ONLY`]): у профілях і в самому OrcaSlicer їх немає.
+    pub fn load_blood() -> Result<Self> {
+        let mut options: BTreeMap<String, OptionDef> =
+            serde_json::from_str(include_str!("../schema-orca/options.json"))?;
+        add_orca_legacy_filament_keys(&mut options);
+        options.extend(serde_json::from_str::<BTreeMap<String, OptionDef>>(include_str!("../schema-blood/options.json"))?);
+        let mut layout: BTreeMap<PresetType, Vec<Page>> =
+            serde_json::from_str(include_str!("../schema-orca/layout.json"))?;
+        for (key, after) in [("roof_span", "sparse_infill_pattern"), ("travel_around", "max_travel_detour_distance")] {
+            let mut groups = layout.values_mut().flatten().flat_map(|page| &mut page.groups);
+            let place = groups.find_map(|group| {
+                let line = group.lines.iter().position(|line| line.options.iter().any(|o| o == after))?;
+                Some((group, line + 1))
+            });
+            let (group, at) = place.with_context(|| format!("no {after} in the OrcaSlicer layout"))?;
+            group.lines.insert(at, Line { options: vec![key.into()] });
+        }
+        Self::build(options, layout)
+    }
+
     /// Українські джерела поля, від сильнішого до слабшого:
     /// 1. вивірений `uk` схеми (BambuStudio_uk.po, `tools/generate.py`);
     /// 2. каталог `.mo` установленого рушія (`fill_ukrainian`) — слова самого рушія

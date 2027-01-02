@@ -239,4 +239,13 @@ fn nothing_unsafe_leaves_the_own_engine() {
     // Рушій, який знає про зсув, такий принтер ріже.
     let engine = bench.engine("0.5.2", GOOD, GOOD);
     bench.slice(&engine, &cube(), machine("extruder_offset", json!(["0x2"]))).unwrap();
+
+    // Параметри, які має лише Blood, інша програма того самого пакета не отримує.
+    let own = || Overrides { process: one("roof_span", json!("5")), ..Default::default() };
+    bench.slice(&engine, &cube(), own()).unwrap();
+    assert!(!settings(&engine, "plate").unwrap().contains_key("roof_span"));
+    let blood = Engine { kind: EngineKind::Slicenv, path: engine.path.with_file_name("slicenv-preview") };
+    fs::copy(&engine.path, &blood.path).unwrap();
+    bench.slice(&blood, &cube(), own()).unwrap();
+    assert_eq!(settings(&blood, "plate").unwrap()["roof_span"], json!("5"));
 }

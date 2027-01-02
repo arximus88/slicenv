@@ -190,13 +190,18 @@ pub(crate) fn runtime_schema(
     if let Some(schema) = schemas.lock().unwrap().get(identity) {
         return Ok(*schema);
     }
-    // Власний рушій має ті самі параметри, що й OrcaSlicer, з якого бере профілі.
+    // Власний рушій має ті самі параметри, що й OrcaSlicer, з якого бере профілі; Blood — ще й свої.
+    let blood = engine.kind == EngineKind::Slicenv && Program::of(&engine.path) == Program::Blood;
     let engine = &engine.catalog()?;
-    let defaults = engine.export_defaults()?;
+    let mut defaults = engine.export_defaults()?;
     let mut schema = match engine.kind {
         EngineKind::Bambu => settings::Schema::load()?,
+        EngineKind::Orca if blood => settings::Schema::load_blood()?,
         EngineKind::Orca | EngineKind::Slicenv => settings::Schema::load_orca()?,
     };
+    if blood {
+        defaults.extend(slicer::own_engine::BLOOD_ONLY.map(|key| (key.to_owned(), schema.options[key].default.clone())));
+    }
     schema.options.retain(|key, _| defaults.contains_key(key));
     // Never offer a setting's new source default to an older executable.
     for (key, def) in &mut schema.options {
@@ -1462,7 +1467,7 @@ impl Workspace {
                         .when(engine.kind == EngineKind::Slicenv, |d| d.child(div().text_xs().text_color(z.text_muted).whitespace_normal()
                             .child(tr(match Program::of(&engine.path) {
                                 Program::Rattle => "Основний власний рушій. Друкує одним філаментом, профілі бере з OrcaSlicer.",
-                                Program::Blood => "Нарізає швидше, але вміє менше. На принтері ще не перевірений.",
+                                Program::Blood => "Нарізає швидше й має додаткові параметри. На принтері ще не перевірений.",
                             }))))
                         // «Встановлено Slicenv» під кожним рядком нічого не розрізняє.
                         .when(source != EngineSource::Managed, |d| d.child(div().text_xs().text_color(z.text_muted).truncate().child(source.text()))))

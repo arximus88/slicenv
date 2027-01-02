@@ -791,7 +791,7 @@ fn duration_json(d: Option<std::time::Duration>) -> Value {
 pub(crate) fn schemas() -> &'static [(&'static str, Schema)] {
     static SCHEMAS: OnceLock<Vec<(&'static str, Schema)>> = OnceLock::new();
     SCHEMAS.get_or_init(|| {
-        [("bambu", Schema::load()), ("orca", Schema::load_orca())]
+        [("bambu", Schema::load()), ("orca", Schema::load_orca()), ("blood", Schema::load_blood())]
             .into_iter()
             .filter_map(|(name, schema)| Some((name, schema.ok()?)))
             .collect()
@@ -1579,11 +1579,14 @@ impl Session {
         if let Some(schema) = self.schema {
             return Ok(schema);
         }
+        let blood = self.presets().ok().and_then(|p| p.engine.as_ref()).is_some_and(|e| {
+            e.kind == slicer::EngineKind::Slicenv && slicer::own_engine::Program::of(&e.path) == slicer::own_engine::Program::Blood
+        });
         let orca = self.presets().ok().is_some_and(|p| {
             p.engine.as_ref().map(|e| e.kind.profiles()).or(p.store.engine_kind())
                 == Some(slicer::EngineKind::Orca)
         });
-        let name = if orca { "orca" } else { "bambu" };
+        let name = if blood { "blood" } else if orca { "orca" } else { "bambu" };
         schemas()
             .iter()
             .find(|(n, _)| *n == name)

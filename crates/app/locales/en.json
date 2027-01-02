@@ -3277,7 +3277,6 @@
   "Модель нарізано експериментальним рушієм Slicenv Rattle. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.": "The model was sliced with the experimental Slicenv Rattle engine. Check the layers in Preview before printing and watch the start of the print at the printer.",
   "Модель нарізано рушієм Slicenv Blood, який ще не перевірено на принтері. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.": "The model was sliced with the Slicenv Blood engine, which has not been tested on a printer yet. Check the layers in Preview before printing and watch the start of the print at the printer.",
   "Основний власний рушій. Друкує одним філаментом, профілі бере з OrcaSlicer.": "Slicenv’s main engine. Prints with one filament and uses OrcaSlicer profiles.",
-  "Нарізає швидше, але вміє менше. На принтері ще не перевірений.": "Slices faster but supports fewer features. Not tested on a printer yet.",
   "Потрібен дозвіл": "Permission needed",
   "Claude нарізає": "Claude is slicing",
   "Claude змінює проєкт": "Claude is editing",
@@ -3301,5 +3300,6 @@
   "Перегляд проєкту": "Viewing the project",
   "щойно": "just now",
   "{minutes} хв тому": "{minutes} min ago",
-  "{hours} год тому": "{hours} h ago"
+  "{hours} год тому": "{hours} h ago",
+  "Нарізає швидше й має додаткові параметри. На принтері ще не перевірений.": "Slices faster and has extra settings. Not tested on a printer yet."
 }

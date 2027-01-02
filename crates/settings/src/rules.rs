@@ -142,6 +142,9 @@ pub fn option_state_with_context(
         infill,
     );
     let pattern = string("sparse_infill_pattern");
+    line(&["roof_span"], infill);
+    // Уже введене значення лишається доступним, щоб його можна було прибрати.
+    field(&["roof_span"], pattern == "grid" || number("roof_span") > 0.0);
     line(
         &["fill_multiline"],
         infill
@@ -356,6 +359,10 @@ pub fn option_state_with_context(
         ],
         tree,
     );
+    // Blood обмежує довжину мостів і під прямими підтримками.
+    if preset.schema().options.contains_key("roof_span") {
+        line(&["max_bridge_length"], tree || flag("bridge_no_support"));
+    }
     line(
         &["support_critical_regions_only"],
         tree && support_type.ends_with("(auto)"),
@@ -401,7 +408,8 @@ pub fn option_state_with_context(
     );
     let iron_support = number("raft_layers") > 1.0
         || (flag("enable_support") && number("support_interface_top_layers") > 0.0);
-    field(&["enable_support_ironing"], iron_support);
+    // У Bambu Studio й OrcaSlicer той самий перемикач зветься по-різному.
+    field(&["enable_support_ironing", "support_ironing"], iron_support);
     line(
         &[
             "support_ironing_pattern",
@@ -411,7 +419,7 @@ pub fn option_state_with_context(
             "support_ironing_direction",
             "support_ironing_inset",
         ],
-        iron_support && flag("enable_support_ironing"),
+        iron_support && (flag("enable_support_ironing") || flag("support_ironing")),
     );
     field(&["standby_temperature_delta"], flag("ooze_prevention"));
 

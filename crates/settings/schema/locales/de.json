@@ -75,6 +75,10 @@
       "label": "Düsenanzahl pro Extruder",
       "tooltip": "Düsenanzahl pro Extruder"
     },
+    "extruder_nozzle_stats": {
+      "label": "Extruder-Düsenstatistik",
+      "tooltip": "Anzahl physischer Düsen pro Extruder, aufgeschlüsselt nach Düsenvolumentyp."
+    },
     "extruder_nozzle_volume_type": {
       "label": "Extruder-Düsenvolumentyp",
       "tooltip": "Extruder-Düsenvolumentyp"
@@ -210,6 +214,10 @@
     "printer_model": {
       "tooltip": "Druckertyp"
     },
+    "roof_span": {
+      "label": "Rippen unter der Oberseite: größte Lücke",
+      "tooltip": "Ergibt eine glatte Oberseite bei sehr geringer Füllung. Die ersten massiven Linien dürfen eine Lücke überspannen, die nicht länger als dieser Wert ist; wo die Füllung weiter auseinanderliegt, wachsen unter der Oberseite zusätzliche Rippen. 0 schaltet die Funktion aus; 5 mm sind ein guter Anfangswert. Wirkt nur mit dem Füllmuster „Gitter“. Diese Einstellung gibt es nur in der Engine Blood, und sie wurde noch auf keinem Drucker getestet."
+    },
     "seam_slope_gap": {
       "sidetext": "mm/%"
     },
@@ -219,12 +227,12 @@
     "sub_top_surface_pattern": {
       "tooltip": "Linienmuster der massiven Schicht, die eine sichtbare Oberseite trägt. Ihre Linien können durchdrücken und die Oberseite zeichnen, daher liefert ein monotones Muster das glatteste Ergebnis. Der gesamte massive Bereich, den eine Oberseite erreicht, nutzt dieses Muster, nicht nur der Bereich direkt darunter."
     },
+    "travel_around": {
+      "label": "Abstand zu anderen Teilen",
+      "tooltip": "In diesem Abstand umfährt die Düse Teile und Stützen, an denen sie nur vorbeikommt, damit sie nicht an hohe Teile oder hochgebogene Kanten stößt. Wo kein Platz ist, fährt sie weiterhin geradeaus darüber. 0 schaltet die Funktion aus; 1,5 mm sind ein guter Anfangswert. Der Druck dauert etwas länger. Diese Einstellung gibt es nur in der Engine Blood, und sie wurde noch auf keinem Drucker getestet."
+    },
     "wall_infill_order": {
       "label": "Reihenfolge von Wand und Füllung"
-    },
-    "extruder_nozzle_stats": {
-      "label": "Extruder-Düsenstatistik",
-      "tooltip": "Anzahl physischer Düsen pro Extruder, aufgeschlüsselt nach Düsenvolumentyp."
     }
   },
   "plain": {

@@ -152,6 +152,43 @@ fn the_own_engine_prints_what_orca_would() {
         assert!(gcode(&mine.gcode_3mf, plate).contains("; CONFIG_BLOCK_START"));
     }
 
+    // Параметри, яких профілі не перелічують, доходять до рушія; своїх параметрів Blood не бачать інші.
+    let values = serde_json::json!({
+        "sparse_infill_pattern": "grid", "sparse_infill_density": "5%", "roof_span": "5", "travel_around": "1.5",
+        "enable_support": "1", "support_type": "normal(auto)", "bridge_no_support": "1", "max_bridge_length": "10",
+        "counterbore_hole_bridging": "partiallybridge", "support_ironing": "1",
+    });
+    let values = values.as_object().unwrap();
+    let sliced = |engine: &Engine, without: &[&str]| {
+        let process = values.iter().filter(|(key, _)| !without.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let overrides = Overrides { process, ..Default::default() };
+        let request = SliceRequest { input: input.clone(), plate: 2, allow_newer_file: false, selection: selection.clone(), overrides };
+        let out = slicer::slice_with_engine(engine, &store, &request).unwrap();
+        let ignored = out.warnings.iter().flat_map(|w| match w {
+            SliceWarning::Ignored { keys, .. } => keys.clone(),
+            _ => Vec::new(),
+        });
+        (ignored.filter(|key| values.contains_key(key)).collect::<Vec<_>>(), gcode(&out.gcode_3mf, 2))
+    };
+    let blood = slicer::own_engine::Program::of(&own.path) == slicer::own_engine::Program::Blood;
+    let (ignored, all) = sliced(&own, &[]);
+    eprintln!("не враховано: {ignored:?}");
+    for key in slicer::own_engine::BLOOD_ONLY {
+        assert!(!ignored.iter().any(|k| k == key));
+        assert_eq!(all.contains(&format!("; {key} = ")), blood, "{key}");
+        let moves = |gcode: &str| gcode.lines().filter(|l| !l.starts_with(';')).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(moves(&all) != moves(&sliced(&own, &[key]).1), blood, "{key} змінює рух лише в Blood");
+    }
+    if blood {
+        assert_eq!(ignored, Vec::<String>::new());
+    }
+    // Проєкт, збережений з Blood, нарізається і в OrcaSlicer.
+    let mut saved = Project::load(&input).unwrap();
+    saved.config.extend(values.clone());
+    saved.config.insert("different_settings_to_system".into(), serde_json::json!(["roof_span;travel_around", "", ""]));
+    saved.save_3mf(&input).unwrap();
+    slice(&orca, 1);
+
     // Дві деталі можна пропускати окремо, і номери — від тих самих копій; на пластині з однією міток немає.
     let (lo, hi) = ([0.0; 2], [256.0; 2]);
     for (plate, count) in [(1, 0), (2, 2)] {
@@ -193,6 +230,10 @@ fn the_own_engine_prints_what_orca_would() {
     };
     // Чого рушій не враховує, він називає сам.
     for (key, value) in [("ironing_type", "top"), ("combine_brims", "1")] {
+        // Blood прасує верх із 0.5.14.
+        if blood && key == "ironing_type" {
+            continue;
+        }
         let limits = with(key, value);
         assert!(limits.iter().any(|l| !l.stops && l.keys.iter().any(|k| k == key)), "{key}: {limits:?}");
     }

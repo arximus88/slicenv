@@ -53,6 +53,9 @@ impl AssetSource for Assets {
             "window/close.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../assets/window/close.svg"
             )))),
+            "agents/claude.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/agents/claude.svg"
+            )))),
             "agents/claudecode.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../assets/agents/claudecode.svg"
             )))),

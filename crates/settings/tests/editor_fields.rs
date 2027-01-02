@@ -149,3 +149,52 @@ fn compatible_lists_edit_one_name_per_line() {
     preset.set("compatible_printers", parse_list(&text)).unwrap();
     assert_eq!(preset.value("compatible_printers"), Some(&names));
 }
+
+/// Параметри Blood і ті, яких профілі OrcaSlicer не перелічують: їх видно й можна змінити.
+#[test]
+fn settings_missing_in_profiles_can_be_turned_on() {
+    let (orca, blood) = (Schema::load_orca().unwrap(), Schema::load_blood().unwrap());
+    assert!(slicer::own_engine::BLOOD_ONLY.iter().all(|key| !orca.options.contains_key(*key) && blood.owner(key) == Some(PresetType::Process)));
+    assert_eq!(blood.options.len(), orca.options.len() + slicer::own_engine::BLOOD_ONLY.len());
+    // Як у профілі A1: міст і підтримки є, решти ключів немає.
+    let values = base(&[
+        ("sparse_infill_density", json!("15%")),
+        ("sparse_infill_pattern", json!("crosshatch")),
+        ("enable_support", json!("1")),
+        ("support_type", json!("tree(auto)")),
+        ("support_interface_top_layers", json!("2")),
+        ("bridge_no_support", json!("0")),
+        ("max_bridge_length", json!("0")),
+    ]);
+    let mut preset = EditablePreset::new(&blood, PresetType::Process, "0.20mm Standard @BBL A1", values.clone());
+    for key in ["roof_span", "travel_around", "counterbore_hole_bridging", "support_ironing", "max_bridge_length"] {
+        assert!(preset.is_shown(key, true) && !preset.is_shown(key, false), "{key}");
+    }
+    // Ребра ростуть лише в сітці; введене раніше значення можна прибрати й з іншим малюнком.
+    assert!(!preset.is_enabled("roof_span"));
+    preset.set("sparse_infill_pattern", json!("grid")).unwrap();
+    assert!(preset.is_enabled("roof_span"));
+    preset.set("roof_span", json!("5")).unwrap();
+    preset.set("sparse_infill_pattern", json!("gyroid")).unwrap();
+    assert!(preset.is_enabled("roof_span"));
+    assert!(preset.set("roof_span", json!("101")).is_err() && preset.set("travel_around", json!("51")).is_err());
+
+    assert!(!preset.is_shown("support_ironing_flow", true));
+    preset.set("support_ironing", json!("1")).unwrap();
+    assert!(preset.is_shown("support_ironing_flow", true));
+
+    // Прямі підтримки: довжина мостів має сенс, лише коли мости без підтримок.
+    let mut theirs = EditablePreset::new(&orca, PresetType::Process, "0.20mm Standard @BBL A1", values);
+    for preset in [&mut preset, &mut theirs] {
+        preset.set("support_type", json!("normal(auto)")).unwrap();
+        assert!(preset.is_shown("bridge_no_support", true) && !preset.is_shown("max_bridge_length", true));
+        preset.set("bridge_no_support", json!("1")).unwrap();
+    }
+    assert!(preset.is_shown("max_bridge_length", true) && !theirs.is_shown("max_bridge_length", true));
+    for locale in [settings::Locale::Uk, settings::Locale::De, settings::Locale::ZhCn] {
+        for key in slicer::own_engine::BLOOD_ONLY {
+            let def = &blood.options[key];
+            assert!(def.label(locale) != def.label && def.tooltip(locale) != def.tooltip, "{locale:?}: {key}");
+        }
+    }
+}

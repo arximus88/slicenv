@@ -25,6 +25,11 @@ use crate::{
 /// Коротка правка інакше лише блимнула б.
 const LINGER: Duration = Duration::from_secs(2);
 
+/// Знак Claude його власного кольору.
+fn logo(size: f32) -> gpui::Svg {
+    gpui::svg().path("agents/claude.svg").flex_none().size(px(size)).text_color(gpui::rgb(0xd97757))
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     open: bool,
@@ -188,7 +193,7 @@ impl Workspace {
             .when(shown == Shown::Asks, |d| d.bg(z.warning.opacity(0.14)).text_color(z.text))
             .when(self.claude.open, |d| d.bg(z.element_selected))
             .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().inset_0())
-            .child(ui::icon(IconName::Sparkles))
+            .child(logo(16.))
             .child(mark)
             .children(label.filter(|_| roomy).map(crate::i18n::tr))
             .tooltip(move |window, cx| ui::Tooltip::new(tip.clone()).build(window, cx))
@@ -291,12 +296,16 @@ impl Workspace {
                 }
             }))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Claude · {title}")))
-                    .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(text)),
+                div().flex().items_start().gap(px(10.)).child(logo(28.)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Claude · {title}")))
+                        .child(div().text_xs().text_color(z.text_muted).whitespace_normal().child(text)),
+                ),
             )
             .children(project.map(|name| fact("Проєкт", name)))
             .children(last.map(|last| fact("Остання дія", last)))

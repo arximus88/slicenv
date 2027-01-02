@@ -72,6 +72,10 @@
       "label": "Quantidade de bicos da extrusora",
       "tooltip": "Quantidade de bicos da extrusora"
     },
+    "extruder_nozzle_stats": {
+      "label": "Estatísticas de bicos da extrusora",
+      "tooltip": "Quantidade física de bicos por extrusora, indexada por tipo de volume do bico."
+    },
     "extruder_nozzle_volume_type": {
       "label": "Tipo de volume de bico da extrusora",
       "tooltip": "Tipo de volume de bico da extrusora"
@@ -116,6 +120,10 @@
     },
     "head_wrap_detect_zone": {
       "label": "Zona de detecção de acúmulo no bico"
+    },
+    "high_precision_gcode": {
+      "label": "G-code de alta precisão (experimental)",
+      "tooltip": "Grava X, Y, Z, I e J com 4 casas decimais em vez de 3, e E com 6 em vez de 5, para reduzir erros de arredondamento no G-code. Com distâncias E relativas, o erro de arredondamento de cada movimento também é compensado no movimento seguinte. Suportes são removidos após a impressão, então mantêm a precisão padrão. Isso pode ajudar a estabilizar a extrusão com bicos pequenos (ex.: 0,2 mm) e camadas finas (ex.: 0,08 mm ou menos), onde cada movimento extruda tão pouco material que os erros de arredondamento pesam mais. O efeito depende muito de quão bem o restante das configurações está ajustado e pode ser difícil de notar sem um perfil bem calibrado. O arquivo G-code fica cerca de 10% maior, o que pode deixar mais lentas impressoras que interpretam G-code devagar."
     },
     "hole_coef_1": {
       "tooltip": "hole_coef_1"
@@ -202,6 +210,10 @@
     "printer_model": {
       "tooltip": "Tipo da impressora"
     },
+    "roof_span": {
+      "label": "Nervuras sob o topo: maior vão",
+      "tooltip": "Deixa o topo liso mesmo com pouco preenchimento. As primeiras linhas sólidas podem atravessar um vão de até este valor e, onde o preenchimento é mais esparso, nervuras extras crescem sob o topo. 0 desativa; 5 mm é um bom valor inicial. Funciona apenas com o padrão de preenchimento em grade. Só o motor Blood tem este ajuste, e ele ainda não foi testado em uma impressora."
+    },
     "seam_slope_gap": {
       "sidetext": "mm/%"
     },
@@ -212,16 +224,12 @@
     "sub_top_surface_pattern": {
       "tooltip": "Padrão de linha da camada sólida que sustenta uma superfície superior visível. Suas linhas podem transparecer e marcar o topo, por isso um padrão monotônico dá o resultado mais liso. Toda a área sólida alcançada por uma superfície superior usa este padrão, não apenas a parte diretamente abaixo dela."
     },
+    "travel_around": {
+      "label": "Distância de outras peças",
+      "tooltip": "O bico contorna a esta distância as peças e os suportes pelos quais apenas passa, para não esbarrar em peças altas nem em bordas levantadas. Onde não há espaço, ele continua passando em linha reta por cima. 0 desativa; 1,5 mm é um bom valor inicial. A impressão demora um pouco mais. Só o motor Blood tem este ajuste, e ele ainda não foi testado em uma impressora."
+    },
     "wall_infill_order": {
       "label": "Ordem de paredes e preenchimento"
-    },
-    "extruder_nozzle_stats": {
-      "label": "Estatísticas de bicos da extrusora",
-      "tooltip": "Quantidade física de bicos por extrusora, indexada por tipo de volume do bico."
-    },
-    "high_precision_gcode": {
-      "label": "G-code de alta precisão (experimental)",
-      "tooltip": "Grava X, Y, Z, I e J com 4 casas decimais em vez de 3, e E com 6 em vez de 5, para reduzir erros de arredondamento no G-code. Com distâncias E relativas, o erro de arredondamento de cada movimento também é compensado no movimento seguinte. Suportes são removidos após a impressão, então mantêm a precisão padrão. Isso pode ajudar a estabilizar a extrusão com bicos pequenos (ex.: 0,2 mm) e camadas finas (ex.: 0,08 mm ou menos), onde cada movimento extruda tão pouco material que os erros de arredondamento pesam mais. O efeito depende muito de quão bem o restante das configurações está ajustado e pode ser difícil de notar sem um perfil bem calibrado. O arquivo G-code fica cerca de 10% maior, o que pode deixar mais lentas impressoras que interpretam G-code devagar."
     }
   },
   "plain": {

@@ -111,6 +111,9 @@ impl Program {
     }
 }
 
+/// Параметри, які знає лише Blood: в OrcaSlicer, а отже і в профілях, їх немає.
+pub const BLOOD_ONLY: [&str; 2] = ["roof_span", "travel_around"];
+
 /// «0.5.13 · Blood»: сам номер в обох програм однаковий.
 pub fn versioned(path: &Path, version: &str) -> String {
     let number = version.split(" · ").next().unwrap_or_default().trim();
@@ -274,6 +277,7 @@ fn defaults(orca: &Engine) -> Result<Map<String, Value>> {
 /// правками, а зверху — значення пластини й ті, що однакові в усіх її об’єктів.
 fn settings(
     orca: &Engine,
+    program: Program,
     store: &PresetStore,
     selection: &Selection,
     overrides: &Overrides,
@@ -298,6 +302,9 @@ fn settings(
     all.extend(config);
     all.extend(profiles);
     crate::normalize_orca_config(&mut all);
+    if program != Program::Blood {
+        all.retain(|key, _| !BLOOD_ONLY.contains(&key.as_str()));
+    }
     all.insert("curr_bed_type".into(), json!(selection.bed_type));
     if let Some(plate) = project.plates.iter().find(|p| p.index == plate) {
         if let Some(bed) = &plate.bed_type {
@@ -525,7 +532,7 @@ pub fn review(
     plate: u32,
     cancellation: &SliceCancellation,
 ) -> Result<Vec<Limit>> {
-    let settings = settings(&engine.catalog()?, store, selection, overrides, project, plate)?;
+    let settings = settings(&engine.catalog()?, Program::of(&engine.path), store, selection, overrides, project, plate)?;
     limits(engine, &settings, project, plate, cancellation)
 }
 
@@ -927,7 +934,7 @@ pub(crate) fn slice(
     let info = engine.probe_cancellable(cancellation)?;
     cancellation.set_stage("Processing");
     let mut project = Project::load(&request.input)?;
-    let settings = settings(&orca, store, &request.selection, &request.overrides, &project, request.plate)?;
+    let settings = settings(&orca, Program::of(&engine.path), store, &request.selection, &request.overrides, &project, request.plate)?;
     if crate::cli::is_stl(&request.input)
         && let Some((lo, hi)) = bed(&settings.all)
     {

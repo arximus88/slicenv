@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn own_files_name_existing_options() {
-        let (bambu, orca) = (Schema::load().unwrap(), Schema::load_orca().unwrap());
+        let (bambu, orca) = (Schema::load().unwrap(), Schema::load_blood().unwrap());
         for locale in FOREIGN {
             let own: Own = serde_json::from_str(source(locale).unwrap().own).unwrap();
             for key in own.options.keys().chain(own.plain.keys()) {

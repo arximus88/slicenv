@@ -46,6 +46,9 @@
     "effect_uk": "Чи триматиметься деталь: тепліший стіл — краще зчеплення, загарячий псує низ.",
     "effect_en": "Bed adhesion: a warmer bed holds better, too hot spoils the underside."
   },
+  "counterbore_hole_bridging": {
+    "label_uk": "Мости в отворах під головку гвинта"
+  },
   "default_acceleration": {
     "effect_uk": "Час і якість: більше — швидше, але на кутах можливі хвилі.",
     "effect_en": "Time and quality: higher is faster but may leave ripples at corners."
@@ -291,6 +294,18 @@
   },
   "support_interface_not_for_body": {
     "label_uk": "Не брати філамент інтерфейсу для основи"
+  },
+  "support_ironing": {
+    "label_uk": "Прасувати верх підтримок"
+  },
+  "support_ironing_flow": {
+    "label_uk": "Потік прасування"
+  },
+  "support_ironing_pattern": {
+    "label_uk": "Малюнок прасування"
+  },
+  "support_ironing_spacing": {
+    "label_uk": "Крок прасування"
   },
   "support_object_first_layer_gap": {
     "label_uk": "Проміжок до моделі на першому шарі"

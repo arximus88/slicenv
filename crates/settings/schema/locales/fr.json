@@ -74,6 +74,10 @@
       "label": "Nombre de buses de l’extrudeur",
       "tooltip": "Nombre de buses de l’extrudeur"
     },
+    "extruder_nozzle_stats": {
+      "label": "Statistiques des buses de l’extrudeur",
+      "tooltip": "Nombre de buses physiques par extrudeur, classé par type de volume de buse."
+    },
     "extruder_nozzle_volume_type": {
       "label": "Type de volume de buse de l’extrudeur",
       "tooltip": "Type de volume de buse de l’extrudeur"
@@ -203,6 +207,10 @@
     "printer_model": {
       "tooltip": "Type d’imprimante"
     },
+    "roof_span": {
+      "label": "Nervures sous le dessus : vide maximal",
+      "tooltip": "Donne un dessus lisse avec un remplissage très clairsemé. Les premières lignes pleines peuvent franchir un vide qui ne dépasse pas cette valeur ; là où le remplissage est plus espacé, des nervures supplémentaires poussent sous le dessus. 0 désactive la fonction ; 5 mm est une bonne valeur de départ. Ne fonctionne qu’avec le motif de remplissage en grille. Seul le moteur Blood possède ce réglage, qui n’a pas encore été testé sur une imprimante."
+    },
     "seam_slope_gap": {
       "sidetext": "mm/%"
     },
@@ -212,12 +220,12 @@
     "sub_top_surface_pattern": {
       "tooltip": "Motif de lignes de la couche pleine qui soutient une surface supérieure visible. Ses lignes peuvent transparaître et marquer le dessus ; un motif monotone donne le rendu le plus lisse. Toute la zone pleine atteinte par une surface supérieure utilise ce motif, pas seulement la partie directement dessous."
     },
+    "travel_around": {
+      "label": "Distance aux autres pièces",
+      "tooltip": "La buse contourne à cette distance les pièces et les supports qu’elle ne fait que longer, afin de ne pas heurter les pièces hautes ni les bords relevés. Là où la place manque, elle passe toujours tout droit au-dessus. 0 désactive la fonction ; 1,5 mm est une bonne valeur de départ. L’impression dure un peu plus longtemps. Seul le moteur Blood possède ce réglage, qui n’a pas encore été testé sur une imprimante."
+    },
     "wall_infill_order": {
       "label": "Ordre parois et remplissage"
-    },
-    "extruder_nozzle_stats": {
-      "label": "Statistiques des buses de l’extrudeur",
-      "tooltip": "Nombre de buses physiques par extrudeur, classé par type de volume de buse."
     }
   },
   "plain": {

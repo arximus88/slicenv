@@ -3278,7 +3278,6 @@
   "Модель нарізано експериментальним рушієм Slicenv Rattle. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.": "El modelo se laminó con el motor experimental Slicenv Rattle. Revise las capas en «Vista previa» antes de imprimir y supervise el inicio de la impresión junto a la impresora.",
   "Модель нарізано рушієм Slicenv Blood, який ще не перевірено на принтері. Перед друком перегляньте шари в «Перегляді», а початок друку проконтролюйте біля принтера.": "El modelo se laminó con el motor Slicenv Blood, que aún no se ha probado en una impresora. Revise las capas en «Vista previa» antes de imprimir y supervise el inicio de la impresión junto a la impresora.",
   "Основний власний рушій. Друкує одним філаментом, профілі бере з OrcaSlicer.": "Motor principal de Slicenv. Imprime con un filamento y usa los perfiles de OrcaSlicer.",
-  "Нарізає швидше, але вміє менше. На принтері ще не перевірений.": "Lamina más rápido, pero admite menos funciones. Aún no se ha probado en una impresora.",
   "Потрібен дозвіл": "Se necesita permiso",
   "Claude нарізає": "Claude está laminando",
   "Claude змінює проєкт": "Claude está editando",
@@ -3302,5 +3301,6 @@
   "Перегляд проєкту": "Consulta del proyecto",
   "щойно": "ahora mismo",
   "{minutes} хв тому": "hace {minutes} min",
-  "{hours} год тому": "hace {hours} h"
+  "{hours} год тому": "hace {hours} h",
+  "Нарізає швидше й має додаткові параметри. На принтері ще не перевірений.": "Lamina más rápido y tiene ajustes adicionales. Aún no se ha probado en una impresora."
 }
