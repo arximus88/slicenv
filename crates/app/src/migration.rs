@@ -6,173 +6,22 @@ use crate::{
     workspace::Workspace,
 };
 use gpui::{Context, Window, div, prelude::*, px};
-use serde_json::{Map, Value};
-use settings::{ConfigSet, MigrationReport, MigrationStatus, Scope};
+use serde_json::Value;
+use settings::{MigrationReport, MigrationStatus};
 use std::{collections::HashSet, rc::Rc};
 
-#[derive(Clone, Debug, PartialEq)]
-enum Target {
-    Global,
-    Object(u32),
-    Volume(u32, usize),
-    Range(u32, usize),
-}
-#[derive(Clone)]
-pub(crate) struct Config {
-    target: Target,
-    label: String,
-    values: Map<String, Value>,
-    scope: Scope,
-}
-fn scoped(config: &project::Config) -> Map<String, Value> {
-    config
-        .iter()
-        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-        .collect()
-}
-fn configs(project: &project::Project) -> Vec<Config> {
-    let mut configs = vec![Config {
-        target: Target::Global,
-        label: "Проєкт".into(),
-        values: project.config.clone(),
-        scope: Scope::Global,
-    }];
-    for object in &project.objects {
-        configs.push(Config {
-            target: Target::Object(object.id),
-            label: crate::tr_format!("Об’єкт {} · {}", object.id, object.name),
-            values: scoped(&object.config),
-            scope: Scope::Object,
-        });
-        for (index, volume) in object.volumes.iter().enumerate() {
-            configs.push(Config {
-                target: Target::Volume(object.id, index),
-                label: crate::tr_format!("Частина {}:{} · {}", object.id, index + 1, volume.name),
-                values: scoped(&volume.config),
-                scope: Scope::Region,
-            });
-        }
-        for (index, range) in project
-            .object_layer_ranges(object.id)
-            .unwrap_or_default()
-            .into_iter()
-            .enumerate()
-        {
-            configs.push(Config {
-                target: Target::Range(object.id, index),
-                label: crate::tr_format!(
-                    "Діапазон {}:{} · {}–{} мм",
-                    object.id,
-                    index + 1,
-                    range.min_z,
-                    range.max_z
-                ),
-                values: scoped(&range.config),
-                scope: Scope::Region,
-            });
-        }
-    }
-    for config in &mut configs {
-        config
-            .values
-            .retain(|key, _| !settings::is_metadata_key(key));
-    }
-    configs
-}
+pub(crate) use mcp::migration::apply;
+use mcp::migration::{Config, Place};
+
 pub(crate) fn report(project: &project::Project, schema: &settings::Schema) -> (Vec<Config>, MigrationReport) {
-    let configs = configs(project);
-    let references = configs
-        .iter()
-        .map(|c| ConfigSet {
-            label: &c.label,
-            scope: c.scope,
-            values: &c.values,
-        })
-        .collect::<Vec<_>>();
-    let defaults = schema
-        .options
-        .iter()
-        .map(|(k, v)| (k.clone(), v.default.clone()))
-        .collect();
-    let report = settings::preview_migration(&references, schema, &defaults);
-    (configs, report)
-}
-pub(crate) fn apply(
-    project: &project::Project,
-    configs: &[Config],
-    report: &MigrationReport,
-    selected: &HashSet<usize>,
-) -> anyhow::Result<project::Project> {
-    let mut next = project.clone();
-    for &index in selected {
-        let entry = report
-            .entries
-            .get(index)
-            .ok_or_else(|| anyhow::anyhow!("невідомий пункт міграції"))?;
-        let value = entry
-            .proposed_value
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("немає безпечної заміни"))?;
-        let config = configs
-            .iter()
-            .find(|c| c.label == entry.label)
-            .ok_or_else(|| anyhow::anyhow!("не знайдено область налаштування"))?;
-        let current = match config.target {
-            Target::Global => project.config.get(&entry.key).cloned(),
-            Target::Object(id) => project
-                .object(id)
-                .ok()
-                .and_then(|o| o.config.get(&entry.key))
-                .cloned()
-                .map(Value::String),
-            Target::Volume(id, i) => project
-                .object(id)
-                .ok()
-                .and_then(|o| o.volumes.get(i))
-                .and_then(|v| v.config.get(&entry.key))
-                .cloned()
-                .map(Value::String),
-            Target::Range(id, i) => project
-                .object_layer_ranges(id)
-                .and_then(|r| r.get(i).and_then(|r| r.config.get(&entry.key)).cloned())
-                .map(Value::String),
-        };
-        anyhow::ensure!(
-            current.as_ref() == Some(&entry.old_value),
-            "Проєкт змінився після аналізу: {}",
-            entry.key
-        );
-        let text = match &value {
-            Value::String(v) => v.clone(),
-            _ => value.to_string(),
-        };
-        match config.target {
-            Target::Global => {
-                next.config.insert(entry.key.clone(), value);
-            }
-            Target::Object(id) => {
-                let mut values = next.object(id)?.config.clone();
-                values.insert(entry.key.clone(), text);
-                next.set_object_config(id, values)?;
-            }
-            Target::Volume(id, i) => {
-                let mut values = next.object(id)?.volumes[i].config.clone();
-                values.insert(entry.key.clone(), text);
-                next.set_volume_config(id, i, values)?;
-            }
-            Target::Range(id, i) => {
-                let mut ranges = next
-                    .object_layer_ranges(id)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<_>>();
-                ranges[i].config.insert(entry.key.clone(), text);
-                next.set_layer_ranges(id, ranges)?;
-            }
+    mcp::migration::report(project, schema, |place| match place {
+        Place::Project => "Проєкт".into(),
+        Place::Object(o) => crate::tr_format!("Об’єкт {} · {}", o.id, o.name),
+        Place::Part(o, index, part) => crate::tr_format!("Частина {}:{} · {}", o.id, index + 1, part.name),
+        Place::Range(o, index, range) => {
+            crate::tr_format!("Діапазон {}:{} · {}–{} мм", o.id, index + 1, range.min_z, range.max_z)
         }
-    }
-    Ok(next)
+    })
 }
 /// Пункти, що потребують рішення: усе, крім невідомих ключів (рушій їх ігнорує, а у файлі
 /// вони лишаються). Нові види перевірок (наприклад, вихід за діапазон) теж потрапляють сюди.

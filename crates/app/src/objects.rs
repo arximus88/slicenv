@@ -2206,38 +2206,9 @@ impl SliceInput {
         let Some(project) = &self.project else {
             return Ok((self.slice_input(dir)?, Vec::new()));
         };
-        let (configs, report) = crate::migration::report(project, self.settings_schema);
-        let selected: std::collections::HashSet<usize> = report
-            .entries
-            .iter()
-            .enumerate()
-            // Лише числові поля поза межами: їх рушій відхиляє. Переліки й прапорці
-            // Orca перекладає сама за змістом (`1` → `enabled`, `enabled` → `ensure_all`),
-            // а типове значення замість них змінило б поведінку (дуги → вимкнено).
-            .filter(|(_, e)| {
-                use settings::OptionType::*;
-                e.status == settings::MigrationStatus::Invalid
-                    && e.proposed_value.is_some()
-                    && self.settings_schema.options.get(&e.key).is_some_and(|d| {
-                        matches!(
-                            d.kind,
-                            Float
-                                | Floats
-                                | Int
-                                | Ints
-                                | Percent
-                                | Percents
-                                | FloatOrPercent
-                                | FloatsOrPercents
-                        )
-                    })
-            })
-            .map(|(i, _)| i)
-            .collect();
-        if selected.is_empty() {
+        let Some((migrated, changes)) = mcp::migration::for_engine(project, self.settings_schema)? else {
             return Ok((self.slice_input(dir)?, Vec::new()));
-        }
-        let migrated = crate::migration::apply(project, &configs, &report, &selected)?;
+        };
         let path = self.path.clone().context("файл не відкрито")?;
         std::fs::create_dir_all(dir)?;
         let stem = path
@@ -2247,27 +2218,6 @@ impl SliceInput {
             .replace(".gcode", "");
         let out = dir.join(format!("{stem}-compat.3mf"));
         migrated.save_3mf_for_engine(&out)?;
-        // Масиви значень (на кожен філамент) — через кому, як у конфігах рушія.
-        let show = |v: &serde_json::Value| match v {
-            serde_json::Value::String(s) => s.clone(),
-            serde_json::Value::Array(items) => items
-                .iter()
-                .map(|i| i.as_str().map(str::to_owned).unwrap_or_else(|| i.to_string()))
-                .collect::<Vec<_>>()
-                .join(","),
-            other => other.to_string(),
-        };
-        let mut changes: Vec<slicer::SliceWarning> = selected
-            .iter()
-            .filter_map(|&i| report.entries.get(i))
-            .map(|e| slicer::SliceWarning::Substitution {
-                key: e.key.clone(),
-                old: show(&e.old_value),
-                new: e.proposed_value.as_ref().map(show).unwrap_or_default(),
-            })
-            .collect();
-        changes.sort_by_key(|a| a.to_string());
-        changes.dedup();
         Ok((out, changes))
     }
 }

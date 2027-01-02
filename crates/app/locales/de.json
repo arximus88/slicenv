@@ -584,7 +584,7 @@
   "list_profiles / get_profile — профілі рушія": "list_profiles / get_profile – Engine-Profile",
   "explain_setting — опис параметра": "explain_setting – Parameterbeschreibung",
   "gcode_stats — статистика G-code": "gcode_stats – G-code-Statistiken",
-  "slice_plate — нарізати поточний стан без друку": "slice_plate – aktuellen Zustand ohne Drucken slicen",
+  "slice_plate — нарізати поточний стан без друку вибраним або іншим установленим рушієм": "slice_plate – aktuellen Zustand ohne Drucken mit der ausgewählten oder einer anderen installierten Engine slicen",
   "printer_status — лише читання стану принтера": "printer_status – Druckerstatus nur lesend abfragen",
   "transform_object — масштаб, поворот, переміщення": "transform_object – Skalierung, Drehung, Verschiebung",
   "arrange_plate / orient_plate — розкладка й орієнтація": "arrange_plate / orient_plate – Anordnen und Ausrichten",
@@ -3144,5 +3144,7 @@
   "Сервер не зміг отримати перелік комп’ютерів.": "Der Server konnte die Computerliste nicht abrufen.",
   "Сервер не зміг видалити дані, вони залишилися на ньому. Повторіть спробу.": "Der Server konnte die Daten nicht löschen, sie sind dort noch vorhanden. Versuchen Sie es erneut.",
   "Сервер не зміг виконати вихід. Повторіть спробу.": "Der Server konnte die Abmeldung nicht ausführen. Versuchen Sie es erneut.",
-  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "Der Server konnte den Computer nicht hinzufügen. Versuchen Sie es erneut."
+  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "Der Server konnte den Computer nicht hinzufügen. Versuchen Sie es erneut.",
+  "list_engines — установлені рушії нарізки": "list_engines – installierte Slicing-Engines",
+  "compare_engines — порівняти нарізку пластини кількома рушіями": "compare_engines – Slicing einer Platte mit mehreren Engines vergleichen"
 }

@@ -584,7 +584,7 @@
   "list_profiles / get_profile — профілі рушія": "list_profiles / get_profile — perfiles del motor",
   "explain_setting — опис параметра": "explain_setting — descripción de un parámetro",
   "gcode_stats — статистика G-code": "gcode_stats — estadísticas del G-code",
-  "slice_plate — нарізати поточний стан без друку": "slice_plate — laminar el estado actual sin imprimir",
+  "slice_plate — нарізати поточний стан без друку вибраним або іншим установленим рушієм": "slice_plate — laminar el estado actual sin imprimir, con el motor seleccionado u otro instalado",
   "printer_status — лише читання стану принтера": "printer_status — solo lectura del estado de la impresora",
   "transform_object — масштаб, поворот, переміщення": "transform_object — escala, rotación y traslación",
   "arrange_plate / orient_plate — розкладка й орієнтація": "arrange_plate / orient_plate — organización y orientación",
@@ -3144,5 +3144,7 @@
   "Сервер не зміг отримати перелік комп’ютерів.": "El servidor no ha podido obtener la lista de ordenadores.",
   "Сервер не зміг видалити дані, вони залишилися на ньому. Повторіть спробу.": "El servidor no ha podido eliminar los datos y siguen en él. Vuelva a intentarlo.",
   "Сервер не зміг виконати вихід. Повторіть спробу.": "El servidor no ha podido cerrar la sesión. Vuelva a intentarlo.",
-  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "El servidor no ha podido añadir el ordenador. Vuelva a intentarlo."
+  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "El servidor no ha podido añadir el ordenador. Vuelva a intentarlo.",
+  "list_engines — установлені рушії нарізки": "list_engines — motores de laminado instalados",
+  "compare_engines — порівняти нарізку пластини кількома рушіями": "compare_engines — comparar el laminado de una placa con varios motores"
 }

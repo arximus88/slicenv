@@ -8,8 +8,8 @@
 //! Права — спільні для обох режимів: [`Access`] будується на кожен виклик із того самого перемикача.
 use crate::mcp::{Access, Bridge, RenderInput, Request, render_image};
 use crate::{
-    mcp_slice::{check_plate, same_profiles},
-    plate_slice::{Answer, Bench, CHANGED, ChatSlice, OTHER_PROFILES, window_note},
+    mcp_slice::{as_in_window, check_plate},
+    plate_slice::{Answer, Bench, CHANGED, ChatSlice, apart_reason, window_note},
 };
 use anyhow::{Result, ensure};
 use mcp::{
@@ -411,6 +411,7 @@ impl Switch {
     pub fn release_idle(&self) {
         if self.bridge().is_none() && let Ok(mut headless) = self.headless.try_lock() {
             headless.loaded = None;
+            mcp::engines::forget_slices();
             viewer::release_snapshot_renderer();
         }
     }
@@ -424,6 +425,9 @@ impl Host for Switch {
     fn call(&self, name: &'static str, op: Operation) -> Result<Value> {
         let access = self.access();
         ensure!(access.allows(name), "the tool is not available");
+        if name == "list_engines" {
+            ask_versions();
+        }
         let mut headless = match self.route() {
             Ok(bridge) => return self.in_window(bridge, |b| b.call(name, op)),
             Err(headless) => headless,
@@ -455,6 +459,9 @@ impl Host for Switch {
     }
 
     fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
+        if args.engine.is_some() {
+            ask_versions();
+        }
         match self.route() {
             Ok(bridge) => self.in_window(bridge, |b| b.slice(args, cancellation)),
             // Рушій працює поза блокуванням: відкриття вікна нарізки не обриває.
@@ -474,6 +481,12 @@ impl Host for Switch {
     }
 }
 
+/// Рушій, версії якого Slicenv ще не знає, запускається з `--help`. Відповіді запам’ятовуються, тож
+/// далі, під блокуванням, перелік готовий одразу.
+fn ask_versions() {
+    slicer::installed::list(None);
+}
+
 const WINDOW_OPENED: &str = "the Slicenv window opened while slicing: the plate is not sliced there yet. To slice it in the window too, repeat slice_plate";
 
 impl Switch {
@@ -482,7 +495,7 @@ impl Switch {
     fn slice_here(
         &self,
         mut headless: MutexGuard<'_, Headless>,
-        args: SliceArgs,
+        mut args: SliceArgs,
         cancellation: &slicer::SliceCancellation,
     ) -> Result<Value> {
         headless.read_drafts();
@@ -496,7 +509,12 @@ impl Switch {
         };
         doc.history = history;
         check_plate(&doc.project, plate)?;
-        let own = basis.selection().is_some_and(|s| same_profiles(&args, s));
+        if let Some(id) = &args.engine
+            && session.other_engine(id)?.is_none()
+        {
+            args.engine = None;
+        }
+        let own = basis.selection().is_some_and(|s| as_in_window(&args, s));
         let (draft, path) = (doc.draft.clone(), doc.path.clone());
         let ready = doc.sliced.iter().find(|s| s.plate == plate && s.basis == basis && s.on_disk()).cloned();
         let bench = headless.loaded.as_ref().filter(|_| own).map(|l| Bench {
@@ -511,7 +529,7 @@ impl Switch {
             && ready.engine_identity == bench.engine_identity
             && let Some(selection) = basis.selection().cloned()
         {
-            return Ok(Answer { plate, engine: bench.engine.kind, selection }.value(&ready.out, true, true));
+            return Ok(Answer { plate, engine: bench.engine.clone(), selection }.value(&ready.out, true, true));
         }
         let path = if path.as_os_str().is_empty() {
             PathBuf::from(crate::i18n::tr("Без назви")).with_extension("3mf")
@@ -519,9 +537,10 @@ impl Switch {
             path
         };
         let Some(slicing) = bench.and_then(|bench| ChatSlice::plan(plate, basis, path, bench)) else {
-            // Інші профілі або бракує рушія чи вибору: ріже (чи пояснює, чого бракує) сесія чату.
+            // Інший рушій, інші профілі або бракує рушія чи вибору: ріже (чи пояснює, чого бракує) сесія чату.
+            let reason = apart_reason(&args);
             let mut value = session.prepare_slice(args)?.run_cancellable(cancellation)?;
-            value["window"] = window_note(Some(OTHER_PROFILES));
+            value["window"] = window_note(Some(reason));
             return Ok(value);
         };
         let answer = slicing.answer.clone();

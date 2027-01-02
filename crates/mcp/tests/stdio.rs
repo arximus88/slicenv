@@ -149,6 +149,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
         "get_profile",
         "explain_setting",
         "gcode_stats",
+        "list_engines",
         "slice_plate",
         "compare_engines",
         "printer_status",

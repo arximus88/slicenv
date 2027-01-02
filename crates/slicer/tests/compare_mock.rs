@@ -198,10 +198,7 @@ fn compare_runs_engines_in_sequence_and_isolates_failures() {
         ("orca:2.5.0-broken", EngineKind::Orca, &c),
     ]
     .into_iter()
-    .map(|(spec, kind, path)| CompareEngine {
-        spec: spec.into(),
-        engine: Engine { kind, path: path.clone() },
-    })
+    .map(|(spec, kind, path)| CompareEngine::new(spec, Engine { kind, path: path.clone() }))
     .collect();
     let request = CompareRequest {
         input: input_3mf(scratch.path()),

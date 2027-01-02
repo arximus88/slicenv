@@ -583,7 +583,7 @@
   "list_profiles / get_profile — профілі рушія": "list_profiles / get_profile — slicer profiles",
   "explain_setting — опис параметра": "explain_setting — setting documentation",
   "gcode_stats — статистика G-code": "gcode_stats — G-code statistics",
-  "slice_plate — нарізати поточний стан без друку": "slice_plate — slice the current state without printing",
+  "slice_plate — нарізати поточний стан без друку вибраним або іншим установленим рушієм": "slice_plate — slice the current state without printing, with the selected or another installed engine",
   "printer_status — лише читання стану принтера": "printer_status — read-only printer status",
   "transform_object — масштаб, поворот, переміщення": "transform_object — scale, rotation, translation",
   "arrange_plate / orient_plate — розкладка й орієнтація": "arrange_plate / orient_plate — arrangement and orientation",
@@ -3143,5 +3143,7 @@
   "Сервер не зміг отримати перелік комп’ютерів.": "The server could not get the list of computers.",
   "Сервер не зміг видалити дані, вони залишилися на ньому. Повторіть спробу.": "The server could not delete the data, and it is still there. Try again.",
   "Сервер не зміг виконати вихід. Повторіть спробу.": "The server could not sign out. Try again.",
-  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "The server could not add the computer. Try again."
+  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "The server could not add the computer. Try again.",
+  "list_engines — установлені рушії нарізки": "list_engines — installed slicing engines",
+  "compare_engines — порівняти нарізку пластини кількома рушіями": "compare_engines — compare the slices of a plate made by several engines"
 }

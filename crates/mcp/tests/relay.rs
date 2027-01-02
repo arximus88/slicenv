@@ -57,8 +57,8 @@ fn property_names(schema: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-const READ: [&str; 11] = [
-    "explain_setting", "get_overrides", "get_profile", "list_faces", "list_profiles", "pick", "project_summary",
+const READ: [&str; 12] = [
+    "explain_setting", "get_overrides", "get_profile", "list_engines", "list_faces", "list_profiles", "pick", "project_summary",
     "render_layers", "render_plate", "render_view", "slice_plate",
 ];
 const EDIT: [&str; 19] = [
@@ -133,6 +133,12 @@ async fn paths_and_data_are_not_accepted() {
     for (tool, arguments) in [
         ("render_view", json!({"path": path})),
         ("render_layers", json!({"path": path})),
+        ("list_engines", json!({"path": path})),
+        ("slice_plate", json!({"plate": 1, "engine": "orca:/bin/sh"})),
+        ("slice_plate", json!({"plate": 1, "engine": "slicenv:../../x"})),
+        ("slice_plate", json!({"plate": 1, "engine": path})),
+        ("render_layers", json!({"plate": 1, "engine": "orca:/bin/sh"})),
+        ("compare_engines", json!({"path": path, "plate": 1, "engines": ["orca:/bin/sh", "orca:/bin/sh"]})),
         ("pick", json!({"x": 1, "y": 1, "path": path})),
         ("add_model", json!({"upload_id": "x", "path": path})),
         ("add_model", json!({"upload_id": "x", "url": "https://example.com/a.stl"})),
@@ -173,6 +179,8 @@ async fn nothing_local_leaks() {
         ("render_plate", json!({"plate": 1})),
         ("pick", json!({"x": 64, "y": 64, "size": 128})),
         ("slice_plate", json!({"plate": 1})),
+        ("list_engines", json!({})),
+        ("slice_plate", json!({"plate": 1, "engine": "orca:/bin/sh"})),
         ("transform_object", json!({"object": 1, "translate": [1, 0, 0]})),
         ("arrange_plate", json!({"plate": 1})),
         ("orient_plate", json!({"plate": 1})),
@@ -291,6 +299,7 @@ async fn replies_are_in_english() {
         ("update_plates", json!({})),
         ("update_plates", json!({"add": vec![json!({}); 37]})),
         ("update_plates", json!({"update": [{"plate": 77, "name": "x"}]})),
+        ("list_engines", json!({"path": "x"})),
         ("update_plates", json!({"order": [1, 1]})),
         ("update_plates", json!({"add": [{"bed_type": "Glass"}]})),
         ("add_model", json!({"upload_id": "00"})),

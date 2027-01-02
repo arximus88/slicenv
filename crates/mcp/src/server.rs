@@ -233,7 +233,18 @@ impl Server {
         self.run("gcode_stats", move |s| s.gcode_stats(a)).await
     }
 
-    /// Slice one plate of the current (even unsaved) project with the installed slicer engine.
+    /// Installed slicing engines: managed and system Bambu Studio / OrcaSlicer versions and Slicenv's own
+    /// Rattle and Blood. `id` goes to `engine` of slice_plate and render_layers and to compare_engines;
+    /// `active` is the engine selected in Slicenv, used when no engine is passed.
+    #[tool(annotations(read_only_hint = true))]
+    async fn list_engines(&self) -> CallToolResult {
+        self.run("list_engines", |s| s.list_engines()).await
+    }
+
+    /// Slice one plate of the current (even unsaved) project with the engine selected in Slicenv, or with
+    /// another installed one: `engine`, an id from list_engines. To compare engines, slice the plate with
+    /// each of them; the selected engine and the settings stay as they are. An engine without the
+    /// selected profiles is an error; settings that it does not have are listed in `warnings`.
     /// Writes only to the app cache; takes seconds to minutes. Returns time, filament, layers, warnings.
     /// Pass a progressToken to get notifications/progress (percent + engine stage); a
     /// notifications/cancelled stops the engine process.
@@ -250,8 +261,8 @@ impl Server {
         reply(long_slice(cancellation, job, context).await)
     }
 
-    /// Slice one model with 2–N engines (managed Bambu/Orca versions, one after another)
-    /// and compare: per-engine metrics (time, filament mm/g incl. per-slot, layers,
+    /// Slice one model with 2–N installed engines (ids from list_engines, one after another)
+    /// and compare. Without `path` it is a plate of the open project, even unsaved. Result: per-engine metrics (time, filament mm/g incl. per-slot, layers,
     /// filament changes), relative deltas vs the first engine and a structured CONFIG_BLOCK
     /// diff (paths, dates, versions and identifiers filtered out as noise). One engine's
     /// failure is a row with an error, not a failed run. `align`: asis (default) — each
@@ -265,9 +276,21 @@ impl Server {
         Parameters(a): Parameters<CompareEnginesArgs>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let host = self.host.clone();
         let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
-        let job = tokio::task::spawn_blocking(move || crate::session::compare_engines(a, &token));
+        let job = tokio::task::spawn_blocking(move || {
+            if a.path.is_some() {
+                return crate::session::compare_engines(a, &token);
+            }
+            // Хост лише готує порівняння: рушії працюють поза блокуванням сесії.
+            let (tx, rx) = std::sync::mpsc::channel();
+            host.call("compare_engines", Box::new(move |s| {
+                let _ = tx.send(s.prepare_compare(a)?);
+                Ok(Value::Null)
+            }))?;
+            rx.recv()?.run(&token)
+        });
         reply(long_slice(cancellation, job, context).await)
     }
 
@@ -502,7 +525,8 @@ impl Server {
     /// Needs a current slice_plate result; after any change slice again. `view: top` (default) shows one
     /// layer (`layer` number or `z_mm`, first layer by default) or `layer_from`…`layer` stacked; iso/front/left/right
     /// show the print up to `layer`. Narrow the frame with `object` (id) or `region` [x0, y0, x1, y1] in mm to
-    /// see small gaps: `mm_per_px` tells what is visible; side views are cut by the region. JSON: `line_types`
+    /// see small gaps: `mm_per_px` tells what is visible; side views are cut by the region. `engine` shows the
+    /// slice made by that engine, `engine_id` in the answer tells whose slice it is. JSON: `line_types`
     /// (engine names, colors as in the app Preview, lengths, widths), layer number, z, height, frame, and
     /// `whole_plate`: on which layers there is brim, skirt, support, bridge, overhang wall, prime tower, ironing.
     #[tool(annotations(read_only_hint = true))]
@@ -539,6 +563,7 @@ impl ServerHandler for Server {
         let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_instructions(
                 "Slicenv slicer. Start with open_project (or add_model for a new project), then project_summary. \
+                 list_engines has the installed slicing engines; slice_plate accepts one as engine. \
                  Lengths are mm, times are seconds. Edit tools exist only when the host permits editing.",
             );
         config.server_info = Implementation::new("slicenv", env!("CARGO_PKG_VERSION"));

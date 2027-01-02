@@ -49,8 +49,11 @@ impl Host for Mutex<Session> {
             let mut session = lock()?;
             (session.prepare_slice(args)?, session.slice_basis()?)
         };
+        let own = job.is_active_engine();
         let value = job.run_cancellable(&cancellation)?;
-        lock()?.record_slice(basis, &value);
+        if own {
+            lock()?.record_slice(basis, &value);
+        }
         Ok(value)
     }
 }

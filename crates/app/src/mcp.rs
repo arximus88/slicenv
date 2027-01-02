@@ -126,6 +126,8 @@ impl Host for Bridge {
     fn call(&self, name: &'static str, op: Operation) -> Result<Value> {
         ensure!(self.1.allows(name), "the tool is not available");
         if [
+            "list_engines",
+            "compare_engines",
             "list_profiles",
             "get_profile",
             "explain_setting",
@@ -160,7 +162,15 @@ impl Host for Bridge {
         let input = rx.recv().map_err(|_| anyhow::anyhow!("Slicenv stopped its server for AI: the user can turn it on in Settings → “Claude and MCP”"))??;
         render_image(input, args)
     }
-    fn slice(&self, args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
+    fn slice(&self, mut args: SliceArgs, cancellation: slicer::SliceCancellation) -> Result<Value> {
+        // Версії рушіїв питають у них самих, тож тут, а не на UI-потоці. Названий активний — це нарізка вікна.
+        if let Some(id) = &args.engine {
+            let (tx, rx) = mpsc::channel();
+            self.send(Job::Snapshot(tx))?;
+            if rx.recv()??.other_engine(id)?.is_none() {
+                args.engine = None;
+            }
+        }
         let (tx, rx) = mpsc::channel();
         self.send(Job::Slice(args, cancellation.clone(), tx))?;
         crate::mcp_slice::wait(rx, &cancellation)
