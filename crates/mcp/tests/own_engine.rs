@@ -230,10 +230,8 @@ fn the_own_engine_prints_what_orca_would() {
     };
     // Чого рушій не враховує, він називає сам.
     // Верх прасують обидва: Blood із 0.5.14, Rattle із 0.5.21.
-    for (key, value) in [("combine_brims", "1")] {
-        let limits = with(key, value);
-        assert!(limits.iter().any(|l| !l.stops && l.keys.iter().any(|k| k == key)), "{key}: {limits:?}");
-    }
+    let limits = with("combine_brims", "1");
+    assert!(limits.iter().any(|l| !l.stops && l.keys.iter().any(|k| k == "combine_brims")), "{limits:?}");
     for (key, value) in [("spiral_mode", "1"), ("raft_layers", "2")] {
         // Вазу Rattle друкує з 0.5.22.
         if !blood && key == "spiral_mode" {
