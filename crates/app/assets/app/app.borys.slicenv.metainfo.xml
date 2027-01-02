@@ -157,7 +157,7 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="0.3.0" date="2027-01-03" type="stable">
+    <release version="0.3.0" date="2027-01-02" type="stable">
       <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.3.0</url>
       <description>
         <p>Preview can show layers before slicing, its sliders tell how long each layer takes, and a pause or a filament change can be added at a layer. X-ray, a view without perspective, part names and the center of mass help to check a model, with a warning when a part may tip over.</p>
