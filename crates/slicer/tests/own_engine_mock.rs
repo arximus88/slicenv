@@ -130,7 +130,8 @@ impl Bench {
             }
         }
         let mut out = Vec::new();
-        walk(&self.dir.path().join("cache"), &mut out);
+        // Уся тека, а не лише `cache`: на macOS кеш лежить у `home/Library/Caches`.
+        walk(self.dir.path(), &mut out);
         out
     }
 }
