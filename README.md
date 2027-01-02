@@ -15,8 +15,8 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
 | | |
 |---|---|
 | ![Layers preview](packaging/screenshots/03-preview-layers.png) **Preview:** layers, line types, time and filament | ![Photo mode](packaging/screenshots/04-preview-photo.png) **Photo mode:** the sliced plate rendered in your filament |
-| ![Filament catalog](packaging/screenshots/05-filament-catalog.png) **Filament catalog:** Bambu Lab materials with every color and their properties | ![Home page](packaging/screenshots/01-home.png) **Home:** recent files and your model library |
-| ![Engine manager](packaging/screenshots/06-engines.png) **Engines:** several OrcaSlicer and Bambu Studio versions side by side | ![Device page](packaging/screenshots/07-device.png) **Printer:** status, temperatures and controls |
+| ![Filament catalog](packaging/screenshots/05-filament-catalog.png) **Filament catalog:** Bambu Lab and Ukrainian materials with their colors and properties | ![Home page](packaging/screenshots/01-home.png) **Home:** recent files and your model library |
+| ![Engine manager](packaging/screenshots/06-engines.png) **Engines:** several OrcaSlicer and Bambu Studio versions side by side | ![Device page](packaging/screenshots/07-device.png) **Printer:** status, controls and the current print in 3D |
 
 ## Features
 
@@ -24,6 +24,7 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - Named plates, objects, parts, assemblies, modifiers and negative volumes.
   - Move, rotate and scale; auto-orient (`Q`) and arrange.
   - Measure tool (`U`) with scale-to-distance. Cut plane, navigation cube, undo/redo.
+  - X-ray (`X`), a view without perspective (`P`), part names and the center of mass, with a warning when a part may tip over.
   - Full context menus for objects and plates.
   - **Edit in SolidCraft:** open an object's source file in the free [SolidCraft](https://solidcraft.io/) CAD; when the file changes on disk, the mesh is replaced in place and keeps its position, settings and modifiers ([docs/SOLIDCRAFT.md](docs/SOLIDCRAFT.md)).
 - **Slicing engines**
@@ -31,23 +32,27 @@ Slicenv is an independent project. It is not affiliated with or endorsed by Bamb
   - The built-in engine manager downloads official releases from GitHub, checks their SHA-256 and keeps several versions side by side.
   - If an engine crashes on a project, Slicenv retries in a compatibility mode and offers another engine.
   - Settings can be migrated between engines.
-  - The `main` branch also has a third, experimental engine: [Slicenv's own](docs/OWN-ENGINE.md) (in Ukrainian). You turn it on yourself; it slices with one filament and takes its profiles from an installed OrcaSlicer.
+  - Experimental: Slicenv's own engines, Rattle and Blood ([slicenv-engine](https://github.com/arximus88/slicenv-engine), Linux x86_64 and Windows x64). You choose them yourself. They print with one filament, take profiles from an installed OrcaSlicer and have not been tried on a real printer yet ([docs/OWN-ENGINE.md](docs/OWN-ENGINE.md), in Ukrainian).
 - **Profiles**
   - Printer, process and filament presets come from the engine's own profiles.
   - Edit them: filament overrides, multi-line G-code, illustrated help for each setting.
-  - The interface is in English and Ukrainian, switchable live. The `main` branch adds German, Spanish, French, Brazilian Portuguese and Simplified Chinese; these are machine translations, and corrections are welcome. Setting labels come from the engine's own translations, with Slicenv's texts where the engine has none.
+  - The interface is in English, Ukrainian, German, Spanish, French, Brazilian Portuguese and Simplified Chinese, switchable live. The last five were translated by AI and not proofread by native speakers; corrections are welcome. Setting labels come from the engine's own translations, with Slicenv's texts where the engine has none.
 - **Preview**
-  - Layers and toolpaths, layer and move sliders, colour schemes (line type, speed, acceleration, flow, fan, temperature and more), time and filament estimates.
+  - Optional: layers appear before slicing and follow your changes to the model and settings.
+  - Add a pause or a filament change at a layer (not yet tried on a real printer).
+  - Layers and toolpaths, layer and move sliders with the time of each layer, colour schemes (line type, speed, acceleration, flow, fan, temperature and more), time and filament estimates.
   - **Photo mode** renders the sliced plate as the finished print. The material comes from your filament profile (Matte, Silk, PETG, Marble, CF and more), with studio lighting and visible layer lines. You can save a PNG up to 3840 px ([docs/PHOTO-MODE.md](docs/PHOTO-MODE.md)).
 - **Printer (Bambu Lab)**
   - **LAN mode:** discovery, status, camera and printing in pure Rust, without the Bambu plugin or an account ([docs/LAN.md](docs/LAN.md)). Works with [Bambuddy](https://github.com/maziggy/bambuddy) virtual printers after you [add their CA certificate](docs/LAN.md#bambuddy).
+  - **Ready files:** open a `.gcode.3mf` sliced earlier or in another program, choose a plate and print it.
+  - **Current print in 3D:** the model of a print sent from Slicenv grows together with the real one. Like ready files, this has not been tried on a real printer yet ([docs/LIVE-PRINT.md](docs/LIVE-PRINT.md), in Ukrainian).
   - **Bambu Connect:** one click hands the sliced file to the official Bambu Connect app.
   - **Bambu Cloud:** status, temperatures, print history and camera. You can sign in through the browser or reuse an existing Bambu Studio session. This works on Linux x86_64 and Windows x64 only, and needs Bambu Lab's closed-source network plugin. Slicenv does not ship the plugin; it downloads it only with your consent ([docs/CLOUD.md](docs/CLOUD.md)).
 - **Printer (Klipper)**
   - **Moonraker:** find Klipper printers on the network (mDNS) or add one by address (plus an API key if Moonraker requires one), see its status and a live MJPEG camera (snapshots as a fallback), set nozzle and bed temperatures with material presets, home and jog the axes, set the part fan, send G-code from a console, trigger an emergency stop, pause, resume or cancel, and upload G-code with or without starting the print. So far this has been tested only against a Moonraker emulator, not on real hardware ([docs/KLIPPER.md](docs/KLIPPER.md)).
 - **Model library:** thumbnails for STL, 3MF, OBJ and G-code from folders you choose, with search and live updates.
 - **MCP for AI agents:** the `slicenv-mcp` stdio server, and an HTTP server built into the app that edits the open project live with shared undo ([docs/MCP.en.md](docs/MCP.en.md)).
-- **Works with Claude 3D Builds (Experimental):** Claude designs the model, Slicenv gets it ready to print. The chat can lay the parts out on plates, change settings, slice and look at the layers, also while Slicenv runs in the tray (Linux and Windows). The address is the same for everyone and you sign in with a code from Slicenv; you can run your own Cloudflare Worker instead. Only you can start a print ([docs/RELAY.md](docs/RELAY.md), in Ukrainian).
+- **Works with Claude 3D Builds (Experimental):** Claude designs the model, Slicenv gets it ready to print. The chat can lay the parts out on plates, change settings, slice and look at the layers, also while Slicenv runs in the tray (Linux and Windows). The address is the same for everyone and you sign in with a code from Slicenv. One connector can work with several of your computers. You can also run your own Cloudflare Worker instead. Only you can start a print ([docs/RELAY.md](docs/RELAY.md), in Ukrainian).
 
 ## Why Slicenv?
 
