@@ -306,7 +306,7 @@ tar.gz, AppImage, .deb, .rpm зібрано локально в контейне
 Збирає `.github/workflows/package-cross.yml` (лише `workflow_dispatch`, лише
 `upload-artifact`): macos-15 (aarch64; збірки для Intel Mac не випускаємо з 0.2.0),
 windows-latest. Rust 1.101.0, як у CI (gpui потребує ≥ 1.100). Останній успішний
-прогін — 2026-12-15 (run 49447539359).
+прогін — 2026-12-15 (run 49447539359), ще до оновлення стека (GPUI 0.3, wgpu 31, Manifold 4.0).
 
 | Артефакт | Файли | Стан |
 |---|---|---|

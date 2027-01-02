@@ -191,7 +191,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "cloud"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -1959,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "gcode"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "geometry"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "manifold-csg",
@@ -3529,7 +3529,7 @@ dependencies = [
 
 [[package]]
 name = "lan"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "cloud",
@@ -3826,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3949,7 +3949,7 @@ dependencies = [
 
 [[package]]
 name = "moonraker"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
  "paths",
@@ -4765,7 +4765,7 @@ dependencies = [
 
 [[package]]
 name = "paths"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "tempfile",
@@ -4789,7 +4789,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "perf"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gcode",
@@ -5035,7 +5035,7 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "prints"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -5087,7 +5087,7 @@ dependencies = [
 
 [[package]]
 name = "project"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "earcutr",
@@ -6196,7 +6196,7 @@ dependencies = [
 
 [[package]]
 name = "settings"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -6343,7 +6343,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "slicer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gcode",
@@ -7370,7 +7370,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viewer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytemuck",

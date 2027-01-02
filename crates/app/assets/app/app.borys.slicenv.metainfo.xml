@@ -84,39 +84,39 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.2.0/packaging/screenshots/01-home.png</image>
+      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.3.0/packaging/screenshots/01-home.png</image>
       <caption>Home: recent files and a model library with thumbnails</caption>
       <caption xml:lang="uk">Головна: нещодавні файли й бібліотека моделей з мініатюрами</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.2.0/packaging/screenshots/02-prepare.png</image>
+      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.3.0/packaging/screenshots/02-prepare.png</image>
       <caption>Prepare: models on plates, print settings and one button for the next step</caption>
       <caption xml:lang="uk">Підготовка: моделі на пластинах, налаштування й одна кнопка наступного кроку</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.2.0/packaging/screenshots/03-preview-layers.png</image>
-      <caption>Preview: sliced layers, print time and filament by line type</caption>
-      <caption xml:lang="uk">Перегляд: шари, час друку й філамент за типами ліній</caption>
+      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.3.0/packaging/screenshots/03-preview-layers.png</image>
+      <caption>Preview: sliced layers, the time of each layer and filament by line type</caption>
+      <caption xml:lang="uk">Перегляд: шари, час кожного шару й філамент за типами ліній</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.2.0/packaging/screenshots/04-preview-photo.png</image>
+      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.3.0/packaging/screenshots/04-preview-photo.png</image>
       <caption>Photo view: the sliced plate rendered in the chosen filament</caption>
       <caption xml:lang="uk">Фото: нарізана пластина у вибраному філаменті</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.2.0/packaging/screenshots/05-filament-catalog.png</image>
-      <caption>Filament catalog: Bambu Lab materials with colors and properties</caption>
-      <caption xml:lang="uk">Каталог філаментів: матеріали Bambu Lab з кольорами й властивостями</caption>
+      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.3.0/packaging/screenshots/05-filament-catalog.png</image>
+      <caption>Filament catalog: materials of Bambu Lab and other makers with colors and properties</caption>
+      <caption xml:lang="uk">Каталог філаментів: матеріали Bambu Lab та інших виробників з кольорами й властивостями</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.2.0/packaging/screenshots/06-engines.png</image>
-      <caption>Slicing engine menu: installed OrcaSlicer and Bambu Studio versions</caption>
-      <caption xml:lang="uk">Меню рушія нарізки: встановлені версії OrcaSlicer і Bambu Studio</caption>
+      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.3.0/packaging/screenshots/06-engines.png</image>
+      <caption>Slicing engine window: installed engines and their versions</caption>
+      <caption xml:lang="uk">Вікно рушія нарізки: встановлені рушії та їхні версії</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.2.0/packaging/screenshots/07-device.png</image>
-      <caption>Device: print progress, temperatures and printer controls</caption>
-      <caption xml:lang="uk">Пристрій: хід друку, температури й керування принтером</caption>
+      <image>https://raw.githubusercontent.com/arximus88/slicenv/v0.3.0/packaging/screenshots/07-device.png</image>
+      <caption>Device: the current print in 3D, temperatures and printer controls</caption>
+      <caption xml:lang="uk">Пристрій: поточний друк у 3D, температури й керування принтером</caption>
     </screenshot>
   </screenshots>
 
@@ -157,6 +157,13 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.3.0" date="2027-01-03" type="stable">
+      <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.3.0</url>
+      <description>
+        <p>Preview can show layers before slicing, its sliders tell how long each layer takes, and a pause or a filament change can be added at a layer. X-ray, a view without perspective, part names and the center of mass help to check a model, with a warning when a part may tip over.</p>
+        <p>The Device page shows the current print in 3D, and ready .gcode.3mf files can be printed on Bambu Lab printers. The interface is also available in German, Spanish, French, Brazilian Portuguese and Simplified Chinese. Slicenv tells when a new version is out. Experimental: our own slicing engines, Rattle and Blood, and several computers in one Claude connector.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-29" type="stable">
       <url type="details">https://github.com/arximus88/slicenv/releases/tag/v0.2.0</url>
       <description>
