@@ -20,6 +20,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use cloud::http::{Request, Transport as _};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use slicer::installed::{is_executable, reject_symlinks, validate_managed};
 
 const REPOS: [(&str, &str); 2] = [("bambu", "bambulab/BambuStudio"), ("orca", "OrcaSlicer/OrcaSlicer")];
 /// Рушій швидкого перегляду (`crate::fast_preview`): ставиться тим самим шляхом, але різати й
@@ -116,18 +117,6 @@ pub(crate) fn valid_version(version: &str) -> bool {
 
 fn valid_sha256(sha: &str) -> bool {
     sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// Жодна складова шляху не є символьним посиланням (інакше теку версії можна підмінити).
-fn reject_symlinks(path: &Path) -> Result<()> {
-    let mut cursor = Some(path);
-    while let Some(p) = cursor {
-        if p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
-            bail!("у шляху до рушіїв є символьне посилання: {}", p.display());
-        }
-        cursor = p.parent();
-    }
-    Ok(())
 }
 
 /// Лексична нормалізація (без звернення до диска): `a/b/../c` → `a/c`.
@@ -932,18 +921,6 @@ fn make_executable(_: &Path) -> Result<()> {
     Ok(())
 }
 
-fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
 pub(crate) fn find_executable(root: &Path, family: &str, os: Os) -> Result<PathBuf> {
     let names = executable_names(family, os);
     let regular = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
@@ -1080,26 +1057,6 @@ fn unregister(config_path: &Path, family: &str, executable: &Path) -> Result<boo
 
 // ---- список і видалення ----
 
-fn validate_managed(target: &Path, family: &str, version: &str) -> Result<Value> {
-    reject_symlinks(target)?;
-    let data: Value = serde_json::from_slice(&std::fs::read(target.join("manifest.json"))?)
-        .context("пошкоджений manifest.json")?;
-    ensure!(
-        data["managed"] == true && data["family"] == family && data["version"] == version,
-        "тека не є керованою версією {family} {version}"
-    );
-    let executable = PathBuf::from(data["executable_path"].as_str().context("у маніфесті немає виконуваного файлу")?);
-    ensure!(!executable.is_symlink(), "виконуваний файл — посилання");
-    let inside = executable
-        .canonicalize()
-        .ok()
-        .zip(target.canonicalize().ok())
-        .is_some_and(|(exe, dir)| exe.starts_with(dir));
-    ensure!(inside, "виконуваний файл поза текою версії");
-    ensure!(is_executable(&executable), "виконуваного файлу немає або він не запускається");
-    Ok(data)
-}
-
 /// Тека даних колись звалася інакше (bambu-lab → slicenv): шляхи в маніфесті переносяться
 /// на поточне розташування, якщо відносна будова та сама.
 fn relocate(entry: &Path, family: &str, data: Value) -> Value {
@@ -1195,27 +1152,9 @@ pub(crate) fn list(dirs: &Dirs) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// Виконувані файли встановлених менеджером версій — лише з маніфестів, без обходу тек
-/// (для списку рушіїв, який перечитується щокадру).
-pub(crate) fn managed_executables(dirs: &Dirs) -> Vec<(String, PathBuf)> {
-    slicer::Engine::managed(&dirs.engines)
-        .into_iter()
-        .map(|e| (e.kind.name().to_owned(), e.path))
-        .collect()
-}
-
 /// Чинні встановлені версії однієї родини: версія й виконуваний файл.
 pub(crate) fn installed(dirs: &Dirs, family: &str) -> Vec<(String, PathBuf)> {
-    std::fs::read_dir(dirs.engines.join(family))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let version = entry.file_name().into_string().ok().filter(|v| !v.starts_with('.'))?;
-            let data = validate_managed(&entry.path(), family, &version).ok()?;
-            Some((version, PathBuf::from(data["executable_path"].as_str()?)))
-        })
-        .collect()
+    slicer::installed::managed_versions(&dirs.engines, family)
 }
 
 /// Версія з маніфесту менеджера поруч із виконуваним файлом (корінь теки версії — до

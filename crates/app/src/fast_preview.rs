@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// Системи, для яких є збірка рушія.
-pub(crate) const SUPPORTED: bool = cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64"));
+pub(crate) const SUPPORTED: bool = slicer::installed::OWN_SUPPORTED;
 /// Родина в менеджері рушіїв; у списках рушіїв нарізки її немає.
 pub(crate) const FAMILY: &str = "slicenv";
 /// Версія командного рядка й виводу, яку розуміє цей Slicenv.
@@ -86,12 +86,7 @@ fn executable_in(dirs: &engine_manager::Dirs) -> Option<PathBuf> {
 }
 
 fn newest_in(dirs: &engine_manager::Dirs) -> Option<(String, PathBuf)> {
-    if !SUPPORTED {
-        return None;
-    }
-    engine_manager::installed(dirs, FAMILY)
-        .into_iter()
-        .max_by_key(|(version, _)| crate::packages::version_key_numbers(version))
+    slicer::installed::newest_own(&dirs.engines)
 }
 
 /// Значення параметра профілю в мкм: `"0.2"`, `0.2` або `["0.2", …]`. Відсотки й нуль

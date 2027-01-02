@@ -584,7 +584,7 @@
   "list_profiles / get_profile — профілі рушія": "list_profiles / get_profile — profils du moteur",
   "explain_setting — опис параметра": "explain_setting — description d’un paramètre",
   "gcode_stats — статистика G-code": "gcode_stats — statistiques du G-code",
-  "slice_plate — нарізати поточний стан без друку": "slice_plate — découper l’état actuel sans imprimer",
+  "slice_plate — нарізати поточний стан без друку вибраним або іншим установленим рушієм": "slice_plate — découper l’état actuel sans imprimer, avec le moteur sélectionné ou un autre moteur installé",
   "printer_status — лише читання стану принтера": "printer_status — état de l’imprimante en lecture seule",
   "transform_object — масштаб, поворот, переміщення": "transform_object — échelle, rotation, déplacement",
   "arrange_plate / orient_plate — розкладка й орієнтація": "arrange_plate / orient_plate — disposition et orientation",
@@ -3144,5 +3144,7 @@
   "Сервер не зміг отримати перелік комп’ютерів.": "Le serveur n’a pas pu récupérer la liste des ordinateurs.",
   "Сервер не зміг видалити дані, вони залишилися на ньому. Повторіть спробу.": "Le serveur n’a pas pu supprimer les données, elles y sont toujours. Réessayez.",
   "Сервер не зміг виконати вихід. Повторіть спробу.": "Le serveur n’a pas pu effectuer la déconnexion. Réessayez.",
-  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "Le serveur n’a pas pu ajouter l’ordinateur. Réessayez."
+  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "Le serveur n’a pas pu ajouter l’ordinateur. Réessayez.",
+  "list_engines — установлені рушії нарізки": "list_engines — moteurs de découpe installés",
+  "compare_engines — порівняти нарізку пластини кількома рушіями": "compare_engines — comparer la découpe d’une plaque par plusieurs moteurs"
 }

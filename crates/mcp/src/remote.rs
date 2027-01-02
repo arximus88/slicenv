@@ -106,6 +106,7 @@ const TOOLS: &[Entry] = &[
     shared("explain_setting", "Explain a slicer setting", Read, Value::clone),
     shared("get_overrides", "Show changed settings", Read, overrides),
     shared("get_profile", "Read a profile", Read, profile),
+    shared("list_engines", "List slicing engines", Read, engines),
     shared("list_faces", "List flat faces of an object", Read, |v| keep(v, &["object", "instance", "total", "faces"])),
     shared("list_profiles", "List profiles", Read, |v| keep(v, &["kind", "machine", "count", "names"])),
     shared("project_summary", "Summarize the open project", Read, summary),
@@ -428,6 +429,10 @@ fn safe_values(value: &Value) -> Value {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect::<Map<_, _>>()
         .into()
+}
+
+fn engines(value: &Value) -> Value {
+    json!({"engines": keep_each(&value["engines"], &["id", "name", "version", "active", "experimental"])})
 }
 
 fn profile(value: &Value) -> Value {
@@ -781,7 +786,9 @@ impl Remote {
             Box::new(|s| {
                 let project = summary(&s.project_summary()?);
                 let edits = s.get_overrides(GetOverridesArgs::default())?;
-                Ok(json!([project["plates"], project["unplaced"], project["layer_ranges"], project["selected_profiles"], edits]))
+                // Без `engine` ріже активний рушій: інший активний — інша нарізка.
+                let engine = s.active_engine().map(|e| e.path);
+                Ok(json!([project["plates"], project["unplaced"], project["layer_ranges"], project["selected_profiles"], edits, engine]))
             }),
         )?;
         let mut hasher = DefaultHasher::new();
@@ -1011,7 +1018,10 @@ impl RemoteServer {
 #[tool_router]
 impl RemoteServer {
     /// Slice one plate of the project open in Slicenv; nothing is printed. Returns time, filament,
-    /// layers and warnings. A slice longer than about 3 minutes returns `status: "running"`: call
+    /// layers and warnings. `engine` (an id from list_engines) slices with another installed engine and
+    /// leaves the one selected in Slicenv as it is: to compare engines, slice the plate with each of them,
+    /// one after another. An engine without the selected profiles is an error; settings that it does not
+    /// have are listed in `warnings`. A slice longer than about 3 minutes returns `status: "running"`: call
     /// slice_plate again with the same arguments to keep waiting. Cancelling the call stops the engine.
     #[tool(annotations(read_only_hint = true, destructive_hint = false))]
     async fn slice_plate(
@@ -1021,7 +1031,7 @@ impl RemoteServer {
     ) -> CallToolResult {
         reply(self.slice(a, context).await.map(|v| {
             keep(&v, &[
-                "status", "progress_percent", "next", "plate", "engine", "profiles", "print_time_s",
+                "status", "progress_percent", "next", "plate", "engine", "engine_id", "profiles", "print_time_s",
                 "filament_g", "layer_height_mm", "layers", "warnings", "elapsed_s", "compatibility_mode",
                 "reused", "window",
             ])
@@ -1096,7 +1106,8 @@ impl RemoteServer {
     /// current slice_plate result; after any change slice again. `view: top` (default) shows one layer
     /// (`layer` number or `z_mm`, first layer by default) or `layer_from`…`layer` stacked; iso/front/left/right
     /// show the print up to `layer`. Narrow the frame with `object` (id) or `region` [x0, y0, x1, y1] in mm
-    /// to see small gaps: `mm_per_px` tells what is visible; side views are cut by the region. JSON:
+    /// to see small gaps: `mm_per_px` tells what is visible; side views are cut by the region. `engine` shows
+    /// the slice made by that engine, `engine_id` in the answer tells whose slice it is. JSON:
     /// `line_types` (type, color, length, width), layer number, z and height, frame, and `whole_plate`: on
     /// which layers there is brim, skirt, support, bridge, overhang wall, prime tower, ironing.
     #[tool(annotations(read_only_hint = true, destructive_hint = false))]
@@ -1110,7 +1121,7 @@ impl RemoteServer {
             Ok(value) => {
                 let png = value["image_base64"].as_str().unwrap_or_default().to_owned();
                 let out = keep(&value, &[
-                    "plate", "view", "size_px", "layers_total", "layer", "layer_from", "frame_mm", "mm_per_px",
+                    "plate", "engine_id", "view", "size_px", "layers_total", "layer", "layer_from", "frame_mm", "mm_per_px",
                     "grid_mm", "line_types", "whole_plate", "objects", "note", "render_ms",
                 ]);
                 fit(image(png, out))
@@ -1247,7 +1258,7 @@ impl RemoteServer {
 
 impl RemoteServer {
     async fn slice(&self, args: SliceArgs, context: RequestContext<RoleServer>) -> Result<Value> {
-        let key = json!([args.plate, args.machine, args.process, args.filament]).to_string();
+        let key = json!([args.plate, args.machine, args.process, args.filament, args.engine]).to_string();
         let project = self.blocking(|r| r.fingerprint()).await?;
         let mut waiting = self.remote.slice(key, project, args)?;
         let (cancellation, mut done) = (waiting.cancellation.clone(), waiting.done.clone());
@@ -1314,7 +1325,8 @@ pub(crate) fn instructions(editing: Editing) -> String {
     };
     format!(
         "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
-         render_view shows the plate, slice_plate returns the print time, filament and warnings, render_layers shows the sliced layers. Lengths are mm, times are seconds. \
+         render_view shows the plate, slice_plate returns the print time, filament and warnings, render_layers shows the sliced layers. \
+         list_engines has the installed slicing engines: pass an id as engine to slice_plate to slice with it, e.g. to compare engines. Lengths are mm, times are seconds. \
          Text settings (custom G-code, scripts, hosts) are neither shown nor changed here. \
          There are no printing tools: the person reviews the settings and prints from Slicenv."
     )

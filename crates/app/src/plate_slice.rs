@@ -230,7 +230,7 @@ impl ChatSlice {
         if let Some(area) = crate::objects::printable_area(Some(&bench.store), &selection.machine, &overrides.machine) {
             project.config.insert("printable_area".into(), area);
         }
-        let answer = Answer { plate, engine: bench.engine.kind, selection: selection.clone() };
+        let answer = Answer { plate, engine: bench.engine.clone(), selection: selection.clone() };
         let work = SliceWork {
             plate,
             snapshot: crate::objects::SliceInput {
@@ -276,14 +276,14 @@ impl ChatSlicing {
 #[derive(Clone)]
 pub(crate) struct Answer {
     pub plate: u32,
-    pub engine: slicer::EngineKind,
+    pub engine: slicer::Engine,
     pub selection: slicer::Selection,
 }
 
 impl Answer {
     /// Рахує шари в G-code — поза UI-потоком.
     pub(crate) fn value(&self, out: &slicer::SliceOutput, applied: bool, reused: bool) -> Value {
-        let mut value = mcp::session::slice_value(self.plate, self.engine, &self.selection, out);
+        let mut value = mcp::session::slice_value(self.plate, &self.engine, &self.selection, out);
         value["reused"] = reused.into();
         value["window"] = window_note((!applied).then_some(CHANGED));
         value
@@ -291,7 +291,14 @@ impl Answer {
 }
 
 pub(crate) const CHANGED: &str = "the project or the settings changed while slicing: in the window the plate stays unsliced. To slice the current state, repeat slice_plate";
-pub(crate) const OTHER_PROFILES: &str = "the profiles in the call differ from the ones selected in the window: there the plate stays unsliced. For a slice that the user can print, select the profiles with select_profiles and slice without passing them";
+const OTHER_PROFILES: &str = "the profiles in the call differ from the ones selected in the window: there the plate stays unsliced. For a slice that the user can print, select the profiles with select_profiles and slice without passing them";
+
+const OTHER_ENGINE: &str = "the plate was sliced with another engine than the one selected in the window: in the window nothing changed, and this slice cannot be printed from there. render_layers shows it with the same engine. To print it, the user selects the engine in Slicenv and slices";
+
+/// Чому нарізка лише для чату.
+pub(crate) fn apart_reason(args: &mcp::session::SliceArgs) -> &'static str {
+    if args.engine.is_some() { OTHER_ENGINE } else { OTHER_PROFILES }
+}
 
 /// Поле `window` відповіді: чи стала нарізка нарізкою вікна, а якщо ні — чому.
 pub(crate) fn window_note(refused: Option<&str>) -> Value {
@@ -337,7 +344,7 @@ impl Workspace {
         // Штамп бачить сітки за адресою. Клон тримає їх до кінця нарізки: інша сітка не займе ту
         // саму адресу, а правка на місці зробить копію.
         let pinned = self.project.clone();
-        let answer = Answer { plate, engine: engine.kind, selection: self.selection.clone() };
+        let answer = Answer { plate, engine: engine.clone(), selection: self.selection.clone() };
         let work = self.slice_work(plate, store, engine, &colours);
         let cancellation = slicer::SliceCancellation::default();
         let token = cancellation.clone();
@@ -713,7 +720,7 @@ impl Workspace {
     /// Чинна нарізка пластини — відповідь агентові без рушія.
     pub(crate) fn reuse_plate_slice(&mut self, plate: u32, waiter: Waiter, cx: &mut Context<Self>) {
         let sliced = self.fresh_plate_slice(plate).cloned();
-        let Some((out, engine)) = sliced.zip(self.engine.as_ref().map(|e| e.kind)) else {
+        let Some((out, engine)) = sliced.zip(self.engine.clone()) else {
             return;
         };
         let answer = Answer { plate, engine, selection: self.selection.clone() };

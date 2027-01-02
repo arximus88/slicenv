@@ -160,11 +160,20 @@ fn ask(path: &Path, command: &str, cancellation: &SliceCancellation) -> Result<S
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Номер версії, як його каже сам рушій.
+pub(crate) fn version(path: &Path) -> Result<String> {
+    asked_version(path, &SliceCancellation::default())
+}
+
+fn asked_version(path: &Path, cancellation: &SliceCancellation) -> Result<String> {
+    // «slicenv-engine 0.5.0 protocol 1»
+    let text = ask(path, "--version", cancellation)?;
+    Ok(text.split_whitespace().nth(1).context("рушій Slicenv не назвав версії")?.to_owned())
+}
+
 pub(crate) fn probe(engine: &Engine, cancellation: &SliceCancellation) -> Result<EngineInfo> {
     ensure!(can_slice(&engine.path), "Ця версія рушія Slicenv не вміє нарізати. Оновіть рушій у списку версій.");
-    // «slicenv-engine 0.5.0 protocol 1»
-    let text = ask(&engine.path, "--version", cancellation)?;
-    let version = text.split_whitespace().nth(1).context("рушій Slicenv не назвав версії")?.to_owned();
+    let version = asked_version(&engine.path, cancellation)?;
     let mut info = engine.info(version.clone(), BTreeSet::new());
     info.label = format!("Slicenv {}", versioned(&engine.path, &version));
     Ok(info)

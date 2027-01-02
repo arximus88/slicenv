@@ -167,6 +167,10 @@ pub struct SliceArgs {
     pub machine: Option<String>,
     pub process: Option<String>,
     pub filament: Option<String>,
+    /// Slice with another installed engine: an `id` from `list_engines`, e.g. `slicenv:rattle`. Default:
+    /// the engine selected in Slicenv. The selected engine and the settings do not change. The engine
+    /// must have profiles with the same names.
+    pub engine: Option<String>,
 }
 
 /// How `compare_engines` aligns the settings.
@@ -193,13 +197,14 @@ impl From<CompareAlign> for slicer::compare::AlignMode {
 #[derive(Deserialize, JsonSchema)]
 pub struct CompareEnginesArgs {
     /// Path to a `.3mf` (Bambu/Orca) or `.stl` file: every engine gets the same file, without arranging
-    /// or orienting.
-    pub path: String,
+    /// or orienting. Without it, the open project in its current state, even unsaved, with the selected
+    /// profiles and changed settings.
+    pub path: Option<String>,
     /// Plate number, from 1.
     pub plate: u32,
     /// Two or more engines; the first is the baseline for deltas, the config diff and aligned values.
-    /// `orca:2.4.2`, `bambu:02.07.01.62-…`: versions installed by Slicenv; `<bambu|orca>:<path to the
-    /// binary>`: an explicit binary.
+    /// Ids from `list_engines`: `orca:2.4.2`, `bambu:02.07.01.62-…`, `slicenv:rattle`, `slicenv:blood`;
+    /// `<bambu|orca>:<path to the binary>`: an explicit binary.
     pub engines: Vec<String>,
     /// Profiles, with the same names in the catalog of every engine. Default: from
     /// `Metadata/project_settings.config`; an STL needs them explicitly.
@@ -442,6 +447,9 @@ pub struct RenderLayersArgs {
     /// Side of the square PNG in pixels, 64–1024 (default 768). An image that is too large for the chat
     /// is reduced: `size_px` has the real size.
     pub size: Option<u32>,
+    /// Show the slice that `slice_plate` made with this engine: the same `id` from `list_engines`.
+    /// Default: the slice of the engine selected in Slicenv.
+    pub engine: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -953,7 +961,48 @@ impl Session {
         }
     }
 
-    /// G-code чинної нарізки пластини.
+    /// Рушій, яким ріже `slice_plate` без `engine`.
+    pub fn active_engine(&self) -> Option<Engine> {
+        match &self.presets {
+            Some(presets) => presets.engine.clone(),
+            None => Engine::startup().ok(),
+        }
+    }
+
+    /// Установлені рушії без шляхів.
+    pub fn list_engines(&self) -> Result<Value> {
+        let active = self.active_engine();
+        Ok(crate::engines::list_json(&slicer::installed::list(active.as_ref()), active.as_ref()))
+    }
+
+    /// Рушій за `id` зі списку; `None` — це і є активний. Питає версії в рушіїв: не на UI-потоці.
+    pub fn other_engine(&self, id: &str) -> Result<Option<Engine>> {
+        let active = self.active_engine();
+        let list = slicer::installed::list(active.as_ref());
+        let found = &slicer::installed::find(&list, id)?.engine;
+        Ok((!active.is_some_and(|a| slicer::installed::same_engine(&a, found))).then(|| found.clone()))
+    }
+
+    /// G-code нарізки, яку показує `render_layers`, і `id` її рушія.
+    fn shown_gcode(&self, plate: u32, engine: Option<&str>) -> Result<(PathBuf, Option<String>)> {
+        if let Some(id) = engine
+            && let Some(other) = self.other_engine(id)?
+        {
+            let project = &self.loaded()?.project;
+            ensure!(project.plates.iter().any(|p| p.index == plate), "no plate {plate}");
+            return Ok((crate::engines::sliced(&other, id, plate, &self.slice_basis()?)?, Some(id.to_owned())));
+        }
+        let gcode = self.sliced_gcode(plate).map_err(|err| {
+            let others = self.slice_basis().map(|basis| crate::engines::others(plate, &basis)).unwrap_or_default();
+            if others.is_empty() {
+                return err;
+            }
+            anyhow::anyhow!("{err}. It is sliced with other engines: pass engine “{}” to see that slice", others.join("” or “"))
+        })?;
+        Ok((gcode, self.active_engine().map(|e| slicer::installed::id_of(&e))))
+    }
+
+    /// G-code чинної нарізки пластини активним рушієм.
     fn sliced_gcode(&self, plate: u32) -> Result<PathBuf> {
         let project = &self.loaded()?.project;
         ensure!(project.plates.iter().any(|p| p.index == plate), "no plate {plate}");
@@ -1232,6 +1281,11 @@ impl Session {
     /// Готує нарізку під блокуванням сесії; сам запуск (`SliceJob::run`) можна робити поза нею.
     pub fn prepare_slice(&mut self, args: SliceArgs) -> Result<SliceJob> {
         crate::plate_fit::check_plate(&self.loaded()?.project, args.plate)?;
+        if let Some(id) = args.engine.clone()
+            && let Some(engine) = self.other_engine(&id)?
+        {
+            return self.prepare_other(args, id, engine);
+        }
         let base = self.base_selection()?;
         let overrides = self.overrides.clone();
         let presets = self.presets()?;
@@ -1266,15 +1320,8 @@ impl Session {
             );
         }
         // Нарізаємо поточний (можливо, відредагований) стан, а не файл на диску.
-        let dir = slicer::cache_dir().join("mcp");
-        std::fs::create_dir_all(&dir)?;
-        let input = tempfile::Builder::new()
-            .prefix("mcp-")
-            .suffix(".3mf")
-            .tempfile_in(&dir)?
-            .into_temp_path();
         let project = &self.loaded()?.project;
-        project.save_3mf_for_engine(&input)?;
+        let input = engine_input(project)?;
         let volume = crate::plate_fit::build_volume(&store, &sel, &overrides);
         // Як у GUI (Workspace::start_slice): 3MF з Bambu Studio в Orca інакше падає з −24.
         let allow_newer_file =
@@ -1289,7 +1336,82 @@ impl Session {
             allow_newer_file,
             project: project.clone(),
             volume,
+            other: None,
         })
+    }
+
+    /// Профілі, вибрані для нарізки, під своїми назвами: чи є вони в іншому рушії, каже
+    /// [`crate::engines::check_profiles`], а [`Self::base_selection`] підставив би схожі.
+    fn named_selection(&mut self, machine: Option<String>, process: Option<String>, filament: Option<String>) -> slicer::Selection {
+        let file = || self.loaded.as_ref().and_then(|l| slicer::project_selection(&l.path));
+        let named = self.selection.clone().or_else(file);
+        let mut sel = named.or_else(|| self.presets().ok()?.store.studio_selection()).unwrap_or_else(|| slicer::Selection {
+            machine: String::new(),
+            process: String::new(),
+            filament: String::new(),
+            bed_type: slicer::BED_TYPES[0].into(),
+        });
+        for (slot, value) in [(&mut sel.machine, machine), (&mut sel.process, process), (&mut sel.filament, filament)] {
+            if let Some(name) = value {
+                *slot = name;
+            }
+        }
+        sel
+    }
+
+    /// Нарізка рушієм, якого не вибрано: його каталог профілів і лише ті правки, які він приймає.
+    fn prepare_other(&mut self, args: SliceArgs, id: String, engine: Engine) -> Result<SliceJob> {
+        let selection = self.named_selection(args.machine, args.process, args.filament);
+        let store = crate::engines::store(&engine, &id)?;
+        crate::engines::check_profiles(&store, &id, &selection)?;
+        let basis = self.slice_basis()?;
+        let fitted = crate::engines::fit(&engine, &id, &self.loaded()?.project, &self.overrides)?;
+        let input = engine_input(&fitted.project)?;
+        let volume = crate::plate_fit::build_volume(&store, &selection, &fitted.overrides);
+        Ok(SliceJob {
+            allow_newer_file: engine.kind == slicer::EngineKind::Orca && fitted.project.from_bambu_studio(),
+            engine,
+            store: Arc::new(store),
+            plate: args.plate,
+            input,
+            selection,
+            overrides: fitted.overrides,
+            project: fitted.project,
+            volume,
+            other: Some(OtherEngine { id, notes: fitted.notes, basis }),
+        })
+    }
+
+    /// `compare_engines` без `path`: поточна пластина, вибрані профілі й правки, пристосовані до
+    /// кожного рушія так само, як у `slice_plate` з `engine`.
+    pub fn prepare_compare(&mut self, args: CompareEnginesArgs) -> Result<CompareJob> {
+        enough_engines(&args)?;
+        crate::plate_fit::check_plate(&self.loaded()?.project, args.plate)?;
+        let mut selection = self.named_selection(args.machine, args.process, args.filament);
+        set_bed_type(&mut selection, args.bed_type.as_deref())?;
+        for (kind, name) in [("machine", &selection.machine), ("process", &selection.process), ("filament", &selection.filament)] {
+            ensure!(!name.is_empty(), "no {kind} profile is selected: pass it explicitly");
+        }
+        let mut engines = slicer::compare::resolve_engines(&args.engines)?;
+        let project = &self.loaded()?.project;
+        let (mut inputs, mut notes) = (Vec::new(), Vec::new());
+        for chosen in &mut engines {
+            let fitted = crate::engines::fit(&chosen.engine, &chosen.spec, project, &self.overrides)?;
+            let input = engine_input(&fitted.project)?;
+            chosen.input = Some(input.to_path_buf());
+            chosen.overrides = fitted.overrides;
+            inputs.push(input);
+            notes.push(fitted.notes);
+        }
+        let request = slicer::compare::CompareRequest {
+            input: inputs[0].to_path_buf(),
+            plate: args.plate,
+            engines,
+            selection,
+            align: args.align.map(Into::into).unwrap_or_default(),
+            allow_newer_file: args.allow_newer_file,
+        };
+        Ok(CompareJob { request, notes, _inputs: inputs })
     }
 
     pub fn printer_status(&self, args: PrinterArgs) -> Result<Value> {
@@ -1410,7 +1532,7 @@ impl Session {
                 "region is [x0, y0, x1, y1] in mm, with x1 > x0 and y1 > y0 by at least 0.1"
             );
         }
-        let gcode = self.sliced_gcode(plate)?;
+        let (gcode, engine_id) = self.shown_gcode(plate, args.engine.as_deref())?;
         let region = match args.object {
             Some(id) => Some(self.object_region(plate, id)?),
             None => args.region,
@@ -1463,7 +1585,7 @@ impl Session {
         let [x0, y0, x1, y1] = picture.region.map(r3);
         let mut out = json!({
             "image_base64": png,
-            "plate": plate, "view": view.name(), "size_px": size,
+            "plate": plate, "engine_id": engine_id, "view": view.name(), "size_px": size,
             "layers_total": count, "layer": parsed.layer_json(last),
             "frame_mm": {"min": [x0, y0], "max": [x1, y1]},
             "mm_per_px": 1.0 / picture.px_per_mm, "grid_mm": picture.grid,
@@ -2507,9 +2629,32 @@ pub struct SliceJob {
     /// Той самий стан, що у `input`: причина відмови й попередження — за ним.
     project: Project,
     volume: Option<project::BuildVolume>,
+    /// Рушій вибрав чат (`engine`), і це не активний.
+    other: Option<OtherEngine>,
+}
+
+struct OtherEngine {
+    id: String,
+    notes: Vec<String>,
+    /// Стан, з якого ріже: з ним `render_layers` знайде нарізку.
+    basis: SliceBasis,
+}
+
+/// Копія проєкту для рушія в теці кешу.
+fn engine_input(project: &Project) -> Result<tempfile::TempPath> {
+    let dir = slicer::cache_dir().join("mcp");
+    std::fs::create_dir_all(&dir)?;
+    let input = tempfile::Builder::new().prefix("mcp-").suffix(".3mf").tempfile_in(&dir)?.into_temp_path();
+    project.save_3mf_for_engine(&input)?;
+    Ok(input)
 }
 
 impl SliceJob {
+    /// Чи ріже активний рушій: лише така нарізка — нарізка сесії.
+    pub(crate) fn is_active_engine(&self) -> bool {
+        self.other.is_none()
+    }
+
     /// Блокує потік на час роботи слайсера.
     pub fn run(self) -> Result<Value> {
         self.run_cancellable(&slicer::SliceCancellation::default())
@@ -2532,14 +2677,23 @@ impl SliceJob {
         .map_err(|err| crate::plate_fit::explain_error(err, &self.project, self.plate, volume))?;
         crate::plate_fit::add_warnings(&mut out, &self.project, self.plate, volume);
         crate::part_ids::attach(&out, &self.project, self.plate, volume);
-        Ok(slice_value(self.plate, self.engine.kind, &self.selection, &out))
+        let mut value = slice_value(self.plate, &self.engine, &self.selection, &out);
+        if let Some(other) = self.other {
+            value["engine_id"] = other.id.into();
+            if let Some(warnings) = value["warnings"].as_array_mut() {
+                warnings.splice(0..0, other.notes.into_iter().map(Value::from));
+            }
+            let gcode = out.gcode_3mf.with_file_name(format!("plate_{}.gcode", self.plate));
+            crate::engines::remember(&self.engine, self.plate, other.basis, gcode);
+        }
+        Ok(value)
     }
 }
 
 /// Відповідь `slice_plate`. Читає G-code, щоб порахувати шари: не для UI-потоку.
 pub fn slice_value(
     plate: u32,
-    engine: slicer::EngineKind,
+    engine: &Engine,
     selection: &slicer::Selection,
     out: &slicer::SliceOutput,
 ) -> Value {
@@ -2553,7 +2707,7 @@ pub fn slice_value(
     };
     let s = selection;
     json!({
-        "plate": plate, "engine": engine.name(),
+        "plate": plate, "engine": engine.kind.name(), "engine_id": slicer::installed::id_of(engine),
         "profiles": {"machine": s.machine, "process": s.process, "filament": s.filament, "bed_type": s.bed_type},
         "print_time_s": out.print_time.as_secs(), "filament_g": (out.filament_grams * 100.0).round() / 100.0,
         "layer_height_mm": r2(out.layer_height), "layers": layers, "warnings": warnings,
@@ -2569,12 +2723,9 @@ pub fn slice_value(
 /// чіпає, тож не потребує `--allow-edit` (як `slice_plate`). Пакет іде з одним
 /// спільним токеном скасування: `notifications/cancelled` зупиняє все.
 pub fn compare_engines(args: CompareEnginesArgs, cancellation: &slicer::SliceCancellation) -> Result<Value> {
-    let input = check_ext(&args.path, &["3mf", "stl"])?;
-    ensure!(
-        args.engines.len() >= 2,
-        "comparison needs at least 2 engines (got {}); managed versions: “orca:2.4.2”, “bambu:02.07.01.62-…”",
-        args.engines.len()
-    );
+    let path = args.path.as_deref().context("pass path, or open a project to compare its plate")?;
+    let input = check_ext(path, &["3mf", "stl"])?;
+    enough_engines(&args)?;
     let mut selection = slicer::project_selection(&input).unwrap_or_else(|| slicer::Selection {
         machine: String::new(),
         process: String::new(),
@@ -2594,14 +2745,7 @@ pub fn compare_engines(args: CompareEnginesArgs, cancellation: &slicer::SliceCan
             "the {kind} profile is not set: pass it explicitly (the model has none)"
         );
     }
-    if let Some(bed) = &args.bed_type {
-        ensure!(
-            slicer::BED_TYPES.contains(&bed.as_str()),
-            "unknown bed type {bed}; allowed: {}",
-            slicer::BED_TYPES.join(", ")
-        );
-        selection.bed_type = bed.clone();
-    }
+    set_bed_type(&mut selection, args.bed_type.as_deref())?;
     let engines = slicer::compare::resolve_engines(&args.engines)?;
     let request = slicer::compare::CompareRequest {
         input,
@@ -2614,6 +2758,52 @@ pub fn compare_engines(args: CompareEnginesArgs, cancellation: &slicer::SliceCan
     let options = slicer::compare::CompareOptions { validate: Some(compare_schema_check()) };
     let rows = slicer::compare::compare(&request, &options, cancellation);
     Ok(compare_value(&request, &rows))
+}
+
+fn enough_engines(args: &CompareEnginesArgs) -> Result<()> {
+    ensure!(
+        args.engines.len() >= 2,
+        "comparison needs at least 2 engines (got {}): pass ids from list_engines, e.g. “orca:2.4.2”, “slicenv:rattle”",
+        args.engines.len()
+    );
+    Ok(())
+}
+
+fn set_bed_type(selection: &mut slicer::Selection, bed: Option<&str>) -> Result<()> {
+    if let Some(bed) = bed {
+        ensure!(
+            slicer::BED_TYPES.contains(&bed),
+            "unknown bed type {bed}; allowed: {}",
+            slicer::BED_TYPES.join(", ")
+        );
+        selection.bed_type = bed.to_owned();
+    }
+    Ok(())
+}
+
+/// Порівняння поточної пластини, готове до запуску поза сесією.
+pub struct CompareJob {
+    request: slicer::compare::CompareRequest,
+    /// Що відкинуто для кожного рушія.
+    notes: Vec<Vec<String>>,
+    /// Копії моделі живуть, доки йде порівняння.
+    _inputs: Vec<tempfile::TempPath>,
+}
+
+impl CompareJob {
+    pub fn run(self, cancellation: &slicer::SliceCancellation) -> Result<Value> {
+        let options = slicer::compare::CompareOptions { validate: Some(compare_schema_check()) };
+        let rows = slicer::compare::compare(&self.request, &options, cancellation);
+        let mut value = compare_value(&self.request, &rows);
+        // Файл тимчасовий: його шлях нікому не потрібен.
+        value["input"] = Value::Null;
+        for (row, notes) in value["engines"].as_array_mut().into_iter().flatten().zip(self.notes) {
+            if let Some(warnings) = row["warnings"].as_array_mut() {
+                warnings.splice(0..0, notes.into_iter().map(Value::from));
+            }
+        }
+        Ok(value)
+    }
 }
 
 /// Перевірка значення перед примусовим вирівнюванням — за схемою налаштувань родини

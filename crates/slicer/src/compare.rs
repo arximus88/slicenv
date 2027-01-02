@@ -56,6 +56,16 @@ pub struct CompareEngine {
     /// «orca:2.4.2», «bambu:02.07.01.62-…» або «orca:/шлях/до/AppRun».
     pub spec: String,
     pub engine: Engine,
+    /// Власна копія моделі для цього рушія; `None` — спільний [`CompareRequest::input`].
+    pub input: Option<PathBuf>,
+    /// Правки поверх профілів цього рушія.
+    pub overrides: Overrides,
+}
+
+impl CompareEngine {
+    pub fn new(spec: impl Into<String>, engine: Engine) -> Self {
+        Self { spec: spec.into(), engine, input: None, overrides: Overrides::default() }
+    }
 }
 
 /// Пакетне порівняння: що нарізати і ким.
@@ -381,31 +391,42 @@ pub fn align_configs(
     (overrides, report)
 }
 
-/// Рушії за специфікаціями «<bambu|orca>:<версія керованої установки або шлях до
-/// бінарника>». Керовані версії шукає в `<data>/engines/<family>/` (менеджер рушіїв
-/// Slicenv): точна тека версії, тека з суфіксом («02.07.01.62-…») або версія з
-/// `manifest.json`.
+/// Рушії за специфікаціями «<bambu|orca>:<версія керованої установки або шлях до бінарника>» або за
+/// `id` з [`crate::installed::list`]. Керовані версії шукає в `<data>/engines/<family>/` (менеджер
+/// рушіїв Slicenv): точна тека версії, тека з суфіксом («02.07.01.62-…») або версія з `manifest.json`.
 pub fn resolve_engines(specs: &[String]) -> Result<Vec<CompareEngine>> {
     let dir = crate::product::data_dir().join("engines");
     let managed = Engine::managed(&dir);
-    specs.iter().map(|spec| resolve_engine(spec, &managed)).collect()
+    let installed = std::cell::OnceCell::new();
+    let installed = || installed.get_or_init(|| crate::installed::list(None));
+    specs
+        .iter()
+        .map(|spec| {
+            resolve_engine(spec, &managed).or_else(|err| {
+                // Власні рушії й ті, що не від менеджера, — лише за точним `id`.
+                let found = installed().iter().find(|i| i.id == spec.trim());
+                found.map(|i| CompareEngine::new(spec, i.engine.clone())).ok_or(err)
+            })
+        })
+        .collect()
 }
 
 fn resolve_engine(spec: &str, managed: &[Engine]) -> Result<CompareEngine> {
     let (kind, rest) = spec.trim().split_once(':').with_context(|| {
         format!(
-            "engine “{spec}”: expected “<bambu|orca>:<managed version or path to the binary>”"
+            "engine “{spec}”: expected “<bambu|orca>:<managed version or path to the binary>” or an id from list_engines"
         )
     })?;
     let kind = match kind.trim() {
         "bambu" => EngineKind::Bambu,
         "orca" => EngineKind::Orca,
-        other => bail!("unknown engine family “{other}” in “{spec}”: expected bambu or orca"),
+        "slicenv" => bail!("there is no installed engine “{spec}”: call list_engines for the ids"),
+        other => bail!("unknown engine family “{other}” in “{spec}”: expected bambu, orca or slicenv"),
     };
     let rest = rest.trim();
     let path = Path::new(rest);
     if path.is_file() {
-        return Ok(CompareEngine { spec: spec.to_owned(), engine: Engine { kind, path: path.to_owned() } });
+        return Ok(CompareEngine::new(spec, Engine { kind, path: path.to_owned() }));
     }
     let folder = |engine: &Engine| {
         engine
@@ -427,7 +448,7 @@ fn resolve_engine(spec: &str, managed: &[Engine]) -> Result<CompareEngine> {
                 .iter()
                 .find(|e| crate::engine::manifest_version(e).as_deref() == Some(rest))
         })
-        .map(|engine| CompareEngine { spec: spec.to_owned(), engine: (*engine).clone() })
+        .map(|engine| CompareEngine::new(spec, (*engine).clone()))
         .with_context(|| {
             let known: Vec<String> = candidates.iter().map(|e| folder(e)).collect();
             format!(
@@ -529,10 +550,15 @@ fn run_one(
         }
     }
     let flat = match (|| -> Result<FlatConfig> {
+        let edited = |kind, name, own: &Map<String, Value>| -> Result<Map<String, Value>> {
+            let mut values = store.flatten(kind, name)?;
+            values.extend(own.clone());
+            Ok(values)
+        };
         Ok(FlatConfig {
-            machine: store.flatten(Kind::Machine, &selection.machine)?,
-            process: store.flatten(Kind::Process, &selection.process)?,
-            filament: store.flatten(Kind::Filament, &selection.filament)?,
+            machine: edited(Kind::Machine, &selection.machine, &chosen.overrides.machine)?,
+            process: edited(Kind::Process, &selection.process, &chosen.overrides.process)?,
+            filament: edited(Kind::Filament, &selection.filament, &chosen.overrides.filament)?,
         })
     })() {
         Ok(flat) => flat,
@@ -541,7 +567,7 @@ fn run_one(
             return (row, None, false);
         }
     };
-    let mut overrides = Overrides::default();
+    let mut overrides = chosen.overrides.clone();
     if request.align == AlignMode::Aligned && index > 0 && let Some(base) = base {
         let check = |key: &str, value: &Value| -> Result<(), String> {
             options
@@ -550,11 +576,13 @@ fn run_one(
                 .map_or(Ok(()), |validate| validate(&engine.kind, key, value))
         };
         let (forced, report) = align_configs(base, &flat, &check);
-        overrides = forced;
+        overrides.machine.extend(forced.machine);
+        overrides.process.extend(forced.process);
+        overrides.filament.extend(forced.filament);
         row.aligned = Some(report);
     }
     let slice = SliceRequest {
-        input: request.input.clone(),
+        input: chosen.input.as_ref().unwrap_or(&request.input).clone(),
         plate: request.plate,
         allow_newer_file: request
             .allow_newer_file

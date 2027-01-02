@@ -584,7 +584,7 @@
   "list_profiles / get_profile — профілі рушія": "list_profiles / get_profile — perfis do motor",
   "explain_setting — опис параметра": "explain_setting — descrição do parâmetro",
   "gcode_stats — статистика G-code": "gcode_stats — estatísticas do G-code",
-  "slice_plate — нарізати поточний стан без друку": "slice_plate — fatiar o estado atual sem imprimir",
+  "slice_plate — нарізати поточний стан без друку вибраним або іншим установленим рушієм": "slice_plate — fatiar o estado atual sem imprimir, com o motor selecionado ou outro instalado",
   "printer_status — лише читання стану принтера": "printer_status — estado da impressora somente leitura",
   "transform_object — масштаб, поворот, переміщення": "transform_object — escala, rotação e translação",
   "arrange_plate / orient_plate — розкладка й орієнтація": "arrange_plate / orient_plate — organização e orientação",
@@ -3144,5 +3144,7 @@
   "Сервер не зміг отримати перелік комп’ютерів.": "O servidor não conseguiu obter a lista de computadores.",
   "Сервер не зміг видалити дані, вони залишилися на ньому. Повторіть спробу.": "O servidor não conseguiu excluir os dados, e eles continuam nele. Tente novamente.",
   "Сервер не зміг виконати вихід. Повторіть спробу.": "O servidor não conseguiu encerrar a sessão. Tente novamente.",
-  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "O servidor não conseguiu adicionar o computador. Tente novamente."
+  "Сервер не зміг додати комп’ютер. Повторіть спробу.": "O servidor não conseguiu adicionar o computador. Tente novamente.",
+  "list_engines — установлені рушії нарізки": "list_engines — motores de fatiamento instalados",
+  "compare_engines — порівняти нарізку пластини кількома рушіями": "compare_engines — comparar o fatiamento de uma placa com vários motores"
 }

@@ -1,6 +1,6 @@
 //! `slice_plate` у застосунку: коли виклик агента стає нарізкою вікна.
 //!
-//! Профілі виклику ті самі, що у вікні, — ріже спільний шлях [`crate::plate_slice`]. Інші — окрема
+//! Рушій і профілі виклику ті самі, що у вікні, — ріже спільний шлях [`crate::plate_slice`]. Інші — окрема
 //! нарізка над знімком: агент отримує числа, а вікно лишається ненарізаним, бо друкувати такий
 //! G-code як поточний проєкт небезпечно.
 
@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::{
     jobs::{JobKind, JobTarget, Progress},
     mcp::Access,
-    plate_slice::{OTHER_PROFILES, SliceBy, Waiter, window_note},
+    plate_slice::{SliceBy, Waiter, apart_reason, window_note},
     workspace::Workspace,
 };
 
@@ -68,8 +68,10 @@ fn plan(plate: u32, same_profiles: bool, sliced: bool, running: Option<Running>)
     }
 }
 
-pub(crate) fn same_profiles(args: &SliceArgs, selection: &slicer::Selection) -> bool {
-    [
+/// Чи просить виклик саме те, що нарізало б вікно. `engine` тут — лише неактивний рушій
+/// (`Session::other_engine`): активний викликач уже прибрав.
+pub(crate) fn as_in_window(args: &SliceArgs, selection: &slicer::Selection) -> bool {
+    args.engine.is_none() && [
         (&args.machine, &selection.machine),
         (&args.process, &selection.process),
         (&args.filament, &selection.filament),
@@ -95,7 +97,7 @@ impl Workspace {
             return;
         }
         // Без рушія чи профілів у вікні ріже лише сесія агента (або пояснює, чого бракує).
-        let same = same_profiles(&args, &self.selection) && self.window_can_slice();
+        let same = as_in_window(&args, &self.selection) && self.window_can_slice();
         let running = self
             .live_slice_run()
             .map(|r| Running { plate: r.plate, current: r.stamp == self.slice_stamp(r.plate) });
@@ -155,12 +157,15 @@ impl Workspace {
             }
         };
         let cancellation = token.clone();
+        let reason = apart_reason(&args);
+        // Назви етапів — з каталогу активного рушія; іншому лишаються загальні.
+        let words = self.engine_identity.clone().filter(|_| args.engine.is_none());
         let job = self.spawn_job(
             JobKind::McpSlice,
             JobTarget::any(),
             move || {
                 let mut value = session.prepare_slice(args)?.run_cancellable(&cancellation)?;
-                value["window"] = window_note(Some(OTHER_PROFILES));
+                value["window"] = window_note(Some(reason));
                 Ok(value)
             },
             move |_, result, _, _| {
@@ -172,7 +177,7 @@ impl Workspace {
             let progress = token.clone();
             let progress: Progress = Arc::new(move || progress.progress());
             self.jobs.set_progress(job, progress);
-            self.jobs.set_stage(job, crate::preview::slice_stage(token.clone(), self.engine_identity.clone()));
+            self.jobs.set_stage(job, crate::preview::slice_stage(token.clone(), words));
             self.jobs.on_cancel(job, move || token.cancel());
         }
     }
@@ -183,7 +188,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_windows_own_profiles_make_a_window_slice() {
+    fn only_the_windows_own_engine_and_profiles_make_a_window_slice() {
         let selection = slicer::Selection {
             machine: "A1".into(),
             process: "0.20".into(),
@@ -195,12 +200,15 @@ mod tests {
             machine: machine.map(Into::into),
             process: process.map(Into::into),
             filament: filament.map(Into::into),
+            engine: None,
         };
-        assert!(same_profiles(&args(None, None, None), &selection));
-        assert!(same_profiles(&args(Some("A1"), Some("0.20"), Some("PLA")), &selection));
-        assert!(!same_profiles(&args(Some("P2S"), None, None), &selection));
-        assert!(!same_profiles(&args(None, Some("0.12"), None), &selection));
-        assert!(!same_profiles(&args(None, None, Some("PETG")), &selection));
+        // Інший рушій не стає нарізкою вікна й з тими самими профілями.
+        assert!(!as_in_window(&SliceArgs { engine: Some("slicenv:blood".into()), ..args(None, None, None) }, &selection));
+        assert!(as_in_window(&args(None, None, None), &selection));
+        assert!(as_in_window(&args(Some("A1"), Some("0.20"), Some("PLA")), &selection));
+        assert!(!as_in_window(&args(Some("P2S"), None, None), &selection));
+        assert!(!as_in_window(&args(None, Some("0.12"), None), &selection));
+        assert!(!as_in_window(&args(None, None, Some("PETG")), &selection));
     }
 
     #[test]

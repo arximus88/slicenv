@@ -297,7 +297,7 @@ Durable Object і міграцій немає, версія кадрів та с
 не потрапляє, доки його не допишуть. Перевіряють сервер інструментів і ще раз — міст до вікна.
 
 * Читання: `project_summary`, `list_profiles`, `get_profile`, `explain_setting`, `get_overrides`,
-  `list_faces`, `render_plate`, `render_view`, `render_layers`, `pick`, `slice_plate`.
+  `list_faces`, `list_engines`, `render_plate`, `render_view`, `render_layers`, `pick`, `slice_plate`.
 * З дозволом редагування (на спільному сервері — окремо для кожного підключення, на своєму — один перемикач):
   `new_project` (нова вкладка), `create_upload`, `add_model` і `replace_model` (лише `upload_id`),
   `transform_object`, `arrange_plate`, `orient_plate`, `lay_on_face`, `update_plates`, `move_to_plate`,
@@ -326,8 +326,13 @@ shared("list_faces", "List flat faces of an object", Read, |v| keep(v, &["object
 йому потрібна власна реалізація (`own`), як `add_model`. Назву треба дописати й у тест
 `the_tool_list_is_explicit`; якщо інструмент довгий, у застосунку — ще `BACKGROUND_TOOLS`.
 
-`slice_plate` з профілями вікна стає нарізкою вікна: людина бачить «Claude нарізав пластину N» і може одразу переглянути й
-друкувати. Коли результат вікну не належить (інші профілі, зміни під час нарізки), це каже поле `window` —
+`engine` у `slice_plate` і `render_layers` — лише точний `id` із `list_engines`: рядок порівнюється з готовим переліком, тож шляху
+чи своєї програми чат передати не може, а `list_engines` шляхів не повертає. Рушій входить у ключ повторного виклику. Порівняння з
+чату — два `slice_plate` з різними `engine`. Сам `compare_engines` закрито: його запуски не бачить вікно, тому вони обірвали б
+нарізку людини, а людина не могла б їх скасувати ([MCP.md](MCP.md#нарізка-іншим-рушієм-engine)).
+
+`slice_plate` з рушієм і профілями вікна стає нарізкою вікна: людина бачить «Claude нарізав пластину N» і може одразу переглянути й
+друкувати. Коли результат вікну не належить (інший рушій чи профілі, зміни під час нарізки), це каже поле `window` —
 [MCP.md](MCP.md#нарізка-агента--нарізка-вікна).
 
 Відмінності від локальних інструментів:

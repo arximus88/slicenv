@@ -9,6 +9,7 @@ use crate::{
 use gpui::{Context, SharedString, Window, div, prelude::*, px};
 use slicer::{
     Engine, EngineKind, PresetStore,
+    installed::same_engine,
     own_engine::{Program, versioned},
 };
 use std::{
@@ -82,52 +83,9 @@ pub(crate) fn is_manual(engine: &Engine) -> bool {
 pub fn startup_engine() -> anyhow::Result<Engine> {
     Engine::startup_in(&config_path(), &crate::engine_manager::engines_dir())
 }
+/// Той самий перелік, що й у `list_engines` чату.
 pub(crate) fn installed() -> Vec<Engine> {
-    let mut result: Vec<_> = read_config()["installed"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(decode)
-        .filter(|e| e.path.is_file())
-        .collect();
-    // Версії, встановлені менеджером, — навіть якщо запис у engines.json загубився.
-    for (family, path) in crate::engine_manager::managed_executables(&Default::default()) {
-        let kind = if family == "orca" { EngineKind::Orca } else { EngineKind::Bambu };
-        if !result.iter().any(|e| e.kind == kind && e.path == path) {
-            result.push(Engine { kind, path });
-        }
-    }
-    // Власний рушій: лише версії, які вміють нарізати, а не тільки показувати шари.
-    let own = crate::engine_manager::installed(&Default::default(), crate::fast_preview::FAMILY);
-    for (_, path) in own {
-        let engine = Engine { kind: EngineKind::Slicenv, path };
-        if !result.iter().any(|e| same_engine(e, &engine)) {
-            result.push(engine);
-        }
-    }
-    // Швидша програма того самого пакета — лише з найновішої версії; активна стара лишається видимою.
-    let blood = crate::fast_preview::newest().map(|(_, path)| Program::Blood.beside(&path)).filter(|path| path.is_file());
-    let active = decode(&read_config()["active"]);
-    result.retain(|e| {
-        e.kind != EngineKind::Slicenv || Program::of(&e.path) == Program::Rattle || active.as_ref().is_some_and(|a| same_engine(a, e))
-    });
-    if let Some(engine) = blood.map(|path| Engine { kind: EngineKind::Slicenv, path })
-        && !result.iter().any(|e| same_engine(e, &engine))
-    {
-        result.push(engine);
-    }
-    result.retain(|e| e.kind != EngineKind::Slicenv || slicer::own_engine::can_slice(&e.path));
-    for kind in [EngineKind::Bambu, EngineKind::Orca] {
-        if let Ok(engine) = Engine::discover(kind)
-            && !result
-                .iter()
-                .any(|e| e.kind == engine.kind && e.path == engine.path)
-        {
-            result.push(engine);
-        }
-    }
-    result.sort_by(|a, b| (a.kind.name(), &a.path).cmp(&(b.kind.name(), &b.path)));
-    result
+    slicer::installed::engines(&config_path(), &crate::engine_manager::engines_dir())
 }
 
 /// Рушії, які Slicenv пропонує сам (майстер): без власного, доки він експериментальний.
@@ -190,43 +148,9 @@ pub(crate) fn runtime_schema(
     if let Some(schema) = schemas.lock().unwrap().get(identity) {
         return Ok(*schema);
     }
-    // Власний рушій має ті самі параметри, що й OrcaSlicer, з якого бере профілі; Blood — ще й свої.
-    let blood = engine.kind == EngineKind::Slicenv && Program::of(&engine.path) == Program::Blood;
+    let mut schema = mcp::engines::schema(engine)?;
+    // Власний рушій має ті самі переклади, що й OrcaSlicer, з якого бере профілі.
     let engine = &engine.catalog()?;
-    let mut defaults = engine.export_defaults()?;
-    let mut schema = match engine.kind {
-        EngineKind::Bambu => settings::Schema::load()?,
-        EngineKind::Orca if blood => settings::Schema::load_blood()?,
-        EngineKind::Orca | EngineKind::Slicenv => settings::Schema::load_orca()?,
-    };
-    if blood {
-        defaults.extend(slicer::own_engine::BLOOD_ONLY.map(|key| (key.to_owned(), schema.options[key].default.clone())));
-    }
-    schema.options.retain(|key, _| defaults.contains_key(key));
-    // Never offer a setting's new source default to an older executable.
-    for (key, def) in &mut schema.options {
-        def.default = defaults[key].clone();
-    }
-    // A known key can have changed type/enums between releases. An actual
-    // runtime default rejected by the source catalog is not a verified editor.
-    let mismatched: Vec<_> = schema
-        .options
-        .iter()
-        .filter(|(key, def)| schema.validate(key, &def.default).is_err())
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in mismatched {
-        schema.options.remove(&key);
-    }
-    for pages in schema.layout.values_mut() {
-        for page in pages {
-            for group in &mut page.groups {
-                for line in &mut group.lines {
-                    line.options.retain(|k| schema.options.contains_key(k));
-                }
-            }
-        }
-    }
     // Підписи, підказки й категорії — словами самого рушія з його `resources/i18n/uk/*.mo`
     // (у схемі Orca власних українських підписів немає). Вивірені переклади схеми лишаються.
     let catalog = Arc::new(settings::mo::engine_catalog(&engine.path, "uk"));
@@ -352,12 +276,6 @@ fn stable_version(version: &str) -> bool {
         .to_ascii_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|t| ["nightly", "beta", "alpha", "rc", "dev", "preview"].iter().any(|w| t.starts_with(w)))
-}
-
-fn same_engine(a: &Engine, b: &Engine) -> bool {
-    a.kind == b.kind
-        && (a.path == b.path
-            || std::fs::canonicalize(&a.path).ok().is_some_and(|p| std::fs::canonicalize(&b.path).ok() == Some(p)))
 }
 
 /// Встановлені рушії з версіями з `engines.json` або маніфесту менеджера (порожня — невідома).

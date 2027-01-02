@@ -5,6 +5,7 @@ pub mod compare;
 pub mod condition;
 mod enclosure;
 mod engine;
+pub mod installed;
 mod layer_ranges;
 mod orca_compat;
 pub mod own_engine;

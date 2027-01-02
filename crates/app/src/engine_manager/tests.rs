@@ -214,7 +214,8 @@ fn zip_install_registers_without_touching_the_active_engine() {
     let listed = list(&s.dirs).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["valid"], true);
-    assert_eq!(managed_executables(&s.dirs), [("orca".to_owned(), exe.clone())]);
+    let managed: Vec<_> = slicer::Engine::managed(&s.dirs.engines).into_iter().map(|e| (e.kind.name(), e.path)).collect();
+    assert_eq!(managed, [("orca", exe.clone())]);
     assert_eq!(manifest_version(&exe).as_deref(), Some("2.4.2"));
     assert_eq!(manifest_version(&active), None);
     assert_eq!(listed[0]["asset_id"], 7);
@@ -493,7 +494,7 @@ fn fast_preview_engine_is_never_a_slicing_engine() {
     assert_eq!(found[0].0, "0.1.0");
     assert!(!s.dirs.config.exists());
     assert!(list(&s.dirs).unwrap().is_empty());
-    assert!(managed_executables(&s.dirs).is_empty());
+    assert!(slicer::Engine::managed(&s.dirs.engines).is_empty());
     remove(&s.dirs, family, "0.1.0").unwrap();
     assert!(installed(&s.dirs, family).is_empty());
 }

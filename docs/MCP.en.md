@@ -68,15 +68,16 @@ Lengths are in mm, time in seconds. A tool error is a result with `isError: true
 | `get_profile` | `kind`, `name`, `keys?: string[]`, `contains?` | the fully resolved profile (`inherits` expanded); filter by keys |
 | `explain_setting` | `key` | label, description (en/uk), type, limits, default, enum, `documentation_url`; similar keys for a typo |
 | `gcode_stats` | `path` (`.gcode`/`.gcode.3mf`) | layers, time, filament (g/m/cm³), bounds, extrusion length by role |
-| `slice_plate` | `plate`, `machine?`, `process?`, `filament?` | full print time (preparation included), grams of filament, layers, layer height, `warnings` (including objects that overlap, stand off the bed or do not fit it), path to the `.gcode.3mf`; in the app also `window` and `reused` ([whose slice it is](#an-agents-slice-is-the-windows-slice)); slices with the `set_overrides` edits; with a `progressToken` — `notifications/progress`, and `notifications/cancelled` stops the engine ([below](#slice_plate-progress-and-cancellation)) |
-| `compare_engines` | `path` (`.3mf`/`.stl`), `plate`, `engines: ["orca:2.4.2", …]` (2–N, the first is the baseline), `machine?`/`process?`/`filament?`/`bed_type?`, `align?: asis\|aligned`, `allow_newer_file?` | a metrics row per engine (total/model time, filament mm/g overall and per slot, layers, filament changes), relative deltas vs the first engine, a `CONFIG_BLOCK` diff (changed/added/removed, `noise_filtered`) and, in `aligned` mode, what was carried over and why the rest was not; one engine's failure is a row with an error ([below](#comparing-engines-compare_engines)) |
+| `list_engines` | — | `engines: [{id, name, version, active, experimental}]` — installed engines, without paths ([below](#slicing-with-another-engine-engine)) |
+| `slice_plate` | `plate`, `machine?`, `process?`, `filament?`, `engine?` | full print time (preparation included), grams of filament, layers, layer height, `warnings` (including objects that overlap, stand off the bed or do not fit it), path to the `.gcode.3mf`; in the app also `window` and `reused` ([whose slice it is](#an-agents-slice-is-the-windows-slice)); slices with the `set_overrides` edits; with a `progressToken` — `notifications/progress`, and `notifications/cancelled` stops the engine ([below](#slice_plate-progress-and-cancellation)); `engine_id` — which engine sliced |
+| `compare_engines` | `path?` (`.3mf`/`.stl`; without it, the open project), `plate`, `engines: ["orca:2.4.2", "slicenv:rattle", …]` (2–N, the first is the baseline), `machine?`/`process?`/`filament?`/`bed_type?`, `align?: asis\|aligned`, `allow_newer_file?` | a metrics row per engine (total/model time, filament mm/g overall and per slot, layers, filament changes), relative deltas vs the first engine, a `CONFIG_BLOCK` diff (changed/added/removed, `noise_filtered`) and, in `aligned` mode, what was carried over and why the rest was not; one engine's failure is a row with an error ([below](#comparing-engines-compare_engines)) |
 | `list_faces` | `object`, `instance?`, `limit?` (8, ≤ 50) | `{total, faces: [{face, normal, area_mm2, center, on_bed}]}` — flat faces of the convex hull (`Project::convex_hull_planes`, the "Convex hull" mode), largest first; numbers refer to the current orientation |
 | `get_overrides` | `scope?`, `object?`, `plate?` | without `scope`: `{process, filament, machine, objects: [{object, name, values}], plates: [{plate, values}]}` (non-empty only); with `scope` — one scope |
 | `printer_status` | `printer?` | state, progress, temperatures, layers (needs a Bambu Studio session) |
 | `render_plate` | `plate`, `size?` (128–2048, 768), `view?`: `iso`\|`top` | app only: a PNG of the plate with the bed (`image` content) + JSON `{plate, size_px, view, bed_mm, objects}` (objects as in `project_summary`); `slicenv-mcp` answers with an "app only" error |
 | `render_view` | `path?` (`.3mf`/`.stl`, read-only), `plate?` (1), `view?`: `iso`\\|`top`\\|`front`\\|`left`\\|`right` or `azimuth_deg?`/`elevation_deg?`, `size?` (64–1024, 768) | a PNG of the frame (`image` content) + JSON: `camera`, `bed_mm`, `objects` (with `color`), `triangles`, `render_ms`; CPU rendering, works over stdio too ([below](#cpu-rendering-render_view-and-pick)) |
 | `pick` | `x`, `y` + the same frame parameters as `render_view` | what is under a pixel of the frame: `{hit, object, instance, name, part, part_index, triangle, point_mm, normal}` or `hit: false` (+ `bed_point_mm` when the ray crosses the bed) |
-| `render_layers` | `plate?` (1), `layer?` \| `z_mm?`, `layer_from?`, `view?`: `top`\|`iso`\|`front`\|`left`\|`right`, `object?` \| `region?: [x0, y0, x1, y1]` mm, `size?` (64–1024, 768) | a PNG of the layers of the current slice (`image` content) + JSON: layer, frame in mm, `mm_per_px`, `line_types`, `whole_plate` ([below](#sliced-layers-render_layers)) |
+| `render_layers` | `plate?` (1), `layer?` \| `z_mm?`, `layer_from?`, `view?`: `top`\|`iso`\|`front`\|`left`\|`right`, `object?` \| `region?: [x0, y0, x1, y1]` mm, `size?` (64–1024, 768), `engine?` | a PNG of the layers of the current slice (`image` content) + JSON: layer, frame in mm, `mm_per_px`, `line_types`, `whole_plate` ([below](#sliced-layers-render_layers)); `engine_id` — whose slice it is |
 | `ui_state` | — | app only (not `slicenv-mcp`): a snapshot of the window state — page, camera, viewport rectangle, selection and its bounds, Preview sliders, settings; the same JSON as `SLICENV_UI_TRACE` (see `docs/TESTING.md`) |
 | `add_model` ✎ | exactly one of `path` (`.stl`/`.3mf`/`.obj`) \| `url` (public https) \| `data_base64`; `name?`, `plate?` (1), `count?` (1–500), `spacing_mm?` (5), `overflow?` | `{added: [objects], new_plates, new_project}` ([below](#add-a-model-add_model)) |
 | `replace_model` ✎ | the same single source as `add_model`; `name?`, `objects?: id[]` (all), `mapping?: {name or "#N": id \| id[]}`, `plate?`, `overflow?` | `{replaced, added, missing, warnings}` ([below](#update-a-model-replace_model)) |
@@ -308,6 +309,7 @@ engine. The person's page does not switch: a notification with a View button app
 | A current slice already exists | that slice at once, `reused: true`, no engine | unchanged |
 | The same slice is already running (started by the person or another agent) | its result | sliced |
 | `machine` / `process` / `filament` differ from the window | its own result, `window: {sliced: false, reason}` | not sliced |
+| `engine` is not the engine selected in the window | its own result, `window: {sliced: false, reason}` | unchanged: a current slice stays |
 | The project, profiles or edits changed while slicing | the result for the old state, `window: {sliced: false, reason}` | not sliced |
 | The person is slicing something else | an error: wait and repeat | the person's slice goes on |
 | The person pressed Cancel or Esc, or started a slice | an error: slicing was stopped in Slicenv | as the person decided |
@@ -319,6 +321,28 @@ With the window closed ([background mode](RELAY.md#робота-у-фоні), Uk
 the background slices from the same inputs (`ChatSlice::plan`), keeps the slice together with the project state, and the window,
 once opened, shows the plate as sliced if the engine, project, profiles and edits have not changed. `render_layers` works in both
 modes, also after the window is closed.
+
+### Slicing with another engine: `engine`
+
+`list_engines` lists the same engines as the Slicing engine window (shared code: `crates/slicer/src/installed.rs`), and `slice_plate`
+and `render_layers` accept an `id` from it. The selected engine, `engines.json` and the window's settings do not change.
+
+* **`id`**: `orca:2.5.5`, `bambu:02.07.01.62-…`, `slicenv:rattle`, `slicenv:blood` (the newest version; an older one is
+  `slicenv:rattle-0.5.9`). The same number in two places gives `orca:2.5.5#2`; the one without a mark comes from the engine manager.
+* **Only an exact `id`.** A path, a part of a version or an unknown name is an error listing the installed ones, locally too. The call
+  never downloads an engine.
+* **Profiles** come from that engine's catalog, by the same names. A missing printer, process or filament is an error that names it
+  and a few existing ones; a similar profile is never used instead.
+* **Changed settings** behave as when the engine is switched in the window: a setting the engine does not know (`roof_span` exists
+  only in Blood) or a value it does not accept is not carried over, and out-of-range numbers in the 3MF are replaced in the copy for
+  slicing. All of it is listed in `warnings`.
+* **Whose slice.** `engine_id` is in the answers of `slice_plate` and `render_layers`. A slice by another engine does not become the
+  window's slice and does not replace it: `render_layers` without `engine` shows the selected engine's slice, with `engine` the named
+  one. It is current while the project, profiles and edits are the same; slices are kept only for the latest state.
+* `engine` with the `id` of the selected engine is the same as no `engine`.
+
+Live (30 × 30 × 20 mm, A1, `0.20mm Standard @BBL A1`, 100 layers): OrcaSlicer 2.5.5 — 1307 s, 7.16 g; Rattle 0.5.19 — 1425 s, 7.10 g;
+Blood 0.5.19 — 1392 s, 6.75 g. The slicing itself takes 0.1–0.4 s.
 
 ### `slice_plate` progress and cancellation
 
@@ -338,9 +362,11 @@ modes, also after the window is closed.
 
 ### Comparing engines (`compare_engines`)
 
-Slices one `.3mf`/`.stl` with 2–N engines **sequentially** and returns a metrics table with deltas
-vs the first engine. Writes only to the slicing cache; does not need `--allow-edit`. Engines are
-given as `orca:2.4.2` / `bambu:02.07.01.62-…` (managed versions from `<data>/engines/<family>/`) or
+Slices one model with 2–N engines **sequentially** and returns a metrics table with deltas
+vs the first engine. Without `path` it is a plate of the open project, even unsaved: the selected profiles and changed settings,
+fitted to each engine as in `slice_plate` with `engine`; what was dropped is in the row's `warnings`. With `path` it is a `.3mf` or
+`.stl` file without the changed settings. Writes only to the slicing cache; does not need `--allow-edit`. Engines are
+given by an `id` from `list_engines` or as `orca:2.4.2` / `bambu:02.07.01.62-…` (managed versions from `<data>/engines/<family>/`) or
 `orca:/path/to/binary`; the first one is the baseline. Profiles are resolved by the same names in
 each engine's own version catalog (without arguments — from `project_settings.config`; for STL,
 explicitly). The geometry is fixed: `--arrange 0 --orient 0`, as in slicing.
@@ -510,7 +536,8 @@ top/front/left/right views give the expected faces, free azimuth/elevation, rend
 untouched, size/triangle/extension limits, and a 100 000 △ sphere (a timing measurement);
 `src/layers.rs` covers `render_layers`: choice by z, types and lengths, gap width in pixels, overlap, cuts, junk coordinates, time;
 `tests/slice_mock.rs` covers `render_layers` after a slice call (current, stale, after undo) and `slice_plate` with a fake engine: `set_overrides` edits reach `process.json`,
-`filament.json` and the 3MF the engine slices; `tests/stdio.rs` runs the real process:
+`filament.json` and the 3MF the engine slices; `tests/engines.rs` has several fake engines: the list, `engine`, dropped settings, a missing
+profile, comparing a plate, and the same from the chat (only an `id`, no paths); `tests/stdio.rs` runs the real process:
 initialize → tools/list → tools/call (including the absence of editing tools without `--allow-edit`, a clean stdout, and the real
 `~/Downloads/Phone+Stand+v3.3mf` if present; on Linux, `notifications/progress` from a fake managed OrcaSlicer that writes
 its log like `--debug 4`, and `notifications/cancelled`, after which the engine process is gone).
