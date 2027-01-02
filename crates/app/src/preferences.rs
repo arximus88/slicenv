@@ -44,6 +44,8 @@ pub struct Preferences {
     /// Центр мас і контур опори там само.
     pub balance_marks: bool,
     pub section_plane: bool,
+    /// Штриховка зрізу у «Вигляді у розрізі» (`crate::section_view`).
+    pub section_hatch: bool,
     pub arrange_preset: project::ArrangePreset,
     pub remember_scheme: bool,
     pub last_scheme: usize,
@@ -97,6 +99,8 @@ pub struct Preferences {
     pub pinned_strips: crate::strips::PinnedStrips,
     /// Сцена «Підготовки» й «Перегляду» без перспективи (`crate::view_modes`).
     pub orthographic: bool,
+    /// Режими вигляду, чиї кнопки стоять біля куба навігації; порожній список — жодної.
+    pub pinned_views: crate::view_modes::PinnedModes,
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -123,6 +127,7 @@ impl Default for Preferences {
             object_labels: false,
             balance_marks: false,
             section_plane: true,
+            section_hatch: true,
             arrange_preset: Default::default(),
             remember_scheme: true,
             last_scheme: 0,
@@ -147,6 +152,7 @@ impl Default for Preferences {
             device_model: false,
             pinned_strips: Default::default(),
             orthographic: false,
+            pinned_views: crate::view_modes::default_pins(),
             extra: Default::default(),
         }
     }
@@ -900,6 +906,24 @@ mod tests {
     use super::*;
 
     /// Регресія: з темою `omarchy` від 0.1.8 у системі без Omarchy не було підсвічено нічого.
+    /// Файл до появи шпильок і штриховки: нове — типове, решта й невідоме — без втрат. Порожній перелік
+    /// шпильок — вибір людини, а не брак поля.
+    #[test]
+    fn view_pins_and_hatching_join_an_older_file() {
+        use crate::view_modes::ViewMode;
+        let old = br#"{"wizard_done":true,"orthographic":true,"object_labels":true,"section_plane":false,"later":7}"#;
+        let (prefs, _) = Preferences::read(old).unwrap();
+        assert_eq!(prefs.pinned_views, [ViewMode::Section, ViewMode::Xray].into());
+        assert!(prefs.section_hatch && prefs.orthographic && prefs.object_labels && !prefs.section_plane);
+        assert_eq!(prefs.extra["later"], 7);
+        let (prefs, _) = Preferences::read(br#"{"pinned_views":[],"section_hatch":false}"#).unwrap();
+        assert!(prefs.pinned_views.is_empty() && !prefs.section_hatch);
+        let saved = serde_json::to_vec(&prefs).unwrap();
+        assert!(Preferences::read(&saved).unwrap().0.pinned_views.is_empty());
+        let (prefs, _) = Preferences::read(br#"{"pinned_views":["balance","from_the_future"]}"#).unwrap();
+        assert_eq!(prefs.pinned_views, [ViewMode::Balance].into());
+    }
+
     #[test]
     fn the_theme_row_always_has_a_highlighted_choice() {
         use theme::ThemeChoice::*;

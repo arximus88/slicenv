@@ -102,6 +102,8 @@ fn solid_cube_is_filled_on_every_axis_and_projection() {
             (Vec3::X, 20., 30.),
             (Vec3::Y, 70., 30.),
             (-Vec3::Z, -70., -55.),
+            (-Vec3::X, -160., 30.),
+            (-Vec3::Y, -110., 30.),
             (Vec3::X, 20., -40.),
             (Vec3::new(0.5, 0.3, 0.8).normalize(), 30., 50.),
         ] {
@@ -122,6 +124,32 @@ fn solid_cube_is_filled_on_every_axis_and_projection() {
     scene.frame(CUT, true, true);
     scene.renderer.set_clip_plane(None);
     assert!(scene.renderer.render(SIZE, SIZE, &scene.camera) == whole);
+}
+
+/// Та сама площина, схований інший бік: зріз на тому самому місці, штрихований і видний з рентгеном.
+#[test]
+fn flipped_plane_keeps_the_cap_in_place() {
+    let hollow = boxes(&[(40., DVec3::ZERO, true), (20., DVec3::ZERO, false)]);
+    let Some(mut scene) = Scene::new("cap_flipped", vec![(hollow, DAffine3::IDENTITY)]) else { return };
+    for (axis, yaw, pitch) in [(Vec3::X, 20., 30.), (Vec3::Y, 70., 30.), (Vec3::Z, 20., 50.)] {
+        let (u, v) = axis.any_orthonormal_pair();
+        let center = axis * 5.;
+        let points = [center, center + u * 14., center - v * 15., center + u * 45.];
+        for (normal, yaw, pitch) in [(axis, yaw, pitch), (-axis, yaw + 180., -pitch)] {
+            scene.camera.set_angles(yaw, pitch);
+            let cut = plane(normal, normal.dot(center));
+            for xray in [false, true] {
+                scene.renderer.set_xray(xray);
+                assert_eq!(scene.filled(cut, &points), [false, true, true, false], "{normal} рентген {xray}");
+            }
+            scene.renderer.set_xray(false);
+            scene.renderer.set_section_hatch(false);
+            let plain = scene.frame(cut, true, true);
+            scene.renderer.set_section_hatch(true);
+            let differ = plain.chunks(4).zip(scene.frame(cut, true, true).chunks(4)).filter(|(a, b)| a != b).count();
+            assert!(differ > 300, "{normal}: штриховки немає, {differ} px");
+        }
+    }
 }
 
 #[test]

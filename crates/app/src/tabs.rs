@@ -325,6 +325,7 @@ impl Workspace {
             .any(|editor| editor.leave_field(window, cx))
             || self.tool_panel.as_ref().is_some_and(|panel| panel.leave_field(window, cx))
             || self.transform_inputs.as_ref().is_some_and(|inputs| inputs.leave_field(window, cx))
+            || self.section.leave_field(window, cx)
     }
 
     /// Enter у полі з числом: значення записано, клавіші знову діють на сцену. Пошук та інші

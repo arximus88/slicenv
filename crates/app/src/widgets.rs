@@ -1743,6 +1743,7 @@ impl crate::workspace::Workspace {
         out.extend(crate::file_menu::render(self, cx));
         out.extend(crate::home::library_menu(self, window, cx));
         out.extend(crate::strips::menu(self, cx));
+        out.extend(crate::view_modes::menu(self, cx));
         out.extend(self.scene_menu_overlay(window, cx));
         out.extend(self.preset_menu_overlay(window, cx));
         if !self.toasts.is_empty() {

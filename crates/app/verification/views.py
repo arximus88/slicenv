@@ -23,15 +23,32 @@ tabs = strips.tabs
 
 
 class App(strips.App):
-    def button(self, order):
-        """A button under the navigation cube of «Підготовка», counted from the last one."""
-        x, y, w, _ = self.scene_box()
-        return x + w - 12 - 6 - 12 - order * 26, y + 48 + 154 - 12
+    def view(self):
+        return self.settle(.3)['view']
 
-    def press(self, order):
-        self.point(*self.button(order))
-        self.xdotool('click', 1)
+    def button(self, order):
+        """A button of the row by the navigation cube with the default pins, from the right: 0 — the menu,
+        1 — isometric, 2 — fit, 3 — x-ray, 4 — section."""
+        x, y, w, h = self.view()['menu_button']
+        return x + w / 2 - order * 24 - (7 if order else 0) - (7 if order > 2 else 0), y + h / 2
+
+    def press(self, at, button=1):
+        self.point(*at, .3)
+        self.xdotool('click', button)
         self.settle(.4)
+
+    def row(self, index, pin=False):
+        """A line of the open «Вигляд» menu, or its pin."""
+        x, y, w, h = self.view()['menu_button']
+        return x + w - (14 if pin else 90), y + h + 10 + 26 * index + 13
+
+    def mode(self, index):
+        """Turns a mode on or off through the menu and closes it."""
+        self.press(self.button(0))
+        self.press(self.row(index))
+        assert self.view()['menu'], 'a click on a line closed the menu'
+        self.key('Escape')
+        assert not self.view()['menu'], 'Escape does not close the menu'
 
     def model(self):
         self.start(self.args.model, tabs=0)
@@ -57,7 +74,7 @@ def prepare_xray(app):
     assert app.state()['xray'], 'X does not turn the x-ray on'
     on = app.look('on')
     assert same(before, on) > 2000, 'the x-ray changes nothing'
-    app.press(5)
+    app.press(app.button(3))
     assert not app.state()['xray'], 'the button does not turn the x-ray off'
     app.away()
     assert same(before, app.look('off-again')) < 50, 'the usual view did not come back'
@@ -109,7 +126,7 @@ def prepare_flat(app):
     app.look('gizmo')
     app.key('Escape')
     app.key('0')
-    app.press(4)
+    app.mode(2)
     assert not flat(app), 'the button does not bring the perspective back'
 
 
@@ -157,6 +174,88 @@ def preview_flat(app):
     app.wait(lambda s: not s['shell']['photo'] and s['orthographic'], 'no perspective after «Фото»')
 
 
+def position(app):
+    return app.settle(.3)['section_position']
+
+
+def controls(app):
+    """The section: V, the wheel, brackets, the side, the field and Escape; then pins and the menu."""
+    app.model()
+    app.key('v')
+    assert app.state()['section'] and position(app) == 500
+    app.away()
+    camera = app.state()['camera']
+    app.xdotool('keydown', 'alt')
+    for button in (4, 4, 5):
+        app.xdotool('click', button)
+    assert position(app) == 510, 'Alt and the wheel over the scene'
+    app.xdotool('keydown', 'shift')
+    app.xdotool('click', 4)
+    app.xdotool('keyup', 'shift')
+    app.xdotool('keyup', 'alt')
+    assert position(app) == 511 and app.state()['camera'] == camera, 'Shift is not finer or the camera moved'
+    app.xdotool('click', 4)
+    assert position(app) == 511 and app.state()['camera'] != camera, 'the plain wheel does not zoom'
+    app.key('bracketright', 'bracketright', 'bracketleft')
+    assert position(app) == 521, 'brackets'
+    # The card: the wheel, then the axes. Its buttons are 26 px apart, Z ends 11 px from the right edge.
+    x, y, w, _ = app.scene_box()
+    top, right, height = app.view()['nav']
+    card = (x + w - right, y + top + height + 6)
+    app.point(card[0] - 180, card[1] + 20, .3)
+    app.xdotool('click', 5)
+    assert position(app) == 511, 'the wheel over the card'
+    axis = lambda i: (card[0] - 24 - 26 * (2 - i), card[1] + 21)
+    for i, below in ((0, True), (1, True), (2, False)):
+        app.press(axis(i))
+        assert app.state()['section_axis'] == i and app.view()['section_below'] == below, f'the side of axis {i}'
+        app.look('axis-' + 'xyz'[i])
+    app.press(axis(2))
+    assert app.view()['section_below'], 'the second press does not change the side'
+    app.look('flipped')
+    app.key('2')
+    assert app.view()['section_below'], 'turning the camera changed the side'
+    app.key('0')
+    # Letters typed in the field stay there; the value moves the plane.
+    app.press((card[0] - 60, card[1] + 51), 1)
+    app.key('ctrl+a')
+    app.xdotool('type', '11v')
+    app.settle(.3)
+    assert app.state()['section'], 'V acts inside the field'
+    app.key('BackSpace')
+    app.key('Return')
+    assert position(app) == 250, position(app)
+    app.look('typed')
+    app.key('Escape')
+    assert not app.state()['section'], 'Escape does not leave the section'
+    # The button: the right click, and the wheel that also turns the section on.
+    app.press(app.button(4), 3)
+    assert app.state()['section']
+    app.press(app.button(4), 3)
+    assert not app.state()['section']
+    app.xdotool('click', 4)
+    app.settle(.4)
+    assert app.state()['section'] and position(app) == 260, 'the wheel over the button'
+    app.key('v')
+    assert not app.state()['section']
+    app.key('bracketright')
+    assert position(app) == 260, 'the bracket moves a hidden section'
+    # The menu: Escape closes it and nothing else, pins are kept, a click outside closes it.
+    app.key('v')
+    app.mode(3)
+    assert app.state()['section'] and app.state()['overlays']['labels']
+    app.look('unpinned-mode-on')
+    app.press(app.button(0))
+    app.press(app.row(3, pin=True))
+    app.press(app.row(0, pin=True))
+    app.look('menu')
+    assert app.view()['pins'] == ['xray', 'labels'], app.view()['pins']
+    assert strips.json.loads(app.preferences.read_text())['pinned_views'] == ['xray', 'labels']
+    app.away()
+    app.xdotool('click', 1)
+    assert not app.view()['menu'], 'a click outside does not close the menu'
+
+
 def scenarios(args):
     light = dict(theme='light', skin='gnome')
     out = [
@@ -165,6 +264,8 @@ def scenarios(args):
         (preview_xray, 'preview-xray', {}),
         (preview_xray, 'preview-xray-light', dict(language='en', **light)),
         (prepare_flat, 'prepare-flat', {}),
+        (controls, 'controls', {}),
+        (controls, 'controls-light', light),
         (prepare_flat, 'prepare-flat-light', light),
         (zoom_flat, 'zoom-flat', {}),
         (preview_flat, 'preview-flat', dict(orthographic=True)),

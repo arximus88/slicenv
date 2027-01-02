@@ -41,6 +41,7 @@ mod own_engine;
 mod pick;
 mod plate_checks;
 mod scene_labels;
+mod section_view;
 mod plate_controls;
 mod plate_slice;
 mod plate_strip;

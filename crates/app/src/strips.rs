@@ -124,9 +124,10 @@ pub(crate) fn cube_right(room: f32) -> f32 {
     EDGE + CARD_WIDE + labels + 6.
 }
 
-/// Верх підписів у координатах доріжки: у вузькому центрі над ними куб.
-fn labels_from(room: f32, cube: bool) -> f32 {
-    if room >= ROOMY || !cube { 0. } else { crate::navigation::PREVIEW_DROP + crate::navigation::HEIGHT + 4. - TRACK_INSET }
+/// Верх підписів у координатах доріжки: у вузькому центрі над ними куб і ряд режимів; `nav` — їхній низ
+/// від верху центру, якщо вони є.
+fn labels_from(room: f32, nav: Option<f32>) -> f32 {
+    nav.filter(|_| room < ROOMY).map_or(0., |bottom| (bottom + 4. - crate::project_bar::BELOW - TRACK_INSET).max(0.))
 }
 
 /// Підпис на колонці: бажана середина й висота, px від верху доріжки.
@@ -431,7 +432,7 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
     let marks: &[gcode::LayerMark] = if shown { &rhythm.marks } else { &[] };
     let wide = times || !marks.is_empty();
     let room = ws.project_bar.room();
-    let cube = ws.preferences.navigation_cube && room >= crate::ready::TINY;
+    let nav = crate::navigation::place(ws).map(|p| p.top + p.height());
 
     let mut ticks = Vec::new();
     let mut labels = Vec::new();
@@ -573,7 +574,7 @@ pub(crate) fn layers_strip(ws: &Workspace, cx: &mut Context<Workspace>) -> Optio
         }
     }
     // До першого кадру висота доріжки невідома.
-    let places = if track > 0. { fit_labels(&labels, labels_from(room, cube), track, shown) } else { vec![None; labels.len()] };
+    let places = if track > 0. { fit_labels(&labels, labels_from(room, nav), track, shown) } else { vec![None; labels.len()] };
     let chips = chips.into_iter().zip(places).filter_map(|(chip, top)| {
         Some(div().absolute().top(px(TRACK_INSET + top?)).right_0().child(chip))
     });
@@ -1057,8 +1058,8 @@ mod tests {
     fn labels_never_reach_the_cube() {
         assert!(cube_right(ROOMY) >= EDGE + CARD_WIDE + COLUMN_GAP + COLUMN);
         assert!(cube_right(ROOMY - 1.) >= EDGE + CARD_WIDE);
-        assert!(labels_from(ROOMY - 1., true) + TRACK_INSET > crate::navigation::HEIGHT);
-        assert_eq!(labels_from(ROOMY - 1., false), 0.);
+        assert_eq!(labels_from(ROOMY - 1., Some(300.)) + TRACK_INSET + crate::project_bar::BELOW, 304.);
+        assert_eq!((labels_from(ROOMY - 1., None), labels_from(ROOMY, Some(300.))), (0., 0.));
     }
 
     #[test]

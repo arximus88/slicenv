@@ -394,6 +394,11 @@ impl Workspace {
                 }
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                // «Зворотний напрямок коліщатка» — лише для масштабу.
+                if e.modifiers.alt && this.section_active() {
+                    this.scroll_section(e, cx);
+                    return;
+                }
                 let delta = e.delta.pixel_delta(px(20.));
                 let amount = f32::from(delta.y)
                     * if this.preferences.reverse_zoom {

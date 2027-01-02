@@ -306,7 +306,11 @@ pub struct Workspace {
     pub(crate) xray: bool,
     pub cut_ghost: bool,
     pub cut_axis: usize,
+    /// Розріз ховає бік із меншою координатою, а не з більшою (`Workspace::face_section`).
+    pub(crate) cut_below: bool,
     pub cut_position: Entity<crate::widgets::Slider>,
+    pub(crate) section: crate::section_view::SectionView,
+    pub(crate) view_menu: crate::view_modes::ViewMenu,
     /// Об’єкт під курсором у сцені (бліда рамка).
     pub hovered: Option<project::InstanceRef>,
     /// Курсор над вибраним обʼєктом (для курсора «схопити»).
@@ -601,6 +605,8 @@ impl Workspace {
                 cx.notify();
             },
         ));
+        let (section, section_field) = crate::section_view::SectionView::new(window, cx);
+        subscriptions.push(section_field);
         let docks = crate::panels::Docks::new(&preferences.panels);
         let mut this = Self {
             mcp: Default::default(),
@@ -748,7 +754,10 @@ impl Workspace {
                 .unwrap_or_default()
                 .section_plane,
             cut_axis: 2,
+            cut_below: false,
             cut_position,
+            section,
+            view_menu: Default::default(),
             hovered: None,
             hover_on_selected: false,
             plate_hover: None,
@@ -824,6 +833,7 @@ impl Workspace {
         self.finish_scene_gesture();
         self.cancel_navigation();
         self.scene_menu = None;
+        self.close_view_menu(cx);
         self.preset_menu = None;
         let previous = self.page;
         self.page_entered |= previous != page;
@@ -923,11 +933,11 @@ impl Workspace {
             Page::Preview => {
                 self.preview_key(key, event.keystroke.modifiers.shift, cx)
                     || self.camera_key(key)
-                    || self.view_mode_key(key, cx)
+                    || self.view_mode_key(key, event.keystroke.modifiers.shift, cx)
             }
             Page::Prepare => {
                 self.camera_key(key)
-                    || self.view_mode_key(key, cx)
+                    || self.view_mode_key(key, event.keystroke.modifiers.shift, cx)
                     || self.tool_key(key, window, cx)
                     || (!event.keystroke.modifiers.shift && self.scene_action_key(key, window, cx))
             }
@@ -1883,7 +1893,7 @@ impl Render for Workspace {
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         // Під діалогом Escape закриває діалог, а не зупиняє нарізку.
-                        if this.slicing() && !this.covered() && !this.strips.menu_open() {
+                        if this.slicing() && !this.covered() && !this.strips.menu_open() && !this.view_menu_open() {
                             this.abort_slice();
                             cx.notify();
                             cx.stop_propagation();
@@ -2021,7 +2031,7 @@ impl Render for Workspace {
                         this.close_colour_popover(cx);
                     } else if this.wizard.is_some() {
                         this.close_wizard(window, cx)
-                    } else if this.close_strip_menu(cx) {
+                    } else if this.close_strip_menu(cx) || this.close_view_menu(cx) {
                     } else if this.scene_menu.is_some() {
                         this.close_scene_menu(cx)
                     } else if this.preset_menu.is_some() {

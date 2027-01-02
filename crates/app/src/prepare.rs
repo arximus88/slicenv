@@ -502,7 +502,7 @@ fn center(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) 
                 .children(crate::tools::readout(ws))
                 .children(crate::plate_controls::tooltip(ws))
                 .children(crate::measure_tool::labels(ws))
-                .children(crate::assembly::cut_card(ws, cx)),
+                .children(crate::section_view::card(ws, window, cx)),
         )
         .into_any_element()
 }
