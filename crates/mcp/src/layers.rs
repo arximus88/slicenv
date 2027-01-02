@@ -70,11 +70,11 @@ static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 /// Розібраний G-code: з пам’яті, якщо файл той самий. Одночасні виклики чекають одного розбору.
 pub fn load(path: &Path) -> Result<Arc<Layers>> {
-    let gone = || anyhow::anyhow!("файл нарізки зник: викличте slice_plate ще раз");
+    let gone = || anyhow::anyhow!("the slice file is gone: call slice_plate again");
     let meta = std::fs::metadata(path).map_err(|_| gone())?;
     ensure!(
         meta.len() <= MAX_FILE,
-        "G-code завеликий для кадру ({} МБ, межа {} МБ): шари видно в «Перегляді» Slicenv",
+        "the G-code is too large to draw ({} MB, limit {} MB): the user can see the layers in Slicenv Preview",
         meta.len() >> 20,
         MAX_FILE >> 20
     );
@@ -86,7 +86,7 @@ pub fn load(path: &Path) -> Result<Arc<Layers>> {
     }
     let watched = cache.take().is_some();
     // Причина розбору може містити шлях — назовні її не віддаємо.
-    let toolpath = gcode::parse_file(path).map_err(|_| anyhow::anyhow!("не вдалося розібрати G-code нарізки"))?;
+    let toolpath = gcode::parse_file(path).map_err(|_| anyhow::anyhow!("could not parse the slice G-code"))?;
     let layers = Arc::new(Layers::new(&toolpath));
     *cache = Some(Cached { stamp, layers: layers.clone(), used: Instant::now() });
     drop(cache);
@@ -198,12 +198,12 @@ impl Layers {
     pub fn at_height(&self, z: f64) -> Result<usize> {
         const EPS: f64 = 1e-3;
         let top = self.layers.iter().map(|l| f64::from(l.z)).fold(0.0, f64::max);
-        ensure!(z.is_finite() && z >= 0.0 && z <= top + EPS, "z_mm — від 0 до {top:.2} мм (отримано {z})");
+        ensure!(z.is_finite() && z >= 0.0 && z <= top + EPS, "z_mm must be from 0 to {top:.2} mm (got {z})");
         let above = self.layers.iter().enumerate().filter(|(_, l)| f64::from(l.z) + EPS >= z);
         above
             .min_by(|(_, a), (_, b)| a.z.total_cmp(&b.z))
             .map(|(i, _)| i + 1)
-            .ok_or_else(|| anyhow::anyhow!("у нарізці немає шарів"))
+            .ok_or_else(|| anyhow::anyhow!("the slice has no layers"))
     }
 
     fn range(&self, layers: &RangeInclusive<usize>) -> &[Line] {
@@ -299,7 +299,7 @@ impl Layers {
         let [x0, y0, x1, y1] = match shot.region {
             Some(region) => region,
             None => {
-                let b = self.bounds(&shot.layers).ok_or_else(|| anyhow::anyhow!("у цих шарах немає ліній"))?;
+                let b = self.bounds(&shot.layers).ok_or_else(|| anyhow::anyhow!("these layers have no lines"))?;
                 let pad = 0.03 * (b.max - b.min).truncate().max_element() + 0.5;
                 [b.min.x - pad, b.min.y - pad, b.max.x + pad, b.max.y + pad]
             }
@@ -384,14 +384,14 @@ impl Layers {
         let lines = self.range(&shot.layers);
         ensure!(
             lines.len() <= MAX_BARS,
-            "у цих шарах {} ліній, для виду збоку межа {MAX_BARS}: звузьте layer_from і layer або беріть view: top",
+            "these layers have {} lines, the limit for a side view is {MAX_BARS}: narrow layer_from and layer or use view: top",
             lines.len()
         );
-        let mut bounds = self.bounds(&shot.layers).ok_or_else(|| anyhow::anyhow!("у цих шарах немає ліній"))?;
+        let mut bounds = self.bounds(&shot.layers).ok_or_else(|| anyhow::anyhow!("these layers have no lines"))?;
         if let Some([x0, y0, x1, y1]) = shot.region {
             bounds.min = bounds.min.max(DVec3::new(x0, y0, f64::MIN));
             bounds.max = bounds.max.min(DVec3::new(x1, y1, f64::MAX));
-            ensure!(bounds.min.cmplt(bounds.max).all(), "у цій області немає ліній");
+            ensure!(bounds.min.cmplt(bounds.max).all(), "this region has no lines");
         }
         let camera = render::camera_for(spec, bounds, shot.size);
         let mut frame = render::Frame::new(shot.size);
@@ -468,7 +468,7 @@ impl Deadline {
 
     fn check(&self, n: usize) -> Result<()> {
         if n.is_multiple_of(1024) && Instant::now() > self.0 {
-            bail!("кадр малюється надто довго: звузьте шари, область або зменште size");
+            bail!("the frame takes too long to draw: narrow the layers or the region, or reduce size");
         }
         Ok(())
     }

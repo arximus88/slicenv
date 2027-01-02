@@ -230,11 +230,11 @@ fn nearer_object_overshadows_the_farther_one() {
 fn limits_and_clear_errors() {
     let (mut s, dir) = open(false);
     for (bad, expect) in [
-        (json!({"size": 1025}), "від 64 до 1024"),
-        (json!({"size": 10}), "від 64 до 1024"),
-        (json!({"plate": 7}), "немає пластини 7"),
-        (json!({"view": "top", "azimuth_deg": 30.0}), "або view, або"),
-        (json!({"elevation_deg": 91.0}), "від −90 до 90"),
+        (json!({"size": 1025}), "64 to 1024"),
+        (json!({"size": 10}), "64 to 1024"),
+        (json!({"plate": 7}), "no plate 7"),
+        (json!({"view": "top", "azimuth_deg": 30.0}), "either view or"),
+        (json!({"elevation_deg": 91.0}), "−90 to 90"),
     ] {
         let err = s.render_view(args(bad.clone())).unwrap_err();
         assert!(err.to_string().contains(expect), "{bad}: {err:#}");
@@ -247,12 +247,12 @@ fn limits_and_clear_errors() {
     let err = s
         .render_view(args(json!({"path": dir.path().join("немає.3mf").to_str().unwrap()})))
         .unwrap_err();
-    assert!(err.to_string().contains("не вдалося відкрити"), "{err:#}");
+    assert!(err.to_string().contains("could not open"), "{err:#}");
     // Піксель поза кадром.
     let err = s
         .pick(args(json!({"x": 5000, "y": 0, "size": 256})))
         .unwrap_err();
-    assert!(err.to_string().contains("поза кадром"), "{err:#}");
+    assert!(err.to_string().contains("is outside"), "{err:#}");
 
     // Ліміт трикутників: 1 000 001 вироджених трикутників — зрозуміла помилка.
     let mut project = project::Project::default();
@@ -277,7 +277,7 @@ fn limits_and_clear_errors() {
     let mut heavy =
         Session::from_project(project, dir.path().join("важкий.3mf"), false, false);
     let err = heavy.render_view(args(json!({"view": "top"}))).unwrap_err();
-    assert!(err.to_string().contains("трикутників"), "{err:#}");
+    assert!(err.to_string().contains("triangles"), "{err:#}");
 }
 
 #[test]

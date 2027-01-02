@@ -125,10 +125,10 @@ impl Project {
             };
             out.added = self
                 .place_model(&new, 1, plate, options.bed, options.arrange, options.overflow)
-                .context("не вдалося додати нові деталі")?;
+                .context("could not add the objects that are new in the file")?;
             if !out.missing.is_empty() {
                 out.warnings.push(
-                    "є і нові, і відсутні у файлі деталі: якщо це перейменування, зробіть undo й передайте mapping"
+                    "some objects are new and some are missing from the file: if they were renamed, undo this replacement and pass mapping"
                         .into(),
                 );
             }
@@ -139,11 +139,11 @@ impl Project {
     }
 
     fn match_details(&self, model: &ImportedModel, options: &ReplaceOptions) -> Result<Matches> {
-        ensure!(!model.objects.is_empty(), "порожня модель");
+        ensure!(!model.objects.is_empty(), "empty model");
         let selected: Vec<ObjectId> = match &options.objects {
             None => self.objects.iter().map(|o| o.id).collect(),
             Some(ids) => {
-                ensure!(!ids.is_empty(), "objects порожній: передайте id об’єктів або не передавайте його");
+                ensure!(!ids.is_empty(), "objects is empty: pass object ids or omit it");
                 for id in ids {
                     self.object(*id)?;
                 }
@@ -151,18 +151,18 @@ impl Project {
                 ids.into_iter().collect()
             }
         };
-        ensure!(!selected.is_empty(), "у проєкті немає об’єктів для заміни: додайте модель через add_model");
+        ensure!(!selected.is_empty(), "the project has no objects to replace: add the model with add_model");
         let mut out = Matches::default();
         let mut used = BTreeSet::new();
         let mut mapped = BTreeSet::new();
         for (name, ids) in &options.mapping {
             let detail = self.mapped_detail(model, name, &selected)?;
-            ensure!(mapped.insert(detail), "mapping: деталь «{name}» вказано двічі");
-            ensure!(!ids.is_empty(), "mapping: для «{name}» не вказано об’єкта");
+            ensure!(mapped.insert(detail), "mapping: the file object “{name}” is given twice");
+            ensure!(!ids.is_empty(), "mapping: no project object is given for “{name}”");
             for id in ids {
                 self.object(*id)?;
-                ensure!(selected.contains(id), "mapping: об’єкта {id} немає в objects");
-                ensure!(used.insert(*id), "mapping: об’єкт {id} вказано двічі");
+                ensure!(selected.contains(id), "mapping: object {id} is not in objects");
+                ensure!(used.insert(*id), "mapping: object {id} is given twice");
                 out.pairs.push((detail, *id));
             }
         }
@@ -178,7 +178,7 @@ impl Project {
             let twins = rest.iter().filter(|&&i| model.objects[i].name == *name).count();
             ensure!(
                 !name.trim().is_empty() && twins == 1,
-                "назви деталей у файлі порожні або повторюються: передайте mapping {{назва або #номер: id об’єкта}}. {}",
+                "object names in the file are empty or repeated: pass mapping {{name or #number: object id}}. {}",
                 self.candidates(model, &selected)
             );
             let same: Vec<_> =
@@ -187,9 +187,9 @@ impl Project {
             match hits.as_slice() {
                 [object] => out.pairs.push((detail, object.id)),
                 [] if same.is_empty() => out.new.push(detail),
-                [] => out.warnings.push(format!("деталь «{name}» пропущено: її об’єкта немає в objects")),
+                [] => out.warnings.push(format!("“{name}” from the file was skipped: the matching project object is not in objects")),
                 _ => bail!(
-                    "назва «{name}» є в кількох об’єктів проєкту: передайте mapping {{назва: id або [id, …]}} чи objects. {}",
+                    "several project objects are named “{name}”: pass mapping {{name: id or [id, …]}} or objects. {}",
                     self.candidates(model, &selected)
                 ),
             }
@@ -197,19 +197,19 @@ impl Project {
         used.extend(out.pairs.iter().map(|(_, id)| *id));
         ensure!(
             !out.pairs.is_empty(),
-            "жодна деталь файлу не збіглася за назвою з об’єктом проєкту: передайте mapping {{назва: id об’єкта}} або додайте модель через add_model. {}",
+            "no object in the file matches a project object by name: pass mapping {{name: object id}} or add the model with add_model. {}",
             self.candidates(model, &selected)
         );
         for id in selected.iter().filter(|id| !used.contains(id)) {
             let name = &self.object(*id)?.name;
             ensure!(
                 out.new.is_empty() || !name.trim().is_empty(),
-                "об’єкт {id} без назви, а у файлі є деталі без пари: передайте mapping {{назва: id об’єкта}}. {}",
+                "object {id} has no name and some objects in the file have no match: pass mapping {{name: object id}}. {}",
                 self.candidates(model, &selected)
             );
             if !name.trim().is_empty() && model.objects.iter().any(|o| o.name == *name) {
                 out.warnings
-                    .push(format!("об’єкт {id} «{name}» не оновлено: mapping веде цю деталь до іншого"));
+                    .push(format!("object {id} “{name}” was not updated: mapping assigns the file object with this name to another one"));
             } else {
                 out.missing.push(*id);
             }
@@ -233,21 +233,21 @@ impl Project {
             _ => {}
         }
         bail!(
-            "mapping: у файлі немає єдиної деталі «{name}»; для однакових назв передайте #номер. {}",
+            "mapping: the file does not have exactly one object “{name}”; for repeated names pass #number. {}",
             self.candidates(model, selected)
         )
     }
 
     fn candidates(&self, model: &ImportedModel, selected: &[ObjectId]) -> String {
         let file: Vec<_> =
-            model.objects.iter().zip(1..).map(|(o, n)| format!("#{n} «{}»", o.name)).collect();
+            model.objects.iter().zip(1..).map(|(o, n)| format!("#{n} “{}”", o.name)).collect();
         let project: Vec<_> = self
             .objects
             .iter()
             .filter(|o| selected.contains(&o.id))
-            .map(|o| format!("{} «{}»", o.id, o.name))
+            .map(|o| format!("{} “{}”", o.id, o.name))
             .collect();
-        format!("У файлі: {}. У проєкті: {}", file.join(", "), project.join(", "))
+        format!("In the file: {}. In the project: {}", file.join(", "), project.join(", "))
     }
 
     fn replace_object(
@@ -258,14 +258,14 @@ impl Project {
         warnings: &mut Vec<String>,
     ) -> Result<ReplacedObject> {
         let old = self.object(id)?.clone();
-        let label = format!("{id} «{}»", old.name);
+        let label = format!("{id} “{}”", old.name);
         for plate in old.instances.iter().filter_map(|i| i.plate) {
-            ensure!(!self.plate_locked(plate), "пластина {plate} заблокована");
+            ensure!(!self.plate_locked(plate), "plate {plate} is locked");
         }
-        let parts = match_parts(&old, detail).with_context(|| format!("об’єкт {label}"))?;
+        let parts = match_parts(&old, detail).with_context(|| format!("object {label}"))?;
         if parts.by_order {
             warnings.push(format!(
-                "{label}: назви частин порожні або повторюються, їх зіставлено за порядком — перевірте"
+                "{label}: part names are empty or repeated, parts were matched by order — check them"
             ));
         }
         let part_name = |volume: &Volume, index: usize| match volume.name.trim() {
@@ -287,13 +287,13 @@ impl Project {
         }
         if !out.missing_parts.is_empty() {
             warnings.push(format!(
-                "{label}: частин немає в новому файлі, лишено старі: {}",
+                "{label}: parts absent from the new file were kept: {}",
                 out.missing_parts.join(", ")
             ));
         }
         if detail.instances.len() > old.instances.len() {
             warnings.push(format!(
-                "{label}: у файлі копій {}, у проєкті лишилося {}",
+                "{label}: the file has {} copies, the project still has {}",
                 detail.instances.len(),
                 old.instances.len()
             ));
@@ -302,7 +302,7 @@ impl Project {
             && !same_linear(file.transform, DAffine3::IDENTITY)
             && !same_linear(file.transform, own.transform)
         {
-            warnings.push(format!("{label}: у файлі інший поворот чи масштаб, лишено той, що в проєкті"));
+            warnings.push(format!("{label}: rotation or scale differs in the file, the project’s was kept"));
         }
 
         // Джерело — завжди нове (або ніяке): інакше стеження за файлами повернуло б стару сітку.
@@ -325,7 +325,7 @@ impl Project {
         let (mut old_height, mut height) = (0.0_f64, 0.0_f64);
         for (instance, placement) in old.instances.iter().enumerate() {
             let key = InstanceRef { object: id, instance };
-            let bounds = self.instance_bounds(key)?.context("порожня сітка")?;
+            let bounds = self.instance_bounds(key)?.context("empty mesh")?;
             height = height.max(bounds.size().z);
             let before = bounds_of(old.volumes.iter().filter(|v| v.kind == VolumeKind::Part).map(
                 |v| (&*v.mesh, placement.transform * v.transform),
@@ -335,14 +335,14 @@ impl Project {
                 continue;
             }
             if before.is_some_and(|b| b.min.z.abs() > 0.05) {
-                warnings.push(format!("{label}: стояв не на столі, після заміни опущено на стіл"));
+                warnings.push(format!("{label}: was not on the bed, dropped to it after the replacement"));
             }
             self.drop_to_bed(key)?;
         }
         out.extended_layer_range = self.extend_top_range(id, old_height, height);
         if let Some((from, to)) = out.extended_layer_range {
             warnings.push(format!(
-                "{label}: верхній діапазон висот подовжено з {from:.2} до {to:.2} мм — він покривав деталь до верху"
+                "{label}: the top height range was extended from {from:.2} to {to:.2} mm — it covered the object to its top"
             ));
         }
         self.report_differences(&mut out, file_ranges, &label, warnings);
@@ -351,15 +351,15 @@ impl Project {
             && top + 0.01 < height
         {
             warnings.push(format!(
-                "{label}: діапазони висот сягають {top:.2} мм, а деталь тепер {height:.2} мм — вище діють загальні налаштування"
+                "{label}: height ranges end at {top:.2} mm but the object is now {height:.2} mm high — the general settings apply above"
             ));
         }
         if own_ranges.iter().any(|r| r.min_z >= height) {
-            warnings.push(format!("{label}: частина діапазонів висот вища за деталь ({height:.2} мм) і не діє"));
+            warnings.push(format!("{label}: some height ranges are above the object ({height:.2} mm) and have no effect"));
         }
         if self.has_shape_bound_files(id) {
             warnings.push(format!(
-                "{label}: змінна висота шару чи вушка країв задані для старої форми — перевірте їх"
+                "{label}: variable layer height or brim ears were set for the old shape — check them"
             ));
         }
         Ok(out)
@@ -394,7 +394,7 @@ impl Project {
         }
         if !out.setting_differences.is_empty() || out.file_layer_ranges.is_some() {
             warnings.push(format!(
-                "{label}: у файлі інші налаштування, лишено ті, що в проєкті (setting_differences, file_layer_ranges)"
+                "{label}: the file has different settings, the project’s were kept (setting_differences, file_layer_ranges)"
             ));
         }
     }
@@ -416,7 +416,7 @@ impl Project {
             .map(|&(o, n)| (frame(&old.volumes[o]), frame(&detail.volumes[n])))
             .unzip();
         let bounds = |list: &[(std::sync::Arc<IndexedMesh>, DAffine3)]| {
-            bounds_of(list.iter().map(|(m, t)| (&**m, *t))).context("порожня сітка")
+            bounds_of(list.iter().map(|(m, t)| (&**m, *t))).context("empty mesh")
         };
         let (before, after) = (bounds(&before)?, bounds(&after)?);
         // Один зсув на весь об’єкт: центр XY і низ — на місці старих, а частини одна
@@ -432,13 +432,13 @@ impl Project {
             .all(|&(o, n)| same_linear(old.volumes[o].transform, detail.volumes[n].transform));
         if !from_file {
             warnings.push(format!(
-                "{label}: частини в проєкті мають інший поворот чи масштаб, ніж у файлі; лишено їхнє розташування з проєкту"
+                "{label}: parts are rotated or scaled differently in the project than in the file; their project placement was kept"
             ));
         }
         let mut lost = BTreeSet::new();
         for &(o, n) in &parts.pairs {
             let (part, new) = (&old.volumes[o], &detail.volumes[n]);
-            ensure!(!new.mesh.triangles.is_empty(), "порожня сітка");
+            ensure!(!new.mesh.triangles.is_empty(), "empty mesh");
             // Незмінена частина лишає свою сітку разом із фарбуванням.
             let same = mesh_shift(&part.mesh, &new.mesh);
             if same.is_none() {
@@ -462,7 +462,7 @@ impl Project {
         }
         if !lost.is_empty() {
             warnings.push(format!(
-                "{label}: фарбування старої сітки втрачено ({}), нанесіть його знову",
+                "{label}: the painting of the old mesh is lost ({}), it has to be painted again",
                 lost.into_iter().collect::<Vec<_>>().join(", ")
             ));
         }
@@ -496,7 +496,7 @@ impl Project {
     ) -> Result<()> {
         let changed: BTreeSet<_> = replaced.iter().filter(|r| r.changed).map(|r| r.object).collect();
         let label = |key: InstanceRef| -> Result<String> {
-            Ok(format!("{} «{}»", key.object, self.object(key.object)?.name))
+            Ok(format!("{} “{}”", key.object, self.object(key.object)?.name))
         };
         for plate in &self.plates {
             if !plate.objects.iter().any(|k| changed.contains(&k.object)) {
@@ -507,14 +507,14 @@ impl Project {
                 if changed.contains(&key.object)
                     && (0..2).any(|a| own.min[a] < lo[a] - 0.01 || own.max[a] > hi[a] + 0.01)
                 {
-                    warnings.push(format!("{}: виходить за межі столу", label(*key)?));
+                    warnings.push(format!("{}: sticks out of the bed", label(*key)?));
                 }
                 for (other, theirs) in &bounds[i + 1..] {
                     if (changed.contains(&key.object) || changed.contains(&other.object))
                         && self.footprints_overlap((*key, *own), (*other, *theirs))?
                     {
                         warnings.push(format!(
-                            "{} перетинається з {} на пластині {}: розсуньте їх",
+                            "{} overlaps {} on plate {}: move them apart",
                             label(*key)?,
                             label(*other)?,
                             plate.index
@@ -543,7 +543,7 @@ fn match_parts(old: &Object, new: &Object) -> Result<PartMatches> {
     let (own, file) = (parts(old), parts(new));
     ensure!(
         file.iter().any(|&i| !new.volumes[i].mesh.triangles.is_empty()),
-        "модель без геометрії"
+        "model without geometry"
     );
     let (own_names, file_names) = (names(old, &own), names(new, &file));
     let mut out = PartMatches::default();
@@ -563,7 +563,7 @@ fn match_parts(old: &Object, new: &Object) -> Result<PartMatches> {
     }
     ensure!(
         !out.pairs.is_empty(),
-        "частини не зіставити за назвами: у файлі [{}], у проєкті [{}]. Дайте частинам однакові унікальні назви",
+        "parts cannot be matched by name: in the file [{}], in the project [{}]. Give the parts the same unique names",
         file_names.join(", "),
         own_names.join(", ")
     );
@@ -625,10 +625,10 @@ fn same_linear(a: DAffine3, b: DAffine3) -> bool {
 
 fn paint_kind(key: &str) -> Option<&'static str> {
     Some(match key.rsplit(':').next()? {
-        "paint_supports" | "custom_supports" => "опори",
-        "paint_seam" | "custom_seam" => "шов",
-        "paint_color" | "mmu_segmentation" => "колір",
-        "paint_fuzzy_skin" | "fuzzy_skin" => "нечітка поверхня",
+        "paint_supports" | "custom_supports" => "supports",
+        "paint_seam" | "custom_seam" => "seam",
+        "paint_color" | "mmu_segmentation" => "color",
+        "paint_fuzzy_skin" | "fuzzy_skin" => "fuzzy skin",
         _ => return None,
     })
 }

@@ -399,17 +399,17 @@ fn preset_overrides_are_validated_normalized_and_reset() {
     assert_eq!(s.preset_overrides().process["wall_loops"], "3");
 
     let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"wall_loop": 3}}))));
-    assert!(e.contains("невідомий ключ") && e.contains("wall_loops"), "{e}");
+    assert!(e.contains("unknown key") && e.contains("wall_loops"), "{e}");
     let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"layer_height": "abc"}}))));
     assert!(e.contains("layer_height") && e.contains("Float"), "{e}");
     let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"sparse_infill_pattern": "zigzagx"}}))));
-    assert!(e.contains("допустимі") && e.contains("gyroid"), "{e}");
+    assert!(e.contains("allowed") && e.contains("gyroid"), "{e}");
     let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"wall_loops": -5}}))));
-    assert!(e.contains("межі") || e.contains("не менше"), "{e}");
+    assert!(e.contains("range") || e.contains("at least"), "{e}");
     let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"nozzle_temperature": 200}}))));
     assert!(e.contains("scope: filament"), "{e}");
     let e = err_text(s.set_overrides(args(json!({"scope": "process", "values": {"inherits": "x"}}))));
-    assert!(e.contains("службовий"), "{e}");
+    assert!(e.contains("internal"), "{e}");
     // Невдалий ключ не змінює нічого, навіть поряд із правильними.
     assert!(s
         .set_overrides(args(json!({"scope": "process", "clear": true, "values": {"wall_loops": 9, "bogus_key": 1}})))
@@ -435,9 +435,9 @@ fn object_and_plate_overrides_live_in_the_project_and_undo() {
     assert_eq!(v["values"], json!({"sparse_infill_density": "30%", "wall_loops": "5"}));
     assert_eq!(v["undoable"], true);
     let e = err_text(s.set_overrides(args(json!({"scope": "object", "object": 1, "values": {"print_sequence": "by object"}}))));
-    assert!(e.contains("окремого об’єкта"), "{e}");
+    assert!(e.contains("single object"), "{e}");
     let e = err_text(s.set_overrides(args(json!({"scope": "object", "values": {"wall_loops": 2}}))));
-    assert!(e.contains("потрібен object"), "{e}");
+    assert!(e.contains("needs object"), "{e}");
     assert!(s.set_overrides(args(json!({"scope": "object", "object": 99, "values": {"wall_loops": 2}}))).is_err());
 
     let v = s
@@ -467,7 +467,7 @@ fn object_and_plate_overrides_live_in_the_project_and_undo() {
     assert_eq!(s.get_overrides(GetOverridesArgs::default()).unwrap()["objects"], json!([]));
     s.redo().unwrap();
     let e = err_text(s.set_overrides(args(json!({"scope": "plate", "plate": 1, "values": {"spiral_mode": true}}))));
-    assert!(e.contains("не задається для пластини"), "CLI рушія ігнорує spiral_mode пластини: {e}");
+    assert!(e.contains("cannot be set for a plate"), "CLI рушія ігнорує spiral_mode пластини: {e}");
     let v = s
         .set_overrides(args(json!({"scope": "object", "object": 1, "clear": true})))
         .unwrap();
@@ -548,10 +548,10 @@ fn list_faces_and_lay_on_face_with_undo() {
     assert_eq!(side["size_mm"][2], 20.0, "{side}");
 
     for (bad, needle) in [
-        (json!({"object": 1, "face": 0, "normal": [0, 0, 1]}), "або face, або normal"),
+        (json!({"object": 1, "face": 0, "normal": [0, 0, 1]}), "either face or normal"),
         (json!({"object": 1}), "list_faces"),
-        (json!({"object": 1, "face": 99}), "немає грані 99"),
-        (json!({"object": 1, "normal": [0, 0, 0]}), "ненульовим"),
+        (json!({"object": 1, "face": 99}), "no face 99"),
+        (json!({"object": 1, "normal": [0, 0, 0]}), "non-zero"),
         (json!({"object": 42, "face": 0}), "42"),
     ] {
         let e = err_text(s.lay_on_face(args(bad.clone())));
@@ -579,27 +579,27 @@ fn compare_engines_validates_input_before_touching_engines() {
     assert!(e.contains("3mf"), "{e}");
     // Менше двох рушіїв порівнювати нічим.
     let e = err_text(call(json!({"path": model.to_string_lossy(), "plate": 1, "engines": ["orca:2.4.2"]})));
-    assert!(e.contains("щонайменше 2"), "{e}");
+    assert!(e.contains("at least 2"), "{e}");
     // Фікстура без профілів у project_settings: усі три профілі треба передати явно.
     let e = err_text(call(json!({
         "path": model.to_string_lossy(), "plate": 1,
         "engines": ["orca:2.4.2", "orca:2.5.0"], "machine": "M", "process": "P",
     })));
-    assert!(e.contains("не визначено профіль filament"), "{e}");
+    assert!(e.contains("the filament profile is not set"), "{e}");
     // Невідомий тип столу.
     let e = err_text(call(json!({
         "path": model.to_string_lossy(), "plate": 1,
         "engines": ["orca:2.4.2", "orca:2.5.0"],
         "machine": "M", "process": "P", "filament": "F", "bed_type": "Moon Plate",
     })));
-    assert!(e.contains("тип столу"), "{e}");
+    assert!(e.contains("bed type"), "{e}");
     // Керованої версії немає: помилка перелічує доступні (у чистому HOME — жодної).
     let e = err_text(call(json!({
         "path": model.to_string_lossy(), "plate": 1,
         "engines": ["orca:2.4.2", "orca:9.9.9"],
         "machine": "M", "process": "P", "filament": "F",
     })));
-    assert!(e.contains("немає керованого рушія orca"), "{e}");
+    assert!(e.contains("no managed orca engine"), "{e}");
     // Специфікація без родини.
     let e = err_text(call(json!({
         "path": model.to_string_lossy(), "plate": 1, "engines": ["2.4.2", "2.5.0"],
@@ -770,7 +770,7 @@ fn replace_model_updates_in_place_as_one_undo_step() {
     assert_eq!(r["file_layer_ranges"], Value::Null);
     assert_eq!((&out["added"], &out["missing"]), (&json!([]), &json!([])));
     assert_eq!(out["replaced"][1]["changed"], false);
-    assert!(out["warnings"].to_string().contains("діапазон висот подовжено"), "{out}");
+    assert!(out["warnings"].to_string().contains("height range was extended"), "{out}");
     let kept = s.get_overrides(args(json!({"scope": "object", "object": id}))).unwrap();
     assert_eq!(kept["values"]["wall_loops"], "6");
 

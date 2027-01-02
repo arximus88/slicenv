@@ -54,8 +54,8 @@ pub struct Incoming {
 
 impl Incoming {
     pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        ensure!(self.written + bytes.len() as u64 <= MAX_BYTES, "файл більший за {} МБ", MAX_BYTES >> 20);
-        self.file.write_all(bytes).context("не вдалося записати файл у кеш")?;
+        ensure!(self.written + bytes.len() as u64 <= MAX_BYTES, "the file is larger than {} MB", MAX_BYTES >> 20);
+        self.file.write_all(bytes).context("could not write the file to the cache")?;
         self.written += bytes.len() as u64;
         Ok(())
     }
@@ -64,7 +64,7 @@ impl Incoming {
 /// 256 випадкових бітів у hex.
 pub(crate) fn random_hex<const N: usize>() -> Result<String> {
     let mut bytes = [0u8; N];
-    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("генерація токена: {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("could not generate a token: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -102,7 +102,7 @@ impl Uploads {
     /// Новий одноразовий ключ адреси завантаження.
     pub fn open(&self) -> Result<String> {
         let mut nonce = [0u8; 16];
-        getrandom::fill(&mut nonce).map_err(|e| anyhow::anyhow!("генерація токена: {e}"))?;
+        getrandom::fill(&mut nonce).map_err(|e| anyhow::anyhow!("could not generate a token: {e}"))?;
         let key: String = nonce.iter().chain(&seal(&self.client, &nonce)).map(|b| format!("{b:02x}")).collect();
         let mut inner = self.inner();
         if inner.keys.len() >= MAX_KEYS
@@ -118,9 +118,9 @@ impl Uploads {
     pub fn begin(&self, key: &str, size: Option<u64>) -> Result<Incoming> {
         ensure!(
             self.inner().keys.remove(&hash(key)).is_some(),
-            "адреса завантаження недійсна або вже використана: викличте create_upload ще раз"
+            "the upload address is invalid, expired or already used: create_upload gives a new one"
         );
-        ensure!(size.is_none_or(|s| s <= MAX_BYTES), "файл більший за {} МБ", MAX_BYTES >> 20);
+        ensure!(size.is_none_or(|s| s <= MAX_BYTES), "the file is larger than {} MB", MAX_BYTES >> 20);
         let file = tempfile::NamedTempFile::new_in(self.dir.path())?;
         Ok(Incoming { file, written: 0 })
     }
@@ -149,7 +149,7 @@ impl Uploads {
     pub fn model(&self, upload_id: &str, name: Option<&str>) -> Result<(ImportedModel, Vec<String>)> {
         let path: PathBuf = match self.inner().files.get(upload_id) {
             Some(stored) => stored.path.to_path_buf(),
-            None => bail!("немає завантаженого файлу з таким upload_id (файли зберігаються до години й до 300 МБ разом, найстаріші видаляються першими; upload_id діє лише на комп’ютері, який видав адресу): викличте create_upload і надішліть файл ще раз"),
+            None => bail!("no uploaded file with this upload_id (files are kept for up to an hour and up to 300 MB in total, the oldest are deleted first; an upload_id works only on the computer that issued the address): get a new address with create_upload and send the file again"),
         };
         let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("model");
         let mut model = crate::import::read_bytes(&std::fs::read(path)?, name, LoadLimits::UPLOAD)?;

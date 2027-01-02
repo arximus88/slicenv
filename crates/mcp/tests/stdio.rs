@@ -208,7 +208,7 @@ fn read_only_server_lists_only_read_tools_and_summarizes_a_project() {
     let reply = c.call("render_plate", json!({"plate": 1}));
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("лише в застосунку"), "{text}");
+    assert!(text.contains("only in the Slicenv app"), "{text}");
 
     // render_view же рендерить на CPU сам: image-контент і камера кадру.
     let reply = c.call(

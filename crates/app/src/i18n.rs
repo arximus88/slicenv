@@ -2,7 +2,10 @@
 //! picks its own language by [`locale`].
 //! Extra UTF-8 packs live in $XDG_CONFIG_HOME/slicenv/locales/<code>.json; a pack with the code
 //! of an embedded language overrides it key by key.
-use settings::Locale;
+use settings::{
+    Locale,
+    templates::{format_with, match_template},
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -70,7 +73,7 @@ impl Current {
         if target == source && !(self.decimal_comma() && source.contains(":.")) {
             return rendered.into();
         }
-        format_with(source, target, rendered, |v| self.decimal(v)).unwrap_or_else(|| rendered.into())
+        format_with(source, target, rendered, |v, decimals| if decimals { self.decimal(v) } else { v.into() }).unwrap_or_else(|| rendered.into())
     }
     fn rendered(&self, rendered: &str) -> String {
         if self.locale == Locale::Uk {
@@ -80,7 +83,7 @@ impl Current {
             .get(rendered)
             .cloned()
             // Українська кома в дробах стає роздільником вибраної мови.
-            .or_else(|| match_template(&self.strings, rendered, |v| self.decimal(&v.replace(',', "."))))
+            .or_else(|| match_template(&self.strings, rendered, |v, decimals| if decimals { self.decimal(&v.replace(',', ".")) } else { v.into() }))
             .unwrap_or_else(|| rendered.into())
     }
     fn decimal_comma(&self) -> bool {
@@ -111,7 +114,7 @@ impl Current {
 /// Англійська, поверх якої лягають каталоги — пізніший має перевагу.
 fn over_english<const N: usize>(catalogs: [HashMap<String, String>; N]) -> HashMap<String, String> {
     let mut strings: HashMap<String, String> =
-        serde_json::from_str(include_str!("../locales/en.json")).expect("valid embedded English catalog");
+        serde_json::from_str(settings::templates::ENGLISH).expect("valid embedded English catalog");
     for catalog in catalogs {
         strings.extend(catalog.into_iter().filter(|(_, text)| !text.is_empty()));
     }
@@ -281,100 +284,6 @@ pub fn plate_title(plate: &viewer::Plate) -> String {
     }
 }
 
-// Extract already-formatted placeholders so Rust keeps formatting precision and
-// implicit captures. Only declared UI templates use this path; user values are
-// never passed through dictionary matching. Unsupported templates stay intact.
-#[derive(Debug)]
-enum Token {
-    Text(String),
-    /// Назва й чи просить шаблон десяткові знаки (`{:.2}`).
-    Field(String, bool),
-}
-fn tokens(template: &str) -> Option<Vec<Token>> {
-    let mut chars = template.chars().peekable();
-    let mut text = String::new();
-    let mut out = Vec::new();
-    let mut index = 0;
-    while let Some(c) = chars.next() {
-        if c == '{' {
-            if chars.peek() == Some(&'{') {
-                chars.next();
-                text.push('{');
-                continue;
-            }
-            if !text.is_empty() {
-                out.push(Token::Text(std::mem::take(&mut text)));
-            }
-            let mut field = String::new();
-            loop {
-                match chars.next() {
-                    Some('}') => break,
-                    Some('{') | None => return None,
-                    Some(c) => field.push(c),
-                }
-            }
-            let name = field.split(':').next()?;
-            let key = if name.is_empty() {
-                let key = index.to_string();
-                index += 1;
-                key
-            } else {
-                name.into()
-            };
-            let decimals = field.split_once(":.").is_some_and(|(_, spec)| spec.starts_with(|c: char| ('1'..='9').contains(&c)));
-            out.push(Token::Field(key, decimals));
-        } else if c == '}' {
-            if chars.next() != Some('}') {
-                return None;
-            }
-            text.push('}');
-        } else {
-            text.push(c);
-        }
-    }
-    if !text.is_empty() {
-        out.push(Token::Text(text));
-    }
-    Some(out)
-}
-/// `decimal` дістає значення полів із десятковими знаками (`{:.2}`).
-fn format_with(source: &str, translated: &str, rendered: &str, decimal: impl Fn(&str) -> String) -> Option<String> {
-    let source = tokens(source)?;
-    let target = tokens(translated)?;
-    let mut values = HashMap::new();
-    let mut rest = rendered;
-    for (i, token) in source.iter().enumerate() {
-        match token {
-            Token::Text(text) => rest = rest.strip_prefix(text)?,
-            Token::Field(key, decimals) => {
-                let end = match source.get(i + 1) {
-                    // Хвіст шаблону («.» після назви рушія «OrcaSlicer 2.5.0») — з кінця: значення
-                    // саме може містити цей текст, і перший збіг обрізав би його.
-                    Some(Token::Text(next)) if i + 2 == source.len() => rest.strip_suffix(next.as_str())?.len(),
-                    Some(Token::Text(next)) => rest.find(next)?,
-                    Some(Token::Field(..)) => return None,
-                    None => rest.len(),
-                };
-                let value = if *decimals { decimal(&rest[..end]) } else { rest[..end].to_owned() };
-                if values.insert(key, value.clone()).is_some_and(|old| old != value) {
-                    return None;
-                }
-                rest = &rest[end..];
-            }
-        }
-    }
-    if !rest.is_empty() {
-        return None;
-    }
-    let mut result = String::new();
-    for token in target {
-        match token {
-            Token::Text(text) => result.push_str(&text),
-            Token::Field(key, _) => result.push_str(values.get(&key)?),
-        }
-    }
-    Some(result)
-}
 /// Число для показу з роздільником мови: «3,7» українською, німецькою, іспанською, французькою
 /// й португальською, «3.7» англійською й китайською. Усе, що не є одним числом (назва, версія,
 /// «0.4;0.6»), лишається як є. Не для полів введення, буфера обміну й відповідей MCP.
@@ -402,16 +311,6 @@ pub fn formatted(source: &str, rendered: &str) -> String {
 pub fn tr_rendered(rendered: &str) -> String {
     current().read().unwrap().rendered(rendered)
 }
-/// Найдовший шаблон словника, під який підходить текст. Шаблони майже без сталого тексту
-/// (`{}`, `{a}: {b}`) не розглядаються — вони підійшли б до будь-чого.
-fn match_template(strings: &HashMap<String, String>, rendered: &str, decimal: impl Fn(&str) -> String) -> Option<String> {
-    strings
-        .iter()
-        .filter(|(source, _)| source.contains('{') && source.chars().count() >= 24)
-        .filter_map(|(source, translated)| Some((source.len(), format_with(source, translated, rendered, &decimal)?)))
-        .max_by_key(|(len, _)| *len)
-        .map(|(_, text)| text)
-}
 /// Ланцюжок помилки мовою інтерфейсу: кожна ланка перекладається окремо.
 pub fn tr_error(error: &anyhow::Error) -> String {
     error.chain().map(|link| tr_rendered(&link.to_string())).collect::<Vec<_>>().join(": ")
@@ -426,7 +325,7 @@ macro_rules! tr_format {
 mod tests {
     use super::*;
     fn format_into(source: &str, translated: &str, rendered: &str) -> Option<String> {
-        format_with(source, translated, rendered, str::to_owned)
+        format_with(source, translated, rendered, |v, _| v.to_owned())
     }
     fn language(code: &str) -> Current {
         Current::load(code, Path::new("/nonexistent")).unwrap()
@@ -441,10 +340,10 @@ mod tests {
         .map(|(a, b)| (a.to_owned(), b.to_owned()))
         .collect();
         assert_eq!(
-            match_template(&strings, "Камера через хмару недоступна (Bambu 403). Перевірте принтер.", str::to_owned).unwrap(),
+            match_template(&strings, "Камера через хмару недоступна (Bambu 403). Перевірте принтер.", |v, _| v.to_owned()).unwrap(),
             "Camera unavailable (Bambu 403). Check the printer."
         );
-        assert_eq!(match_template(&strings, "Невідомий текст", str::to_owned), None);
+        assert_eq!(match_template(&strings, "Невідомий текст", |v, _| v.to_owned()), None);
     }
     #[test]
     fn templates_preserve_values_precision_and_escaped_braces() {
@@ -488,7 +387,10 @@ mod tests {
     }
     #[test]
     fn ukrainian_decimals_use_a_comma_only_in_fields_that_ask_for_decimals() {
-        let uk = |source: &str, rendered: &str| format_with(source, source, rendered, with_comma).unwrap();
+        let uk = |source: &str, rendered: &str| {
+            let show = |value: &str, decimals: bool| if decimals { with_comma(value) } else { value.into() };
+            format_with(source, source, rendered, show).unwrap()
+        };
         assert_eq!(uk("{time} · {grams:.1} г · {filament}", "20 хв · 3.7 г · PLA 1.75"), "20 хв · 3,7 г · PLA 1.75");
         assert_eq!(uk("{:.2}×{:.2} мм", "0.42×0.20 мм"), "0,42×0,20 мм");
         assert_eq!(uk("Рушій {name}: {p:.0} %", "Рушій Orca 2.4.2: 40 %"), "Рушій Orca 2.4.2: 40 %");
@@ -512,7 +414,7 @@ mod tests {
     }
     #[test]
     fn embedded_catalogs_name_themselves_and_translate_known_keys() {
-        let english: HashMap<String, String> = serde_json::from_str(include_str!("../locales/en.json")).unwrap();
+        let english: HashMap<String, String> = serde_json::from_str(settings::templates::ENGLISH).unwrap();
         assert_eq!(language("en").tr("Головна"), "Home");
         assert_eq!(language("uk").tr("Головна"), "Головна");
         for Language { code, name, catalog, .. } in &LANGUAGES[2..] {
@@ -522,16 +424,7 @@ mod tests {
             for (key, text) in catalog.iter().filter(|(key, _)| *key != "_language_name") {
                 assert!(english.contains_key(key), "{code}: зайвий ключ {key}");
                 assert!(!text.trim().is_empty(), "{code}: порожній переклад {key}");
-                let fields = |text: &str| {
-                    let mut fields: Vec<_> = tokens(text)
-                        .unwrap_or_else(|| panic!("{code}: {text}"))
-                        .into_iter()
-                        .filter_map(|t| match t { Token::Field(name, _) => Some(name), Token::Text(_) => None })
-                        .collect();
-                    fields.sort();
-                    fields.dedup();
-                    fields
-                };
+                let fields = |text: &str| settings::templates::fields(text).unwrap_or_else(|| panic!("{code}: {text}"));
                 if key.contains('{') {
                     assert_eq!(fields(key), fields(text), "{code}: {key}");
                 }

@@ -395,7 +395,7 @@ fn writable(key: &str, value: &Value) -> Result<()> {
         let items = value.as_array().map_or(one, Vec::as_slice);
         ensure!(
             items.iter().all(|v| v.as_str().is_some_and(is_colour)),
-            "filament_colour: віддалено приймається лише #RRGGBB"
+            "filament_colour: only #RRGGBB is accepted remotely"
         );
     }
     Ok(())
@@ -480,7 +480,7 @@ fn few_plates(session: &Session, arguments: &Value) -> Result<()> {
     let moves = arguments["moves"].as_array().into_iter().flatten();
     let target = moves.filter_map(|m| m["plate"].as_u64()).max().unwrap_or(0) as usize;
     let after = (now + added).max(target);
-    ensure!(after <= now.max(MAX_PLATES), "разом вийде понад {MAX_PLATES} пластин");
+    ensure!(after <= now.max(MAX_PLATES), "that would be more than {MAX_PLATES} plates in total");
     Ok(())
 }
 
@@ -491,7 +491,7 @@ fn few_copies(session: &Session, arguments: &Value) -> Result<()> {
     let source = arguments["object"].as_u64().and_then(|id| project.objects.iter().find(|o| u64::from(o.id) == id));
     let count = usize::try_from(arguments["count"].as_u64().unwrap_or(1))?;
     let added = source.map_or(0, parts).saturating_mul(count);
-    ensure!(now.saturating_add(added) <= MAX_PARTS, "разом вийде понад {MAX_PARTS} деталей: зменште count");
+    ensure!(now.saturating_add(added) <= MAX_PARTS, "that would be more than {MAX_PARTS} parts in total: reduce count");
     Ok(())
 }
 
@@ -502,7 +502,7 @@ fn no_hidden_ranges(session: &Session, arguments: &Value) -> Result<()> {
     let ranges = project.object_layer_ranges(u32::try_from(id)?).unwrap_or_default();
     let hidden = ranges.iter().flat_map(|r| r.config.keys()).find(|k| *k != "extruder" && !writable_key(k));
     match hidden {
-        Some(key) => bail!("у діапазонах цього об’єкта людина задала «{key}», який віддалено недоступний: змініть їх у Slicenv"),
+        Some(key) => bail!("the user set “{key}” in the height ranges of this object, and it is not available remotely: only the user can change these ranges, in Slicenv"),
         None => Ok(()),
     }
 }
@@ -512,7 +512,7 @@ fn with_dropped(out: &mut Value, dropped: &[String]) {
     if dropped.is_empty() {
         return;
     }
-    let text = format!("з файлу не взято параметри з недозволеним ключем або значенням: {}", dropped.join(", "));
+    let text = format!("these settings of the file were not imported, because their key or value is not allowed remotely: {}", dropped.join(", "));
     match out["warnings"].as_array_mut() {
         Some(list) => list.push(text.into()),
         None => out["warnings"] = json!([text]),
@@ -577,18 +577,18 @@ fn overrides(value: &Value) -> Value {
 }
 
 /// Помилка `project_summary` та інших, коли проєкту немає, а створити його чат не може.
-const NO_PROJECT_READ_ONLY: &str = "проєкт не відкрито, а редагування з чату вимкнено. Попросіть людину відкрити проєкт у Slicenv або ввімкнути Налаштування → «Claude і MCP» → «Claude 3D Builds» → «Дозволити чату редагувати проєкт»: тоді модель додадуть create_upload і add_model";
+const NO_PROJECT_READ_ONLY: &str = "no project is open and editing from the chat is off. The user can open a project in Slicenv or turn on Settings → “Claude and MCP” → “Claude 3D Builds” → “Allow editing from the chat”: then create_upload and add_model can add a model";
 
 /// Текст помилки: без шляхів і без порад про недоступні тут інструменти.
 fn error_text(err: &anyhow::Error) -> String {
-    let text = format!("{err:#}")
+    let text = crate::english::error(err)
         .replace(
-            "спершу викличте open_project",
-            "попросіть людину відкрити проєкт у Slicenv або додайте модель через create_upload і add_model",
+            "call open_project first",
+            "the user can open one in Slicenv, or create_upload and add_model can start a new one",
         )
         .replace(
-            "Щоб відкинути їх, передайте discard_edits: true",
-            "Віддалено їх не відкинути: попросіть людину зберегти чи скинути їх у Slicenv",
+            "To discard them, pass discard_edits: true",
+            "They cannot be discarded remotely: the user has to save or reset them in Slicenv",
         );
     scrub(&text)
 }
@@ -599,7 +599,7 @@ fn fit(result: CallToolResult) -> CallToolResult {
         return result;
     }
     CallToolResult::error(vec![ContentBlock::text(format!(
-        "результат завеликий ({size} символів): звузьте запит (keys, contains, limit, одна область або менший size)"
+        "the result is too large ({size} characters): narrow the request with keys, contains, limit, one scope or a smaller size"
     ))])
 }
 
@@ -628,65 +628,68 @@ fn image(png_base64: String, mut meta: Value) -> CallToolResult {
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteAddModelArgs {
-    /// `upload_id` з відповіді на завантаження файлу (див. `create_upload`).
+    /// `upload_id` from the response to the file upload (see `create_upload`).
     pub upload_id: String,
-    /// Назва об’єкта.
+    /// Object name.
     pub name: Option<String>,
-    /// Номер пластини з 1 (за замовчуванням 1).
+    /// Plate number, from 1 (default 1).
     pub plate: Option<u32>,
-    /// Скільки копій додати (1–500, за замовчуванням 1).
+    /// How many copies to add (1–500, default 1).
     pub count: Option<u32>,
-    /// Проміжок між об’єктами, мм (за замовчуванням 5).
+    /// Gap between objects in mm (default 5).
     pub spacing_mm: Option<f64>,
-    /// Не вміщується на пластині — зайняти наступні пластини й додати нові. Без цього — помилка.
+    /// When the model does not fit on the plate, continue on the next plates and add new ones. Without
+    /// it the call fails.
     pub overflow: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteReplaceModelArgs {
-    /// `upload_id` з відповіді на завантаження нової версії файлу (див. `create_upload`).
+    /// `upload_id` from the response to the upload of the new file version (see `create_upload`).
     pub upload_id: String,
-    /// Назва єдиної деталі файлу, за якою її шукати в проєкті.
+    /// Name of the only object in the file, used to find it in the project.
     pub name: Option<String>,
-    /// `id` об’єктів проєкту, які можна оновлювати (за замовчуванням усі). Щоб змінити одну деталь
-    /// з кількох, передай лише її `id`.
+    /// `id`s of the project objects that may be updated (default: all). To change one object of
+    /// several, pass only its `id`.
     pub objects: Option<Vec<u32>>,
-    /// Явна відповідність `{назва деталі в новому файлі: id об’єкта або [id, …]}`, коли назви порожні,
-    /// повторюються чи змінилися. Замість назви можна `#N` — номер деталі у файлі з 1.
+    /// Explicit matches `{object name in the new file: project object id or [id, …]}`, for names that
+    /// are empty, repeated or changed. `#N` can replace the name: the number of the object in the file,
+    /// from 1.
     #[serde(default)]
     pub mapping: std::collections::BTreeMap<String, ObjectIds>,
-    /// Пластина для нових деталей (за замовчуванням — де стоїть перша замінена).
+    /// Plate for objects that are new in the file (default: the plate of the first replaced object).
     pub plate: Option<u32>,
-    /// Нові деталі не вміщуються — зайняти наступні пластини й додати нові. Без цього — помилка.
+    /// When the new objects do not fit, continue on the next plates and add new ones. Without it the
+    /// call fails.
     pub overflow: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteRenderViewArgs {
-    /// Номер пластини з 1 (за замовчуванням 1).
+    /// Plate number, from 1 (default 1).
     pub plate: Option<u32>,
-    /// Ракурс: `iso` (за замовчуванням), `top`, `front`, `left` чи `right`.
+    /// View: `iso` (default), `top`, `front`, `left` or `right`.
     pub view: Option<NamedView>,
-    /// Довільний ракурс замість `view`: азимут у градусах навколо Z
-    /// (0 — збоку +X, −90 — спереду, 180 — зліва).
+    /// Free view instead of `view`: azimuth in degrees around Z (0: from +X, −90: from the front, 180:
+    /// from the left).
     pub azimuth_deg: Option<f64>,
-    /// Елевація в градусах (0 — збоку, 90 — згори; від −90 до 90). За замовчуванням 0.
+    /// Elevation in degrees (0: from the side, 90: from above; −90 to 90). Default 0.
     pub elevation_deg: Option<f64>,
-    /// Сторона квадратного PNG у пікселях, 64–1024 (за замовчуванням 768). Завеликий для чату
-    /// кадр зменшується: справжній розмір — у `size_px`.
+    /// Side of the square PNG in pixels, 64–1024 (default 768). An image that is too large for the chat
+    /// is reduced: `size_px` has the real size.
     pub size: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemotePickArgs {
-    /// X пікселя кадру `render_view` (0 — лівий край).
+    /// X of the pixel in the `render_view` image (0 is the left edge).
     pub x: u32,
-    /// Y пікселя кадру (0 — верхній край).
+    /// Y of the pixel in the image (0 is the top edge).
     pub y: u32,
-    /// Ті самі параметри кадру, що в `render_view`; `size` — це `size_px` з його відповіді.
+    /// The same frame parameters as in `render_view`; `size` is `size_px` from its response.
     pub plate: Option<u32>,
     pub view: Option<NamedView>,
     pub azimuth_deg: Option<f64>,
@@ -694,7 +697,7 @@ pub struct RemotePickArgs {
     pub size: Option<u32>,
 }
 
-/// Області, які віддалений клієнт може змінювати. Принтера серед них немає.
+/// Scopes that can be changed remotely. The printer is not one of them.
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteScope {
@@ -707,18 +710,18 @@ pub enum RemoteScope {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteSetOverridesArgs {
-    /// `process` / `filament` — поверх вибраних профілів (без undo); `object` — налаштування одного
-    /// об’єкта; `plate` — пластини (`curr_bed_type`, `print_sequence`).
+    /// `process` / `filament`: on top of the selected profiles (no undo); `object`: settings of one
+    /// object; `plate`: settings of a plate (`curr_bed_type`, `print_sequence`).
     pub scope: RemoteScope,
-    /// `id` об’єкта з `project_summary` (для `scope: object`).
+    /// Object `id` from `project_summary` (for `scope: object`).
     pub object: Option<u32>,
-    /// Номер пластини з 1 (для `scope: plate`).
+    /// Plate number, from 1 (for `scope: plate`).
     pub plate: Option<u32>,
-    /// `{ключ: значення}`: числа, відсотки, перемикачі й варіанти. Рядкові параметри (G-code,
-    /// скрипти, адреси) недоступні. `null` скидає ключ.
+    /// `{key: value}`: numbers, percentages, switches and enum values. Text settings (G-code, scripts,
+    /// addresses) are not available. `null` resets a key.
     #[serde(default)]
     pub values: std::collections::BTreeMap<String, Value>,
-    /// Спершу скинути всі доступні тут перевизначення цієї області.
+    /// First reset all overrides of this scope that are available here.
     pub clear: Option<bool>,
 }
 
@@ -767,7 +770,7 @@ impl Remote {
 
     fn call(&self, name: &'static str, operation: Operation) -> Result<Value> {
         // Право редагувати — в дозволу, не в зв’язку: його вже перевірив `RemoteServer::call_tool`.
-        ensure!(allows(name, true), "інструмент недоступний");
+        ensure!(allows(name, true), "the tool is not available");
         self.host.call(name, operation)
     }
 
@@ -797,7 +800,7 @@ impl Remote {
             let running = current.done.borrow().is_none();
             ensure!(
                 !running || current.project != project,
-                "нарізка вже йде: дочекайтеся її (повторіть попередній slice_plate) і тоді починайте іншу"
+                "another slice is already running: repeat the previous slice_plate to wait for its result, then start this one"
             );
             current.cancellation.cancel();
         }
@@ -908,7 +911,7 @@ fn shared_route(mut tool: Tool, entry: &'static Entry, filter: Filter) -> Option
 
 fn closed_setting(key: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "«{key}» недоступний віддалено: лише числові параметри, перемикачі й варіанти. Решту людина бачить і змінює в Slicenv"
+        "“{key}” is not available remotely: only numeric, on/off and enum settings are. The user can change the rest in Slicenv"
     )
 }
 
@@ -955,7 +958,7 @@ impl RemoteServer {
         let name = entry.name;
         let schema = self.tool_router.get(name).and_then(|t| t.input_schema.get("properties"));
         if let Some(extra) = arguments.keys().find(|k| schema.is_none_or(|s| s.get(k.as_str()).is_none())) {
-            return reply(Err(anyhow::anyhow!("невідомий аргумент «{extra}»")));
+            return reply(Err(anyhow::anyhow!("unknown argument “{extra}”")));
         }
         let arguments = Value::Object(arguments);
         if let Err(err) = check_arguments(&arguments) {
@@ -975,7 +978,7 @@ impl RemoteServer {
         let result = self.local.tool_router.call(ToolCallContext::new(&self.local, request, context)).await;
         let result = match result {
             Ok(CallToolResponse::Complete(result)) => result,
-            Ok(_) => return reply(Err(anyhow::anyhow!("збій інструмента"))),
+            Ok(_) => return reply(Err(anyhow::anyhow!("the tool failed"))),
             Err(err) => return reply(Err(anyhow::anyhow!("{}", err.message))),
         };
         if result.is_error == Some(true) {
@@ -983,7 +986,7 @@ impl RemoteServer {
             return reply(Err(anyhow::anyhow!("{}", text.join("\n"))));
         }
         // Без структурованої відповіді фільтрувати нічого — то й віддавати нічого.
-        reply(result.structured_content.map(|v| filter(&v)).ok_or_else(|| anyhow::anyhow!("збій інструмента")))
+        reply(result.structured_content.map(|v| filter(&v)).ok_or_else(|| anyhow::anyhow!("the tool failed")))
     }
 
     /// Синхронна робота поза асинхронним виконавцем.
@@ -991,7 +994,7 @@ impl RemoteServer {
         let remote = self.remote.clone();
         tokio::task::spawn_blocking(move || f(&remote))
             .await
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("збій інструмента")))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the tool failed")))
     }
 
     async fn run(
@@ -1070,7 +1073,7 @@ impl RemoteServer {
                     };
                     let value = r.call("render_view", Box::new(move |s| s.render_view(args)))?;
                     let png = value["image_base64"].as_str().unwrap_or_default().to_owned();
-                    ensure!(!png.is_empty(), "кадр без зображення");
+                    ensure!(!png.is_empty(), "the renderer returned no image: try again");
                     if png.len() < MAX_IMAGE_CHARS || size <= 256 {
                         let mut out = keep(&value, &[
                             "plate", "size_px", "view", "azimuth_deg", "elevation_deg", "camera", "bed_mm",
@@ -1089,7 +1092,7 @@ impl RemoteServer {
         }
     }
 
-    /// Look at the sliced layers of a plate: real line widths, so gaps between parts are true. Needs a
+    /// Picture of the sliced layers of a plate with real line widths, so gaps between parts are true. Needs a
     /// current slice_plate result; after any change slice again. `view: top` (default) shows one layer
     /// (`layer` number or `z_mm`, first layer by default) or `layer_from`…`layer` stacked; iso/front/left/right
     /// show the print up to `layer`. Narrow the frame with `object` (id) or `region` [x0, y0, x1, y1] in mm
@@ -1152,7 +1155,7 @@ impl RemoteServer {
                 "curl": format!("curl -sS --max-time 300 -T model.3mf '{url}'"),
                 "expires_in_s": uploads::KEY_TTL.as_secs(), "max_bytes": uploads::MAX_BYTES,
                 "formats": project::IMPORT_EXTENSIONS,
-                "next": "замінити model.3mf на свій файл, виконати curl, узяти upload_id з відповіді й викликати add_model або replace_model",
+                "next": "Replace model.3mf with the path of the file and run the command. The response has the upload_id that add_model and replace_model need.",
             })
         }))
     }
@@ -1170,7 +1173,7 @@ impl RemoteServer {
                 let count = a.count.unwrap_or(1);
                 ensure!(
                     copies * count as usize <= MAX_COPIES || count == 1,
-                    "разом вийде понад {MAX_COPIES} об’єктів: зменште count"
+                    "that would be more than {MAX_COPIES} objects in total: reduce count"
                 );
                 let args = AddModelArgs {
                     plate: a.plate,
@@ -1191,10 +1194,10 @@ impl RemoteServer {
     }
 
     /// Replace objects of the open project with a new version of the model (see create_upload), in
-    /// place: position, rotation, scale, plate, setting overrides and filament stay. Use this instead
-    /// of add_model after changing a design. To change one part of many, pass its id in `objects`, or
+    /// place: position, rotation, scale, plate, setting overrides and filament stay. Meant for a
+    /// changed design, where add_model would add a second copy. To change one part of many, pass its id in `objects`, or
     /// `mapping` {part name in the file: object id} when names are empty, repeated or changed.
-    /// Objects absent from the file are kept and listed in `missing`. Read `warnings`: lost painting,
+    /// Objects absent from the file are kept and listed in `missing`. `warnings` names lost painting,
     /// overlaps with neighbours. All or nothing; one undo step.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn replace_model(&self, Parameters(a): Parameters<RemoteReplaceModelArgs>) -> CallToolResult {
@@ -1262,16 +1265,16 @@ impl RemoteServer {
                     return match result {
                         Some(Ok(value)) => Ok(value),
                         Some(Err(text)) => Err(anyhow::anyhow!(text)),
-                        None => bail!("збій інструмента"),
+                        None => bail!("the tool failed"),
                     };
                 }
-                _ = context.ct.cancelled() => bail!("нарізку скасовано"),
+                _ = context.ct.cancelled() => bail!("slice cancelled"),
                 _ = &mut deadline => {
                     waiting.detached = true;
                     return Ok(json!({
                         "status": "running",
                         "progress_percent": cancellation.progress(),
-                        "next": "нарізка ще йде: викличте slice_plate ще раз з тими самими аргументами",
+                        "next": "Still slicing. To keep waiting for the result, repeat slice_plate with the same arguments.",
                     }));
                 }
                 _ = tick.tick(), if token.is_some() => {
@@ -1311,7 +1314,7 @@ pub(crate) fn instructions(editing: Editing) -> String {
     };
     format!(
         "Slicenv 3D-printing slicer running on the person's computer. Start with project_summary. {edit} \
-         Then look at render_view, call slice_plate, report its warnings and look at the critical layers with render_layers. Lengths are mm, times are seconds. \
+         render_view shows the plate, slice_plate returns the print time, filament and warnings, render_layers shows the sliced layers. Lengths are mm, times are seconds. \
          Text settings (custom G-code, scripts, hosts) are neither shown nor changed here. \
          There are no printing tools: the person reviews the settings and prints from Slicenv."
     )
@@ -1358,7 +1361,7 @@ impl RemoteServer {
         // Інструменти редагування видно завжди (див. `RemoteServer::new`), а працюють лише з дозволом.
         let access = entry(&request.name).map(|t| t.access);
         if !self.allow_edit && access.is_some_and(|a| a != Read) {
-            let text = "редагування вимкнено: попросіть людину ввімкнути в Slicenv Налаштування → «Claude і MCP» → «Claude 3D Builds» → «Дозволити чату редагувати проєкт» і повторіть виклик";
+            let text = "editing is off: ask the user to turn on Settings → “Claude and MCP” → “Claude 3D Builds” → “Allow editing from the chat” in Slicenv, then call the tool again";
             return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
         }
         if access.is_some_and(|a| a != Read) {
@@ -1368,7 +1371,7 @@ impl RemoteServer {
         if !self.allow_edit
             && let CallToolResponse::Complete(result) = &mut response
             && result.is_error == Some(true)
-            && result.content.iter().filter_map(|c| c.as_text()).any(|t| t.text.starts_with("проєкт не відкрито"))
+            && result.content.iter().filter_map(|c| c.as_text()).any(|t| t.text.starts_with("no project is open"))
         {
             result.content = vec![ContentBlock::text(NO_PROJECT_READ_ONLY)];
         }
@@ -1411,6 +1414,12 @@ mod tests {
             ("/home/demo/\"Дім\" Іван/a.stl", "…"),
             ("/home/demo/a;b/c.stl", "…"),
             ("\"/a\" і мм/с", "\"…\" і мм/с"),
+            // Англійські тексти відповідей.
+            ("could not open /home/demo/My models/a.3mf: no such file", "could not open …: no such file"),
+            ("expected a 3mf/stl file (got “C:\\Users\\demo\\a b.obj”)", "expected a 3mf/stl file (got “…”)"),
+            ("OrcaSlicer failed to slice (code -51)\nno wall_loops\nlog: /home/demo/cache/a.log", "OrcaSlicer failed to slice (code -51)\nno wall_loops\nlog: …"),
+            ("“/home/demo/Дім/a.stl” may not be printed: it is off the bed. Click Arrange.", "“…” may not be printed: it is off the bed. Click Arrange."),
+            ("pass selected/unselected, height in mm/s, 3 of 1/2", "pass selected/unselected, height in mm/s, 3 of 1/2"),
             // Звичайний текст.
             ("(мм)/с, 5 °/с, 20 %/год, (31)/12/2026, 30/12/2026", "(мм)/с, 5 °/с, 20 %/год, (31)/12/2026, 30/12/2026"),
             ("+/-0.1 мм, см³/с, і/або, A1/P1S (0.4)/X1", "+/-0.1 мм, см³/с, і/або, A1/P1S (0.4)/X1"),
@@ -1423,11 +1432,11 @@ mod tests {
 
     #[test]
     fn errors_carry_no_paths() {
-        let err = anyhow::anyhow!("немає файлу /home/demo/Дім (1)/a.stl").context("не вдалося відкрити «/home/demo/a.3mf»");
-        assert_eq!(error_text(&err), "не вдалося відкрити «…»: немає файлу …");
+        let err = anyhow::anyhow!("немає /home/demo/Дім (1)/a.stl").context("could not open “/home/demo/a.3mf”");
+        assert_eq!(error_text(&err), "could not open “…”: no …");
         // Саме цей текст іде в чат.
         let sent = serde_json::to_string(&reply(Err(err))).unwrap();
-        assert!(sent.contains("не вдалося відкрити") && !sent.contains("demo") && !sent.contains("a.3mf"), "{sent}");
+        assert!(sent.contains("could not open") && !sent.contains("demo") && !sent.contains("a.3mf"), "{sent}");
     }
 
     /// Перелік навмисно записано окремо від [`CLOSED_FIELDS`]: прибрати звідти поле непомітно не вийде.
@@ -1503,7 +1512,7 @@ mod tests {
             (json!({"reset": {"key": "printhost_apikey"}}), "printhost_apikey"),
         ] {
             let err = check_arguments(&arguments).unwrap_err().to_string();
-            assert!(err.contains(&format!("«{key}» недоступний")), "{arguments}: {err}");
+            assert!(err.contains(&format!("“{key}” is not available")), "{arguments}: {err}");
         }
         check_arguments(&json!({"plate": 1, "values": {"wall_loops": 2}, "name": "post_process"})).unwrap();
 

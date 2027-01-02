@@ -27,10 +27,10 @@ pub(crate) fn wait(rx: mpsc::Receiver<Result<Value>>, cancellation: &slicer::Sli
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(result) => return result,
-            Err(mpsc::RecvTimeoutError::Timeout) if cancellation.is_cancelled() => bail!("нарізку скасовано"),
+            Err(mpsc::RecvTimeoutError::Timeout) if cancellation.is_cancelled() => bail!("slice cancelled"),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                bail!("нарізку зупинено в Slicenv: людина скасувала її або почала свою. Повторіть slice_plate, якщо результат ще потрібен")
+                bail!("slicing was stopped in Slicenv: the user cancelled it or started another one. Repeat slice_plate if the result is still needed")
             }
         }
     }
@@ -104,7 +104,7 @@ impl Workspace {
             Plan::Reuse => self.reuse_plate_slice(plate, waiter, cx),
             Plan::Join => self.join_slice_run(waiter, cx),
             Plan::Busy(other) => {
-                let text = format!("у Slicenv уже йде нарізка пластини {other}: дочекайтеся її та повторіть slice_plate");
+                let text = format!("Slicenv is already slicing plate {other}: repeat the call when it is finished");
                 let _ = waiter.reply.send(Err(anyhow::anyhow!(text)));
             }
             Plan::Window => {
@@ -126,7 +126,7 @@ impl Workspace {
     }
 
     fn mcp_slice_check(&self, plate: u32) -> Result<()> {
-        ensure!(!self.engine_loading, "профілі ще завантажуються: повторіть за кілька секунд");
+        ensure!(!self.engine_loading, "profiles are still loading: retry in a few seconds");
         if let Some(project) = &self.project {
             check_plate(project, plate)?;
         }
@@ -239,10 +239,10 @@ mod tests {
         assert_eq!(wait(rx, &token).unwrap(), 1);
         let (tx, rx) = mpsc::channel();
         drop(tx);
-        assert!(wait(rx, &token).unwrap_err().to_string().contains("зупинено в Slicenv"));
+        assert!(wait(rx, &token).unwrap_err().to_string().contains("stopped in Slicenv"));
         let (tx, rx) = mpsc::channel();
         token.cancel();
-        assert_eq!(wait(rx, &token).unwrap_err().to_string(), "нарізку скасовано");
+        assert_eq!(wait(rx, &token).unwrap_err().to_string(), "slice cancelled");
         drop(tx);
     }
 }

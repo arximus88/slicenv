@@ -51,15 +51,15 @@ impl Source<'_> {
             (Some(path), None, None) => {
                 let path = crate::session::check_ext(path, project::IMPORT_EXTENSIONS)?;
                 project::read_model(&path)
-                    .with_context(|| format!("не вдалося відкрити {}", path.display()))?
+                    .with_context(|| format!("could not open {}", path.display()))?
             }
             (None, Some(url), None) => {
-                let url = url::Url::parse(url).context("некоректний URL")?;
+                let url = url::Url::parse(url).context("invalid URL")?;
                 let name = url_name(&url);
                 read_bytes(&download(url)?, &name, LoadLimits::LOCAL)?
             }
             (None, None, Some(data)) => read_bytes(&decode(data)?, "model", LoadLimits::LOCAL)?,
-            _ => bail!("передайте рівно одне джерело: path, url або data_base64"),
+            _ => bail!("pass exactly one source: path, url or data_base64"),
         };
         if let Some(name) = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             model.name = project::clean_name(name);
@@ -76,13 +76,13 @@ fn decode(data: &str) -> Result<Vec<u8>> {
     use base64::Engine as _;
     ensure!(
         data.len() / 4 * 3 <= MAX_INLINE_BYTES,
-        "модель більша за {} МБ",
+        "the model is larger than {} MB",
         MAX_INLINE_BYTES >> 20
     );
     let compact: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     base64::engine::general_purpose::STANDARD
         .decode(compact)
-        .context("data_base64: некоректний base64")
+        .context("data_base64: invalid base64")
 }
 
 /// Формат за вмістом: ні URL, ні base64 не гарантують правильного розширення.
@@ -106,7 +106,7 @@ pub(crate) fn sniff(bytes: &[u8]) -> Result<&'static str> {
             return Ok("obj");
         }
     }
-    bail!("вміст не схожий на STL, 3MF чи OBJ")
+    bail!("the content does not look like STL, 3MF or OBJ")
 }
 
 pub(crate) fn read_bytes(bytes: &[u8], name: &str, limits: LoadLimits) -> Result<ImportedModel> {
@@ -183,24 +183,24 @@ fn embedded_v4(ip: Ipv6Addr) -> Option<std::net::Ipv4Addr> {
 
 /// Перевіряє одну адресу ланцюжка й повертає IP, до якого з’єднуватися.
 fn check_url(url: &url::Url) -> Result<SocketAddr> {
-    ensure!(url.scheme() == "https", "потрібен https-URL");
+    ensure!(url.scheme() == "https", "an https URL is required");
     ensure!(
         url.username().is_empty() && url.password().is_none(),
-        "URL з логіном чи паролем не підтримується"
+        "URLs with a login or password are not supported"
     );
-    let host = url.host().context("URL без адреси сервера")?;
+    let host = url.host().context("the URL has no server address")?;
     let port = url.port_or_known_default().unwrap_or(443);
     let addresses: Vec<SocketAddr> = match host {
         url::Host::Ipv4(ip) => vec![(ip, port).into()],
         url::Host::Ipv6(ip) => vec![(ip, port).into()],
         url::Host::Domain(name) => (name, port)
             .to_socket_addrs()
-            .with_context(|| format!("не вдалося знайти сервер {name}"))?
+            .with_context(|| format!("could not resolve server {name}"))?
             .collect(),
     };
     ensure!(
         addresses.iter().all(|a| is_public(a.ip())),
-        "адреса в локальній мережі: модель завантажується лише з інтернету, для місцевого файлу передайте path"
+        "local network address: models are downloaded only from the internet, pass path for a local file"
     );
     // IPv4 надійніший там, де IPv6 оголошено, але не маршрутизується.
     addresses
@@ -208,7 +208,7 @@ fn check_url(url: &url::Url) -> Result<SocketAddr> {
         .find(|a| a.is_ipv4())
         .or(addresses.first())
         .copied()
-        .context("сервер без адреси")
+        .context("the server has no address")
 }
 
 /// Завантажує через системний `curl`. Переспрямування проходить сам, щоб перевірити кожну
@@ -239,7 +239,7 @@ fn download(mut url: url::Url) -> Result<Vec<u8>> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .context("не вдалося запустити curl")?;
+            .context("could not run curl")?;
         // `Url` кодує лапки, пробіли й переноси рядка у шляху; у запиті та фрагменті — теж.
         if let Some(mut stdin) = child.stdin.take() {
             let escaped = url.as_str().replace('\\', "\\\\").replace('"', "\\\"");
@@ -248,7 +248,7 @@ fn download(mut url: url::Url) -> Result<Vec<u8>> {
         let out = child.wait_with_output()?;
         ensure!(
             out.status.success(),
-            "не вдалося завантажити модель: {}",
+            "could not download the model: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
         let reply = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -256,17 +256,17 @@ fn download(mut url: url::Url) -> Result<Vec<u8>> {
         match code {
             "200" => {
                 let size = std::fs::metadata(&file).map_or(0, |m| m.len());
-                ensure!(size > 0, "сервер повернув порожній файл");
-                ensure!(size <= MAX_BYTES, "модель більша за {} МБ", MAX_BYTES >> 20);
+                ensure!(size > 0, "the server returned an empty file");
+                ensure!(size <= MAX_BYTES, "the model is larger than {} MB", MAX_BYTES >> 20);
                 return Ok(std::fs::read(&file)?);
             }
             "301" | "302" | "303" | "307" | "308" if !redirect.is_empty() => {
-                url = url::Url::parse(redirect).context("некоректне переспрямування")?;
+                url = url::Url::parse(redirect).context("invalid redirect")?;
             }
-            _ => bail!("сервер відповів HTTP {code}"),
+            _ => bail!("the server replied HTTP {code}"),
         }
     }
-    bail!("забагато переспрямувань")
+    bail!("too many redirects")
 }
 
 #[cfg(test)]

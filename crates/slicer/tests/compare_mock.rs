@@ -257,7 +257,7 @@ fn compare_runs_engines_in_sequence_and_isolates_failures() {
     // Третій упав: рядок з помилкою, решта з метриками.
     let c = &rows[2];
     assert!(c.metrics.is_none(), "зламаний рушій не дає метрик");
-    assert!(c.error.as_deref().is_some_and(|e| e.contains("не нарізав")), "{:?}", c.error);
+    assert!(c.error.as_ref().is_some_and(|e| e.to_string().contains("не нарізав")), "{:?}", c.error);
 
     // «Вирівняно»: значення першого рушія форсується в --load-settings другого.
     let request = CompareRequest { align: AlignMode::Aligned, ..request.clone() };
@@ -269,7 +269,7 @@ fn compare_runs_engines_in_sequence_and_isolates_failures() {
         aligned
             .unaligned
             .iter()
-            .any(|k| k.key == "brim_type" && k.reason.contains("ключа немає")),
+            .any(|k| k.key == "brim_type" && k.reason.contains("key is not present")),
         "{aligned:?}"
     );
     let process: serde_json::Value =

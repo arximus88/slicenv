@@ -7,6 +7,7 @@ pub mod mo;
 mod migration;
 mod rules;
 mod schema;
+pub mod templates;
 mod value;
 mod words;
 
