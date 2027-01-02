@@ -1,11 +1,13 @@
 import { tier } from "./access";
+import { Account } from "./account";
 import { Device } from "./device";
 import { deviceOf, isAccess } from "./grants";
 import { fail } from "./http";
 import { Hub } from "./hub";
 import { authorize, metadata, revoke, tokens, unauthorized, wait } from "./oauth";
+import { signIn } from "./signin";
 
-export { Device, Hub };
+export { Account, Device, Hub };
 
 const ID = /^[0-9a-f]{32}$/;
 
@@ -16,6 +18,7 @@ const ID = /^[0-9a-f]{32}$/;
  *   POST /mcp/<id>       те саме для власного воркера, Bearer — токен клієнта
  *   PUT  /u/<id>/<ключ>  файл моделі за одноразовим ключем
  *   /.well-known/…, /authorize, /authorize/wait, /token, /revoke — вхід за OAuth (`oauth.ts`)
+ *   /account/start, /account/callback — вхід через Google (`signin.ts`); без його налаштувань — 404
  */
 export default {
   async fetch(request, env): Promise<Response> {
@@ -60,6 +63,11 @@ async function route(request: Request, env: Env): Promise<Response> {
         return (await over(env.IP_LIMIT, ip)) ? tooMany() : wait(request, env, url);
     }
     return fail(404, "not found");
+  }
+
+  if (kind === "account") {
+    if (await over(env.IP_LIMIT, ip)) return tooMany();
+    return (await signIn(request, env, url)) ?? fail(404, "not found");
   }
 
   const known =

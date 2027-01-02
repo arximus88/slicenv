@@ -15,7 +15,7 @@ use crate::{
 };
 use gpui::{Context, FontWeight, Task, Window, div, prelude::*, px};
 use gpui_component::input::Input;
-use mcp::oauth::{AccessRequest, Account, Answer, Code, Computer, Grant};
+use mcp::oauth::{AccessRequest, Account, Answer, Code, Computer, Grant, Step};
 use std::{
     rc::Rc,
     sync::Arc,
@@ -25,6 +25,8 @@ use std::{
 #[derive(Default)]
 pub struct State {
     dialog: Option<Dialog>,
+    /// Вибір людини для «Додати» в переліку комп’ютерів акаунта (`claude_account`).
+    pub(crate) join_edit: bool,
     /// Щосекунди, доки на екрані відлік.
     tick: Option<Task<()>>,
 }
@@ -56,7 +58,7 @@ fn current_step(taken: bool) -> usize {
     if taken { 2 } else { 1 }
 }
 
-fn countdown(until: Instant) -> String {
+pub(crate) fn countdown(until: Instant) -> String {
     let left = until.saturating_duration_since(Instant::now()).as_secs();
     format!("{}:{:02}", left / 60, left % 60)
 }
@@ -91,7 +93,7 @@ fn receiver(request: &AccessRequest) -> String {
 }
 
 /// Назва застосунку — його власні слова, тож поруч завжди домен.
-fn app_name(client: &str, host: &str) -> String {
+pub(crate) fn app_name(client: &str, host: &str) -> String {
     if host.is_empty() {
         return client.to_owned();
     }
@@ -139,6 +141,9 @@ impl Workspace {
                 self.toast(ToastKind::Info, crate::i18n::tr("Запит на доступ застарів. Почніть підключення ще раз"), cx);
             }
         }
+        if let Some(account) = &account {
+            self.watch_account(account, cx);
+        }
         // Сповіщення є, доки людина не закриє його чи не прибере комп’ютер: зникло інакше — з’явиться знову.
         let added = account.as_ref().map(|a| a.added()).unwrap_or_default();
         // Доданий знову — інша новина: старе сповіщення про той самий комп’ютер змінює нове.
@@ -171,7 +176,8 @@ impl Workspace {
             self.open_app_modal(Rc::new(move |ws, _, cx| access_dialog(ws, &shown, cx)), window, cx);
             self.access.dialog = Some(Dialog { request: request.id.clone(), edit: false, previous });
         }
-        if (request.is_some() || code.is_some()) && self.access.tick.is_none() {
+        let browser = account.as_ref().is_some_and(|a| matches!(a.account_view().step, Some(Step::Browser { .. })));
+        if (request.is_some() || code.is_some() || browser) && self.access.tick.is_none() {
             self.access.tick = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let _ = this.update_in(cx, |ws, window, cx| {
@@ -232,7 +238,7 @@ impl Workspace {
         self.toast(ToastKind::Error, error, cx);
     }
 
-    fn apply_rights(&self, cx: &Context<Self>) {
+    pub(crate) fn apply_rights(&self, cx: &Context<Self>) {
         background::agent(cx).read(cx).apply_rights(&self.preferences);
     }
 
@@ -404,14 +410,35 @@ impl Workspace {
     /// Як додати цей комп’ютер до Claude, який уже працює з іншим.
     fn join_chat(&self, page: &Page, connected: bool, code: Option<Code>, cx: &mut Context<Self>) -> gpui::Div {
         let content = div().id("computers-code").flex().flex_col().gap(px(6.)).pl(px(20.));
+        let account = self.claude_account(cx).filter(|a| a.account_view().available);
+        // На комп’ютері, куди Claude увійшов сам, вхід через Google потрібен, щоб його бачили інші.
+        let first = account.as_ref().is_some_and(|a| a.grants().iter().any(|g| g.via.is_none()));
+        let title = if first { "Кілька комп’ютерів через вхід у Google" } else { "Claude вже працює з іншим комп’ютером" };
         div()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(page.disclosure("claude-join-chat", "Claude вже працює з іншим комп’ютером", Details::JoinChat, cx))
+            .child(page.disclosure("claude-join-chat", title, Details::JoinChat, cx))
             .when(page.is_open(Details::JoinChat), |d| {
-                d.child(content.child(self.code_step(div().flex().flex_col().gap(px(6.)), connected, true, code, CodeFor::Chat, cx)))
+                let steps = div().flex().flex_col().gap(px(6.));
+                let Some(account) = account else {
+                    return d.child(content.child(self.code_step(steps, connected, true, code, CodeFor::Chat, cx)));
+                };
+                d.child(
+                    content
+                        .child(self.account_block(page, &account, connected, cx))
+                        .child(page.disclosure("claude-join-code", "Додати за кодом через чат", Details::JoinCode, cx))
+                        .when(page.is_open(Details::JoinCode), |d| {
+                            d.child(self.code_step(steps.pl(px(20.)), connected, false, code, CodeFor::Chat, cx))
+                        }),
+                )
             })
+    }
+
+    /// Чи показано код ще й для чату: тоді головна кнопка там.
+    fn code_aside(&self, page: &Page, cx: &Context<Self>) -> bool {
+        let google = self.claude_account(cx).is_some_and(|a| a.account_view().available);
+        page.is_open(Details::JoinChat) && (!google || page.is_open(Details::JoinCode))
     }
 
     /// Сторінка «Claude 3D Builds» для спільного сервера.
@@ -423,7 +450,7 @@ impl Workspace {
         facts.chats = grants.len();
         facts.step = current_step(page.marked(Mark::AddressTaken));
         let view = claude_view::view(facts);
-        let login = CodeFor::Login { aside: page.is_open(Details::JoinChat) };
+        let login = CodeFor::Login { aside: self.code_aside(page, cx) };
 
         let body = div().flex().flex_col().gap(px(8.)).children(self.relay_strip(view, cx));
         let body = match view.step {
@@ -502,7 +529,7 @@ impl Workspace {
 
         // 2. Код.
         let (step, content) = Self::step(2, current, "Введіть код на сторінці входу");
-        let login = CodeFor::Login { aside: page.is_open(Details::JoinChat) };
+        let login = CodeFor::Login { aside: self.code_aside(page, cx) };
         steps.child(step.child(self.code_step(content, connected, current == 2, code, login, cx)))
     }
 
@@ -680,12 +707,12 @@ fn grant_row(page: &Page, index: usize, grant: &Grant, own: &str, connected: boo
 }
 
 /// Пояснення з підставленими значеннями: вигляд — як у `hint`.
-fn explained(text: String) -> gpui::Div {
+pub(crate) fn explained(text: String) -> gpui::Div {
     div().text_xs().text_color(theme::zed().text_muted).whitespace_normal().child(text)
 }
 
 /// Комп’ютер в один рядок: назва, стан і, коли є, дія.
-fn computer_line(name: String, status: String, on: bool) -> gpui::Div {
+pub(crate) fn computer_line(name: String, status: String, on: bool) -> gpui::Div {
     let z = theme::zed();
     let (icon, color) = if on { (IconName::CircleCheck, z.success) } else { (IconName::Circle, z.text_muted) };
     div().flex().items_center().gap(px(10.)).py(px(4.)).child(ui::icon(icon).flex_none().text_color(color)).child(
@@ -700,7 +727,7 @@ fn computer_line(name: String, status: String, on: bool) -> gpui::Div {
 }
 
 /// Питання просто під рядком, якого воно стосується; вигляд — як у зміні сервера (`mcp_relay`).
-fn confirm_here(
+pub(crate) fn confirm_here(
     page: &Page,
     title: String,
     text: &'static str,
@@ -740,7 +767,7 @@ fn confirm_here(
 }
 
 /// Що зможе чат: два видимі варіанти, обидва пояснено.
-fn access_choice(edit: bool, cx: &mut Context<Workspace>) -> gpui::Div {
+pub(crate) fn access_choice(edit: bool, set: fn(&mut Workspace, bool), cx: &mut Context<Workspace>) -> gpui::Div {
     let z = theme::zed();
     let options = [
         (false, "Перегляд і нарізка", "Перегляд відкритого проєкту, запуск нарізки й перегляд її результатів. Проєкт не змінюється."),
@@ -777,9 +804,7 @@ fn access_choice(edit: bool, cx: &mut Context<Workspace>) -> gpui::Div {
                         .child(hint(details).whitespace_normal()),
                 )
                 .on_click(cx.listener(move |ws, _, _, cx| {
-                    if let Some(dialog) = &mut ws.access.dialog {
-                        dialog.edit = value;
-                    }
+                    set(ws, value);
                     cx.notify();
                 }))
         }))
@@ -837,7 +862,15 @@ fn access_dialog(ws: &mut Workspace, request: &AccessRequest, cx: &mut Context<W
                         })),
                 ),
         )
-        .child(access_choice(edit, cx))
+        .child(access_choice(
+            edit,
+            |ws, edit| {
+                if let Some(dialog) = &mut ws.access.dialog {
+                    dialog.edit = edit;
+                }
+            },
+            cx,
+        ))
         .child(
             div()
                 .flex()

@@ -29,6 +29,10 @@ export function sameHash(a: Uint8Array, b: Uint8Array): boolean {
   return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
 }
 
+/** Без доповнення, як у PKCE. */
+export const base64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+
 /** `content-length` запиту: `null` — не заявлено, `undefined` — некоректний (`-1`, `1.5`, `1e9`). */
 export function declaredLength(request: Request | Response): number | null | undefined {
   const text = request.headers.get("content-length");

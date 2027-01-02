@@ -66,6 +66,25 @@ export class Hub extends DurableObject<Env> {
     return true;
   }
 
+  /** Чи почати ще один вхід через Google: про це просить сам пристрій, тож чужий його межі не вичерпає. */
+  signIn(device: string): boolean {
+    this.#prune();
+    return this.#hit({ [`indev:${device}`]: HUB.enterPerDevice });
+  }
+
+  /** Чи показати ще одну сторінку цього входу. */
+  async enter(source: Source): Promise<boolean> {
+    const from = await this.#salted(source);
+    this.#prune();
+    return this.#hit({ [`in:${from.ip}`]: HUB.enterPerIp, [`innet:${from.net}`]: HUB.enterPerNet });
+  }
+
+  #hit(limits: Record<string, number>): boolean {
+    if (Object.entries(limits).some(([key, most]) => this.#count(key) >= most)) return false;
+    for (const key of Object.keys(limits)) this.#add(key, HUB.windowMs);
+    return true;
+  }
+
   /** Загальний добовий запобіжник. `false` — на сьогодні все. */
   spend(add: Usage): boolean {
     const day = today();

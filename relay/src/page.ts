@@ -50,6 +50,10 @@ const TEXT = {
     busyText: "It works again after 00:00 UTC.",
     broken: "This sign-in link does not work",
     brokenText: "Go back to Claude and connect again.",
+    signin: "This Google sign-in is finished or has expired",
+    signinText: "Go back to Slicenv and start signing in again. The sign-in works only in a browser on the same computer.",
+    crowded: "Too many sign-in attempts",
+    crowdedText: "Try again in 10 minutes.",
     unavailable: "Claude’s site does not answer",
     unavailableText: "Slicenv could not check who asks for access. Try again in a minute.",
   },
@@ -87,13 +91,17 @@ const TEXT = {
     busyText: "Робота відновиться після 00:00 UTC.",
     broken: "Це посилання для входу не працює",
     brokenText: "Поверніться до Claude й почніть підключення знову.",
+    signin: "Вхід через Google завершено або термін його дії минув",
+    signinText: "Поверніться до Slicenv і почніть вхід знову. Вхід працює лише в браузері на тому самому комп’ютері.",
+    crowded: "Перевищено кількість спроб входу",
+    crowdedText: "Повторіть спробу через 10 хвилин.",
     unavailable: "Сайт Claude не відповідає",
     unavailableText: "Slicenv не вдалося перевірити програму, яка запитує доступ. Повторіть спробу через хвилину.",
   },
 } as const;
 
 export type FormError = "wrong" | "attempt" | "limited" | "offline";
-export type Notice = "gone" | "paused" | "busy" | "broken" | "unavailable";
+export type Notice = "gone" | "paused" | "busy" | "broken" | "unavailable" | "signin" | "crowded";
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 

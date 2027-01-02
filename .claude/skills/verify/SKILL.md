@@ -24,7 +24,7 @@ description: Повна перевірка Slicenv перед комітом, з
    - `translations` — skill `add-ui-string`;
    - `hygiene` — прибрати залежність від wgpu/GPUI з названого крейта;
    - `--locked` («the lock file needs to be updated») — змінено `Cargo.toml` без `Cargo.lock`: `cargo check`, закомітити обидва;
-   - `relay` — порти 18787–18789 зайняті іншим прогоном або помилка у воркері;
+   - `relay` — порти 18787–18790 зайняті іншим прогоном або помилка у воркері;
    - `clippy` — виправити код; не додавати лінт у `CLIPPY_ALLOW`, не запускати `cargo fmt --all`;
    - `tests` — `rg -n "panicked|FAILED" /tmp/slicenv-verify.*/tests.log`.
 5. Попередження про версію rustc ≠ `rust-toolchain.toml` означає, що clippy може розходитися з CI.

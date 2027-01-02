@@ -5,9 +5,11 @@ import {
   unknown, unsure,
 } from "./computers";
 import { Grants, type LoginRequest, type Poll, type Tokens } from "./grants";
+import { SignIns } from "./account";
+import { google } from "./google";
 import { bearerHash, declaredLength, fail, fromHex, randomHex, Rate, readText, refuse, sameHash, sealed, sha256, Signal, toHex } from "./http";
 import { ALPHABET, resourceOf, sourceOf, unauthorized } from "./oauth";
-import { CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, MB, PROTOCOL, TIMES, type ToApp } from "./protocol";
+import { type AccountAct, type AccountComputer, type AccountWhy, type AddWhy, CLOSE_REPLACED, CLOSE_RETRY, type FromApp, LIMITS, MB, PROTOCOL, TIMES, type ToApp } from "./protocol";
 import { isStateless, LOST, OFFLINE, offlineReply, parseRpc, REFUSED, REVOKED, type Rpc, textReply, TIMEOUT } from "./rpc";
 
 interface Head {
@@ -120,6 +122,9 @@ export class Device extends DurableObject<Env> {
   #computers = new Computers(this.ctx.storage.kv);
   #grants = new Grants(this.ctx.storage.kv, this.#device, () => this.#computers.grants());
   #adds = new Rate(LIMITS.addRate);
+  #signIns = new SignIns(this.ctx.storage.kv, this.#device);
+  #signInRate = new Rate(LIMITS.signInRate);
+  #accountRate = new Rate(LIMITS.accountRate);
   #forwards = new Set<Forward>();
   /** Номер останнього переліку комп’ютерів: пізніший не перекриє давніший. */
   #told = 0;
@@ -214,7 +219,9 @@ export class Device extends DurableObject<Env> {
       return;
     }
     const homes = this.#computers.homes();
+    const account = this.#account;
     await this.ctx.storage.deleteAll();
+    if (account) await this.#accountOf(account).leave(this.#device).catch(() => {});
     // Не дійшло — інший бік прибере свій запис сам, щойно звернеться.
     await Promise.allSettled(homes.map((h) => this.#peerOf(h.home).memberLeft(this.#device, h.grant)));
   }
@@ -317,7 +324,11 @@ export class Device extends DurableObject<Env> {
     }
     for (const forward of this.#forwards) if (!this.#grants.lives(forward.by)) forward.stop(REVOKED);
     this.#prune();
-    if (gone.length > 0 || now.length !== before.length) this.#tell({ t: "grants", ids: now });
+    if (gone.length === 0 && now.length === before.length) return;
+    this.#tell({ t: "grants", ids: now });
+    // Інші комп’ютери акаунта показують, чи працює тут Claude.
+    const account = this.#account;
+    if (account) this.#later(() => this.#accountOf(account).poke(this.#device));
   }
 
   #tell(frame: ToApp): void {
@@ -338,7 +349,8 @@ export class Device extends DurableObject<Env> {
         this.#tell({ t: "grants", ids: this.#ids() });
         this.#ask();
         this.#askJoin();
-        return this.#sync();
+        if (this.#accountful !== (frame.account === true)) this.ctx.storage.kv.put("accountful", frame.account === true);
+        return void (await Promise.all([this.#sync(), this.#greetAccount()]));
       case "code": {
         const { hash } = frame;
         if (hash === null) return this.#hub().dropCode(this.#device);
@@ -364,7 +376,11 @@ export class Device extends DurableObject<Env> {
         if (Array.isArray(frame.bonds)) return this.#remove(frame.bonds);
         return;
       case "name":
-        if (this.#computers.rename(frame.name)) await this.#sync();
+        if (this.#computers.rename(frame.name)) await Promise.all([this.#sync(), this.#touchAccount()]);
+        return;
+      default:
+        // Вхід не налаштовано — цих кадрів сервер не знає.
+        if (google(this.env) && this.#accountful) await this.#onAccount(frame);
     }
   }
 
@@ -427,13 +443,21 @@ export class Device extends DurableObject<Env> {
     if (asking?.id !== id || (grant !== null && this.#ids().includes(grant))) return this.#tell({ t: "auth_gone", id });
     this.#computers.stopAsking();
     if (grant === null) return;
-    const { home, by, name } = asking;
+    if (!(await this.#settle(asking, grant))) this.#tell({ t: "auth_gone", id });
+  }
+
+  /**
+   * Записує зв’язок з обох боків: людина тут уже погодилася — на запит чату або кнопкою «Додати» (`account`).
+   * `false` — головний відмовив чи мовчить, і зв’язку немає.
+   */
+  async #settle({ home, by, name }: { home: string; by: string; name: string }, grant: string, account?: string): Promise<boolean> {
     // Спершу запис тут: доступ дає лише він. Головний відмовив чи мовчить — запису немає.
     const before = this.#ids();
     const bond = randomHex(16);
     this.#computers.settle({ home, by, grant, bond, name, label: this.#computers.name });
     this.#joining.add(grant);
-    const added = await soon(this.#peerOf(home).memberAdded({ device: this.#device, by, grant, bond, name: this.#computers.name })).catch(() => null);
+    const member = { device: this.#device, by, grant, bond, name: this.#computers.name };
+    const added = await soon(this.#peerOf(home).memberAdded(member, account)).catch(() => null);
     this.#joining.delete(grant);
     if (!added) {
       // Головний міг записати згоду й уже звернутися сюди, а загубилася лише його відповідь: виклики, що тривають,
@@ -447,12 +471,16 @@ export class Device extends DurableObject<Env> {
     else if (this.#computers.allows(home, by, grant)) this.#computers.renameHome(home, added);
     else this.#later(() => this.#peerOf(home).memberLeft(this.#device, grant));
     if (added) this.#changed(before);
-    else this.#tell({ t: "auth_gone", id });
     await this.#tellComputers();
+    return added !== null;
   }
 
-  /** На головному: людина погодилася на тому комп’ютері. `null` — входу Claude вже немає або місця зайнято. */
-  memberAdded(member: Member): Names | null {
+  /**
+   * На головному: людина погодилася на тому комп’ютері. `null` — входу Claude вже немає або місця зайнято. `account` —
+   * додають через акаунт: цей комп’ютер має бути в ньому й досі.
+   */
+  memberAdded(member: Member, account?: string): Names | null {
+    if (account !== undefined && account !== this.#account) return null;
     const others = this.#computers.members(member.by).filter((m) => m.device !== member.device);
     if (!this.#grants.lives(member.by) || others.length >= LIMITS.computers - 1) return null;
     this.#computers.add(member);
@@ -592,6 +620,187 @@ export class Device extends DurableObject<Env> {
       }),
       homes: this.#computers.homes().map(({ grant, name, label }) => ({ grant, name, label })),
     });
+  }
+
+  // ---------- вхід через Google (docs/ACCOUNT.md) ----------
+
+  /** Акаунт, у якому цей комп’ютер: назва об’єкта `Account`. */
+  get #account(): string | undefined {
+    return this.ctx.storage.kv.get<string>("account");
+  }
+
+  /** Чи вміє вхід застосунок: він каже це в `hello`. */
+  get #accountful(): boolean {
+    return this.ctx.storage.kv.get<boolean>("accountful") === true;
+  }
+
+  #accountOf(name: string) {
+    return this.env.ACCOUNT.getByName(name);
+  }
+
+  #tellAccount(computers: AccountComputer[] | null = null): void {
+    if (google(this.env) && this.#accountful) this.#tell({ t: "account", signed_in: this.#account !== undefined, computers });
+  }
+
+  /** Акаунта `name` більше немає або цей комп’ютер уже не в ньому. Тим часом могли ввійти в інший. */
+  #forgetAccount(name: string): void {
+    if (this.#account === name) this.ctx.storage.kv.delete("account");
+  }
+
+  async #touchAccount(): Promise<void> {
+    const account = this.#account;
+    if (!account || !google(this.env)) return;
+    // Мовчить — стан невідомий: запис лишається.
+    const known = await soon(this.#accountOf(account).touch(this.#device, this.#computers.name)).catch(() => true);
+    if (!known) this.#forgetAccount(account);
+  }
+
+  async #greetAccount(): Promise<void> {
+    await this.#touchAccount();
+    this.#tellAccount();
+  }
+
+  async #onAccount(frame: FromApp): Promise<void> {
+    const failed = (act: AccountAct, why: AccountWhy) => this.#tell({ t: "account_failed", act, why });
+    switch (frame.t) {
+      case "account_begin": {
+        if (!this.#signInRate.hit()) return failed("login", "limited");
+        const refusal = await this.#spend({ requests: 1 });
+        if (refusal) return failed("login", refusal);
+        if (!(await soon(this.#hub().signIn(this.#device)).catch(() => true))) return failed("login", "limited");
+        const login = this.#signIns.begin(frame.challenge, frame.state, frame.port);
+        return login ? this.#tell({ t: "account_login", state: frame.state, ...login }) : failed("login", "failed");
+      }
+      case "account_finish": {
+        const account = await this.#signIns.finish(frame.code, frame.verifier);
+        if (!account) return failed("login", "expired");
+        const joined = await soon(this.#accountOf(account).join(this.#device, this.#computers.name)).catch(() => null);
+        if (!joined) return failed("login", joined === null ? "failed" : "full");
+        const before = this.#account;
+        this.ctx.storage.kv.put("account", account);
+        if (before && before !== account) this.#later(() => this.#accountOf(before).leave(this.#device));
+        return this.#tellAccount();
+      }
+      case "account_list":
+        return this.#accountRate.hit() ? this.#listAccount() : failed("list", "limited");
+      case "account_add": {
+        const { device, login, grant } = frame;
+        if (![device, login, grant].every((id) => typeof id === "string" && /^[0-9a-f]{32}$/.test(id))) return;
+        return this.#tell({ t: "account_added", grant, why: await this.#addHere(device, login, grant) });
+      }
+      case "account_leave": {
+        const account = this.#account;
+        if (account) {
+          this.#forgetAccount(account);
+          // Не дійшло — запис приберуть інші, коли побачать, що цей комп’ютер його не підтверджує.
+          this.#later(() => this.#accountOf(account).leave(this.#device));
+        }
+        return this.#tellAccount();
+      }
+      case "account_delete": {
+        const account = this.#account;
+        if (account) {
+          // Про успіх можна сказати, лише коли запис справді стерто.
+          const erased = await soon(this.#accountOf(account).erase(this.#device)).catch(() => null);
+          if (erased === null) return failed("delete", "failed");
+          this.#forgetAccount(account);
+        }
+        return this.#tellAccount();
+      }
+    }
+  }
+
+  async #listAccount(): Promise<void> {
+    const account = this.#account;
+    if (!account) return this.#tellAccount();
+    const others = await soon(this.#accountOf(account).others(this.#device)).catch(() => undefined);
+    if (others === undefined) return this.#tell({ t: "account_failed", act: "list", why: "failed" });
+    if (others === null) {
+      this.#forgetAccount(account);
+      return this.#tellAccount();
+    }
+    const computers = await Promise.all(
+      others.map(async ({ device, name }): Promise<AccountComputer | null> => {
+        const logins = await soon(this.#peerOf(device).accountLogins(account, this.#device)).catch(() => undefined);
+        if (logins === undefined) return { device, name, logins: null };
+        if (logins === null) {
+          // Той комп’ютер вийшов, а запис лишився.
+          this.#later(() => this.#accountOf(account).leave(device));
+          return null;
+        }
+        const added = (by: string) => this.#computers.homes().some((h) => h.home === device && h.by === by);
+        return { device, name, logins: logins.map((l) => (added(l.id) ? { ...l, state: "added" } : l)) };
+      }),
+    );
+    // Тим часом могли вийти чи ввійти в інший акаунт.
+    if (this.#account !== account) return;
+    this.#tellAccount(computers.filter((c) => c !== null).sort((a, b) => (a.name < b.name ? -1 : 1)));
+  }
+
+  /** Входи Claude тут для іншого комп’ютера акаунта; `null` — цей комп’ютер не в ньому. */
+  accountLogins(account: string, device: string): { id: string; client: string; host: string; state: "free" | "full" }[] | null {
+    if (this.#account !== account) return null;
+    if (!this.#computers.capable) return [];
+    return this.#grants.logins().map(({ session, name, host }) => {
+      const others = this.#computers.members(session).filter((m) => m.device !== device);
+      return { id: session, client: name, host, state: others.length >= LIMITS.computers - 1 ? "full" : "free" };
+    });
+  }
+
+  /**
+   * «Додати»: цей комп’ютер — до входу Claude `by` на комп’ютері `home` того самого акаунта. Додати можна лише себе:
+   * запит приходить власним WebSocket, а зв’язок записується так само, як після коду з чату.
+   */
+  async #addHere(home: string, by: string, grant: string): Promise<AddWhy | null> {
+    if (!this.#adds.hit()) return "limited";
+    const refusal = await this.#spend({ requests: 1 });
+    if (refusal) return refusal;
+    const account = this.#account;
+    if (!account || home === this.#device) return "gone";
+    const others = await soon(this.#accountOf(account).others(this.#device)).catch(() => undefined);
+    if (others === undefined) return "failed";
+    const found = others?.find((o) => o.device === home);
+    if (!found) return "gone";
+    const logins = await soon(this.#peerOf(home).accountLogins(account, this.#device)).catch(() => undefined);
+    if (logins === undefined) return "failed";
+    const login = logins?.find((l) => l.id === by);
+    if (!login) return "gone";
+    if (login.state === "full") return "full";
+    // Від цієї перевірки до запису `await` немає.
+    const homes = this.#computers.homes();
+    if (homes.some((h) => h.home === home && h.by === by)) return "already";
+    if (homes.length >= LIMITS.homes) return "homes";
+    if (this.#account !== account) return "gone";
+    if (this.#ids().includes(grant)) return "failed";
+    return (await this.#settle({ home, by, name: found.name }, grant, account)) ? null : "failed";
+  }
+
+  /** Від `Account`: інший комп’ютер увійшов, вийшов чи змінився. */
+  accountChanged(account: string): void {
+    if (this.#account === account && this.#accountful) this.#tell({ t: "account_changed" });
+  }
+
+  /** Від `Account`: його видалено. */
+  accountErased(account: string): void {
+    if (this.#account !== account) return;
+    this.#forgetAccount(account);
+    this.#tellAccount();
+  }
+
+  // Далі — від сторінок входу (`signin.ts`).
+
+  async signInStart(id: string, browser: string): Promise<{ state: string; nonce: string; challenge: string } | Refusal | null> {
+    // id пристрою не секрет: вигадане посилання його добових меж не витрачає.
+    if (!this.#signIns.has(id)) return null;
+    return (await this.#spend({ requests: 1 })) ?? this.#signIns.start(id, browser);
+  }
+
+  signInBack(state: string, browser: string): Promise<{ id: string; nonce: string; verifier: string } | null> {
+    return this.#signIns.back(state, browser);
+  }
+
+  signInAnswer(id: string, result: { account: string } | { error: "denied" | "failed" }): Promise<string | null> {
+    return this.#signIns.answer(id, result);
   }
 
   // ---------- кілька комп’ютерів: виклики ----------

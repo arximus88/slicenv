@@ -3,6 +3,8 @@
 //! Текстові кадри — JSON нижче. Двійкові (лише до застосунку) — шматок файлу:
 //! 4 байти номера передачі (little-endian) + дані.
 
+import type { Refusal } from "./access";
+
 /** Версія протоколу в заголовку `x-slicenv-protocol`. */
 export const PROTOCOL = "1";
 
@@ -49,12 +51,36 @@ export type ToApp =
       name: string;
       members: { device: string; name: string; online: boolean | null; bonds: string[] }[];
       homes: { grant: string; name: string; label: string }[];
-    };
+    }
+  // Далі — вхід через Google (docs/ACCOUNT.md), лише для застосунку, що назвав `account` у `hello`, і лише коли вхід
+  // налаштовано. Перший такий кадр — `account` після `hello`: з нього застосунок і дізнається, що вхід є.
+  /** `computers` — інші комп’ютери акаунта; `null` — переліку не питали. */
+  | { t: "account"; signed_in: boolean; computers: AccountComputer[] | null }
+  /** Вхід почато: браузеру відкрити `/account/start?login=…` цього сервера. `state` — той, що назвав застосунок. */
+  | { t: "account_login"; state: string; login: string; expires_in: number }
+  | { t: "account_failed"; act: AccountAct; why: AccountWhy }
+  /** Відповідь на `account_add`; `why: null` — комп’ютер додано. */
+  | { t: "account_added"; grant: string; why: AddWhy | null }
+  /** Перелік змінився: перепитати, якщо він на екрані. */
+  | { t: "account_changed" };
+
+export type AccountAct = "login" | "list" | "leave" | "delete";
+/** `expired` — код хибний, чужий чи застарів; `full` — в акаунті немає місця; решта — `Refusal` або `failed`. */
+export type AccountWhy = "expired" | "full" | "limited" | "failed" | Refusal;
+/** `gone` — того входу Claude вже немає; `full` — місця там немає; `homes` — цей комп’ютер додано до найбільшої кількості. */
+export type AddWhy = "already" | "gone" | "full" | "homes" | "limited" | "failed" | Refusal;
+export interface AccountComputer {
+  device: string;
+  name: string;
+  /** Входи Claude на ньому, по одному на підключення; `null` — той об’єкт не відповів. */
+  logins: { id: string; client: string; host: string; state: "free" | "added" | "full" }[] | null;
+}
 
 export type FromApp =
   /** Готові відповіді на час, коли застосунок не підключено. */
   /** `computers` — застосунок уміє приєднання; `name` — назва цього комп’ютера. */
-  | { t: "hello"; offline: Record<string, unknown>; computers?: boolean; name?: string }
+  /** `account` — застосунок уміє вхід через Google. */
+  | { t: "hello"; offline: Record<string, unknown>; computers?: boolean; name?: string; account?: boolean }
   | { t: "ack"; id: number }
   | { t: "head"; id: number; status: number; type: string }
   | { t: "data"; id: number; text: string }
@@ -73,7 +99,15 @@ export type FromApp =
   | { t: "join_reply"; id: string; grant: string | null }
   /** Прибрати приєднаний комп’ютер. Підтвердження — `computers` без цих зв’язків, хоч би їх уже й не було. */
   | { t: "remove"; bonds: string[] }
-  | { t: "name"; name: string };
+  | { t: "name"; name: string }
+  /** `port` — де застосунок чекає на `http://127.0.0.1:<port>/account`; `challenge` — PKCE S256. */
+  | { t: "account_begin"; challenge: string; state: string; port: number }
+  | { t: "account_finish"; code: string; verifier: string }
+  | { t: "account_list" }
+  /** Додати цей комп’ютер до входу Claude `login` на комп’ютері `device`; `grant` — як в `auth_reply`. */
+  | { t: "account_add"; device: string; login: string; grant: string }
+  | { t: "account_leave" }
+  | { t: "account_delete" };
 
 export const MB = 1024 * 1024;
 export const LIMITS = {
@@ -99,6 +133,9 @@ export const LIMITS = {
   codeRate: 6,
   /** Викликів `add_computer`: коди ще й рахує `Hub`. */
   addRate: 5,
+  /** Входів через Google, переліків та інших дій з акаунтом. */
+  signInRate: 5,
+  accountRate: 40,
   /** Комп’ютерів в одному підключенні Claude, разом із головним. */
   computers: 5,
   /** До скількох підключень Claude приєднано один комп’ютер. */

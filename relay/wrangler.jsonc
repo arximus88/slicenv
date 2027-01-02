@@ -11,13 +11,15 @@
   "durable_objects": {
     "bindings": [
       { "name": "DEVICE", "class_name": "Device" },
-      { "name": "HUB", "class_name": "Hub" }
+      { "name": "HUB", "class_name": "Hub" },
+      { "name": "ACCOUNT", "class_name": "Account" }
     ]
   },
   // Лише додавати нові записи: зміна старих загубила б пристрої.
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Device"] },
-    { "tag": "v2", "new_sqlite_classes": ["Hub"] }
+    { "tag": "v2", "new_sqlite_classes": ["Hub"] },
+    { "tag": "v3", "new_sqlite_classes": ["Account"] }
   ],
   "ratelimits": [
     // Груба межа на IP до звернення до Durable Object; точні межі — у самому об’єкті.
@@ -39,7 +41,10 @@
     "DEVICE_DAILY": "requests=600 uploads=100 mb=1000 seconds=3600",
     "SHARED_DAILY": "requests=50000 uploads=5000 mb=100000 seconds=80000",
     // Чиїм застосункам можна просити доступ: домени їхніх client_id й адрес повернення.
-    "OAUTH_CLIENT_HOSTS": "claude.ai,claude.com"
+    "OAUTH_CLIENT_HOSTS": "claude.ai,claude.com",
+    // Вхід через Google (docs/ACCOUNT.md): ідентифікатор клієнта; не секрет. Разом із ним потрібні секрети
+    // GOOGLE_CLIENT_SECRET і ACCOUNT_KEY (`wrangler secret put`); як їх отримати — там само. Бракує хоч одного — входу немає.
+    "GOOGLE_CLIENT_ID": ""
   },
   // Журнали запитів Cloudflare містять URL, а в адресі завантаження є одноразовий ключ.
   "observability": {

@@ -6,7 +6,7 @@ import { CODE_MS } from "../src/access";
 import { Computers, MAX_LABELS } from "../src/computers";
 import { Grants, TTL } from "../src/grants";
 import { TIMES } from "../src/protocol";
-import { cloud, Hub, open, store } from "./cloud";
+import { Account, cloud, Hub, open, SignIns, store } from "./cloud";
 import { hex, sha } from "./harness";
 
 const RESOURCE = "https://relay.example/mcp";
@@ -220,4 +220,62 @@ test("історія назв має межу, а звільнена назва 
     look();
   }
   expect(kv.get("labels").length).toBeLessThanOrEqual(MAX_LABELS + 3);
+});
+
+test("вхід через Google: 5 хвилин до відповіді й 2 хвилини на код", async () => {
+  const MINUTE = 60_000;
+  const verifier = hex(32);
+  const challenge = new Bun.CryptoHasher("sha256").update(verifier).digest("base64url");
+  const begun = async () => {
+    const kv = store();
+    const signIns = new SignIns(kv, hex(16));
+    const id = signIns.begin(challenge, hex(32), 40_000)!.login.split("_")[1]!;
+    const browser = hex(32);
+    return { kv, signIns, id, browser, ask: (await signIns.start(id, browser))! };
+  };
+  for (const [wait, works] of [[5 * MINUTE - 1, true], [5 * MINUTE, false]] as const) {
+    const { kv, signIns, browser, ask } = await begun();
+    pass(wait);
+    expect((await signIns.back(ask.state, browser)) !== null).toBe(works);
+    if (!works) expect(kv.get("sign-in")).toBeUndefined();
+  }
+  for (const [wait, works] of [[2 * MINUTE - 1, "account"], [2 * MINUTE, null]] as const) {
+    const { kv, signIns, id, browser, ask } = await begun();
+    await signIns.back(ask.state, browser);
+    const code = new URL((await signIns.answer(id, { account: "account" }))!).searchParams.get("code")!;
+    // Самого коду в сховищі немає.
+    expect(JSON.stringify(kv.get("sign-in"))).not.toContain(code);
+    // Другого коду за той самий вхід не буде.
+    expect(await signIns.answer(id, { account: "other" })).toBeNull();
+    pass(wait);
+    expect(await signIns.finish(code, verifier)).toBe(works);
+    expect(kv.get("sign-in")).toBeUndefined();
+  }
+});
+
+test("акаунт без підключень зникає через 180 діб, а кожне підключення строк відсуває", async () => {
+  const DAY = 24 * 3600_000;
+  const kv = store();
+  let alarm: number | null = null;
+  const storage = {
+    kv,
+    getAlarm: async () => alarm, setAlarm: async (at: number) => void (alarm = at), deleteAlarm: async () => void (alarm = null),
+    deleteAll: async () => kv.clear(),
+  };
+  const account = new Account({ id: { name: "a" }, storage, waitUntil: () => {} } as any, {} as any);
+  expect(await account.join("d", "Linux")).toBe(true);
+  expect(alarm! - now).toBe(180 * DAY);
+  pass(DAY / 2);
+  await account.touch("d", "Linux");
+  expect(alarm! - now).toBe(179.5 * DAY);
+  pass(DAY);
+  await account.touch("d", "Linux");
+  expect(alarm! - now).toBe(180 * DAY);
+  await account.alarm();
+  expect([kv.get("computers"), alarm]).toEqual([undefined, null]);
+  // Забутий акаунт комп’ютера вже не знає; останній, хто вийшов, теж не лишає нічого.
+  expect(await account.touch("d", "Linux")).toBe(false);
+  await account.join("d", "Linux");
+  await account.leave("d");
+  expect([kv.get("computers"), alarm]).toEqual([undefined, null]);
 });
